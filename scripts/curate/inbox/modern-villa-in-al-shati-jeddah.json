@@ -27,11 +27,11 @@
     "countryCode": "SA"
   },
   "price": {
-    "amount": null,
+    "amount": 5000000,
     "currency": "SAR",
     "from": false,
     "period": null,
-    "onRequest": true
+    "onRequest": false
   },
   "specs": {
     "beds": 4,
@@ -275,6 +275,9 @@
       }
     ],
     "createdAt": "2026-09-06T18:48:57.657Z",
-    "site": "https://bona.azoz.uk"
+    "site": "https://bona.azoz.uk",
+    "edits": [
+      "price"
+    ]
   }
 }
