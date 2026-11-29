@@ -8666,6 +8666,472 @@
     "mapPrecision": null
   },
   {
+    "id": "BONA-W025",
+    "slug": "perla-apartments-al-yaqoot-north-jeddah",
+    "sourceRef": "WA-20261129-ACB890",
+    "status": "available",
+    "category": "off-plan",
+    "type": "apartment",
+    "kind": "apartment",
+    "featured": false,
+    "title": {
+      "en": "Perla Apartments, Al Yaqoot, North Jeddah",
+      "ar": "شقق بيرلا، حي الياقوت، شمال جدة"
+    },
+    "location": {
+      "district": {
+        "en": "Al Yaqoot",
+        "ar": "الياقوت"
+      },
+      "city": {
+        "en": "Jeddah",
+        "ar": "جدة"
+      },
+      "country": {
+        "en": "Saudi Arabia",
+        "ar": "المملكة العربية السعودية"
+      },
+      "countryCode": "SA"
+    },
+    "price": {
+      "amount": 295000,
+      "currency": "SAR",
+      "from": true,
+      "period": null,
+      "onRequest": false
+    },
+    "specs": {
+      "beds": null,
+      "baths": null,
+      "areaSqm": null,
+      "plotSqm": null,
+      "yearBuilt": null,
+      "floors": null
+    },
+    "images": [
+      {
+        "src": "/listings/perla-apartments-al-yaqoot-north-jeddah/01.jpg",
+        "thumb": "/listings/perla-apartments-al-yaqoot-north-jeddah/01-thumb.webp",
+        "alt": {
+          "en": "Exterior — Perla Apartments, Al Yaqoot, North Jeddah",
+          "ar": "الواجهة الخارجية — شقق بيرلا، حي الياقوت، شمال جدة"
+        },
+        "focus": {
+          "x": 0.5,
+          "y": 0.5
+        }
+      },
+      {
+        "src": "/listings/perla-apartments-al-yaqoot-north-jeddah/02.jpg",
+        "thumb": "/listings/perla-apartments-al-yaqoot-north-jeddah/02-thumb.webp",
+        "alt": {
+          "en": "Exterior — Perla Apartments, Al Yaqoot, North Jeddah",
+          "ar": "الواجهة الخارجية — شقق بيرلا، حي الياقوت، شمال جدة"
+        },
+        "focus": {
+          "x": 0.53,
+          "y": 0.47
+        }
+      },
+      {
+        "src": "/listings/perla-apartments-al-yaqoot-north-jeddah/03.jpg",
+        "thumb": "/listings/perla-apartments-al-yaqoot-north-jeddah/03-thumb.webp",
+        "alt": {
+          "en": "Lobby — Perla Apartments, Al Yaqoot, North Jeddah",
+          "ar": "البهو — شقق بيرلا، حي الياقوت، شمال جدة"
+        },
+        "focus": {
+          "x": 0.5,
+          "y": 0.58
+        }
+      },
+      {
+        "src": "/listings/perla-apartments-al-yaqoot-north-jeddah/04.jpg",
+        "thumb": "/listings/perla-apartments-al-yaqoot-north-jeddah/04-thumb.webp",
+        "alt": {
+          "en": "Great hall — Perla Apartments, Al Yaqoot, North Jeddah",
+          "ar": "القاعة الكبرى — شقق بيرلا، حي الياقوت، شمال جدة"
+        },
+        "focus": {
+          "x": 0.47,
+          "y": 0.6
+        }
+      },
+      {
+        "src": "/listings/perla-apartments-al-yaqoot-north-jeddah/05.jpg",
+        "thumb": "/listings/perla-apartments-al-yaqoot-north-jeddah/05-thumb.webp",
+        "alt": {
+          "en": "Lobby — Perla Apartments, Al Yaqoot, North Jeddah",
+          "ar": "البهو — شقق بيرلا، حي الياقوت، شمال جدة"
+        },
+        "focus": {
+          "x": 0.45,
+          "y": 0.6
+        }
+      }
+    ],
+    "videos": [],
+    "description": {
+      "en": "Perla is a residential building in Al Yaqoot, part of Obhur Al-Shamaliyah in north Jeddah, five minutes from the waterfront and ten from Jeddah Tower. The name is taken from the pearl, and the façade follows it with pale, softly curved balcony bands, planting along the terraces and tall glazing.\n\nThe typical floors hold six layouts, A to F. Four are two-bedroom apartments of 80 to 85 m²: A and B face the interior, while E and F face the street. C and D are 125 m² each and add a majlis and a balcony, and D sits on two streets with two balconies. Every layout except A has three bathrooms.\n\nThe roof floor holds three larger units, G, H and I. Each has 132 to 147 m² of built area and a private roof terrace of 31 to 68 m². Each has three bedrooms, a majlis, a living room, three bathrooms, a kitchen and a maid's room, and G adds a separate dining room.\n\nThe building has private parking, an air-conditioned hotel-style entrance, fully automatic lifts, smart entry and split air-conditioning, with independent electricity meters and water tanks. The warranties are 15 years on the structure, 20 years on sockets, breakers and electrical boxes, and 5 years on plumbing and electrical work. There is also an owners' association for one year.",
+      "ar": "يقع مشروع بيرلا في حي الياقوت بأبحر الشمالية شمال جدة، على بُعد خمس دقائق من الواجهة البحرية وعشر دقائق من برج جدة. اسم المشروع مستوحى من اللؤلؤة، وتحمل الواجهة هذه الفكرة في شرفاتها المنحنية بلونها الفاتح، والنباتات الممتدة على أطرافها، والنوافذ الزجاجية الطويلة.\n\nيضم الدور المتكرر ستة نماذج من A إلى F. أربعة منها شقق بغرفتي نوم بمساحات من 80 إلى 85 م²، النموذجان A وB داخليان، وE وF أماميان. أما C وD فمساحة كل منهما 125 م² مع مجلس وبلكونة، ويقع D على شارعين وله بلكونتان. وفي كل النماذج ثلاث دورات مياه ما عدا A ففيه دورتان.\n\nوفي دور الروف ثلاث وحدات أكبر هي G وH وI، بمساحات مبانٍ من 132 إلى 147 م² وأسطح خاصة من 31 إلى 68 م². في كل منها ثلاث غرف نوم ومجلس وصالة معيشة وثلاث دورات مياه ومطبخ وغرفة خادمة، ويزيد النموذج G بصالة طعام مستقلة.\n\nيوفر المبنى مواقف خاصة ومدخلًا فندقيًا مكيفًا ومصاعد أوتوماتيكية بالكامل ودخولًا ذكيًا وتكييف سبليت، مع عدادات كهرباء وخزانات مياه مستقلة. ويغطي الضمان الهيكل الإنشائي لمدة 15 سنة، والأفياش والقواطع والعلب الكهربائية لمدة 20 سنة، والسباكة والكهرباء لمدة 5 سنوات، إضافة إلى اتحاد ملاك لمدة سنة."
+    },
+    "highlights": {
+      "en": [
+        "Nine apartment layouts",
+        "Roof units with private terraces",
+        "Air-conditioned hotel-style entrance",
+        "15-year structural warranty",
+        "Smart entry, automatic lifts",
+        "Private parking"
+      ],
+      "ar": [
+        "تسعة نماذج للشقق",
+        "وحدات روف بأسطح خاصة",
+        "مدخل فندقي مكيّف",
+        "ضمان الهيكل الإنشائي 15 سنة",
+        "دخول ذكي ومصاعد أوتوماتيكية",
+        "مواقف خاصة"
+      ]
+    },
+    "models": [
+      {
+        "name": {
+          "en": "Model A",
+          "ar": "نموذج A"
+        },
+        "bedrooms": 2,
+        "bathrooms": 2,
+        "areaSqm": 80,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Kitchen"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مطبخ"
+          ]
+        },
+        "availability": {
+          "en": "Typical floors; interior unit",
+          "ar": "الأدوار المتكررة، وحدة داخلية"
+        },
+        "price": 295000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      },
+      {
+        "name": {
+          "en": "Model B",
+          "ar": "نموذج B"
+        },
+        "bedrooms": 2,
+        "bathrooms": 3,
+        "areaSqm": 85,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Kitchen"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مطبخ"
+          ]
+        },
+        "availability": {
+          "en": "Typical floors; interior unit",
+          "ar": "الأدوار المتكررة، وحدة داخلية"
+        },
+        "price": 320000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      },
+      {
+        "name": {
+          "en": "Model C",
+          "ar": "نموذج C"
+        },
+        "bedrooms": 2,
+        "bathrooms": 3,
+        "areaSqm": 125,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Majlis",
+            "Kitchen",
+            "Balcony"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مجلس",
+            "مطبخ",
+            "بلكونة"
+          ]
+        },
+        "availability": {
+          "en": "Typical floors; front unit",
+          "ar": "الأدوار المتكررة، وحدة أمامية"
+        },
+        "price": 430000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      },
+      {
+        "name": {
+          "en": "Model D",
+          "ar": "نموذج D"
+        },
+        "bedrooms": 2,
+        "bathrooms": 3,
+        "areaSqm": 125,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Majlis",
+            "Kitchen",
+            "Two balconies"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مجلس",
+            "مطبخ",
+            "بلكونتان"
+          ]
+        },
+        "availability": {
+          "en": "Typical floors; front unit on two streets",
+          "ar": "الأدوار المتكررة، وحدة أمامية على شارعين"
+        },
+        "price": 445000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      },
+      {
+        "name": {
+          "en": "Model E",
+          "ar": "نموذج E"
+        },
+        "bedrooms": 2,
+        "bathrooms": 3,
+        "areaSqm": 85,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Kitchen"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مطبخ"
+          ]
+        },
+        "availability": {
+          "en": "Typical floors; front unit",
+          "ar": "الأدوار المتكررة، وحدة أمامية"
+        },
+        "price": 335000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      },
+      {
+        "name": {
+          "en": "Model F",
+          "ar": "نموذج F"
+        },
+        "bedrooms": 2,
+        "bathrooms": 3,
+        "areaSqm": 80,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Kitchen"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مطبخ"
+          ]
+        },
+        "availability": {
+          "en": "Typical floors; front unit",
+          "ar": "الأدوار المتكررة، وحدة أمامية"
+        },
+        "price": 315000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      },
+      {
+        "name": {
+          "en": "Roof G",
+          "ar": "روف G"
+        },
+        "bedrooms": 3,
+        "bathrooms": 3,
+        "areaSqm": 147,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Majlis",
+            "Dining room",
+            "Kitchen",
+            "Maid's room",
+            "Private roof, 54 m²"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مجلس",
+            "صالة طعام",
+            "مطبخ",
+            "غرفة خادمة",
+            "سطح خاص بمساحة 54 م²"
+          ]
+        },
+        "availability": {
+          "en": "Roof floor; front unit",
+          "ar": "دور الروف، وحدة أمامية"
+        },
+        "price": 665000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      },
+      {
+        "name": {
+          "en": "Roof H",
+          "ar": "روف H"
+        },
+        "bedrooms": 3,
+        "bathrooms": 3,
+        "areaSqm": 132,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Majlis",
+            "Kitchen",
+            "Maid's room",
+            "Private roof, 68 m²"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مجلس",
+            "مطبخ",
+            "غرفة خادمة",
+            "سطح خاص بمساحة 68 م²"
+          ]
+        },
+        "availability": {
+          "en": "Roof floor; unit on two streets",
+          "ar": "دور الروف، وحدة على شارعين"
+        },
+        "price": 650000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      },
+      {
+        "name": {
+          "en": "Roof I",
+          "ar": "روف I"
+        },
+        "bedrooms": 3,
+        "bathrooms": 3,
+        "areaSqm": 141,
+        "rooms": {
+          "en": [
+            "Living room",
+            "Majlis",
+            "Kitchen",
+            "Maid's room",
+            "Private roof, 31 m²"
+          ],
+          "ar": [
+            "صالة معيشة",
+            "مجلس",
+            "مطبخ",
+            "غرفة خادمة",
+            "سطح خاص بمساحة 31 م²"
+          ]
+        },
+        "availability": {
+          "en": "Roof floor; front unit",
+          "ar": "دور الروف، وحدة أمامية"
+        },
+        "price": 630000,
+        "subsidisedPrice": null,
+        "floorPlan": null
+      }
+    ],
+    "amenities": {
+      "en": [
+        "Private parking",
+        "Air-conditioned hotel-style entrance",
+        "Fully automatic lifts",
+        "Modern façade",
+        "Independent electricity meter",
+        "Independent water tanks",
+        "Split air-conditioning",
+        "Smart entry"
+      ],
+      "ar": [
+        "مواقف خاصة",
+        "مدخل فندقي مكيّف",
+        "مصاعد أوتوماتيكية بالكامل",
+        "واجهة عصرية",
+        "عداد كهرباء مستقل",
+        "خزانات مياه مستقلة",
+        "تكييف سبليت",
+        "دخول ذكي"
+      ]
+    },
+    "nearby": {
+      "en": [
+        "Waterfront — 5 min",
+        "Beach resorts — 7 min",
+        "King Abdullah Medical Complex — 9 min",
+        "Madinah Road — 9 min",
+        "Jeddah Tower — 10 min",
+        "Al Jawhara Stadium — 15 min",
+        "King Abdulaziz Airport — 25 min"
+      ],
+      "ar": [
+        "الواجهة البحرية — 5 دقائق",
+        "المنتجعات البحرية — 7 دقائق",
+        "مجمع الملك عبدالله الطبي — 9 دقائق",
+        "طريق المدينة — 9 دقائق",
+        "برج جدة — 10 دقائق",
+        "ملعب الجوهرة — 15 دقيقة",
+        "مطار الملك عبدالعزيز — 25 دقيقة"
+      ]
+    },
+    "warranties": {
+      "en": [
+        "Structural frame — 15 years",
+        "Sockets, breakers and electrical boxes — 20 years",
+        "Plumbing and electrical — 5 years",
+        "Owners' association — 1 year"
+      ],
+      "ar": [
+        "الهيكل الإنشائي — 15 سنة",
+        "الأفياش والقواطع والعلب الكهربائية — 20 سنة",
+        "السباكة والكهرباء — 5 سنوات",
+        "اتحاد الملاك — سنة واحدة"
+      ]
+    },
+    "virtualTourUrl": null,
+    "brochureUrl": "https://bona-real-estate.com/listings/perla-apartments-al-yaqoot-north-jeddah/brochure.pdf",
+    "project": {
+      "name": {
+        "en": "Perla",
+        "ar": "بيرلا"
+      },
+      "developer": {
+        "en": "JAL Real Estate",
+        "ar": "جال العقارية"
+      }
+    },
+    "unit": null,
+    "map": null,
+    "mapPrecision": null,
+    "listedAt": "2026-11-29",
+    "licence": null
+  },
+  {
     "id": "BONA-W019",
     "slug": "private-villa-al-khalidiyah",
     "sourceRef": "WA-20261025-AC7084",
