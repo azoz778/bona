@@ -1179,6 +1179,11 @@ export const LISTINGS = [
     listedAt: '2026-03-21',
   },
   // Land — only plots with an exact pin (Google Maps links in the API descriptions). Stills: scripts/curate/land-stills.mjs.
+  // A plot OVER the land cap (rules.mjs isLandPublic: SAR 50,000,000 and above) carries `map: null` and `images: []`
+  // here, and has no still in public/land/: this repo is public, so its exact pin and stills stay in the owner's private
+  // data (owner 2026-12-06; LISTING-SCHEMA.md "Land over the cap"). build.mjs and scripts/test/land-overcap-private.test.mjs
+  // refuse one that comes back. To publish such a plot after its price comes under the cap, restore its pin and stills
+  // in the same change (the checks follow the current price). Keep every entry in place either way: ids are positional.
   {
     slug: 'plot-285-al-shati', sourceRef: 'LND-006', status: 'available', category: 'buy', type: 'land', featured: false,
     title: { en: 'Residential Plot 285, Al Shati', ar: 'قطعة أرض رقم 285، الشاطئ' },
@@ -1236,8 +1241,8 @@ export const LISTINGS = [
     location: loc({ en: 'King Abdulaziz Road', ar: 'طريق الملك عبدالعزيز' }),
     price: { amount: 198000000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 12000, yearBuilt: null, floors: null },
-    map: { lat: 21.676273027428692, lng: 39.10955018232159 },
-    images: [{ local: '/land/LND-007.jpg', room: 'satellite' }, { local: '/land/LND-007-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'Twelve thousand square metres on King Abdulaziz Road, held as four separate deeds of 3,000 square metres each. The land presents a 50-metre frontage to the road with a depth of 60 metres.',
@@ -1260,8 +1265,8 @@ export const LISTINGS = [
     location: loc({ en: 'Al Shati 2', ar: 'الشاطئ 2' }),
     price: { amount: 145314000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 24219, yearBuilt: null, floors: null },
-    map: { lat: 21.58758602662076, lng: 39.120119218923584 },
-    images: [{ local: '/land/LND-008.jpg', room: 'satellite' }, { local: '/land/LND-008-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A plot of 24,219 square metres in Al Shati 2, bounded by three 32-metre streets to the east, north and south. The scale and the three open frontages suit a single large scheme.',
@@ -1284,8 +1289,8 @@ export const LISTINGS = [
     location: loc({ en: 'North Abhur', ar: 'أبحر الشمالية' }),
     price: { amount: 100937500, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 11875.69, yearBuilt: null, floors: null },
-    map: { lat: 21.7373889, lng: 39.0723056 },
-    images: [{ local: '/land/LND-010.jpg', room: 'satellite' }, { local: '/land/LND-010-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A block of 11,875.69 square metres on Prince Abdullah Al-Faisal Street in North Abhur, just north of Jeddah Tower. The land is open on four sides: a 15-metre street to the north, the 52-metre Prince Mishal Street to the south, a 32-metre street to the east and the 52-metre Prince Abdullah Al-Faisal Street to the west.',
@@ -1308,8 +1313,8 @@ export const LISTINGS = [
     location: loc({ en: 'Jeddah Corniche', ar: 'كورنيش جدة' }),
     price: { amount: 578784000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 36174, yearBuilt: null, floors: null },
-    map: { lat: 21.61218999611435, lng: 39.10883716393323 },
-    images: [{ local: '/land/LND-011.jpg', room: 'satellite' }, { local: '/land/LND-011-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A site of 36,174 square metres with a long frontage on Corniche Road and direct exposure to the Jeddah waterfront. Zoned for commercial and residential use, it is one of the largest single holdings offered on the Corniche.',
@@ -1332,8 +1337,8 @@ export const LISTINGS = [
     location: loc({ en: 'Jeddah Corniche', ar: 'كورنيش جدة' }),
     price: { amount: 123737500, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 9899, yearBuilt: null, floors: null },
-    map: { lat: 21.56158454023218, lng: 39.1116602857581 },
-    images: [{ local: '/land/LND-012.jpg', room: 'satellite' }, { local: '/land/LND-012-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A Corniche-side plot of 9,899 square metres, open on four streets and directly exposed to the Jeddah waterfront. It is zoned for commercial and residential use.',
@@ -1356,8 +1361,8 @@ export const LISTINGS = [
     location: loc({ en: 'North Abhur', ar: 'أبحر الشمالية' }),
     price: { amount: 50000000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 8800, yearBuilt: null, floors: null },
-    map: { lat: 21.768665307588044, lng: 39.13062949365097 },
-    images: [{ local: '/land/LND-013.jpg', room: 'satellite' }, { local: '/land/LND-013-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A plot of 8,800 square metres directly on Abdullah Al Faisal Road in North Abhur, permitted for commercial use and residential villas. It has four frontages: 60 metres on a 52-metre road, 148 metres on a 36-metre road, 148 metres on a 20-metre road and 60 metres on a 15-metre road.',
@@ -1380,8 +1385,8 @@ export const LISTINGS = [
     location: loc({ en: 'Al Hamra', ar: 'الحمراء' }),
     price: { amount: 50000000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 9950.39, yearBuilt: null, floors: null },
-    map: { lat: 21.530123603246512, lng: 39.16459296552526 },
-    images: [{ local: '/land/LND-014.jpg', room: 'satellite' }, { local: '/land/LND-014-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A city-centre block of 9,950.39 square metres in Al Hamra, open on four sides: the 30-metre Al Hamra Street to the north, the 20-metre Hail Street to the west, and 10-metre streets to the south and east. A surveying decision has already been issued for the licensing process.',
