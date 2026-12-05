@@ -282,6 +282,32 @@ test('fetchAllRows is bounded: a list longer than maxPages fails instead of pagi
   assert.ok(MAX_PAGES * PAGE_SIZE >= 2000, 'room for far more than TK lists');
 });
 
+// Codex review of PR #108, round 7 (4248deb): a valid list of exactly MAX_PAGES full pages (8,000 rows at TK's page size)
+// failed. After page 40 the page limit threw before the empty page at offset 8,000 was asked for, so a list TK answered in
+// full stopped the deploy (7,999 rows passed: their last page is short, and the empty page after it was asked for). The
+// page after the last one allowed is now always asked for: empty, it ends the read; with rows, the list has more than
+// maxPages pages and the read fails there. So one read is at most maxPages + 1 requests.
+test('fetchAllRows: a list of exactly maxPages full pages ends on its empty page; a row more fails at the page past the limit', async () => {
+  const api = 'https://tk.example.com/p';
+  const exact = tkPages(tkRows(10), { max: 2 });
+  assert.equal((await fetchAllRows(api, { fetchPage: exact.fetchPage, maxPages: 5 })).length, 10);
+  const pass = [0, 2, 4, 6, 8, 10];
+  assert.deepEqual(exact.asked.map((a) => a.offset), [...pass, ...pass], 'five full pages and the empty page after them, read twice');
+  const over = tkPages(tkRows(11), { max: 2 });
+  await assert.rejects(fetchAllRows(api, { fetchPage: over.fetchPage, maxPages: 5 }),
+    /^Error: TK page 6 \(offset 10\): TK's list has more than 5 pages \(1 row\(s\) after page 5\)$/);
+  assert.deepEqual(over.asked.map((a) => a.offset), pass, 'the read stops at the page past the limit');
+  const short = tkPages(tkRows(9), { max: 2 });
+  assert.equal((await fetchAllRows(api, { fetchPage: short.fetchPage, maxPages: 5 })).length, 9, 'a short last page at the limit, then the empty page');
+  // At TK's own sizes: Codex's 8,000 rows (MAX_PAGES pages of PAGE_SIZE) pass, 8,001 fail.
+  const full = tkPages(tkRows(MAX_PAGES * PAGE_SIZE));
+  assert.equal((await fetchAllRows(api, { fetchPage: full.fetchPage })).length, MAX_PAGES * PAGE_SIZE);
+  assert.equal(full.asked.length, 2 * (MAX_PAGES + 1), 'two reads, each MAX_PAGES pages and the empty one');
+  assert.deepEqual(full.asked.at(MAX_PAGES), { limit: PAGE_SIZE, offset: MAX_PAGES * PAGE_SIZE });
+  await assert.rejects(fetchAllRows(api, { fetchPage: tkPages(tkRows(MAX_PAGES * PAGE_SIZE + 1)).fetchPage }),
+    new RegExp(`^Error: TK page ${MAX_PAGES + 1} \\(offset ${MAX_PAGES * PAGE_SIZE}\\): TK's list has more than ${MAX_PAGES} pages`));
+});
+
 test('fetchAllRows refuses a server that ignores the offset or repeats a page', async () => {
   const ignores = async () => ({ data: tkRows(2), limit: 2, offset: 0, count: 2 });
   await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: ignores }), /TK page 2 \(offset 2\): TK answered offset 0 when asked for 2/);
@@ -857,6 +883,109 @@ test('a plot whose TK price has a word the parser does not read, or a spaced min
     assert.deepEqual(Object.keys(after), ['BONA-T84', 'BONA-T85']);
     assert.equal(after['BONA-T84'].price.amount, 9_500_000);
     assert.equal(after['BONA-T85'].price.amount, 1_100_000, 'a house reads its words as before');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108, round 7 (4248deb), in a two-page fixture: "-SAR 100,000" read as SAR 100,000 (the minus sign
+// was looked for only right before the figure, and here the currency code sits between them), and "￡11,000,000" (the
+// full-width pound sign) as SAR 11,000,000: a sign the parser did not map was skipped, so TK's `currency` field, always
+// SAR, applied. GBP 11m is SAR 52.25m, over the land cap. Both plots went on the site. Now:
+// - a currency sign other than €, £ and $ (any \p{Sc}: ￡ ＄ ﹩ ₤ ¥ ₹ ﷼ ...) makes the price unreadable, for every kind:
+//   the parser cannot tell the currency and never reads it as SAR (also the Claude review of 4248deb, hardening 1);
+// - a minus sign before the currency next to the figure is a minus sign too ("-SAR 100,000", "- £100,000",
+//   "(−SAR 100,000)"), unless it is a dash between a word and the price ("Villa - SAR 2,000,000" on a house);
+// - digits other than 0-9 (full-width "１１,０００,０００", or "５1,000,000", whose 5 the figure did not see) make it
+//   unreadable, as Arabic-Indic digits do;
+// - for a plot, any sign other than the figure's own (, and .), brackets, a colon and €, £ and $ makes it unreadable (a
+//   dash, a plus, an invisible mark): the owner's land rule keeps a plot off unless its price is read for sure.
+test('a currency sign the parser does not map, a minus before the currency, or digits other than 0-9 make a price unreadable', () => {
+  for (const sign of ['￡', '＄', '﹩', '₤', '¥', '￥', '₹', '₩', '₽', '﷼', '₺', '¢']) {
+    for (const text of [`${sign}11,000,000`, `${sign} 11,000,000`, `11,000,000 ${sign}`, `SAR 11,000,000 ${sign}`, `${sign}-11,000,000`]) {
+      for (const land of [true, false]) {
+        const p = parsePrice(text, { land });
+        assert.equal(p?.unreadable, `a currency sign it does not read (${sign})`, `${text} (land: ${land})`);
+        assert.equal('amount' in p, false, `${text}: no amount to misuse`);
+      }
+    }
+  }
+  for (const text of ['-SAR 100,000', '- SAR 100,000', '−SAR 100,000', '–GBP 100,000', '－SAR 100,000', '‑SAR 100,000', '—SAR 100,000',
+    '(-SAR 100,000)', 'from -SAR 100,000', '-£100,000', '- £ 100,000', '-US$ 100,000', 'Price: - SAR 100,000', '-sar 100,000', '-ＳＡＲ 100,000',
+    'SAR -100,000', 'SAR - 100,000', '£-100,000']) {
+    for (const land of [true, false]) {
+      const p = parsePrice(text, { land });
+      assert.equal(p?.unreadable, 'a minus sign before the figure', `${text} (land: ${land})`);
+      assert.equal('amount' in p, false, `${text}: no amount to misuse`);
+    }
+  }
+  for (const text of ['１１,０００,０００', 'SAR １１,０００,０００', '５1,000,000', 'SAR 1,000,000５', '£ 1１,000,000']) {
+    for (const land of [true, false]) {
+      const p = parsePrice(text, { land });
+      assert.equal(p?.unreadable, 'digits other than 0-9', `${text} (land: ${land})`);
+      assert.equal('amount' in p, false, `${text}: no amount to misuse`);
+    }
+  }
+  for (const [text, signs] of [['Price - SAR 2,000,000', '-'], ['Starting - SAR 1,000,000', '-'], ['SAR 5,000,000+', '+'], ['SAR 5,000,000 *', '*'],
+    ['EUR/SAR 2,000,000', '/'], ['# SAR 2,000,000', '#'], ['SAR\u200F 5,000,000', 'U+200F'], ['SAR 5,000,000 ½', 'U+00BD'], ['* SAR 5,000,000 +', '* +']]) {
+    const p = parsePrice(text, { land: true });
+    assert.equal(p?.unreadable, `a sign it does not read (${signs})`, text);
+    assert.equal('amount' in p, false, `${text}: no amount to misuse`);
+  }
+  // A house reads these as before: no cap applies, and a dash between a word and the price is no minus sign.
+  for (const [text, amount, currency] of [['Villa - SAR 2,000,000', 2_000_000, 'SAR'], ['Price - SAR 2,000,000', 2_000_000, 'SAR'],
+    ['SAR 5,000,000+', 5_000_000, 'SAR'], ['SAR 14,300,000 (Starting - Rayana)', 14_300_000, 'SAR'], ['SAR 90,000/year', 90_000, 'SAR']]) {
+    assert.deepEqual(parsePrice(text), { amount, currency, currencies: [currency] }, text);
+  }
+  // A plot still reads every price shape on TK's list and its own price words, € £ $ among them.
+  for (const [text, amount, currency] of [
+    ['3552000', 3_552_000, null], ['3,816,000', 3_816_000, null], ['SAR 4,300,000', 4_300_000, 'SAR'], ['SAR 1,000,000 (Starting)', 1_000_000, 'SAR'],
+    ['Price: SAR 2,000,000 only', 2_000_000, 'SAR'], ['SAR 1,000,000.', 1_000_000, 'SAR'], ['£11,000,000', 11_000_000, 'GBP'],
+    ['€ 13,000,000', 13_000_000, 'EUR'], ['$2,000,000', 2_000_000, 'USD'], ['Starting from SAR 1,200,000', 1_200_000, 'SAR'],
+  ]) {
+    assert.deepEqual(parsePrice(text, { land: true }), { amount, currency, currencies: currency ? [currency] : [] }, text);
+  }
+});
+
+test('a plot TK prices with a minus before the currency, or with a currency sign the parser does not map, comes off the site (two pages)', async () => {
+  const plot = (id, ref) => listing(id, ref, { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } });
+  const house = (id, ref) => listing(id, ref, { type: 'villa', kind: 'house' });
+  const dir = tree([plot('BONA-T70', 'LND-70'), plot('BONA-T71', 'LND-71'), plot('BONA-T72', 'LND-72'), plot('BONA-T73', 'LND-73'),
+    plot('BONA-T74', 'LND-74'), plot('BONA-T75', 'LND-75'), plot('BONA-T76', 'LND-76'), plot('BONA-T77', 'LND-77'), plot('BONA-T78', 'LND-78'),
+    house('BONA-T79', 'VIL-79'), house('BONA-T80', 'VIL-80'), house('BONA-T81', 'VIL-81')]);
+  try {
+    const { status, out, stderr, asked } = await syncOverHttp(dir, [
+      { id: 'LND-70', status: 'available', price: '-SAR 100,000', currency: 'SAR' },
+      { id: 'LND-71', status: 'available', price: '￡11,000,000', currency: 'SAR' },
+      { id: 'LND-72', status: 'available', price: '＄14,000,000', currency: 'SAR' },
+      { id: 'LND-73', status: 'available', price: '₤11,000,000', currency: 'SAR' },
+      { id: 'LND-74', status: 'available', price: '５1,000,000', currency: 'SAR' },
+      { id: 'LND-75', status: 'available', price: 'Price - SAR 2,000,000', currency: 'SAR' },
+      { id: 'LND-76', status: 'available', price: '£11,000,000', currency: 'SAR' },
+      { id: 'LND-77', status: 'available', price: '£2,000,000', currency: 'SAR' },
+      { id: 'LND-78', status: 'available', price: 'SAR 9,500,000', currency: 'SAR' },
+      { id: 'VIL-79', status: 'reserved', price: '￡1,200,000', currency: 'SAR' },
+      { id: 'VIL-80', status: 'available', price: '-SAR 100,000', currency: 'SAR' },
+      { id: 'VIL-81', status: 'available', price: 'Villa - SAR 2,000,000', currency: 'SAR' },
+    ], { max: 6 });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(asked.map((a) => a.offset), [0, 6, 12, 0, 6, 12]);
+    assert.match(out, /BONA-T70 REMOVED — land: TK's price "-SAR 100,000" cannot be read in full \(a minus sign before the figure\), so the cap cannot be checked/);
+    assert.match(out, /BONA-T71 REMOVED — land: TK's price "￡11,000,000" cannot be read in full \(a currency sign it does not read \(￡\)\)/);
+    assert.match(out, /BONA-T72 REMOVED — land: TK's price "＄14,000,000" cannot be read in full \(a currency sign it does not read \(＄\)\)/);
+    assert.match(out, /BONA-T73 REMOVED — land: TK's price "₤11,000,000" cannot be read in full \(a currency sign it does not read \(₤\)\)/);
+    assert.match(out, /BONA-T74 REMOVED — land: TK's price "５1,000,000" cannot be read in full \(digits other than 0-9\)/);
+    assert.match(out, /BONA-T75 REMOVED — land: TK's price "Price - SAR 2,000,000" cannot be read in full \(a sign it does not read \(-\)\)/);
+    assert.match(out, /BONA-T76 REMOVED — land: TK asks GBP 11,000,000 \(52,250,000 SAR eq\.\), at\/above the SAR 50,000,000 cap/, 'the cap runs on the SAR value');
+    assert.match(out, /sync: BONA-T79 price "￡1,200,000" cannot be read in full \(a currency sign it does not read \(￡\)\) — price left unchanged/);
+    assert.match(out, /sync: BONA-T80 price "-SAR 100,000" cannot be read in full \(a minus sign before the figure\) — price left unchanged/);
+    assert.doesNotMatch(out, /BONA-T7[78] REMOVED|BONA-T8\d REMOVED|BONA-T79 REMOVED/, out);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(after), ['BONA-T77', 'BONA-T78', 'BONA-T79', 'BONA-T80', 'BONA-T81']);
+    assert.deepEqual([after['BONA-T77'].price.amount, after['BONA-T77'].price.currency], [9_000_000, 'SAR'],
+      '£2,000,000 (SAR 9.5m) is under the cap: the plot stays at its own price, as for any currency change');
+    assert.equal(after['BONA-T78'].price.amount, 9_500_000);
+    assert.deepEqual([after['BONA-T79'].price.amount, after['BONA-T79'].status], [1_000_000, 'reserved'], 'a house keeps its price; its status still comes from TK');
+    assert.equal(after['BONA-T80'].price.amount, 1_000_000, 'a house never takes a negative price as a price');
+    assert.equal(after['BONA-T81'].price.amount, 2_000_000, 'a dash between a word and the price is no minus sign');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

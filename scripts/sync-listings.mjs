@@ -22,7 +22,10 @@ const API = process.env.TK_PUBLIC_API || 'https://dashboard.azoz.uk/api/public/p
 const TIMEOUT_MS = 10_000;
 /** Rows asked for per page: TK's MAX_LIMIT (src/public-properties.js), so today's ~70 rows come in one request. */
 export const PAGE_SIZE = 200;
-/** The most pages one run reads (8,000 rows at TK's page size). A longer list fails the run instead of paging forever. */
+/**
+ * The most pages of rows one read takes (8,000 rows at TK's page size), plus the empty page that ends it: at most
+ * MAX_PAGES + 1 requests a read. A longer list fails the run instead of paging forever.
+ */
 export const MAX_PAGES = 40;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILE = path.join(ROOT, 'src', 'data', 'listings.json');
@@ -68,6 +71,28 @@ const FIGURE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/;
 /** A scale word right after the figure ("55m", "7.5 million", "750k", "1.2bn", "55 مليون"); a currency code is none. */
 const SCALE = /^\s*(?:k|m|mm|mn|mio|mil|mill|million|millions|thousand|thousands|b|bn|bil|billion|billions|lakh|lakhs|crore|crores)(?![A-Za-z])|^\s*(?:ألف|الف|آلاف|الاف|مليون|ملايين|مليار)/i;
 const ARABIC_INDIC_DIGIT = /[\u0660-\u0669\u06F0-\u06F9]/;
+/** Any other decimal digit that is not 0-9 (full-width "１", Devanagari ...): FIGURE does not see it, so it is skipped. */
+const OTHER_DIGIT = /(?![0-9])\p{Nd}/u;
+/** A currency sign other than the three currenciesIn reads (CURRENCY_SYMBOLS): "￡", "＄", "﹩", "₤", "¥", "₹", "﷼" ... */
+const UNKNOWN_CURRENCY_SIGN = /(?![€£$])\p{Sc}/gu;
+/** A minus sign or a dash: "-", the minus sign "−", and every Unicode dash ("–", "—", the full-width "－", ...). */
+const DASH = String.raw`[\p{Pd}\u2212\u207B\u208B]`;
+/** A currency next to the figure: a code or short form of two or three letters ("SAR", "US", "ＳＡＲ"), or a currency sign. */
+const CURRENCY_NEXT = String.raw`(?:(?<!\p{L})\p{L}{2,3}(?!\p{L})|\p{Sc})`;
+/**
+ * The text before the figure ends in a minus sign: right before the figure ("SAR -100,000", "SAR - 100,000"), or before
+ * the currency next to it, when the minus touches that currency ("-SAR 100,000", "from −£100,000") or nothing but space,
+ * a bracket or a colon comes before the minus ("- SAR 100,000", "(- SAR 100,000)", "Price: - SAR 100,000"). A dash
+ * between a word and the currency is no minus sign ("Villa - SAR 2,000,000", a house; a plot reads no dash at all).
+ */
+const MINUS_BEFORE = new RegExp(String.raw`${DASH}\s*$|${DASH}(?:${CURRENCY_NEXT}\s*)+$|(?:^|[^\p{L}\s])\s*${DASH}\s*(?:${CURRENCY_NEXT}\s*)+$`, 'u');
+/**
+ * For a plot (parsePrice, `land`), every character other than letters (each word checked on its own), white space, the
+ * figure's digits, "," and ".", brackets, a colon and €, £ and $: a dash, a plus, a slash, an invisible mark ...
+ */
+const LAND_SIGNS = /[^\p{L}\s0-9.,():€£$]/gu;
+/** A sign as a log line shows it: itself when it is visible punctuation or a symbol, else its code point ("U+200F"). */
+const shownSign = (c) => (/[\p{P}\p{S}]/u.test(c) ? c : `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
 
 /**
  * "SAR 8,499,000", "starting from SAR 1,200,000", "1,450,000", "GBP 11,000,000", "£11,000,000", 3552000 ->
@@ -77,12 +102,17 @@ const ARABIC_INDIC_DIGIT = /[\u0660-\u0669\u06F0-\u06F9]/;
  *
  * A figure the parser cannot read in full is { unreadable: why, currency, currencies }, with no amount: a second figure
  * ("GBP 11 000 000", "EUR 13.000.000", "55٬000٬000", a range), a scale word after it ("SAR 55m", "7.5 million"), a minus
- * sign before it (a space between them too: "SAR - 100,000", Codex review of PR #108, round 6), Arabic-Indic digits, or
- * a figure under MIN_PRICE. Codex review of PR #108, round 5 (and the Claude review of 356ca67): the parser took the first
- * run of digits, so a plot over the cap in one of these shapes went on the site at the small figure ("GBP 11 000 000" as
- * GBP 11, "SAR -100,000" as SAR 100,000).
+ * sign before it (MINUS_BEFORE: a space between them too, "SAR - 100,000", Codex review of PR #108, round 6; or the
+ * currency, "-SAR 100,000", round 7), Arabic-Indic digits or any other digits than 0-9 (full-width "１１,０００,０００"), a
+ * currency sign other than €, £ and $ ("￡11,000,000", "＄14,000,000", "₤", "¥": the parser cannot tell the currency, and
+ * never reads it as SAR; Codex review of PR #108, round 7, and the Claude review of 4248deb), or a figure under MIN_PRICE.
+ * Codex review of PR #108, round 5 (and the Claude review of 356ca67): the parser took the first run of digits, so a plot
+ * over the cap in one of these shapes went on the site at the small figure ("GBP 11 000 000" as GBP 11, "SAR -100,000" as
+ * SAR 100,000); round 7: "￡11,000,000" (GBP 11m, SAR 52.25m) went on as SAR 11m.
  *
- * `land` (a plot): any word other than a currency currenciesIn reads and PRICE_WORDS makes the price unreadable too.
+ * `land` (a plot): any word other than a currency currenciesIn reads and PRICE_WORDS makes the price unreadable too, and
+ * so does any sign other than the figure's own ("," and "."), brackets, a colon and €, £ and $ (LAND_SIGNS: a dash, a
+ * plus, a slash, an invisible mark; round 7).
  * Codex review of PR #108, round 6 (and the Claude review of e071b73): "kwd 5,000,000" read as SAR 5m (a lowercase code
  * with no rate in SAR_RATE is no currency: "all", "top", "try", "mad" and "cup" are ISO codes too), and so did currency
  * words ("13,000,000 euros"), short forms ("KD", "RO") and a price per square metre ("SAR 4,500 per m²"). The owner's land
@@ -102,16 +132,21 @@ export function parsePrice(text, { land = false } = {}) {
   const currencies = currenciesIn(t);
   const cannot = (why) => ({ unreadable: why, currency: currencies[0] ?? null, currencies });
   if (ARABIC_INDIC_DIGIT.test(t)) return cannot('Arabic-Indic digits');
+  if (OTHER_DIGIT.test(t)) return cannot('digits other than 0-9');
+  const signs = [...new Set(t.match(UNKNOWN_CURRENCY_SIGN) ?? [])];
+  if (signs.length) return cannot(`a currency sign it does not read (${signs.join(' ')})`);
   const m = t.match(FIGURE);
   if (!m) return null;
   const after = t.slice(m.index + m[0].length);
-  if (/[-\u2212\u2013]\s*$/.test(t.slice(0, m.index))) return cannot('a minus sign before the figure');
+  if (MINUS_BEFORE.test(t.slice(0, m.index))) return cannot('a minus sign before the figure');
   if (/\d/.test(after)) return cannot('more than one figure');
   if (SCALE.test(after)) return cannot('a scale word after the figure');
   if (land) {
     const words = [...t.matchAll(/\p{L}+/gu)].map((w) => w[0])
       .filter((w) => !PRICE_WORDS.has(w.toLowerCase()) && !(w.length === 3 && currenciesIn(w).length));
     if (words.length) return cannot(`a word it does not read (${words.join(', ')})`);
+    const odd = [...new Set(t.match(LAND_SIGNS) ?? [])];
+    if (odd.length) return cannot(`a sign it does not read (${odd.map(shownSign).join(' ')})`);
   }
   const amount = Number(m[0].replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount <= 0) return null;
@@ -200,7 +235,6 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
   /** The last page that came back short: { offset, rows, limit }. The page after it must be empty. */
   let short = null;
   for (let page = 1; ; page++) {
-    if (page > maxPages && !short) throw new Error(`TK list has more than ${maxPages} pages`);
     const fail = (why) => new Error(`TK page ${page} (offset ${offset}): ${why}`);
     const u = new URL(api);
     u.searchParams.set('limit', String(pageSize));
@@ -217,6 +251,9 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
       throw fail(`${list.length} row(s) after a short page (offset ${short.offset} answered ${short.rows} of ${short.limit}): TK cut a page short, or its list changed while it was read`);
     }
     if (!list.length) return { rows, pages: page - 1 };
+    // The page after the last one allowed is always asked for, so a list of exactly maxPages full pages ends on its
+    // empty page (Codex review of PR #108, round 7: 8,000 rows failed before that page was read). Rows there fail.
+    if (page > maxPages) throw fail(`TK's list has more than ${maxPages} pages (${list.length} row(s) after page ${maxPages})`);
     for (const r of list) {
       const id = String(r.id);
       if (seen.has(id)) throw fail(`row ${id} was on an earlier page (TK's list changed while it was read)`);
@@ -257,8 +294,10 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
  * deploy): a page that fails (fetchPage throws), an answer without TK's whole envelope (a bare list, or no integer
  * `limit`, `offset` or `count`), a row without an id or without a `price` field, an id twice, an offset TK did not
  * honour, a `limit` larger than the page size asked for, a `count` that is not the rows on the page, more rows than
- * `limit`, rows after a short page, more than `maxPages` pages, or a list with no row at all. Only a source that cannot
- * page (a data: URL in the tests) is the whole list in one request, a bare array or `{ data }` (its rows checked the same).
+ * `limit`, rows after a short page, rows on the page after `maxPages` pages (that page is always asked for, so a list
+ * of exactly `maxPages` full pages ends on it; Codex review of PR #108, round 7), or a list with no row at all. Only a
+ * source that cannot page (a data: URL in the tests) is the whole list in one request, a bare array or `{ data }` (its
+ * rows checked the same).
  *
  * @param {string} api  TK_PUBLIC_API
  * @param {{ fetchPage?: (url: string) => Promise<unknown>, pageSize?: number, maxPages?: number }} [o]
