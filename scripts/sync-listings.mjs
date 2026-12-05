@@ -11,7 +11,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
+import { isLandKind, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
 
 const API = process.env.TK_PUBLIC_API || 'https://dashboard.azoz.uk/api/public/properties';
 /** Per page. */
@@ -48,6 +48,23 @@ export function parsePrice(text) {
   const amount = Number(num[0].replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount <= 0) return null;
   return { amount, currency: cur ? cur.toUpperCase() : null };
+}
+
+/**
+ * Why a plot must come off when TK prices it in a currency other than the listing's, or null when it may stay. The
+ * listing keeps its own price then (a currency change is not applied), so its own price says nothing about the cap:
+ * TK's figure does. At or above the cap, or in a currency the cap cannot compare (no rate in sarAmount, or none named),
+ * the plot is off (Codex review of PR #108, round 3: a plot TK priced EUR 13,000,000 stayed on at its old SAR price).
+ */
+export function landCurrencyHold(amount, currency, period = null) {
+  const figure = Math.round(amount).toLocaleString('en-US');
+  if (!currency) return `land: TK asks ${figure} in no named currency`;
+  let sar;
+  try { sar = sarAmount({ amount, currency, period }); } catch { return `land: TK asks ${currency} ${figure} (no SAR rate for it)`; }
+  if (sar === null || sar >= LAND_PRICE_CAP) {
+    return `land: TK asks ${currency} ${figure} (${sar === null ? 'no SAR equivalent' : `${Math.round(sar).toLocaleString('en-US')} SAR eq.`}), at/above the SAR ${LAND_PRICE_CAP.toLocaleString('en-US')} cap`;
+  }
+  return null;
 }
 
 function matterportIdOf(value) {
@@ -165,6 +182,8 @@ async function main() {
   const changes = [];
   let matched = 0;
   const missing = [];
+  /** id -> why: plots TK prices in another currency at or over the cap (landCurrencyHold). */
+  const heldOff = new Map();
 
   for (const l of listings) {
     if (!l.sourceRef) continue;
@@ -191,9 +210,11 @@ async function main() {
       changes.push(`${l.id} price ${l.price.amount ?? 'null'} -> on request`);
       l.price.onRequest = true;
       l.price.amount = null;
-    } else if (parsed && apiCurrency && apiCurrency !== l.price.currency) {
-      console.log(`sync: ${l.id} currency mismatch (API ${apiCurrency} vs local ${l.price.currency}) — price left unchanged`);
-    } else if (parsed && apiCurrency === l.price.currency) {
+    } else if (parsed && apiCurrency !== l.price.currency) {
+      console.log(`sync: ${l.id} currency mismatch (API ${apiCurrency ?? 'none'} vs local ${l.price.currency}) — price left unchanged`);
+      const hold = isLandKind(l) ? landCurrencyHold(parsed.amount, apiCurrency, l.price.period ?? null) : null;
+      if (hold) heldOff.set(l.id, hold);
+    } else if (parsed) {
       if (l.price.amount !== parsed.amount) {
         changes.push(`${l.id} price ${l.price.amount ?? 'null'} -> ${parsed.amount}`);
         l.price.amount = parsed.amount;
@@ -213,9 +234,10 @@ async function main() {
   // over its cap, and the daily deploy runs this script and then builds WITHOUT re-running
   // scripts/curate/build.mjs — so without this, a sync would quietly republish what the rule
   // exists to hide. (Codex review 2026-09-08: land was missing.) The same goes for a listing whose
-  // advertising permission was withdrawn (rules.mjs, or a flag in the review register).
+  // advertising permission was withdrawn (rules.mjs, or a flag in the review register), and for a plot
+  // TK now prices in another currency at or over the cap (heldOff, landCurrencyHold above).
   const withdrawals = loadRegisterWithdrawals(ROOT);
-  const overCap = listings.filter((l) => !isPublishable(l, withdrawals) || !isLandPublic(l));
+  const overCap = listings.filter((l) => heldOff.has(l.id) || !isPublishable(l, withdrawals) || !isLandPublic(l));
   if (overCap.length) {
     for (const l of overCap) {
       const sar = sarAmount(l.price);
@@ -223,7 +245,9 @@ async function main() {
         ? 'advertising permission withdrawn'
         : !isPublishable(l)
           ? 'withheld from the public site by owner decision'
-          : `land at/above the SAR ${LAND_PRICE_CAP.toLocaleString('en-US')} cap (${sar === null ? 'no published price' : `${Math.round(sar).toLocaleString('en-US')} SAR eq.`})`;
+          : heldOff.has(l.id) && isLandPublic(l)
+            ? heldOff.get(l.id)
+            : `land at/above the SAR ${LAND_PRICE_CAP.toLocaleString('en-US')} cap (${sar === null ? 'no published price' : `${Math.round(sar).toLocaleString('en-US')} SAR eq.`})`;
       changes.push(`${l.id} REMOVED — ${which}`);
     }
     const drop = new Set(overCap.map((l) => l.id));

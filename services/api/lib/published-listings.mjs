@@ -22,6 +22,11 @@
  *     deploy's sync takes off the site; the switch off: the committed file, as before;
  *   - a catalogue is used whole or not at all (parseCatalogue): one that does not parse, lists nothing or carries one
  *     value it cannot vouch for is a failed refresh, and the last good one stays;
+ *   - a last good catalogue no GET has confirmed for MAX_AGE_MS is stale (stale()): bona-api then serves it without its
+ *     land plots, as with no catalogue, until the site answers again (Codex review of PR #108, round 3: a deploy that
+ *     took a plot off while the GETs failed left bona-api quoting it, exact pin and all, for as long as they failed).
+ *     A cache read back after a restart counts from its savedAt, when that content was first seen, so it is never taken
+ *     for younger than it is; a cache without a usable savedAt is stale until the first GET answers;
  *   - refreshed every REFRESH_MS (start(): the real server's own loop, like lib/wa-link.mjs) and on use when due,
  *     RETRY_MS after a failure; callers never wait on the network. Logs carry counts and reasons, never content.
  * Zero dependencies: global fetch, AbortController, TextDecoder.
@@ -33,6 +38,8 @@ export const CATALOGUE_PATH = '/social-catalogue.json';
 export const REFRESH_MS = 10 * 60_000;
 export const RETRY_MS = 60_000;
 export const FETCH_TIMEOUT_MS = 8_000;
+/** How long the last good catalogue may go unconfirmed before its plots are held back: three refreshes, ~25 retries. */
+export const MAX_AGE_MS = 30 * 60_000;
 /** The live catalogue is ~200 KB for 55 listings. */
 export const MAX_CATALOGUE_BYTES = 8 * 1024 * 1024;
 const MAX_LISTINGS = 5_000;
@@ -145,29 +152,40 @@ async function readCapped(res, maxBytes) {
 /** A catalogue as the cache keeps it: what parseCatalogue reads back, id, status and price only. */
 const cacheBody = (byId, savedAt) => JSON.stringify({ version: 1, savedAt, listings: [...byId].map(([id, v]) => ({ id, status: v.status, price: v.price })) });
 
+/** A cache's savedAt as a time it may be counted from: a valid ISO time not after `at`, else null. */
+function savedAtOf(json, at) {
+  const t = typeof json?.savedAt === 'string' ? Date.parse(json.savedAt) : NaN;
+  return Number.isFinite(t) && t <= at ? t : null;
+}
+
 /**
  * @param {{ siteUrl?: string, cacheFile?: string|null, fetch?: typeof globalThis.fetch, now?: () => number, refreshMs?: number,
- *   retryMs?: number, timeoutMs?: number, maxBytes?: number, log?: (o: object) => void }} [opts]
- * @returns {{ url: string|null, cacheFile: string|null, current(): Map|null, version(): number, refresh(): Promise<boolean>,
- *   start(o?: { every?: Function, clear?: Function }): void, stop(): void }}
+ *   retryMs?: number, timeoutMs?: number, maxBytes?: number, maxAgeMs?: number, log?: (o: object) => void }} [opts]
+ * @returns {{ url: string|null, cacheFile: string|null, current(): Map|null, version(): number, stale(): boolean,
+ *   refresh(): Promise<boolean>, start(o?: { every?: Function, clear?: Function }): void, stop(): void }}
  *   current: the last good catalogue (null before the first, unless the cache had one), starting a refresh when one is
- *   due; version: +1 each time a catalogue with different content is accepted; refresh: one GET now, or the one in flight.
+ *   due; version: +1 each time a catalogue with different content is accepted; stale: no catalogue, or none a GET has
+ *   confirmed for `maxAgeMs`; refresh: one GET now, or the one in flight.
  */
 export function createPublishedListings({
   siteUrl, cacheFile = null, fetch = globalThis.fetch, now = () => Date.now(), refreshMs = REFRESH_MS, retryMs = RETRY_MS,
-  timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_CATALOGUE_BYTES, log = () => {},
+  timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_CATALOGUE_BYTES, maxAgeMs = MAX_AGE_MS, log = () => {},
 } = {}) {
   const url = catalogueUrl(siteUrl);
   let byId = null;
   let signature = '';
   let version = 0;
+  /** When a GET last answered with a good catalogue (or the cache's savedAt); null: never. */
+  let confirmedAt = null;
   if (cacheFile) {
     // The last good catalogue from before the restart. The first use still asks the site at once (attemptedAt is null).
     try {
-      const cached = parseCatalogue(JSON.parse(fs.readFileSync(cacheFile, 'utf8')));
+      const json = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+      const cached = parseCatalogue(json);
       byId = cached;
       signature = JSON.stringify([...cached]);
       version = 1;
+      confirmedAt = savedAtOf(json, now());
       log({ level: 'info', evt: 'listings.published_cached', count: cached.size });
     } catch (err) {
       if (err?.code !== 'ENOENT') {
@@ -233,6 +251,7 @@ export function createPublishedListings({
     inflight = getOnce().then((next) => {
       lastOk = true;
       failures = 0;
+      confirmedAt = now();
       const sig = JSON.stringify([...next]);
       if (sig !== signature) {
         signature = sig;
@@ -245,10 +264,15 @@ export function createPublishedListings({
     }, (err) => {
       lastOk = false;
       failures += 1;
-      log({ level: 'warn', evt: 'listings.published_failed', reason: err?.reason ?? 'network', failures, serving: byId ? 'last_catalogue' : 'committed_file' });
+      const serving = byId ? (stale() ? 'last_catalogue_without_land' : 'last_catalogue') : 'committed_file_without_land';
+      log({ level: 'warn', evt: 'listings.published_failed', reason: err?.reason ?? 'network', failures, serving });
       return false;
     }).finally(() => { inflight = null; });
     return inflight;
+  }
+
+  function stale() {
+    return byId === null || confirmedAt === null || now() - confirmedAt >= maxAgeMs;
   }
 
   function due() {
@@ -265,6 +289,7 @@ export function createPublishedListings({
       return byId;
     },
     version: () => version,
+    stale,
     refresh,
     /** The real server's loop: a first GET now, then one every `refreshMs` (unref'd). A second call starts nothing. */
     start({ every = null, clear = null } = {}) {

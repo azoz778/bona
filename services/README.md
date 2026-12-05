@@ -375,8 +375,12 @@ and a restart starts from it, so a plot the site took off stays off while the si
 reached. With no catalogue yet and no kept one (the first start) it serves the file without
 its land plots until the site answers: a plot is the one kind the sync takes off (the land
 cap, no published price), and only the site knows which plots it shows. A failed refresh
-keeps the last good catalogue (journal: `listings.published`,
-`listings.published_cached`, `listings.published_failed`, `listings.published_cache_failed`).
+keeps the last good catalogue, but once no GET has confirmed it for 30 minutes (a kept one
+counts from its `savedAt`) its plots are held back the same way until the site answers again;
+houses and apartments keep the last price the site showed (journal: `listings.published`,
+`listings.published_cached`, `listings.published_failed` with `serving` =
+`last_catalogue`, `last_catalogue_without_land` or `committed_file_without_land`,
+`listings.published_cache_failed`).
 
 ---
 

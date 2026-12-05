@@ -51,8 +51,8 @@ export function kindOf(listing) {
 
 /** A land plot by its kind or by its type (scripts/curate/rules.mjs isLandKind): either one is enough to hold it back. */
 const isPlot = (listing) => kindOf(listing) === 'land' || KIND_BY_TYPE[String(listing?.type ?? '').toLowerCase()] === 'land';
-/** served()'s view key while the published feed has no catalogue (a feed's version() is never negative). */
-const NO_CATALOGUE = -2;
+/** served()'s view key while the published feed has no catalogue. */
+const NO_CATALOGUE = 'none';
 
 const TYPE_LABELS = {
   villa: { en: 'Villa', ar: 'فيلا' }, apartment: { en: 'Apartment', ar: 'شقة' },
@@ -527,7 +527,8 @@ export function readInventoryFile(file) {
  * then what the live site shows: each listing the site lists, with the site's price and
  * status (the deploy's TK sync never writes them back to the file). Until the first
  * catalogue arrives (and with no cache from before a restart), the file without its land
- * plots. `ok()` still speaks for the file.
+ * plots; while the catalogue is stale (no GET has confirmed it lately), that catalogue
+ * without its land plots. `ok()` still speaks for the file.
  */
 export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reloadMs = RELOAD_MS, statMs = STAT_MS, now = () => Date.now(), read = readInventoryFile, published = null } = {}) {
   let listings = [];
@@ -570,7 +571,7 @@ export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reload
   /** The file's listings as the site shows them (see `published` above), rebuilt only when either side changed. */
   let view = null;
   let viewOf = null;
-  let viewVersion = -1;
+  let viewVersion = null;
   function served() {
     const raw = maybeReload();
     if (!published) return raw;
@@ -578,9 +579,13 @@ export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reload
     // No catalogue yet (the first start, no cache, the site not answered or not reachable): the file without its land.
     // Codex review of PR #108, round 2: serving the whole file then quoted a plot the deploy's sync had taken off the
     // site for crossing the land cap. A plot is the one kind a TK change takes off; only the site knows which it shows.
-    const key = byId ? published.version() : NO_CATALOGUE;
+    // Round 3: the same for a catalogue no GET has confirmed for MAX_AGE_MS (stale()): the site may have taken a plot
+    // off since, so the plots are held back; houses and apartments keep the last price the site showed.
+    const stale = byId !== null && published.stale?.() === true;
+    const key = byId ? `${published.version()}${stale ? ':stale' : ''}` : NO_CATALOGUE;
     if (view === null || viewOf !== raw || viewVersion !== key) {
-      view = byId ? applyPublished(raw, byId) : raw.filter((l) => !isPlot(l));
+      const shown = byId ? applyPublished(raw, byId) : raw;
+      view = byId && !stale ? shown : shown.filter((l) => !isPlot(l));
       viewOf = raw;
       viewVersion = key;
     }

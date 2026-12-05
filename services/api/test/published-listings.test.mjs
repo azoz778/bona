@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   applyPublished, catalogueUrl, createPublishedListings, parseCatalogue,
-  CATALOGUE_PATH, FETCH_TIMEOUT_MS, MAX_CATALOGUE_BYTES, REFRESH_MS, RETRY_MS,
+  CATALOGUE_PATH, FETCH_TIMEOUT_MS, MAX_AGE_MS, MAX_CATALOGUE_BYTES, REFRESH_MS, RETRY_MS,
 } from '../lib/published-listings.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { loadConfig } from '../lib/config.mjs';
@@ -362,6 +362,88 @@ test('a cache it cannot vouch for is ignored (the committed file until a GET suc
     assert.equal(unwritable.current().size, 1);
     assert.deepEqual(logs.map((o) => [o.evt, o.reason]), [['listings.published', undefined], ['listings.published_cache_failed', 'write']]);
     assert.equal(createPublishedListings({ siteUrl: SITE }).cacheFile, null, 'no cache unless asked for');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+/* ---------------- a catalogue the site has not confirmed lately (Codex review of PR #108, round 3) ---------------- */
+// The last good catalogue never aged: when the GETs kept failing after a deploy had taken a plot off the site, bona-api
+// went on quoting the plot, exact pin and all, for as long as the site could not be reached. A catalogue no GET has
+// confirmed for MAX_AGE_MS is now served without its plots (as with no catalogue at all); houses and apartments keep its
+// prices. The next GET that answers lifts it. A cache read back after a restart counts from its savedAt (when that
+// content was first seen, so never younger than it really is).
+
+test('a catalogue no GET has confirmed for MAX_AGE_MS: its plots are held back until the site answers again', async () => {
+  let t = 10_000_000;
+  let down = false;
+  const site = catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })]);
+  const fetch = async () => { if (down) throw new Error('ECONNREFUSED'); return new Response(JSON.stringify(site), { status: 200 }); };
+  const logs = [];
+  const feed = createPublishedListings({ siteUrl: SITE, fetch, now: () => t, log: (o) => logs.push(o) });
+  const raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })];
+  const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
+  assert.equal(await feed.refresh(), true);
+  assert.equal(feed.stale(), false);
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005', 'BONA-060']);
+
+  down = true;
+  t += MAX_AGE_MS - 1;
+  inv.all();
+  assert.equal(await feed.refresh(), false);
+  assert.equal(logs.at(-1).serving, 'last_catalogue');
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005', 'BONA-060'], 'not yet MAX_AGE_MS since the site last answered');
+  t += 1;
+  assert.equal(feed.stale(), true);
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'the plot is held back: the site may have taken it off since');
+  assert.equal(inv.exact('BONA-060'), null);
+  assert.deepEqual(inv.search({ kind: 'land' }).map((l) => l.id), []);
+  assert.equal(inv.exact('BONA-005').price.amount, 7_150_000, 'a house keeps the last price the site showed');
+  await feed.refresh();
+  assert.equal(logs.at(-1).serving, 'last_catalogue_without_land');
+
+  down = false;
+  t += RETRY_MS;
+  assert.equal(await feed.refresh(), true);
+  assert.equal(feed.stale(), false);
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005', 'BONA-060'], 'the site answered: the plot it lists is back');
+  assert.equal(feed.version(), 1, 'the same content: no new version, only a fresh confirmation');
+  assert.equal(MAX_AGE_MS, 30 * 60_000);
+});
+
+test('a cache older than MAX_AGE_MS after a restart serves its houses but holds back its plots until a GET answers', async () => {
+  const dir = scratch();
+  const cacheFile = path.join(dir, 'published-listings.json');
+  try {
+    const t0 = Date.parse('2026-12-05T12:00:00Z');
+    const site = catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })]);
+    assert.equal(await createPublishedListings({ siteUrl: SITE, cacheFile, now: () => t0, fetch: fakeFetch([site]).fetch }).refresh(), true);
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).savedAt, '2026-12-05T12:00:00.000Z');
+    const raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })];
+
+    const recent = createPublishedListings({ siteUrl: SITE, cacheFile, now: () => t0 + MAX_AGE_MS - 1, fetch: fakeFetch([new Error('down')]).fetch });
+    assert.equal(recent.stale(), false);
+    assert.deepEqual(createInventory({ file: '/virtual.json', read: () => raw, published: recent }).all().map((l) => l.id), ['BONA-005', 'BONA-060']);
+
+    let t = t0 + MAX_AGE_MS;
+    const up = { ok: false };
+    const old = createPublishedListings({ siteUrl: SITE, cacheFile, now: () => t,
+      fetch: async () => { if (!up.ok) throw new Error('down'); return new Response(JSON.stringify(site), { status: 200 }); } });
+    assert.equal(old.stale(), true);
+    const inv = createInventory({ file: '/virtual.json', read: () => raw, published: old });
+    assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'the plot is held back before any GET');
+    assert.equal(inv.exact('BONA-005').price.amount, 7_150_000);
+    assert.equal(await old.refresh(), false);
+    assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'and through a failed one');
+    up.ok = true;
+    t += RETRY_MS;
+    assert.equal(await old.refresh(), true);
+    assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005', 'BONA-060'], 'a GET that answers lifts it');
+
+    for (const savedAt of [undefined, 'yesterday', new Date(t0 + 60 * 60_000).toISOString()]) {
+      fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt, listings: [{ id: 'BONA-060', status: 'available', price: price(2_150_000) }] }));
+      const feed = createPublishedListings({ siteUrl: SITE, cacheFile, now: () => t0, fetch: fakeFetch([new Error('down')]).fetch });
+      assert.equal(feed.version(), 1, String(savedAt));
+      assert.equal(feed.stale(), true, `a savedAt of ${savedAt} is not a confirmation time`);
+    }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

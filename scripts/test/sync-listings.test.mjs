@@ -341,3 +341,39 @@ test('a bare number from TK is a price (TK documents `price` as numeric or strin
     assert.equal(after['BONA-T26'].price.amount, 2_000_000, 'a blank `price` is not "no price" while `price_text` has one');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// Codex review of PR #108, round 3: TK moving a plot's price to another currency left the old SAR figure in place
+// ("currency mismatch: price left unchanged", the same rule as on main), so a plot TK now asks EUR 13,000,000 for
+// (about SAR 52.6m, over the land cap) stayed on the site at its old SAR 9m. The price is still left unchanged, but a
+// plot is now checked against the cap at TK's figure too: at or above it, or in a currency the cap cannot compare
+// (sarAmount knows no rate, or TK named none), the plot comes off. Houses have no cap (WITHHELD_LISTINGS names them).
+test('a plot whose TK price comes in another currency is checked against the land cap at TK\'s figure', () => {
+  const plot = (id, ref) => listing(id, ref, { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } });
+  const dir = tree([
+    plot('BONA-T27', 'LND-27'),
+    plot('BONA-T28', 'LND-28'),
+    plot('BONA-T29', 'LND-29'),
+    plot('BONA-T30', 'LND-30'),
+    listing('BONA-T31', 'VIL-31', { type: 'villa', kind: 'house' }),
+  ]);
+  try {
+    const out = sync(dir, [
+      { id: 'LND-27', status: 'available', price: 'EUR 13,000,000', currency: 'SAR' },
+      { id: 'LND-28', status: 'available', price: 'EUR 2,000,000', currency: 'SAR' },
+      { id: 'LND-29', status: 'available', price: 'KWD 1,000,000', currency: 'KWD' },
+      { id: 'LND-30', status: 'available', price: 3_000_000 },
+      { id: 'VIL-31', status: 'available', price: 'EUR 20,000,000', currency: 'SAR' },
+    ]);
+    assert.doesNotMatch(out, /sync skipped/, out);
+    assert.match(out, /BONA-T27 currency mismatch \(API EUR vs local SAR\) — price left unchanged/);
+    assert.match(out, /BONA-T27 REMOVED — land: TK asks EUR 13,000,000 \(52,650,000 SAR eq\.\), at\/above the SAR 50,000,000 cap/);
+    assert.match(out, /BONA-T29 REMOVED — land: TK asks KWD 1,000,000 \(no SAR rate for it\)/);
+    assert.match(out, /BONA-T30 REMOVED — land: TK asks 3,000,000 in no named currency/);
+    assert.doesNotMatch(out, /BONA-T28 REMOVED|BONA-T31 REMOVED/, out);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(after), ['BONA-T28', 'BONA-T31'], 'the plots TK prices over the cap, or in a currency the cap cannot compare, are off');
+    assert.equal(after['BONA-T28'].price.amount, 9_000_000, 'a plot under the cap at TK\'s figure keeps its place, price left unchanged as before');
+    assert.equal(after['BONA-T28'].price.currency, 'SAR');
+    assert.equal(after['BONA-T31'].price.amount, 1_000_000, 'a house: price left unchanged, as before');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
