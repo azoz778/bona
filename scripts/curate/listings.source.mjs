@@ -1183,7 +1183,7 @@ export const LISTINGS = [
   // here, and has no still in public/land/: this repo is public, so its exact pin and stills stay in the owner's private
   // data (owner 2026-12-06; LISTING-SCHEMA.md "Land over the cap"). build.mjs and scripts/test/land-overcap-private.test.mjs
   // refuse one that comes back. To publish such a plot after its price comes under the cap, restore its pin and stills
-  // in the same change. Keep every entry in place either way: ids are positional.
+  // in the same change (the checks follow the current price). Keep every entry in place either way: ids are positional.
   {
     slug: 'plot-285-al-shati', sourceRef: 'LND-006', status: 'available', category: 'buy', type: 'land', featured: false,
     title: { en: 'Residential Plot 285, Al Shati', ar: 'قطعة أرض رقم 285، الشاطئ' },

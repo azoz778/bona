@@ -160,14 +160,16 @@ in `public/land/` at `/land/<name>.jpg` whether a page links it or not.
 - Since 2026-12-06 that is LND-007, LND-008, LND-010, LND-011, LND-012, LND-013 and LND-014. Their pins and stills were
   committed from 2026-09-05 (d39dc1a) to 2026-12-06 and stay in git history: there is no history rewrite.
 - Their exact pins and stills live outside git, in the owner's private data: `~/bona-data/private/land-over-cap/` on the
-  PC (`pins.json` + `stills/`), made from git history. Nothing reads that folder: bona-api only sees `listings.json`,
+  PC (`pins.json` + `stills/` + `stills.sha256`), made on 2026-12-06 from commit 36636a3, the last `main` commit that
+  held them (it can be made again from that commit). Nothing reads that folder: bona-api only sees `listings.json`,
   which does not hold these plots, and the site build does not need them. Share plot details on enquiry, as before.
 - To publish one after its price comes under the cap: in the same change, set its `map` from `pins.json`, put its
-  stills back (or run `scripts/curate/land-stills.mjs`) and name them in `images`.
+  stills back (or run `scripts/curate/land-stills.mjs`) and name them in `images`. The checks below follow each plot's
+  current price, so this change passes them; no check holds a named plot over the cap for good.
 - Guard: `rules.mjs` `overCapLandLeaks()`. `scripts/curate/build.mjs` refuses to build (so the WhatsApp intake refuses
   to publish) and `scripts/test/land-overcap-private.test.mjs` fails (CI and the deploy run it) when an over-cap plot,
   curated or intake, carries a `map` or names a `/land/` still, or when `public/land/` holds a still that no plot under
-  the cap names.
+  the cap names. The test also keeps the 7 entries above in place, with no pin and no still while they are over the cap.
 
 ## WhatsApp intake (2026-09-05, `services/intake`)
 The owner publishes a listing by dropping a property brochure PDF into a WhatsApp group whose
