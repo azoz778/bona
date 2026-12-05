@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import {
   buildListing, checkListing, enrichHeadline, enrichMetaFor, ENRICH_KEYS, inboxIds, mergeEnrichment, nextListingId, orderedPicks,
   readIndex, replaceMetaFor, seqAfter, slugify, takenSlugs, todayRiyadh, uniqueSlug, writeIndex, writeInboxListing, findInbox,
-  findByPdfSha, listInbox,
+  findByPdfSha, listInbox, unitsSheetFor,
 } from '../lib/listing.mjs';
 import * as edits from '../lib/edits.mjs';
 import { PLAN_JPEG_QUALITY, THUMB_QUALITY, writeFloorPlans } from '../lib/images.mjs';
@@ -1459,6 +1459,55 @@ describe('run-once --enrich: enrichMetaFor, mergeEnrichment, enrichHeadline', ()
       // The owner's own price says more: his price stays, the models lose theirs, whatever their currency.
       const own = existing({ price: { amount: 300000, currency: 'SAR', from: false, period: null, onRequest: false }, _intake: { pdfSha256: SHA, edits: ['price'] } });
       assert.equal(enrichHeadline(own, models, aligned(), { currencyMismatch: true }).decision, 'owner-price');
+    });
+
+    it('a listing priced by the developer\'s unit sheet (units.json): its price stays and the models lose theirs (units-sheet)', () => {
+      // Darco (BONA-W014): the curated "Units and prices" sheet is the listing's price list; no brochure figure is
+      // ever written beside it — on request, the sheet's "from" figure, a different one, a unit, a currency mismatch.
+      const sheetFrom = { amount: 708164, currency: 'SAR', from: true, period: null, onRequest: false };
+      for (const l of [existing(), existing({ price: { ...PRICED } }), existing({ price: sheetFrom }), existing({ price: sheetFrom, unit: { floor: 3, block: 'H', unitRef: null } })]) {
+        for (const opts of [{ unitsSheet: true }, { unitsSheet: true, currencyMismatch: true }]) {
+          assert.deepEqual(enrichHeadline(l, models, aligned(), opts), { price: l.price, dropModelPrices: true, refuse: null, decision: 'units-sheet' });
+        }
+      }
+      // With no model price read at all: still the sheet's, so a later reading can never add one.
+      assert.equal(enrichHeadline(existing({ price: sheetFrom }), [model('Lulu', null)], null, { unitsSheet: true }).decision, 'units-sheet');
+      // The owner's own WhatsApp price still says more.
+      const own = existing({ price: { amount: 300000, currency: 'SAR', from: false, period: null, onRequest: false }, _intake: { pdfSha256: SHA, edits: ['price'] } });
+      assert.equal(enrichHeadline(own, models, aligned(), { unitsSheet: true }).decision, 'owner-price');
+      // No sheet: unchanged behaviour.
+      assert.equal(enrichHeadline(existing(), models, aligned(), { unitsSheet: false }).decision, 'adopted');
+    });
+  });
+
+  describe('unitsSheetFor', () => {
+    const write = (body) => {
+      fs.mkdirSync(path.join(tmp, 'src', 'data'), { recursive: true });
+      fs.writeFileSync(path.join(tmp, 'src', 'data', 'units.json'), body);
+    };
+    afterEach(() => fs.rmSync(path.join(tmp, 'src'), { recursive: true, force: true }));
+
+    it('true only for a listing the sheet file names (one record, or a list of them)', () => {
+      write(JSON.stringify({ listingId: 'BONA-W014', updated: '2026-09-02', units: [] }));
+      assert.equal(unitsSheetFor(tmp, 'BONA-W014'), true);
+      assert.equal(unitsSheetFor(tmp, 'BONA-W023'), false);
+      write(JSON.stringify([{ listingId: 'BONA-W014' }, { listingId: 'BONA-W023' }]));
+      assert.equal(unitsSheetFor(tmp, 'BONA-W023'), true);
+      assert.equal(unitsSheetFor(tmp, 'BONA-W024'), false);
+    });
+
+    it('no sheet file: false', () => {
+      assert.equal(unitsSheetFor(tmp, 'BONA-W014'), false);
+    });
+
+    it('a sheet file that is not JSON refuses the run (it may name this listing): nothing is touched', () => {
+      write('{ not json');
+      assert.throws(() => unitsSheetFor(tmp, 'BONA-W014'), /src\/data\/units\.json is not valid JSON .*nothing was touched/);
+    });
+
+    it('the repo\'s own sheet names Darco (BONA-W014) and no other listing', () => {
+      assert.equal(unitsSheetFor(REPO, 'BONA-W014'), true);
+      assert.equal(unitsSheetFor(REPO, 'BONA-W023'), false);
     });
   });
 });

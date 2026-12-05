@@ -428,6 +428,9 @@ describe('classifyRun / summarizeRun', () => {
     assert.match(classifyRun({ code: 0, output: enrichReport({ headline: 'no-model-prices — no model price was confirmed: the price stays as it is' }) }).line, /headline no-model-prices/);
     assert.match(classifyRun({ code: 0, output: enrichReport({ headline: 'currency-mismatch — the brochure prices its models in AED, the listing is in SAR: the models are published without prices' }) }).line, /headline currency-mismatch/);
     assert.equal(summarizeRun('{"ts":"x","level":"info","event":"intake.enrich","models":2,"kept":0,"refused":0,"headline":"currency-mismatch"}'), 'models 2 · prices kept 0 / refused 0 · headline currency-mismatch');
+    // The developer's unit sheet prices the listing (units.json): named as such, never read as the "unit" decision.
+    assert.match(classifyRun({ code: 0, output: enrichReport({ headline: 'units-sheet — the developer\'s unit sheet (src/data/units.json) prices this listing: its price stays; the models are published without prices' }) }).line, /headline units-sheet( |$)/);
+    assert.equal(summarizeRun('the headline was units-sheet, nothing adopted'), 'headline units-sheet');
     const logged = [
       '{"ts":"x","level":"info","event":"intake.model_prices","models":5,"calls":2,"refused":1,"incomplete":0,"fatal":false}',
       '{"ts":"x","level":"info","event":"intake.enrich_headline","decision":"kept"}',

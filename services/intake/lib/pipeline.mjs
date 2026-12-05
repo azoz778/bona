@@ -35,7 +35,7 @@ import { buildContactSheets } from './contact-sheet.mjs';
 import { askPlanContacts, buildPrompt, confirmModelPrices, confirmPriceEvidence, runListingAi } from './claude.mjs';
 import { floorPlanTargets, removeListingImages, writeFloorPlans, writeListingImages } from './images.mjs';
 import {
-  addWarningCode, buildListing, checkListing, enrichHeadline, enrichMetaFor, findByPdfSha, findInbox, inboxIds, isSlug, listingDirProblem, mergeEnrichment, recordFileProblem,
+  addWarningCode, buildListing, checkListing, enrichHeadline, enrichMetaFor, findByPdfSha, findInbox, inboxIds, isSlug, listingDirProblem, mergeEnrichment, recordFileProblem, unitsSheetFor,
   modelsAndFacts, nextListingId, orderedPicks, readIndex, seqAfter, slugify, takenSlugs, todayRiyadh, uniqueSlug, writeIndex,
   writeInboxListing,
 } from './listing.mjs';
@@ -561,6 +561,9 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   // failed run is rolled back from the commit.
   const enrich = meta.enrich ? { id: meta.enrich.id, slug: meta.enrich.slug, force: meta.enrich.force === true } : null;
   let enrichTarget = null;
+  // A listing priced by a developer unit sheet (src/data/units.json, the page's "Units and prices"): the sheet is its
+  // price list, so its models are published without prices and none is checked (4a, enrichHeadline `unitsSheet`).
+  let unitsSheet = false;
   if (enrich) {
     if (meta.replace) throw new Error('--enrich and --replace do not go together');
     if (!enrich.id || !enrich.slug) throw new Error('enrich needs the id and slug of the listing it enriches');
@@ -583,6 +586,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
     if (!dryRun && !(await committedUnchanged(cfg.repo, [path.join('public', 'listings', enrich.slug), path.relative(cfg.repo, enrichTarget.file)]))) {
       throw new Error(`${enrich.id} has uncommitted changes (or is not in git) — commit or discard them before --enrich`);
     }
+    unitsSheet = unitsSheetFor(cfg.repo, existing.id);
   }
 
   // --- 0. withdrawn advertising -------------------------------------------------
@@ -1060,8 +1064,8 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   // layer, which cannot tell which model a figure belongs to (model-prices.mjs). When any model keeps
   // a price, the headline of a whole development becomes the cheapest one, "from", and its own checks
   // below are skipped: its figures ARE confirmed model figures. The owner's caption price replaces them all,
-  // and so does the price he set by WhatsApp on a listing being enriched (enrichHeadline): no figure is
-  // checked that will not be published.
+  // and so does the price he set by WhatsApp on a listing being enriched (enrichHeadline), and the developer unit
+  // sheet that prices a listing being enriched (unitsSheet): no figure is checked that will not be published.
   const figuresOf = (m) => [m?.price, m?.subsidisedPrice].filter(isFigure);
   const ownerPriceEdit = Boolean(enrichTarget) && Array.isArray(enrichTarget.listing._intake?.edits) && enrichTarget.listing._intake.edits.includes('price');
   const modelFigures = Array.isArray(ai.models) ? ai.models.flatMap(figuresOf) : [];
@@ -1078,7 +1082,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   // an unconfirmed one (the guard below).
   let currencyDrop = null;
   let readingCurrency = null;
-  if (modelFigures.length && !caption.price && !ownerPriceEdit) {
+  if (modelFigures.length && !caption.price && !ownerPriceEdit && !unitsSheet) {
     const listingCurrency = enrichTarget ? (enrichTarget.listing.price?.currency ?? null) : null;
     readingCurrency = modelPriceCurrency(price, country);
     const currency = { reading: price?.currency ?? null, established: readingCurrency !== null, listing: listingCurrency };
@@ -1093,7 +1097,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   // The owner's own figure — his caption price, or the price he set by WhatsApp on a listing being enriched.
   const ownerAmount = caption.price ? caption.price.amount : ownerPriceEdit ? (enrichTarget.listing.price?.amount ?? null) : null;
   let headlineFromModels = false;
-  if (Array.isArray(ai.models) && ai.models.length && (caption.price || ownerPriceEdit || currencyDrop)) {
+  if (Array.isArray(ai.models) && ai.models.length && (caption.price || ownerPriceEdit || unitsSheet || currencyDrop)) {
     for (const m of ai.models) {
       // Same rule as the model's own headline figure under a caption price: dropped, and refused
       // outright only if the copy states it (the owner's own figure excepted).
@@ -1343,7 +1347,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
     // dropped before the checks (3c): there is no copy guard to run. Its plans are checked here, after its
     // (model) price checks, before anything is staged (r5 #4).
     await checkFloorPlans();
-    return enrichListing({ report, ai, extraction, cfg, caption, workDir, dryRun, withdrawals, target: enrichTarget, started, currencyDrop, force: enrich.force, planWhy });
+    return enrichListing({ report, ai, extraction, cfg, caption, workDir, dryRun, withdrawals, target: enrichTarget, started, currencyDrop, unitsSheet, force: enrich.force, planWhy });
   }
 
   // Under the owner's caption price the model's own figure is not published as the price — but if
@@ -1732,7 +1736,7 @@ const PLAN_FILE_RE = /^plan-\d{2,3}(?:\.jpg|-thumb\.webp)$/;
  * rolled back from git (resetTree), so the listing is exactly as it was. A dry run reports what would
  * change and writes nothing.
  */
-async function enrichListing({ report, ai, extraction, cfg, caption, workDir, dryRun, withdrawals, target, started, currencyDrop = null, force = false, planWhy = new Map() }) {
+async function enrichListing({ report, ai, extraction, cfg, caption, workDir, dryRun, withdrawals, target, started, currencyDrop = null, unitsSheet = false, force = false, planWhy = new Map() }) {
   report.stage = 'enrich';
   const existing = target.listing;
   const { id, slug } = existing;
@@ -1767,7 +1771,7 @@ async function enrichListing({ report, ai, extraction, cfg, caption, workDir, dr
   const models = built.models ?? [];
   const aligned = models.some((m) => isFigure(m.price)) && existing.price && typeof existing.price === 'object'
     ? alignHeadline(structuredClone(existing.price), models) : null;
-  const head = enrichHeadline(existing, models, aligned, { currencyMismatch: currencyDrop?.decision === 'currency-mismatch' });
+  const head = enrichHeadline(existing, models, aligned, { currencyMismatch: currencyDrop?.decision === 'currency-mismatch', unitsSheet });
   if (head.dropModelPrices) for (const m of models) { m.price = null; m.subsidisedPrice = null; }
   const priceChanged = !isDeepStrictEqual(head.price, existing.price);
   const compare = compareEnrichment(existing, built, planWhy);
