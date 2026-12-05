@@ -333,6 +333,16 @@ function rentalListing() {
   return l;
 }
 
+// A development priced by the developer's unit sheet (src/data/units.json, Darco BONA-W014): its page prints the sheet's
+// cash prices, so the brochure is drawn with --units-sheet and prints its models without prices. The model prices are
+// left in the data on purpose: even a listing that still carries them must not print them beside the sheet.
+function sheetListing() {
+  const l = projectListing();
+  l.id = 'BONA-W906';
+  l.price = { amount: 708164, currency: 'SAR', from: true, period: null, onRequest: false };
+  return l;
+}
+
 function decimalListing() {
   const l = singleListing();
   l.price = { amount: 185000.5, currency: 'SAR', from: false, period: 'year', onRequest: false };
@@ -418,6 +428,7 @@ describe('brochure_pdf.py — the TK-system Bona brochure', { skip: !UV && 'uv n
       prepare('missing', (() => { const l = singleListing(); l.images.push(img(l.slug, '09', 'Pool', 'المسبح', null)); return l; })()),
       prepare('decimal', decimalListing()),
       prepare('rental', rentalListing()),
+      prepare('sheet', sheetListing(), { extra: ['--units-sheet'] }),
       prepare('traverse', (() => { const l = projectListing(); l.images[1].src = '/listings/x/../../etc/passwd'; return l; })()),
       prepare('traverse2', (() => { const l = projectListing(); l.images[1].src = `/listings/${l.slug}/../../secret.jpg`; return l; })(),
         { setup: ({ dir }) => fs.copyFileSync(path.join(imagesDir, '02.jpg'), path.join(dir, 'secret.jpg')) }),
@@ -726,6 +737,36 @@ describe('brochure_pdf.py — the TK-system Bona brochure', { skip: !UV && 'uv n
       assert.equal(v.dotdot, 'refused');
       assert.equal(v.http, 'refused');
       assert.equal(v.refused, 3);
+    });
+  });
+
+  describe('a development priced by the developer\'s unit sheet (--units-sheet, Darco-like)', () => {
+    it('keeps the residences table and the model pages, with every model named', () => {
+      const { kinds } = okRun('sheet').json;
+      assert.equal(kinds.filter((k) => k === 'residences').length, 1, kinds.join(','));
+      assert.equal(kinds.filter((k) => k === 'model').length, 1, 'the model with a floor plan keeps its page');
+      const text = textOf('sheet');
+      for (const en of ['Lulu 2', 'Nawras 2']) assert.ok(flat(text).includes(flat(en)), en);
+    });
+
+    it('prints no model price, no "On request" and no Sakani column: the sheet on the listing page is the price list', () => {
+      const text = textOf('sheet');
+      for (const p of ['319,015', '270,425', '419,994', '356,024']) assert.ok(!text.includes(p), `model price printed: ${p}`);
+      assert.ok(!flat(text).includes('onrequest'), 'no "On request"');
+      for (const kind of ['residences', 'model']) {
+        const page = pagesOfKind('sheet', kind).map((p) => p.text).join('\n');
+        assert.ok(page, `${kind} page`);
+        assert.ok(!flat(page).includes('price'), `${kind} page prints a price label: ${page}`);
+        assert.ok(!flat(page).includes('sakani'), `${kind} page prints a Sakani label`);
+        assert.ok(!page.includes('السعر') && !page.includes('مستفيدي الدعم'), `${kind} page prints an Arabic price label`);
+      }
+      const [res] = pagesOfKind('sheet', 'residences');
+      assert.ok(flat(res.text).includes('residences') && res.text.includes('النماذج'), 'runhead "Residences" / "النماذج"');
+      assert.ok(flat(res.text).includes('everylayout.'), 'heading "Every layout."');
+    });
+
+    it('still carries the listing\'s own "From" price', () => {
+      assert.ok(flat(textOf('sheet')).includes('fromsar708,164'), 'the headline price');
     });
   });
 

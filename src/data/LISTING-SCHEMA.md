@@ -142,7 +142,9 @@ project (one price, `from: true`); `units.json` holds the stock behind it.
   (`ProjectDetails.astro`), and its unit `models` carry no prices. The "Residences" table
   (`UnitModels.astro`) then has no Price or Sakani column and links to the sheet's table, and
   `run-once --enrich` never writes a model price for it (`units-sheet`, `services/intake/lib/listing.mjs`
-  `unitsSheetFor`). (2026-12-05: Darco showed the sheet's cash prices and seven "On request" rows.)
+  `unitsSheetFor`). Its brochure prints the models without a price or "On request" either
+  (`brochure_pdf.py --units-sheet`, passed by `services/intake/lib/brochure.mjs`).
+  (2026-12-05: Darco showed the sheet's cash prices and seven "On request" rows.)
 
 ## Publication rule (owner, 2026-09-05 20:45)
 Only listings whose `sourceRef` exists in TK's live public API (scripts/tk-public-properties.snapshot.json, refreshed from https://dashboard.azoz.uk/api/public/properties) AND whose API status is available are written to listings.json. `scripts/curate/build.mjs` enforces it; anything from the old TK website that is not in the live list is excluded.

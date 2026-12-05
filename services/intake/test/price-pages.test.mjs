@@ -4509,6 +4509,7 @@ describe('processPdf --enrich: unit models + brochure on a published listing, no
         assert.deepEqual(after.amenities, { en: ['Health club'], ar: ['نادٍ صحي'] });
         assert.equal(r.calls().filter((c) => c.tool === 'claude-model-confirm').length, 0, 'no figure is checked that will not be published');
         assert.equal(r.calls().find((c) => c.tool === 'brochure').listing.models.every((m) => m.price === null && m.subsidisedPrice === null), true, 'nor printed in the brochure');
+        assert.ok(r.calls().find((c) => c.tool === 'brochure').args.includes('--units-sheet'), 'the brochure is drawn with --units-sheet: no "On request" per model either');
         assert.equal(JSON.stringify(without(after, ENRICHED)), JSON.stringify(without(before, ENRICHED)), 'every other key unchanged');
         assert.deepEqual(checkListing(after), []);
       } finally { r.cleanup(); }
