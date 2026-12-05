@@ -8,7 +8,7 @@ npm run test:regression
 
 The command builds the static site, then checks:
 
-- the main English (`/`) and Arabic (`/ar/`) output, including `lang`, direction, and Dana's localized server-rendered mount config;
+- the main English (`/`) and Arabic (`/ar/`) output, including `lang`, direction, and Dana's localized server-rendered mount config while the chat is on (`src/data/site.json` → `concierge.enabled`), or no Dana mount while it is off;
 - Dana's initialization boundary across Astro page load, page swap, missing-mount, and page-hide events;
 - one synthetic Arabic listing-intake fixture through the local brochure classifier and caption parser.
 

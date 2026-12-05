@@ -7,7 +7,7 @@
     "embeddedImageCount": 4,
     "candidates": []
   },
-  "caption": "للبيع في جدة — ٤٥٠٠٠٠٠ ريال #brochure",
+  "caption": "للبيع ٤٥٠٠٠٠٠ ريال سعودي #brochure",
   "expected": {
     "category": "buy",
     "price": {

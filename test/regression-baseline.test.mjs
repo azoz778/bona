@@ -7,6 +7,8 @@ import { classifyPdf } from '../services/intake/lib/classify.mjs';
 import { parseCaption } from '../services/intake/lib/commands.mjs';
 
 const read = (relative) => readFile(new URL(relative, import.meta.url), 'utf8');
+// The chat switch (src/data/site.json → concierge.enabled), read the way Concierge.astro reads it: on unless false.
+const chatOn = JSON.parse(await read('../src/data/site.json')).concierge?.enabled !== false;
 const decodeAttribute = (value) => value
   .replaceAll('&quot;', '"')
   .replaceAll('&#39;', "'")
@@ -20,7 +22,7 @@ function conciergeConfig(html, route) {
   return JSON.parse(decodeAttribute(value));
 }
 
-test('the built English and Arabic entry points keep their locale and Dana mount', async () => {
+test('the built English and Arabic entry points keep their locale, and Dana\'s mount follows the chat switch', async () => {
   const entries = [
     { route: '/', file: '../dist/index.html', locale: 'en', dir: 'ltr', name: 'Dana' },
     { route: '/ar/', file: '../dist/ar/index.html', locale: 'ar', dir: 'rtl', name: 'دانة' },
@@ -30,10 +32,14 @@ test('the built English and Arabic entry points keep their locale and Dana mount
     const html = await read(entry.file);
     assert.match(html, new RegExp(`<html lang="${entry.locale}" dir="${entry.dir}"`), `${entry.route}: document locale`);
     assert.match(html, /<main id="main"/, `${entry.route}: main entry point`);
-    const config = conciergeConfig(html, entry.route);
-    assert.equal(config.enabled, true, `${entry.route}: Dana should be enabled`);
-    assert.equal(config.locale, entry.locale, `${entry.route}: Dana should inherit the page locale`);
-    assert.equal(config.name, entry.name, `${entry.route}: Dana's localized name`);
+    if (chatOn) {
+      const config = conciergeConfig(html, entry.route);
+      assert.equal(config.enabled, true, `${entry.route}: Dana should be enabled`);
+      assert.equal(config.locale, entry.locale, `${entry.route}: Dana should inherit the page locale`);
+      assert.equal(config.name, entry.name, `${entry.route}: Dana's localized name`);
+    } else {
+      assert.doesNotMatch(html, /\bdata-concierge\b/, `${entry.route}: chat switched off in site.json, so no Dana mount`);
+    }
   }
 });
 
