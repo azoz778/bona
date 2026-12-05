@@ -4308,6 +4308,97 @@
     "mapPrecision": "exact"
   },
   {
+    "id": "BONA-061",
+    "slug": "plot-444-sqm-durrat-al-basateen",
+    "sourceRef": "LND-025",
+    "status": "available",
+    "category": "buy",
+    "type": "land",
+    "kind": "land",
+    "featured": false,
+    "title": {
+      "en": "South-Facing Plot of 444 sqm, Durrat Al Basateen",
+      "ar": "أرض بواجهة جنوبية بمساحة 444 متراً مربعاً، درة البساتين"
+    },
+    "location": {
+      "district": {
+        "en": "Durrat Al Basateen",
+        "ar": "درة البساتين"
+      },
+      "city": {
+        "en": "Jeddah",
+        "ar": "جدة"
+      },
+      "country": {
+        "en": "Saudi Arabia",
+        "ar": "المملكة العربية السعودية"
+      },
+      "countryCode": "SA"
+    },
+    "price": {
+      "amount": 3552000,
+      "currency": "SAR",
+      "from": false,
+      "period": null,
+      "onRequest": false
+    },
+    "specs": {
+      "beds": null,
+      "baths": null,
+      "areaSqm": null,
+      "plotSqm": 444,
+      "yearBuilt": null,
+      "floors": null
+    },
+    "images": [
+      {
+        "src": "/land/LND-025.jpg",
+        "thumb": null,
+        "alt": {
+          "en": "Satellite view of the plot — South-Facing Plot of 444 sqm, Durrat Al Basateen",
+          "ar": "صورة جوية للقطعة — أرض بواجهة جنوبية بمساحة 444 متراً مربعاً، درة البساتين"
+        }
+      },
+      {
+        "src": "/land/LND-025-z15.jpg",
+        "thumb": null,
+        "alt": {
+          "en": "Satellite view of the surrounding area — South-Facing Plot of 444 sqm, Durrat Al Basateen",
+          "ar": "صورة جوية للمنطقة المحيطة — أرض بواجهة جنوبية بمساحة 444 متراً مربعاً، درة البساتين"
+        }
+      }
+    ],
+    "description": {
+      "en": "A residential plot of 444 square metres in Durrat Al Basateen, north Jeddah, with a 12-metre frontage on a 16-metre south-facing street and a depth of 37 metres. The district is a villa neighbourhood close to the coast.\n\nThe asking price is SAR 3,552,000, at SAR 8,000 per square metre. The satellite frames show the plot and the surrounding blocks.",
+      "ar": "قطعة أرض سكنية بمساحة 444 متراً مربعاً في درة البساتين شمال جدة، بواجهة 12 متراً على شارع جنوبي بعرض 16 متراً وعمق 37 متراً. الحي منطقة فلل قريبة من الساحل.\n\nالسعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها."
+    },
+    "highlights": {
+      "en": [
+        "444 sqm",
+        "12 m frontage on a 16 m south-facing street",
+        "37 m depth",
+        "SAR 8,000 per sqm"
+      ],
+      "ar": [
+        "444 متراً مربعاً",
+        "واجهة 12 متراً على شارع جنوبي بعرض 16 متراً",
+        "عمق 37 متراً",
+        "8,000 ريال للمتر المربع"
+      ]
+    },
+    "virtualTourUrl": null,
+    "brochureUrl": null,
+    "project": null,
+    "unit": null,
+    "map": {
+      "lat": 21.6345135,
+      "lng": 39.1227325
+    },
+    "listedAt": "2026-12-05",
+    "licence": null,
+    "mapPrecision": "exact"
+  },
+  {
     "id": "BONA-W003",
     "slug": "al-wareef-townhouse-jeddah",
     "sourceRef": "WA-20260906-ACB9C8",

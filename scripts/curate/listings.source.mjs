@@ -1542,4 +1542,28 @@ export const LISTINGS = [
     },
     listedAt: '2026-08-26',
   },
+  {
+    slug: 'plot-444-sqm-durrat-al-basateen', sourceRef: 'LND-025', status: 'available', category: 'buy', type: 'land', featured: false,
+    title: { en: 'South-Facing Plot of 444 sqm, Durrat Al Basateen', ar: 'أرض بواجهة جنوبية بمساحة 444 متراً مربعاً، درة البساتين' },
+    location: loc({ en: 'Durrat Al Basateen', ar: 'درة البساتين' }),
+    price: { amount: 3552000, currency: 'SAR', from: false, period: null, onRequest: false },
+    specs: { beds: null, baths: null, areaSqm: null, plotSqm: 444, yearBuilt: null, floors: null },
+    map: { lat: 21.6345135, lng: 39.1227325 },
+    images: [{ local: '/land/LND-025.jpg', room: 'satellite' }, { local: '/land/LND-025-z15.jpg', room: 'satellite_wide' }],
+    description: {
+      en: [
+        'A residential plot of 444 square metres in Durrat Al Basateen, north Jeddah, with a 12-metre frontage on a 16-metre south-facing street and a depth of 37 metres. The district is a villa neighbourhood close to the coast.',
+        'The asking price is SAR 3,552,000, at SAR 8,000 per square metre. The satellite frames show the plot and the surrounding blocks.',
+      ],
+      ar: [
+        'قطعة أرض سكنية بمساحة 444 متراً مربعاً في درة البساتين شمال جدة، بواجهة 12 متراً على شارع جنوبي بعرض 16 متراً وعمق 37 متراً. الحي منطقة فلل قريبة من الساحل.',
+        'السعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.',
+      ],
+    },
+    highlights: {
+      en: ['444 sqm', '12 m frontage on a 16 m south-facing street', '37 m depth', 'SAR 8,000 per sqm'],
+      ar: ['444 متراً مربعاً', 'واجهة 12 متراً على شارع جنوبي بعرض 16 متراً', 'عمق 37 متراً', '8,000 ريال للمتر المربع'],
+    },
+    listedAt: '2026-12-05',
+  },
 ];

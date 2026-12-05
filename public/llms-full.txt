@@ -1,6 +1,6 @@
 # Bona (بونا) — full knowledge file
 
-Last generated: 2026-11-25. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
+Last generated: 2026-12-05. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
 
 ## What Bona is
 
@@ -46,7 +46,7 @@ Values:
 Team:
 - Abdulaziz Zaidan (عبدالعزيز زيدان) — Founder & Principal (المؤسس والشريك الرئيسي), REGA FAL licence 1100313556. Bona has no other agents; anyone else claiming to act for Bona should be verified on WhatsApp +966 57 626 7694.
 
-Key figures (as of 2026-11-25): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
+Key figures (as of 2026-12-05): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
 
 More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.com/ar/about/
 
@@ -282,9 +282,9 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-11-26): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. In short: the site is static and sets no cookies; enquiry forms open WhatsApp and nothing is stored by the site; analytics (GA4 / Meta Pixel) are built in but currently disabled; data subjects have PDPL rights of access, correction, deletion and consent withdrawal via WhatsApp +966 57 626 7694.
 
-## Listings (53 live)
+## Listings (55 live)
 
-Grouped by kind: Houses 19 · Apartments 26 · Land 8.
+Grouped by kind: Houses 19 · Apartments 27 · Land 9.
 
 ## Houses (19) — https://bona-real-estate.com/properties/houses/
 
@@ -661,7 +661,7 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - URL: https://bona-real-estate.com/properties/modern-villa-in-al-shati-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/modern-villa-in-al-shati-jeddah/
 - Kind: House · Type: Villa · Category: Off-plan · Status: available
 - Location: Al Shati, Jeddah, Saudi Arabia (حي الشاطئ، جدة)
-- Asking price: Price on request
+- Asking price: SAR 5,000,000
 - Specs: 4 bed, 7 bath, 550 m² built, 325 m² plot
 - Coordinates: 21.600939, 39.113731
 - Highlights: Private pool; Rooftop terrace with garden; Four bedrooms, seven bathrooms; Home elevator; Two covered parking spaces; Ten-year structural warranty
@@ -829,7 +829,7 @@ Construction follows the Saudi Building Code, with porcelain flooring, washable 
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Malfa%20Jeddah%2C%20Saah%20Villa%2C%20Al-Wareef%20(BONA-W004).
 
-## Apartments (26) — https://bona-real-estate.com/properties/apartments/
+## Apartments (27) — https://bona-real-estate.com/properties/apartments/
 
 ### NOBAL 5, Al Rawdah — نوبال 5، الروضة
 - ID: BONA-014 (ref APT-030)
@@ -1455,6 +1455,37 @@ The project is built under the direct supervision of the Ministry of Housing, wi
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Nuzul%20Khayala%20Residences%2C%20North%20Jeddah%20(BONA-W002).
 
+### Perla Apartments, Al Yaqoot, North Jeddah — شقق بيرلا، حي الياقوت، شمال جدة
+- ID: BONA-W025 (ref WA-20261129-ACB890)
+- URL: https://bona-real-estate.com/properties/perla-apartments-al-yaqoot-north-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/perla-apartments-al-yaqoot-north-jeddah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Yaqoot, Jeddah, Saudi Arabia (الياقوت، جدة)
+- Asking price: From SAR 295,000
+- Project: Perla (بيرلا) · Developer: JAL Real Estate
+- Highlights: Nine apartment layouts; Roof units with private terraces; Air-conditioned hotel-style entrance; 15-year structural warranty; Smart entry, automatic lifts; Private parking
+- المميزات: تسعة نماذج للشقق؛ وحدات روف بأسطح خاصة؛ مدخل فندقي مكيّف؛ ضمان الهيكل الإنشائي 15 سنة؛ دخول ذكي ومصاعد أوتوماتيكية؛ مواقف خاصة
+- Brochure: https://bona-real-estate.com/listings/perla-apartments-al-yaqoot-north-jeddah/brochure.pdf
+- Listed: 2026-11-29
+- Images: /listings/perla-apartments-al-yaqoot-north-jeddah/01.jpg , /listings/perla-apartments-al-yaqoot-north-jeddah/02.jpg , /listings/perla-apartments-al-yaqoot-north-jeddah/03.jpg , /listings/perla-apartments-al-yaqoot-north-jeddah/04.jpg , /listings/perla-apartments-al-yaqoot-north-jeddah/05.jpg
+
+Perla is a residential building in Al Yaqoot, part of Obhur Al-Shamaliyah in north Jeddah, five minutes from the waterfront and ten from Jeddah Tower. The name is taken from the pearl, and the façade follows it with pale, softly curved balcony bands, planting along the terraces and tall glazing.
+
+The typical floors hold six layouts, A to F. Four are two-bedroom apartments of 80 to 85 m²: A and B face the interior, while E and F face the street. C and D are 125 m² each and add a majlis and a balcony, and D sits on two streets with two balconies. Every layout except A has three bathrooms.
+
+The roof floor holds three larger units, G, H and I. Each has 132 to 147 m² of built area and a private roof terrace of 31 to 68 m². Each has three bedrooms, a majlis, a living room, three bathrooms, a kitchen and a maid's room, and G adds a separate dining room.
+
+The building has private parking, an air-conditioned hotel-style entrance, fully automatic lifts, smart entry and split air-conditioning, with independent electricity meters and water tanks. The warranties are 15 years on the structure, 20 years on sockets, breakers and electrical boxes, and 5 years on plumbing and electrical work. There is also an owners' association for one year.
+
+يقع مشروع بيرلا في حي الياقوت بأبحر الشمالية شمال جدة، على بُعد خمس دقائق من الواجهة البحرية وعشر دقائق من برج جدة. اسم المشروع مستوحى من اللؤلؤة، وتحمل الواجهة هذه الفكرة في شرفاتها المنحنية بلونها الفاتح، والنباتات الممتدة على أطرافها، والنوافذ الزجاجية الطويلة.
+
+يضم الدور المتكرر ستة نماذج من A إلى F. أربعة منها شقق بغرفتي نوم بمساحات من 80 إلى 85 م²، النموذجان A وB داخليان، وE وF أماميان. أما C وD فمساحة كل منهما 125 م² مع مجلس وبلكونة، ويقع D على شارعين وله بلكونتان. وفي كل النماذج ثلاث دورات مياه ما عدا A ففيه دورتان.
+
+وفي دور الروف ثلاث وحدات أكبر هي G وH وI، بمساحات مبانٍ من 132 إلى 147 م² وأسطح خاصة من 31 إلى 68 م². في كل منها ثلاث غرف نوم ومجلس وصالة معيشة وثلاث دورات مياه ومطبخ وغرفة خادمة، ويزيد النموذج G بصالة طعام مستقلة.
+
+يوفر المبنى مواقف خاصة ومدخلًا فندقيًا مكيفًا ومصاعد أوتوماتيكية بالكامل ودخولًا ذكيًا وتكييف سبليت، مع عدادات كهرباء وخزانات مياه مستقلة. ويغطي الضمان الهيكل الإنشائي لمدة 15 سنة، والأفياش والقواطع والعلب الكهربائية لمدة 20 سنة، والسباكة والكهرباء لمدة 5 سنوات، إضافة إلى اتحاد ملاك لمدة سنة.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Perla%20Apartments%2C%20Al%20Yaqoot%2C%20North%20Jeddah%20(BONA-W025).
+
 ### Raz Invest 3, Al Rawdah, Jeddah — راز إنفست 3، حي الروضة، جدة
 - ID: BONA-W024 (ref WA-20261117-AC51D2)
 - URL: https://bona-real-estate.com/properties/raz-invest-3-al-rawdah-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/raz-invest-3-al-rawdah-jeddah/
@@ -1516,7 +1547,7 @@ Residents share a men's and a women's wellness club with gym equipment and an in
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20The%20River%20Residences%2C%20Al%20Salamah%2C%20Jeddah%20(BONA-W021).
 
-## Land (8) — https://bona-real-estate.com/properties/land/
+## Land (9) — https://bona-real-estate.com/properties/land/
 
 ### Residential Plot 285, Al Shati — قطعة أرض رقم 285، الشاطئ
 - ID: BONA-046 (ref LND-006)
@@ -1701,6 +1732,29 @@ The price is SAR 2,150,000 per plot, about SAR 7,167 per square metre. The satel
 السعر 2,150,000 ريال سعودي للقطعة، أي نحو 7,167 ريالاً للمتر المربع. توضح الصور الجوية المخطط ومحيطه.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Plots%20of%20300%20sqm%2C%20Al%20Khalidiyah%20(BONA-060).
+
+### South-Facing Plot of 444 sqm, Durrat Al Basateen — أرض بواجهة جنوبية بمساحة 444 متراً مربعاً، درة البساتين
+- ID: BONA-061 (ref LND-025)
+- URL: https://bona-real-estate.com/properties/plot-444-sqm-durrat-al-basateen/ · Arabic: https://bona-real-estate.com/ar/properties/plot-444-sqm-durrat-al-basateen/
+- Kind: Land · Type: Land · Category: For sale · Status: available
+- Location: Durrat Al Basateen, Jeddah, Saudi Arabia (درة البساتين، جدة)
+- Asking price: SAR 3,552,000
+- Specs: 444 m² plot
+- Coordinates: 21.6345135, 39.1227325
+- Highlights: 444 sqm; 12 m frontage on a 16 m south-facing street; 37 m depth; SAR 8,000 per sqm
+- المميزات: 444 متراً مربعاً؛ واجهة 12 متراً على شارع جنوبي بعرض 16 متراً؛ عمق 37 متراً؛ 8,000 ريال للمتر المربع
+- Listed: 2026-12-05
+- Images: /land/LND-025.jpg , /land/LND-025-z15.jpg
+
+A residential plot of 444 square metres in Durrat Al Basateen, north Jeddah, with a 12-metre frontage on a 16-metre south-facing street and a depth of 37 metres. The district is a villa neighbourhood close to the coast.
+
+The asking price is SAR 3,552,000, at SAR 8,000 per square metre. The satellite frames show the plot and the surrounding blocks.
+
+قطعة أرض سكنية بمساحة 444 متراً مربعاً في درة البساتين شمال جدة، بواجهة 12 متراً على شارع جنوبي بعرض 16 متراً وعمق 37 متراً. الحي منطقة فلل قريبة من الساحل.
+
+السعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20South-Facing%20Plot%20of%20444%20sqm%2C%20Durrat%20Al%20Basateen%20(BONA-061).
 
 ## How to enquire
 
