@@ -42,6 +42,7 @@ import { createPoller } from './lib/wa-poller.mjs';
 import { importJsonl } from './lib/import-legacy.mjs';
 import { createBudget } from './lib/budget.mjs';
 import { createInventory } from './lib/inventory.mjs';
+import { createPublishedListings } from './lib/published-listings.mjs';
 import { createUnits } from './lib/units.mjs';
 import { createStore } from './lib/store.mjs';
 import { createRetellClient, createHealthProbe, RetellError } from './lib/retell.mjs';
@@ -290,7 +291,9 @@ const isPlainTextContentType = (value) => /^text\/plain\s*(?:;|$)/i.test(String(
 export function createApp(options = {}) {
   const cfg = options.config ?? loadConfig();
   const log = options.log ?? ((obj) => jsonLog(obj.level ?? 'info', obj));
-  const inventory = options.inventory ?? createInventory({ file: cfg.inventoryFile, siteUrl: cfg.siteUrl });
+  // The live site's price and status for each listing (lib/published-listings.mjs), when cfg.publishedListings is on.
+  const publishedListings = options.publishedListings ?? (cfg.publishedListings ? createPublishedListings({ siteUrl: cfg.siteUrl, log }) : null);
+  const inventory = options.inventory ?? createInventory({ file: cfg.inventoryFile, siteUrl: cfg.siteUrl, published: publishedListings });
   // Per-unit stock sits beside listings.json in the same checkout, so one path
   // decides both and a redeploy can never leave them pointing at different trees.
   const units = options.units ?? createUnits({
@@ -613,7 +616,7 @@ export function createApp(options = {}) {
   // notably `app.poller`, which another branch attaches — through one live reference
   // rather than a second wiring step. `server` and `handle` are added at the end.
   const app = {
-    cfg, inventory, store, db, retell, tools, limiters, fanout, budget, team, audit, sender,
+    cfg, inventory, publishedListings, store, db, retell, tools, limiters, fanout, budget, team, audit, sender,
     inboxStore, ingest, backfill, alerts, dana, funds, handoffTelegram,
     ownerTest, notes, viewing, waLink, pacing, pushPolicy, danaCommit, mail, brain,
     poller: options.poller ?? null,
@@ -1716,6 +1719,8 @@ if (isMain) {
     jsonLog('info', { evt: 'timers.init', timers: timers.map((x) => x.name) });
     if (app.poller) jsonLog('info', { evt: 'wa.poll.init', started: pollStarted, everyMs: app.cfg.waPollMs, ...app.poller.status() });
   }).catch((err) => jsonLog('error', { evt: 'start.failed', name: loggableName(err) }));
+  // The live site's catalogue: a first GET now, then every 10 minutes on its own unref'd loop (lib/published-listings.mjs).
+  app.publishedListings?.start();
   app.server.listen(app.cfg.port, app.cfg.host, () => {
     jsonLog('info', { evt: 'listening', ...redacted(app.cfg) });
   });

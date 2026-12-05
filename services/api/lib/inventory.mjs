@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applyPublished } from './published-listings.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** `services/api/lib` → repo root of this worktree. */
@@ -516,8 +517,13 @@ export function readInventoryFile(file) {
  * `ok()` is false when the very first load produced no listings at all (missing file,
  * broken JSON, or a publisher caught mid-write): serving an empty portfolio quietly
  * is worse than saying the service is degraded.
+ *
+ * `published` (lib/published-listings.mjs, BONA_PUBLISHED_LISTINGS): what is served is
+ * then what the live site shows: each listing the site lists, with the site's price and
+ * status (the deploy's TK sync never writes them back to the file). Until the first
+ * catalogue arrives, the file as it is. `ok()` still speaks for the file.
  */
-export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reloadMs = RELOAD_MS, statMs = STAT_MS, now = () => Date.now(), read = readInventoryFile } = {}) {
+export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reloadMs = RELOAD_MS, statMs = STAT_MS, now = () => Date.now(), read = readInventoryFile, published = null } = {}) {
   let listings = [];
   let loaded = false;
   let loadedAt = 0;
@@ -555,23 +561,40 @@ export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reload
     return listings;
   }
 
+  /** The file's listings as the site shows them (see `published` above), rebuilt only when either side changed. */
+  let view = null;
+  let viewOf = null;
+  let viewVersion = -1;
+  function served() {
+    const raw = maybeReload();
+    const byId = published?.current() ?? null;
+    if (!byId) return raw;
+    const v = published.version();
+    if (view === null || viewOf !== raw || viewVersion !== v) {
+      view = applyPublished(raw, byId);
+      viewOf = raw;
+      viewVersion = v;
+    }
+    return view;
+  }
+
   return {
     file,
     siteUrl,
     get lastError() { return lastError; },
     /** False while the first load has produced nothing — `/health` answers 503. */
     ok() { return maybeReload().length > 0 || !firstLoadEmpty; },
-    all() { return maybeReload(); },
-    count() { return maybeReload().length; },
+    all() { return served(); },
+    count() { return served().length; },
     reload: load,
-    search(q) { return search(maybeReload(), q); },
-    find(ref) { return findOne(maybeReload(), ref); },
+    search(q) { return search(served(), q); },
+    find(ref) { return findOne(served(), ref); },
     card(listing) { return toCard(listing, { siteUrl }); },
     /** `{ assistant: true }`: the brain route's row (PR-B4); otherwise today's. */
     row(listing, { assistant = false } = {}) { return toToolRow(listing, { siteUrl, assistant }); },
     /** The listing with exactly this id or slug, or null (no loose title match). */
-    exact(ref) { return exactListing(maybeReload(), ref); },
+    exact(ref) { return exactListing(served(), ref); },
     /** listing_details (PR-B4): one published listing by its exact id or slug, in `lang`; `{ found: false }` otherwise. */
-    details(ref, lang = 'en') { return listingDetails(exactListing(maybeReload(), ref), lang, { siteUrl }); },
+    details(ref, lang = 'en') { return listingDetails(exactListing(served(), ref), lang, { siteUrl }); },
   };
 }

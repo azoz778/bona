@@ -8,8 +8,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFileSync } from 'node:child_process';
+import { createServer } from 'node:http';
+import { execFile, execFileSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { fetchAllRows, MAX_PAGES, PAGE_SIZE } from '../sync-listings.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 function tree(listings) {
@@ -98,5 +100,130 @@ test('a listing whose review-register entry carries the withdrawnAdvertising fla
     assert.doesNotMatch(out, /sync skipped/, out);
     assert.match(out, /BONA-T6 REMOVED — advertising permission withdrawn/);
     assert.deepEqual(read(dir).map((l) => l.id), ['BONA-T7']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---- every page of TK's list (2026-12-05) ------------------------------------------------------
+// TK's public list is paged (`limit`/`offset`, 50 rows by default, at most 200 a page, `{ data, limit, offset, count }`).
+// The sync used to read only the first page: with 68 rows, 18 listings never got a status or price update, and the
+// site and bona-api could disagree with TK for good. fetchAllRows reads page after page until one comes back short.
+
+/** A fake of TK's handler: `limit` clamped to `max` (TK: 200), pages sliced from `rows`, the same envelope. */
+function tkPages(rows, { max = 200, fail = () => false } = {}) {
+  const asked = [];
+  const fetchPage = async (url) => {
+    const u = new URL(url);
+    const limit = Math.min(Number(u.searchParams.get('limit') ?? 50) || 50, max);
+    const offset = Number(u.searchParams.get('offset') ?? 0);
+    asked.push({ limit: Number(u.searchParams.get('limit')), offset });
+    if (fail(offset)) throw new Error('HTTP 502');
+    const data = rows.slice(offset, offset + limit);
+    return { data, limit, offset, count: data.length };
+  };
+  return { fetchPage, asked };
+}
+const tkRows = (n, from = 0) => Array.from({ length: n }, (_, i) => ({ id: `R-${from + i}`, status: 'available', price: `SAR ${(1_000_000 + from + i).toLocaleString('en-US')}` }));
+
+test('fetchAllRows reads every page until a short one, asking TK for its largest page', async () => {
+  const tk = tkPages(tkRows(450));
+  const rows = await fetchAllRows('https://tk.example.com/api/public/properties', { fetchPage: tk.fetchPage });
+  assert.equal(rows.length, 450);
+  assert.deepEqual(rows.map((r) => r.id), tkRows(450).map((r) => r.id), 'every row once, in TK order');
+  assert.deepEqual(tk.asked, [{ limit: PAGE_SIZE, offset: 0 }, { limit: PAGE_SIZE, offset: 200 }, { limit: PAGE_SIZE, offset: 400 }]);
+  assert.equal(PAGE_SIZE, 200, "TK's MAX_LIMIT: today's ~70 rows come in one request");
+});
+
+test('fetchAllRows follows the page size TK answers with, and stops on an empty page after a full one', async () => {
+  const tk = tkPages(tkRows(6), { max: 3 });
+  const rows = await fetchAllRows('https://tk.example.com/api/public/properties', { fetchPage: tk.fetchPage });
+  assert.deepEqual(rows.map((r) => r.id), ['R-0', 'R-1', 'R-2', 'R-3', 'R-4', 'R-5']);
+  assert.deepEqual(tk.asked.map((a) => a.offset), [0, 3, 6], 'steps by the limit TK answered (3), not the one asked for');
+});
+
+test('fetchAllRows keeps one row per id when pages overlap (TK filters after its offset)', async () => {
+  const pages = [
+    { data: tkRows(3), limit: 3, offset: 0, count: 3 },
+    { data: [...tkRows(1, 2), ...tkRows(2, 3)], limit: 3, offset: 3, count: 3 },
+    { data: tkRows(1, 5), limit: 3, offset: 6, count: 1 },
+  ];
+  let i = 0;
+  const rows = await fetchAllRows('https://tk.example.com/p', { fetchPage: async () => pages[i++] });
+  assert.deepEqual(rows.map((r) => r.id), ['R-0', 'R-1', 'R-2', 'R-3', 'R-4', 'R-5']);
+});
+
+test('fetchAllRows is all or nothing: a page that fails fails the whole list', async () => {
+  const tk = tkPages(tkRows(7), { max: 3, fail: (offset) => offset === 3 });
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: tk.fetchPage }), /HTTP 502/);
+});
+
+test('fetchAllRows is bounded: a list longer than maxPages fails instead of paging forever', async () => {
+  const endless = async (url) => {
+    const offset = Number(new URL(url).searchParams.get('offset'));
+    return { data: tkRows(2, offset), limit: 2, offset, count: 2 };
+  };
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: endless, maxPages: 5 }), /more than 5 pages/);
+  assert.ok(MAX_PAGES * PAGE_SIZE >= 2000, 'room for far more than TK lists');
+});
+
+test('fetchAllRows refuses a server that ignores the offset or repeats a page', async () => {
+  const ignores = async () => ({ data: tkRows(2), limit: 2, offset: 0, count: 2 });
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: ignores }), /answered offset 0 when asked for 2/);
+  const repeats = async () => ({ data: tkRows(2), limit: 2, count: 2 });
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: repeats }), /repeated/);
+});
+
+test('fetchAllRows: a bare array, or a source that cannot page (a data: URL), is the whole list in one request', async () => {
+  let calls = 0;
+  const bare = await fetchAllRows('https://tk.example.com/p', { fetchPage: async () => { calls++; return tkRows(250); } });
+  assert.equal(bare.length, 250);
+  const asked = [];
+  const data = await fetchAllRows('data:application/json,{}', { fetchPage: async (u) => { asked.push(u); return { data: tkRows(250) }; } });
+  assert.equal(data.length, 250);
+  assert.deepEqual(asked, ['data:application/json,{}'], 'no limit/offset glued onto a data: URL');
+  assert.equal(calls, 1);
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: async () => ({ rows: [] }) }), /unexpected payload shape/);
+});
+
+/** The real script against a local fake of TK that pages by 2 (as TK would with a smaller MAX_LIMIT). */
+async function syncOverHttp(dir, rows, opts) {
+  const tk = tkPages(rows, opts);
+  const server = createServer(async (req, res) => {
+    try {
+      const body = await tk.fetchPage(new URL(req.url, 'http://127.0.0.1').href);
+      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+    } catch { res.writeHead(502).end('bad gateway'); }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  try {
+    const api = `http://127.0.0.1:${server.address().port}/api/public/properties`;
+    const out = await new Promise((resolve, reject) => execFile(process.execPath, [path.join(dir, 'scripts/sync-listings.mjs')],
+      { encoding: 'utf8', env: { ...process.env, TK_PUBLIC_API: api } }, (err, stdout) => (err ? reject(err) : resolve(stdout))));
+    return { out, asked: tk.asked };
+  } finally { await new Promise((r) => server.close(r)); }
+}
+
+test('the deploy sync updates a listing that sits on a later page of TK\'s list', async () => {
+  const dir = tree([listing('BONA-T8', 'VIL-8', { type: 'villa', kind: 'house' }), listing('BONA-T9', 'APT-9', { type: 'apartment', kind: 'apartment' })]);
+  try {
+    const rows = [...tkRows(4), { id: 'APT-9', status: 'reserved', price: 'SAR 1,100,000' }, { id: 'VIL-8', status: 'available', price: 'SAR 7,150,000' }];
+    const { out, asked } = await syncOverHttp(dir, rows, { max: 2 });
+    assert.doesNotMatch(out, /sync skipped/, out);
+    assert.deepEqual(asked.map((a) => a.offset), [0, 2, 4, 6], 'pages until the empty one after the last full page');
+    assert.match(out, /sync: 6 API rows in 4 pages, 2 matched, 3 change\(s\)/);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.equal(after['BONA-T8'].price.amount, 7_150_000, 'the last page reaches listings.json');
+    assert.equal(after['BONA-T9'].status, 'reserved');
+    assert.equal(after['BONA-T9'].price.amount, 1_100_000);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a later page that fails skips the whole run: listings.json is not touched with half a list', async () => {
+  const dir = tree([listing('BONA-T10', 'VIL-10', { type: 'villa', kind: 'house' })]);
+  const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
+  try {
+    const rows = [{ id: 'VIL-10', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(3)];
+    const { out } = await syncOverHttp(dir, rows, { max: 2, fail: (offset) => offset === 2 });
+    assert.match(out, /sync skipped: HTTP 502/);
+    assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before, 'page 1 alone is not applied');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

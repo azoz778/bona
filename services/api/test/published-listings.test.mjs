@@ -1,0 +1,302 @@
+// lib/published-listings.mjs: bona-api quotes the price and status the LIVE SITE shows (DESIGN §1.1: published prices
+// only), read from the site's /social-catalogue.json, not the committed listings.json the deploy's TK sync never
+// writes back (5 Dec 2026: BONA-005 was SAR 6,700,000 in bona-api and 7,150,000 on the site). Fake fetch only: no test
+// touches the network. Ids, slugs and figures are made up, except where a test names the real BONA-005 case.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import {
+  applyPublished, catalogueUrl, createPublishedListings, parseCatalogue,
+  CATALOGUE_PATH, FETCH_TIMEOUT_MS, MAX_CATALOGUE_BYTES, REFRESH_MS, RETRY_MS,
+} from '../lib/published-listings.mjs';
+import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
+import { loadConfig } from '../lib/config.mjs';
+import { createApp } from '../index.mjs';
+
+const SITE = 'https://site.example.com';
+const price = (amount, extra = {}) => ({ amount, currency: 'SAR', from: false, period: null, onRequest: false, ...extra });
+const committed = (id, extra = {}) => ({
+  id, slug: id.toLowerCase(), status: 'available', category: 'buy', type: 'villa', kind: 'house',
+  title: { en: `Villa ${id}`, ar: `فيلا ${id}` }, location: { district: { en: 'Al Khalidiyah', ar: 'الخالدية' }, city: { en: 'Jeddah', ar: 'جدة' } },
+  price: price(1_000_000), specs: { beds: 4, baths: 5, areaSqm: 400 }, images: [], description: { en: ['A villa.'], ar: ['فيلا.'] },
+  sourceRef: `VIL-${id.slice(-3)}`, ...extra,
+});
+/** What src/pages/social-catalogue.json.ts publishes: version 1, every built listing through publicListing(). */
+const catalogue = (listings) => ({
+  version: 1, generatedAt: '2026-12-05T16:22:00.000Z', advertiser: { name: 'fixture' },
+  listings: listings.map((l) => ({ id: l.id, slug: l.slug, status: l.status, category: l.category, type: l.type, title: l.title, location: l.location, price: l.price, specs: l.specs, highlights: null, images: [], licence: null })),
+});
+
+function fakeFetch(answers) {
+  const calls = [];
+  const queue = [...answers];
+  const fetch = async (url, init) => {
+    calls.push({ url, init });
+    const next = queue.length > 1 ? queue.shift() : queue[0];
+    if (next instanceof Error) throw next;
+    if (typeof next === 'function') return next(url, init);
+    const body = typeof next === 'string' ? next : JSON.stringify(next);
+    return new Response(body, { status: next?.status ?? 200, headers: { 'content-type': 'application/json' } });
+  };
+  return { fetch, calls };
+}
+
+/* ---------------- the catalogue ---------------- */
+
+test('catalogueUrl: the site origin (and path) + /social-catalogue.json; nothing for a URL it cannot trust', () => {
+  assert.equal(CATALOGUE_PATH, '/social-catalogue.json');
+  assert.equal(catalogueUrl('https://bona-real-estate.com'), 'https://bona-real-estate.com/social-catalogue.json');
+  assert.equal(catalogueUrl('https://bona-real-estate.com/'), 'https://bona-real-estate.com/social-catalogue.json');
+  assert.equal(catalogueUrl('http://127.0.0.1:4321/base/'), 'http://127.0.0.1:4321/base/social-catalogue.json');
+  for (const bad of ['', 'not a url', 'ftp://site.example.com', 'https://user:pw@site.example.com', null, 42]) assert.equal(catalogueUrl(bad), null, String(bad));
+});
+
+test('parseCatalogue: id → the price and status the site shows', () => {
+  const byId = parseCatalogue(catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-W014', { status: 'reserved', price: price(701_500, { from: true, subsidisedAmount: 650_000 }) })]));
+  assert.deepEqual([...byId.keys()], ['BONA-005', 'BONA-W014']);
+  assert.deepEqual(byId.get('BONA-005'), { status: 'available', price: price(7_150_000) });
+  assert.deepEqual(byId.get('BONA-W014'), { status: 'reserved', price: price(701_500, { from: true, subsidisedAmount: 650_000 }) });
+  const onRequest = parseCatalogue(catalogue([committed('BONA-007', { price: { amount: null, currency: 'SAR', from: false, period: null, onRequest: true } })]));
+  assert.equal(onRequest.get('BONA-007').price.amount, null);
+});
+
+test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is used entire or not at all', () => {
+  const good = catalogue([committed('BONA-001'), committed('BONA-002')]);
+  const bad = {
+    'not an object': 'x',
+    'another version': { ...good, version: 2 },
+    'no listings': { ...good, listings: undefined },
+    'an empty list': { ...good, listings: [] },
+    'an id that is not a listing id': { ...good, listings: [{ ...good.listings[0], id: 'TK-001' }] },
+    'a duplicate id': { ...good, listings: [good.listings[0], good.listings[0]] },
+    'an unknown status': { ...good, listings: [{ ...good.listings[0], status: 'unlisted' }] },
+    'a price that is not a number': { ...good, listings: [{ ...good.listings[0], price: price('7,150,000') }] },
+    'a zero price': { ...good, listings: [{ ...good.listings[0], price: price(0) }] },
+    'a price without a currency': { ...good, listings: [{ ...good.listings[0], price: { ...price(1), currency: undefined } }] },
+    'a period the site never prints': { ...good, listings: [{ ...good.listings[0], price: price(1, { period: 'week' }) }] },
+    'a price that is not an object': { ...good, listings: [{ ...good.listings[0], price: 7150000 }] },
+  };
+  for (const [why, value] of Object.entries(bad)) assert.throws(() => parseCatalogue(value), /catalogue/, why);
+});
+
+test('applyPublished: price and status from the site, everything else from listings.json; a listing the site does not list is not served', () => {
+  const plot = committed('BONA-055', { kind: 'land', type: 'land', price: price(48_000_000) });
+  const raw = [committed('BONA-005', { price: price(6_700_000) }), plot, committed('BONA-010')];
+  const site = parseCatalogue(catalogue([
+    committed('BONA-005', { price: price(7_150_000) }),
+    committed('BONA-010', { status: 'sold' }),
+    committed('BONA-099'), // built from a newer commit than this checkout: never added from the catalogue
+  ]));
+  const served = applyPublished(raw, site);
+  assert.deepEqual(served.map((l) => l.id), ['BONA-005', 'BONA-010'], "the site's TK sync took BONA-055 off (land cap): so does bona-api");
+  assert.equal(served[0].price.amount, 7_150_000);
+  assert.equal(served[1].status, 'sold');
+  assert.deepEqual(served[0].description, raw[0].description, 'descriptions, images, map … stay the committed ones');
+  assert.equal(served[0].sourceRef, 'VIL-005');
+  assert.equal(raw[0].price.amount, 6_700_000, 'the loaded copy is not mutated');
+  served[0].price.amount = 1;
+  assert.equal(site.get('BONA-005').price.amount, 7_150_000, 'nor the catalogue');
+});
+
+/* ---------------- the feed ---------------- */
+
+test('the feed: GETs the catalogue in the background and serves the last good one; callers never wait on the network', async () => {
+  let t = 1_000_000;
+  const f = fakeFetch([catalogue([committed('BONA-005', { price: price(7_150_000) })])]);
+  const logs = [];
+  const feed = createPublishedListings({ siteUrl: SITE, fetch: f.fetch, now: () => t, log: (o) => logs.push(o) });
+  assert.equal(feed.current(), null, 'nothing yet: the caller gets the committed file');
+  assert.equal(feed.current(), null);
+  assert.equal(await feed.refresh(), true, 'refresh() joins the GET in flight');
+  assert.equal(f.calls.length, 1, 'one GET: the first call started it, the second and refresh() joined it');
+  assert.equal(feed.current().get('BONA-005').price.amount, 7_150_000);
+  assert.equal(feed.version(), 1);
+  assert.equal(f.calls[0].url, `${SITE}/social-catalogue.json`);
+  assert.equal(f.calls[0].init.method, 'GET');
+  assert.match(f.calls[0].init.headers['user-agent'], /bona-api/);
+  assert.ok(f.calls[0].init.signal, 'bounded by a timeout');
+  assert.deepEqual(logs.map((l) => l.evt), ['listings.published']);
+  assert.equal(logs[0].count, 1);
+
+  t += REFRESH_MS - 1;
+  feed.current();
+  assert.equal(f.calls.length, 1, 'not again before REFRESH_MS');
+  t += 1;
+  feed.current();
+  await feed.refresh();
+  assert.equal(f.calls.length, 2, 'refreshed after REFRESH_MS');
+  assert.equal(feed.version(), 1, 'the same catalogue again is no new version');
+  assert.equal(logs.length, 1, 'and no new log line');
+  assert.equal(REFRESH_MS, 10 * 60_000);
+});
+
+test('the feed keeps the last good catalogue through failures, retries after RETRY_MS, and logs reasons, never content', async () => {
+  let t = 5_000_000;
+  const good = catalogue([committed('BONA-005', { price: price(7_150_000) })]);
+  const answers = [good, new Error('ECONNRESET'), Object.assign(['nope'], { status: 503 }), '{"version":1,"listings":[]}', 'not json',
+    catalogue([committed('BONA-005', { price: price(7_200_000) })])];
+  let i = 0;
+  const fetch = async () => {
+    const a = answers[i++];
+    if (a instanceof Error) throw a;
+    if (Array.isArray(a)) return new Response('', { status: a.status });
+    return new Response(typeof a === 'string' ? a : JSON.stringify(a), { status: 200 });
+  };
+  const logs = [];
+  const feed = createPublishedListings({ siteUrl: SITE, fetch, now: () => t, log: (o) => logs.push(o) });
+  assert.equal(await feed.refresh(), true);
+  for (const reason of ['network', 'http_503', 'invalid', 'bad_json']) {
+    t += REFRESH_MS;
+    assert.equal(await feed.refresh(), false, reason);
+    assert.equal(feed.current().get('BONA-005').price.amount, 7_150_000, `the last good catalogue stays after ${reason}`);
+    assert.equal(logs.at(-1).evt, 'listings.published_failed');
+    assert.equal(logs.at(-1).reason, reason);
+  }
+  assert.equal(logs.at(-1).failures, 4);
+  assert.doesNotMatch(JSON.stringify(logs), /7150000|7,150,000|ECONNRESET/, 'counts and reasons only');
+  // A failure is retried after RETRY_MS, not REFRESH_MS.
+  const calls = i;
+  t += RETRY_MS - 1;
+  feed.current();
+  assert.equal(i, calls);
+  t += 1;
+  feed.current();
+  await feed.refresh();
+  assert.equal(i, calls + 1);
+  assert.equal(feed.current().get('BONA-005').price.amount, 7_200_000);
+  assert.equal(feed.version(), 2);
+  assert.equal(RETRY_MS, 60_000);
+});
+
+test('the feed gives up on a slow or oversized answer', async () => {
+  const hang = (url, init) => new Promise((_, reject) => init.signal.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError'))));
+  const logs = [];
+  const slow = createPublishedListings({ siteUrl: SITE, fetch: hang, timeoutMs: 20, log: (o) => logs.push(o) });
+  assert.equal(await slow.refresh(), false);
+  assert.equal(logs.at(-1).reason, 'timeout');
+  assert.equal(FETCH_TIMEOUT_MS, 8_000);
+  const big = createPublishedListings({ siteUrl: SITE, maxBytes: 100, log: (o) => logs.push(o), fetch: async () => new Response('x'.repeat(500), { status: 200 }) });
+  assert.equal(await big.refresh(), false);
+  assert.equal(logs.at(-1).reason, 'too_big');
+  assert.ok(MAX_CATALOGUE_BYTES >= 4 * 1024 * 1024, 'the live catalogue is ~200 KB');
+  const none = createPublishedListings({ siteUrl: 'not a url', fetch: async () => { throw new Error('never'); } });
+  assert.equal(none.current(), null);
+  assert.equal(await none.refresh(), false, 'no site URL: no catalogue, never a GET');
+});
+
+test('start(): a first GET now, then one every REFRESH_MS on an unref\'d timer; stop() clears it', async () => {
+  const f = fakeFetch([catalogue([committed('BONA-001')])]);
+  const feed = createPublishedListings({ siteUrl: SITE, fetch: f.fetch });
+  const timers = [];
+  feed.start({ every: (ms, fn) => { const h = { ms, fn, cleared: false }; timers.push(h); return h; }, clear: (h) => { h.cleared = true; } });
+  await feed.refresh();
+  assert.equal(f.calls.length, 1, 'start() made the first GET; refresh() joined it');
+  assert.deepEqual(timers.map((h) => h.ms), [REFRESH_MS]);
+  feed.start({ every: () => assert.fail('a second start starts nothing') });
+  feed.stop();
+  assert.equal(timers[0].cleared, true);
+});
+
+/* ---------------- the inventory serves what the site shows ---------------- */
+
+function liveFeed(byIdCatalogue) {
+  let version = 1;
+  let map = byIdCatalogue ? parseCatalogue(byIdCatalogue) : null;
+  return {
+    current: () => map,
+    version: () => version,
+    publish(next) { map = parseCatalogue(next); version += 1; },
+  };
+}
+
+test('BONA-005: bona-api quotes the SAR 7,150,000 the site shows, not the 6,700,000 in the committed file, in every tool shape', () => {
+  const raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-010')];
+  const feed = liveFeed(catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-010', { status: 'reserved' })]));
+  const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
+  const l = inv.exact('BONA-005');
+  assert.equal(l.price.amount, 7_150_000);
+  assert.equal(inv.row(l).price_en, 'SAR 7,150,000');
+  assert.equal(inv.row(l, { assistant: true }).price_ar, '7,150,000 ر.س');
+  assert.equal(inv.card(inv.find('bona-005')).price.en, 'SAR 7,150,000');
+  assert.equal(inv.details('BONA-010', 'en').status, 'reserved', 'listing_details carries the status the site shows');
+  assert.deepEqual(inv.search({ maxPrice: '7m' }).map((x) => x.id), ['BONA-010'], 'price filters use the site price too');
+  assert.deepEqual(inv.search({ minPrice: '7.1m' }).map((x) => x.id), ['BONA-005']);
+  assert.equal(inv.count(), 2);
+});
+
+test('a listing the site does not list is not served; with no catalogue yet the committed file is served as before', () => {
+  const raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-055', { kind: 'land', type: 'land', price: price(48_000_000) })];
+  const feed = liveFeed(null);
+  const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
+  assert.equal(inv.exact('BONA-005').price.amount, 6_700_000, 'no catalogue yet: today\'s behaviour');
+  assert.equal(inv.count(), 2);
+  feed.publish(catalogue([committed('BONA-005', { price: price(7_150_000) })]));
+  assert.equal(inv.exact('BONA-055'), null, 'off the site, off bona-api');
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005']);
+  assert.equal(inv.exact('BONA-005').price.amount, 7_150_000, 'a new catalogue applies on the next call');
+  assert.equal(inv.ok(), true);
+});
+
+test('a new committed file and a new catalogue each re-apply; neither is applied twice', () => {
+  let t = 0;
+  let raw = [committed('BONA-005', { price: price(6_700_000) })];
+  const feed = liveFeed(catalogue([committed('BONA-005', { price: price(7_150_000) })]));
+  let reads = 0;
+  const inv = createInventory({ file: '/virtual.json', reloadMs: 1000, now: () => t, read: () => { reads += 1; return raw; }, published: feed });
+  const first = inv.all();
+  assert.equal(inv.all(), first, 'the same view while nothing changed');
+  raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-W026')];
+  t += 1000;
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'BONA-W026 is committed but not on the site yet');
+  assert.equal(reads, 2);
+  feed.publish(catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-W026')]));
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005', 'BONA-W026'], 'listed once the site shows it');
+});
+
+test('without a feed the inventory is exactly the committed file (the eval, the tests, BONA_PUBLISHED_LISTINGS=0)', () => {
+  const inv = createInventory({ file: WORKTREE_LISTINGS });
+  const file = JSON.parse(fs.readFileSync(WORKTREE_LISTINGS, 'utf8'));
+  assert.deepEqual(inv.all(), file);
+});
+
+/* ---------------- config + wiring ---------------- */
+
+test('BONA_PUBLISHED_LISTINGS: on in production (the VPS unit sets NODE_ENV=production), off elsewhere, 0/1 override', () => {
+  const on = (env) => loadConfig({ env, ids: {} }).publishedListings;
+  assert.equal(on({}), false, 'tests and the eval never reach the network');
+  assert.equal(on({ NODE_ENV: 'production' }), true);
+  assert.equal(on({ NODE_ENV: 'production', BONA_PUBLISHED_LISTINGS: '0' }), false, 'the kill switch');
+  assert.equal(on({ BONA_PUBLISHED_LISTINGS: '1' }), true);
+});
+
+test('createApp: the inventory reads through the feed when the config turns it on, and not otherwise', async () => {
+  const raw = [committed('BONA-005', { price: price(6_700_000) })];
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-published-'));
+  const file = path.join(dir, 'listings.json');
+  fs.writeFileSync(file, JSON.stringify(raw));
+  const feed = liveFeed(catalogue([committed('BONA-005', { price: price(7_150_000) })]));
+  const config = {
+    port: 0, host: '127.0.0.1', siteUrl: SITE, publicApi: 'https://api.example.com', dataDir: dir, inventoryFile: file,
+    origins: [SITE], maxBodyBytes: 16 * 1024, env: {}, retellMock: true, chatRatePerMin: 30, tokenRatePerMin: 6,
+    toolRatePerMin: 600, toolAuthFailRatePerMin: 10, maxChatsPerDay: 300, maxCallsPerDay: 60, maxTurnsPerSession: 40, trustedProxies: [],
+  };
+  const apps = [];
+  try {
+    const on = createApp({ config: { ...config, publishedListings: true }, publishedListings: feed, sendWhatsApp: async () => ({ ok: true }), log: () => {} });
+    apps.push(on);
+    assert.equal(on.publishedListings, feed);
+    assert.equal(on.inventory.exact('BONA-005').price.amount, 7_150_000);
+    const off = createApp({ config: { ...config, dataDir: fs.mkdtempSync(path.join(dir, 'off-')), publishedListings: false }, sendWhatsApp: async () => ({ ok: true }), log: () => {} });
+    apps.push(off);
+    assert.equal(off.publishedListings, null);
+    assert.equal(off.inventory.exact('BONA-005').price.amount, 6_700_000);
+  } finally {
+    for (const app of apps) {
+      await new Promise((r) => app.server.listen(0, '127.0.0.1', r));
+      await new Promise((r) => app.server.close(r));
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -1,0 +1,235 @@
+/**
+ * Published listings: the price and status of every listing AS THE LIVE SITE SHOWS THEM (DESIGN §1.1: answer from the
+ * website only, published prices, never an unpublished one).
+ *
+ * Why this exists. src/data/listings.json in git is not what the site shows. The deploy (.github/workflows/deploy.yml,
+ * on every push to main and daily at 06:00 Riyadh) runs scripts/sync-listings.mjs in the build runner: status, price
+ * and tour come from TK's public list, plots that cross the land cap are dropped, and the site is built from that copy.
+ * Nothing is committed back. bona-api reads the committed file (the VPS checkout, pulled every 5 min), so on
+ * 5 Dec 2026 it quoted BONA-005 at SAR 6,700,000 while the site said 7,150,000. The site publishes the listings it was
+ * built from at /social-catalogue.json (src/pages/social-catalogue.json.ts: every listing, through publicListing()),
+ * so bona-api reads that, the same refreshed data the pages were built from.
+ *
+ * Rules:
+ *   - price and status come from the catalogue; every other field from the committed file (the catalogue carries no
+ *     descriptions, brochure or map). A listing the catalogue does not list is not served: the site's sync took it
+ *     off (the land cap), or it was committed after the last build and is not on the site yet;
+ *   - no catalogue yet (the site unreachable since start, or the switch off): the committed file, as before;
+ *   - a catalogue is used whole or not at all (parseCatalogue): one that does not parse, lists nothing or carries one
+ *     value it cannot vouch for is a failed refresh, and the last good one stays;
+ *   - refreshed every REFRESH_MS (start(): the real server's own loop, like lib/wa-link.mjs) and on use when due,
+ *     RETRY_MS after a failure; callers never wait on the network. Logs carry counts and reasons, never content.
+ * Zero dependencies: global fetch, AbortController, TextDecoder.
+ */
+
+export const CATALOGUE_PATH = '/social-catalogue.json';
+/** The inventory's own reload interval (lib/inventory.mjs RELOAD_MS). */
+export const REFRESH_MS = 10 * 60_000;
+export const RETRY_MS = 60_000;
+export const FETCH_TIMEOUT_MS = 8_000;
+/** The live catalogue is ~200 KB for 55 listings. */
+export const MAX_CATALOGUE_BYTES = 8 * 1024 * 1024;
+const MAX_LISTINGS = 5_000;
+/** The id shape the site-facts index trusts (lib/site-facts.mjs). */
+const ID_RE = /^BONA-[A-Z0-9-]{1,20}$/;
+const STATUSES = new Set(['available', 'reserved', 'sold']);
+const PERIODS = new Set(['month', 'year']);
+
+class CatalogueError extends Error {
+  constructor(reason, detail = reason) { super(`catalogue: ${detail}`); this.reason = reason; }
+}
+
+/** The catalogue on `siteUrl` (bona-api's cfg.siteUrl), or null for a URL it cannot trust. */
+export function catalogueUrl(siteUrl) {
+  if (typeof siteUrl !== 'string') return null;
+  let base;
+  try { base = new URL(siteUrl); } catch { return null; }
+  if ((base.protocol !== 'https:' && base.protocol !== 'http:') || base.username || base.password) return null;
+  return `${base.origin}${base.pathname.replace(/\/+$/, '')}${CATALOGUE_PATH}`;
+}
+
+const isAmount = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+const optionalBool = (v) => v === undefined || typeof v === 'boolean';
+
+/** The price exactly as the site prints it (src/lib/i18n.ts formatPrice), or a CatalogueError. */
+function checkPrice(p, id) {
+  if (p === null) return null;
+  if (typeof p !== 'object' || Array.isArray(p)) throw new CatalogueError('invalid', `${id} price is not an object`);
+  if (!(p.amount === null || p.amount === undefined || isAmount(p.amount))) throw new CatalogueError('invalid', `${id} price amount`);
+  if (!(typeof p.currency === 'string' && /^[A-Z]{3}$/.test(p.currency))) throw new CatalogueError('invalid', `${id} price currency`);
+  if (!optionalBool(p.from) || !optionalBool(p.onRequest)) throw new CatalogueError('invalid', `${id} price flags`);
+  if (!(p.period === null || p.period === undefined || PERIODS.has(p.period))) throw new CatalogueError('invalid', `${id} price period`);
+  if (!(p.subsidisedAmount === null || p.subsidisedAmount === undefined || isAmount(p.subsidisedAmount))) throw new CatalogueError('invalid', `${id} subsidised amount`);
+  return { ...p };
+}
+
+/**
+ * The catalogue (parsed JSON) → Map(id → { status, price }), in its order. Throws a CatalogueError (reason 'invalid')
+ * for anything it cannot vouch for, so a catalogue is never used in part.
+ */
+export function parseCatalogue(json) {
+  if (!json || typeof json !== 'object' || Array.isArray(json)) throw new CatalogueError('invalid', 'not an object');
+  if (json.version !== 1) throw new CatalogueError('invalid', `version ${json.version}`);
+  const list = json.listings;
+  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_LISTINGS) throw new CatalogueError('invalid', 'no listings');
+  const byId = new Map();
+  for (const l of list) {
+    const id = l?.id;
+    if (typeof id !== 'string' || !ID_RE.test(id)) throw new CatalogueError('invalid', 'a listing without a listing id');
+    if (byId.has(id)) throw new CatalogueError('invalid', `${id} twice`);
+    if (!STATUSES.has(l.status)) throw new CatalogueError('invalid', `${id} status`);
+    byId.set(id, { status: l.status, price: checkPrice(l.price ?? null, id) });
+  }
+  return byId;
+}
+
+/**
+ * What bona-api serves: each committed listing the site lists, with the site's price and status; a listing the site
+ * does not list is left out, and the catalogue never adds one. Neither input is mutated.
+ * @param {object[]} listings  the committed listings.json
+ * @param {Map<string, { status: string, price: object|null }>} byId  parseCatalogue()
+ */
+export function applyPublished(listings, byId) {
+  const out = [];
+  for (const l of Array.isArray(listings) ? listings : []) {
+    const site = byId.get(l?.id);
+    if (!site) continue;
+    out.push({ ...l, status: site.status, price: site.price === null ? null : { ...site.price } });
+  }
+  return out;
+}
+
+/** The body as text, at most `maxBytes` (by its header, then by what arrives). */
+async function readCapped(res, maxBytes) {
+  const declared = Number(res.headers?.get?.('content-length'));
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    res.body?.cancel?.().catch(() => {});
+    throw new CatalogueError('too_big');
+  }
+  if (!res.body?.getReader) {
+    const text = await res.text();
+    if (Buffer.byteLength(text) > maxBytes) throw new CatalogueError('too_big');
+    return text;
+  }
+  const reader = res.body.getReader();
+  const chunks = [];
+  let size = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > maxBytes) {
+      reader.cancel().catch(() => {});
+      throw new CatalogueError('too_big');
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * @param {{ siteUrl?: string, fetch?: typeof globalThis.fetch, now?: () => number, refreshMs?: number,
+ *   retryMs?: number, timeoutMs?: number, maxBytes?: number, log?: (o: object) => void }} [opts]
+ * @returns {{ url: string|null, current(): Map|null, version(): number, refresh(): Promise<boolean>,
+ *   start(o?: { every?: Function, clear?: Function }): void, stop(): void }}
+ *   current: the last good catalogue (null before the first), starting a refresh when one is due;
+ *   version: +1 each time a catalogue with different content is accepted; refresh: one GET now, or the one in flight.
+ */
+export function createPublishedListings({
+  siteUrl, fetch = globalThis.fetch, now = () => Date.now(), refreshMs = REFRESH_MS, retryMs = RETRY_MS,
+  timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_CATALOGUE_BYTES, log = () => {},
+} = {}) {
+  const url = catalogueUrl(siteUrl);
+  let byId = null;
+  let signature = '';
+  let version = 0;
+  let attemptedAt = null;
+  let lastOk = false;
+  let failures = 0;
+  let inflight = null;
+  let loop = null;
+
+  async function getOnce() {
+    const ac = new AbortController();
+    let timer;
+    const timeout = new Promise((_, reject) => {
+      timer = setTimeout(() => { ac.abort(); reject(new CatalogueError('timeout')); }, timeoutMs);
+    });
+    timeout.catch(() => {});
+    let res = null;
+    try {
+      res = await Promise.race([
+        Promise.resolve().then(() => fetch(url, {
+          method: 'GET', redirect: 'follow', signal: ac.signal,
+          headers: { accept: 'application/json', 'user-agent': 'bona-api (published listings)' },
+        })),
+        timeout,
+      ]);
+      if (res.status !== 200) {
+        res.body?.cancel?.().catch(() => {});
+        throw new CatalogueError(`http_${res.status}`);
+      }
+      const text = await Promise.race([readCapped(res, maxBytes), timeout]);
+      let json;
+      try { json = JSON.parse(text); } catch { throw new CatalogueError('bad_json'); }
+      return parseCatalogue(json);
+    } catch (err) {
+      if (ac.signal.aborted) res?.body?.cancel?.().catch(() => {});
+      throw err instanceof CatalogueError ? err : new CatalogueError(ac.signal.aborted ? 'timeout' : 'network');
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function refresh() {
+    if (!url) return Promise.resolve(false);
+    if (inflight) return inflight;
+    attemptedAt = now();
+    inflight = getOnce().then((next) => {
+      lastOk = true;
+      failures = 0;
+      const sig = JSON.stringify([...next]);
+      if (sig !== signature) {
+        signature = sig;
+        byId = next;
+        version += 1;
+        log({ level: 'info', evt: 'listings.published', count: next.size, version });
+      }
+      return true;
+    }, (err) => {
+      lastOk = false;
+      failures += 1;
+      log({ level: 'warn', evt: 'listings.published_failed', reason: err?.reason ?? 'network', failures, serving: byId ? 'last_catalogue' : 'committed_file' });
+      return false;
+    }).finally(() => { inflight = null; });
+    return inflight;
+  }
+
+  function due() {
+    if (!url || inflight) return false;
+    if (attemptedAt === null) return true;
+    return now() - attemptedAt >= (lastOk ? refreshMs : retryMs);
+  }
+
+  return {
+    url,
+    current() {
+      if (due()) refresh();
+      return byId;
+    },
+    version: () => version,
+    refresh,
+    /** The real server's loop: a first GET now, then one every `refreshMs` (unref'd). A second call starts nothing. */
+    start({ every = null, clear = null } = {}) {
+      if (loop || !url) return;
+      const on = every ?? ((ms, fn) => { const h = setInterval(fn, ms); h.unref?.(); return h; });
+      loop = { clear: clear ?? ((h) => clearInterval(h)), handle: on(refreshMs, () => { refresh(); }) };
+      refresh();
+    },
+    stop() {
+      if (!loop) return;
+      loop.clear(loop.handle);
+      loop = null;
+    },
+  };
+}
