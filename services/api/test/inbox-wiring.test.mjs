@@ -1224,6 +1224,26 @@ test('T14 wiring: the team gets the owner test, so his own number is a client\'s
   }
 });
 
+test('T14 wiring: the team stamps a switch with the app\'s clock, so the owner\'s test floor is the moment it went on, whatever the wall clock says', async () => {
+  // The poller joins his chat only from owner_as_client's `updated` stamp (wa-poller.mjs testSince). Built without
+  // the app's clock, the team stamped the wall clock: this rig's T14 e2e failed from 2026-12-03 12:00 Riyadh on.
+  const h = rig14();
+  try {
+    const { app, db } = h;
+    app.team.setSetting('owner_as_client', '1');
+    const stamp = db.db.prepare("SELECT updated FROM settings WHERE key = 'owner_as_client'").get().updated;
+    assert.equal(stamp, h.now, `stamped at the app clock (${new Date(h.now).toISOString()}), not the wall clock (${new Date(stamp).toISOString()})`);
+    const owner = () => db.listLeads({ limit: 10 }).find((l) => l.phone_e164 === OWNER14);
+    await h.poll(h.rec(OWNER14, 'O-0', 'written before the test went on', { at: h.now - 5_000 }));
+    assert.equal(owner(), undefined, 'what he wrote before the switch stays out (DESIGN §3.1)');
+    h.advance(10_000);
+    await h.poll(h.rec(OWNER14, 'O-1', 'written after it', { at: h.now - 5_000 }));
+    assert.equal(owner()?.inbox_via, 'owner_test', 'what he writes after it joins his test chat');
+  } finally {
+    await h.close();
+  }
+});
+
 test('T14 wiring: the brain\'s own alerts reach notes.alert exactly as the brain sent them (brain_out quota/auth, brain_spend 80, 100, day and month stop, brain_bug); quota/auth push the owners with reason brain', async () => {
   const QUOTA = { status: 429, json: { error: { type: 'insufficient_quota', code: 'insufficient_quota' } } };
   const AUTH = { status: 401, json: { error: { type: 'invalid_request_error', code: 'invalid_api_key' } } };
@@ -1465,6 +1485,8 @@ test('T14 e2e: the owner\'s test lead is answered by the brain; a legacy lead (d
     const { app } = h;
     app.team.setSetting('dana_enabled', '1');
     app.team.setSetting('owner_as_client', '1');
+    // He writes after turning his test on: the switch's stamp (the app clock) is his chat's history floor.
+    h.advance(10_000);
     await h.poll(h.rec(OWNER14, 'O-1', 'Hi, I am looking for a villa'));
     const ownerLead = h.db.listLeads({ limit: 10 }).find((l) => l.phone_e164 === OWNER14);
     assert.ok(ownerLead, 'his test chat joined');
