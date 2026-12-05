@@ -138,26 +138,86 @@ test('fetchAllRows reads every page until a short one, asking TK for its largest
   const rows = await fetchAllRows('https://tk.example.com/api/public/properties', { fetchPage: tk.fetchPage });
   assert.equal(rows.length, 450);
   assert.deepEqual(rows.map((r) => r.id), tkRows(450).map((r) => r.id), 'every row once, in TK order');
-  assert.deepEqual(tk.asked, [{ limit: PAGE_SIZE, offset: 0 }, { limit: PAGE_SIZE, offset: 200 }, { limit: PAGE_SIZE, offset: 400 }]);
+  const pass = [{ limit: PAGE_SIZE, offset: 0 }, { limit: PAGE_SIZE, offset: 200 }, { limit: PAGE_SIZE, offset: 400 }];
+  assert.deepEqual(tk.asked, [...pass, ...pass], 'a list of more than one page is read twice (see below)');
   assert.equal(PAGE_SIZE, 200, "TK's MAX_LIMIT: today's ~70 rows come in one request");
+  const one = tkPages(tkRows(69));
+  assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: one.fetchPage })).length, 69);
+  assert.deepEqual(one.asked, [{ limit: PAGE_SIZE, offset: 0 }], 'one page is one query: read once');
 });
 
 test('fetchAllRows follows the page size TK answers with, and stops on an empty page after a full one', async () => {
   const tk = tkPages(tkRows(6), { max: 3 });
   const rows = await fetchAllRows('https://tk.example.com/api/public/properties', { fetchPage: tk.fetchPage });
   assert.deepEqual(rows.map((r) => r.id), ['R-0', 'R-1', 'R-2', 'R-3', 'R-4', 'R-5']);
-  assert.deepEqual(tk.asked.map((a) => a.offset), [0, 3, 6], 'steps by the limit TK answered (3), not the one asked for');
+  assert.deepEqual(tk.asked.map((a) => a.offset), [0, 3, 6, 0, 3, 6], 'steps by the limit TK answered (3), not the one asked for');
 });
 
-test('fetchAllRows keeps one row per id when pages overlap (TK filters after its offset)', async () => {
-  const pages = [
+// Codex review of PR #108, round 5. TK's pages never share a row: its filters (status, requires_approval) run in the
+// database query, before the offset, and the sanitizer after it drops nothing more (tk src/public-properties.js). A row
+// on two pages means the list moved between two reads: an edit moves a row to the top (order=updated_at.desc), the rows
+// above it shift down one, and the edited row is read on neither page. A short last page made only of such a row used to
+// end the read with exit 0 (Codex: the page-one changes were written, and a plot whose over-cap price sat on the row that
+// was never read kept its committed price). A row seen twice now fails the read, on a short page as on a full one.
+test('fetchAllRows: a row on two pages fails the call (TK\'s list moved while it was read), on a short last page too', async () => {
+  const pages = (...list) => { let i = 0; return async () => list[i++]; };
+  const api = 'https://tk.example.com/p';
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages(
     { data: tkRows(3), limit: 3, offset: 0, count: 3 },
     { data: [...tkRows(1, 2), ...tkRows(2, 3)], limit: 3, offset: 3, count: 3 },
-    { data: tkRows(1, 5), limit: 3, offset: 6, count: 1 },
-  ];
-  let i = 0;
-  const rows = await fetchAllRows('https://tk.example.com/p', { fetchPage: async () => pages[i++] });
-  assert.deepEqual(rows.map((r) => r.id), ['R-0', 'R-1', 'R-2', 'R-3', 'R-4', 'R-5']);
+  ) }), /^Error: TK page 2 \(offset 3\): row R-2 was on an earlier page \(TK's list changed while it was read\)$/);
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages(
+    { data: tkRows(3), limit: 3, offset: 0, count: 3 },
+    { data: tkRows(1, 2), limit: 3, offset: 3, count: 1 },
+  ) }), /^Error: TK page 2 \(offset 3\): row R-2 was on an earlier page/, 'a short last page made only of a row already read');
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: [...tkRows(2), tkRows(1)[0]], limit: 3, offset: 0, count: 3 }) }),
+    /^Error: TK page 1 \(offset 0\): row R-0 twice on one page$/);
+});
+
+// Codex review of PR #108, round 5: a body without TK's paging fields was taken for the whole list, so a cut-down answer
+// ended the read with exit 0. Over HTTP every page must now carry TK's whole envelope, { data, limit, offset, count }
+// (tk src/public-properties.js always sends all four), with `limit` no larger than the page size asked for (the Claude
+// review of 356ca67: a larger one was trusted). Only a source that cannot page (a data: URL in these tests) may answer
+// with a bare list.
+test('fetchAllRows over HTTP: a page without TK\'s envelope, or with a page size larger than asked for, fails the call', async () => {
+  const one = (body) => fetchAllRows('https://tk.example.com/p', { fetchPage: async () => body });
+  await assert.rejects(one(tkRows(3)), /^Error: TK page 1 \(offset 0\): a bare list, not TK's paged answer \{ data, limit, offset, count \}$/);
+  await assert.rejects(one([]), /a bare list/);
+  await assert.rejects(one({ data: tkRows(3) }), /^Error: TK page 1 \(offset 0\): limit undefined \(asked for 200\)$/);
+  await assert.rejects(one({ data: tkRows(3), limit: 200, count: 3 }), /^Error: TK page 1 \(offset 0\): TK answered offset undefined when asked for 0$/);
+  await assert.rejects(one({ data: tkRows(3), limit: 200, offset: 0 }), /^Error: TK page 1 \(offset 0\): count undefined but 3 row\(s\)$/);
+  await assert.rejects(one({ data: tkRows(3), limit: 400, offset: 0, count: 3 }), /limit 400 \(asked for 200\)/);
+  await assert.rejects(one({ data: tkRows(3), limit: 0, offset: 0, count: 3 }), /limit 0 \(asked for 200\)/);
+  await assert.rejects(one({ data: tkRows(3), limit: '200', offset: 0, count: 3 }), /limit "200" \(asked for 200\)/);
+  assert.equal((await one({ data: tkRows(3), limit: 200, offset: 0, count: 3 })).length, 3);
+});
+
+// A row TK takes off its public list while the list is read (a status set to Rented, an approval flag) leaves no trace on
+// the pages: the rows after it shift up one, and the row that crosses the page boundary is read on neither page. So a list
+// of more than one page is read a second time, and both reads must list the same rows in the same order; the rows used
+// are the second read's. One page (69 rows of 200 on 5 Dec) comes from one query and is read once.
+test('fetchAllRows reads a list of more than one page twice; two reads that differ fail the call', async () => {
+  const rows = tkRows(7);
+  let calls = 0;
+  const fetchPage = async (url) => {
+    const offset = Number(new URL(url).searchParams.get('offset'));
+    if (++calls === 2) rows.splice(1, 1); // R-1 leaves TK's list once page 1 is read: R-3 is read on neither page
+    const data = rows.slice(offset, offset + 3);
+    return { data, limit: 3, offset, count: data.length };
+  };
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage }),
+    /^Error: TK's list changed while it was read: a second read of its 3 pages listed other rows$/);
+  assert.equal(calls, 6);
+  let n = 0;
+  const later = tkRows(5).map((r) => ({ ...r }));
+  const edits = async (url) => {
+    const offset = Number(new URL(url).searchParams.get('offset'));
+    if (++n === 3) later[4].price = 'SAR 9,000,000'; // a price edited between the two reads, the order the same
+    const data = later.slice(offset, offset + 3);
+    return { data, limit: 3, offset, count: data.length };
+  };
+  const got = await fetchAllRows('https://tk.example.com/p', { fetchPage: edits });
+  assert.equal(got.find((r) => r.id === 'R-4').price, 'SAR 9,000,000', 'the second read is the one used');
 });
 
 test('fetchAllRows: a page that fails fails the call, naming the page and its offset', async () => {
@@ -179,8 +239,8 @@ test('fetchAllRows is bounded: a list longer than maxPages fails instead of pagi
 test('fetchAllRows refuses a server that ignores the offset or repeats a page', async () => {
   const ignores = async () => ({ data: tkRows(2), limit: 2, offset: 0, count: 2 });
   await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: ignores }), /TK page 2 \(offset 2\): TK answered offset 0 when asked for 2/);
-  const repeats = async () => ({ data: tkRows(2), limit: 2, count: 2 });
-  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: repeats }), /TK page 2 \(offset 2\): .*repeated a page/);
+  const repeats = async (url) => ({ data: tkRows(2), limit: 2, offset: Number(new URL(url).searchParams.get('offset')), count: 2 });
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: repeats }), /TK page 2 \(offset 2\): row R-0 was on an earlier page/);
 });
 
 // Owner decision 6 Dec 2026 on PR #108 ("Stop the deploy"): a page sequence that does not add up is a failed read, like
@@ -200,7 +260,7 @@ test('fetchAllRows: a page sequence that does not add up fails the call', async 
   await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: [null], limit: 3, offset: 0, count: 1 }) }), /row 1 has no id/);
   await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: [], limit: 200, offset: 0, count: 0 }) }), /TK's list came back empty/,
     'an empty list (TK lists ~70 rows; its handler answers [] when its own query returns no array)');
-  await assert.rejects(fetchAllRows(api, { fetchPage: async () => [] }), /came back empty/, 'an empty bare array');
+  await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => [] }), /came back empty/, 'an empty bare array');
   await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [] }) }), /came back empty/);
 });
 
@@ -226,9 +286,9 @@ test('fetchJson: an HTTP error, a body that is not JSON, no answer in time and a
   try { assert.deepEqual(await fetchJson(ok.url), { data: [{ id: 'A' }] }); } finally { await ok.close(); }
 });
 
-test('fetchAllRows: a bare array, or a source that cannot page (a data: URL), is the whole list in one request', async () => {
+test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in one request, a bare array or { data }', async () => {
   let calls = 0;
-  const bare = await fetchAllRows('https://tk.example.com/p', { fetchPage: async () => { calls++; return tkRows(250); } });
+  const bare = await fetchAllRows('data:application/json,[]', { fetchPage: async () => { calls++; return tkRows(250); } });
   assert.equal(bare.length, 250);
   const asked = [];
   const data = await fetchAllRows('data:application/json,{}', { fetchPage: async (u) => { asked.push(u); return { data: tkRows(250) }; } });
@@ -236,6 +296,7 @@ test('fetchAllRows: a bare array, or a source that cannot page (a data: URL), is
   assert.deepEqual(asked, ['data:application/json,{}'], 'no limit/offset glued onto a data: URL');
   assert.equal(calls, 1);
   await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: async () => ({ rows: [] }) }), /unexpected payload shape/);
+  await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => [...tkRows(2), tkRows(1)[0]] }), /row R-0 twice on one page/);
 });
 
 /**
@@ -274,8 +335,8 @@ test('the deploy sync updates a listing that sits on a later page of TK\'s list'
     const { status, out, stderr, asked } = await syncOverHttp(dir, rows, { max: 2 });
     assert.equal(status, 0, stderr);
     assert.equal(stderr, '');
-    assert.deepEqual(asked.map((a) => a.offset), [0, 2, 4, 6], 'pages until the empty one after the last full page');
-    assert.match(out, /sync: 6 API rows in 4 pages, 2 matched, 3 change\(s\)/);
+    assert.deepEqual(asked.map((a) => a.offset), [0, 2, 4, 6, 0, 2, 4, 6], 'pages until the empty one after the last full page, twice');
+    assert.match(out, /sync: 6 API rows in 4 pages \(read twice\), 2 matched, 3 change\(s\)/);
     const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
     assert.equal(after['BONA-T8'].price.amount, 7_150_000, 'the last page reaches listings.json');
     assert.equal(after['BONA-T9'].status, 'reserved');
@@ -335,6 +396,35 @@ test('a page that is not JSON, or whose count does not add up, stops the run the
       assert.match(stderr, FAILED);
       assert.match(stderr, why);
       assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+// Codex review of PR #108, round 5, the CLI regression it asked for: a short second page made only of a row already read,
+// or an answer without TK's paging fields, used to end the read with exit 0. The page-one changes were written, and the
+// plot whose over-cap TK price was on the row never read (LND-42 here) kept its committed SAR 40m and its place.
+test('a short last page of a row already read, or an answer without TK\'s envelope, stops the run: exit 1, listings.json byte for byte', async () => {
+  const rows = [{ id: 'VIL-40', status: 'sold', price: 'SAR 2,000,000' }, { id: 'APT-41', status: 'reserved', price: 'SAR 1,100,000' },
+    { id: 'LND-42', status: 'available', price: 'SAR 55,000,000' }];
+  for (const [answer, why] of [
+    [(offset) => (offset === 2 ? { data: [rows[1]], limit: 2, offset: 2, count: 1 } : null), /^sync FAILED: TK page 2 \(offset 2\): row APT-41 was on an earlier page/],
+    [(offset) => (offset === 0 ? { data: rows } : null), /^sync FAILED: TK page 1 \(offset 0\): limit undefined \(asked for 200\)/],
+    [(offset) => (offset === 0 ? rows : null), /^sync FAILED: TK page 1 \(offset 0\): a bare list/],
+  ]) {
+    const dir = tree([
+      listing('BONA-T40', 'VIL-40', { type: 'villa', kind: 'house' }),
+      listing('BONA-T41', 'APT-41', { type: 'apartment', kind: 'apartment' }),
+      listing('BONA-T42', 'LND-42', { type: 'land', kind: 'land', price: { amount: 40_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    ]);
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+    try {
+      const { status, out, stderr } = await syncOverHttp(dir, rows, { max: 2, answer });
+      assert.equal(status, 1, `${why}: ${stderr}${out}`);
+      assert.match(stderr, FAILED);
+      assert.match(stderr, why);
+      assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
+      assert.deepEqual(fs.readdirSync(path.join(dir, 'src/data')), ['listings.json'], 'no temp file left behind');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 });
@@ -518,8 +608,70 @@ test('the price parser reads every currency SAR_RATE has a rate for, as code or 
     assert.deepEqual(parsePrice(text), { amount, currency, currencies: currency ? [currency] : [] }, text);
   }
   for (const text of ['Upon Request', 'Price on request', '', 'Call the office']) assert.equal(parsePrice(text), null, text);
-  assert.deepEqual(parsePrice('EUR 2,000,000 (SAR 8,100,000)'), { amount: 2_000_000, currency: 'EUR', currencies: ['EUR', 'SAR'] });
+  assert.deepEqual(parsePrice('EUR 2,000,000 (SAR 8,100,000)'), { unreadable: 'more than one figure', currency: 'EUR', currencies: ['EUR', 'SAR'] },
+    'two figures: the parser cannot tell which one is the price (round 5)');
   assert.deepEqual(parsePrice(3_552_000), { amount: 3_552_000, currency: null, currencies: [] });
+});
+
+// Codex review of PR #108, round 5 (and the Claude review of 356ca67): the parser took the first run of digits, so
+// "GBP 11 000 000" read as GBP 11, "SAR 55m" as SAR 55, "EUR 13.000.000" as EUR 13, "55٬000٬000" as 55, and
+// "SAR -100,000" as SAR 100,000. A plot over the cap written in one of these shapes went on the site at the small figure
+// (the owner's land rule, 2026-09-06: at or above SAR 50m, or without a price that can be read, it is off the site).
+// The parser now reads one whole figure (digits, commas in groups of three, a decimal part) or says it cannot:
+// { unreadable: why }. Such a plot comes off the site; a house keeps its price, as for a currency change.
+test('the price parser reads one whole figure, or says why it cannot', () => {
+  for (const [text, why] of [
+    ['GBP 11 000 000', 'more than one figure'], ['SAR 55 000 000', 'more than one figure'], ['EUR 13.000.000', 'more than one figure'],
+    ['55٬000٬000', 'more than one figure'], ['SAR 1,000,000 - 1,500,000', 'more than one figure'], ['11,00,000', 'more than one figure'],
+    ['1,2,3', 'more than one figure'], ['SAR 5,000,000 (2025)', 'more than one figure'],
+    ['SAR 55m', 'a scale word after the figure'], ['SAR 55 M', 'a scale word after the figure'], ['SAR 7.5 million', 'a scale word after the figure'],
+    ['55 Million SAR', 'a scale word after the figure'], ['SAR 750k', 'a scale word after the figure'], ['SAR 1.2bn', 'a scale word after the figure'],
+    ['SAR 55 mn.', 'a scale word after the figure'], ['55 مليون ريال', 'a scale word after the figure'], ['500 ألف', 'a scale word after the figure'],
+    ['SAR -100,000', 'a minus sign before the figure'], ['SAR −100,000', 'a minus sign before the figure'],
+    ['٥٥٬٠٠٠٬٠٠٠ ريال', 'Arabic-Indic digits'], ['SAR ٥٥ مليون', 'Arabic-Indic digits'],
+    ['SAR 55', 'a figure under 1,000'], ['EUR 13.000', 'a figure under 1,000'], ['SAR 7.5', 'a figure under 1,000'], [55, 'a figure under 1,000'],
+  ]) {
+    const p = parsePrice(text);
+    assert.equal(p?.unreadable, why, JSON.stringify(text));
+    assert.equal('amount' in p, false, `${JSON.stringify(text)}: no amount to misuse`);
+  }
+  assert.deepEqual(parsePrice('GBP 11 000 000'), { unreadable: 'more than one figure', currency: 'GBP', currencies: ['GBP'] });
+  // A currency code is no scale word, glued to the figure or not; a period or a note after the figure is fine.
+  for (const [text, amount, currency] of [
+    ['11,000,000 GBP', 11_000_000, 'GBP'], ['1,000,000 BHD', 1_000_000, 'BHD'], ['1,000,000 MAD', 1_000_000, 'MAD'], ['1,000,000 KWD', 1_000_000, 'KWD'],
+    ['SAR 90,000/year', 90_000, 'SAR'], ['SAR 14,300,000 (Starting - Rayana)', 14_300_000, 'SAR'], ['Villa - SAR 2,000,000', 2_000_000, 'SAR'],
+    ['SAR 1,450,000.50', 1_450_000.5, 'SAR'], ['SAR 1,000', 1_000, 'SAR'],
+  ]) {
+    assert.deepEqual(parsePrice(text), { amount, currency, currencies: [currency] }, text);
+  }
+  for (const text of ['SAR 0', '0', 0, -100_000]) assert.equal(parsePrice(text), null, `${JSON.stringify(text)}: no price, as before`);
+});
+
+test('a plot whose TK price cannot be read in full comes off the site; a house keeps its price', () => {
+  const plot = (id, ref) => listing(id, ref, { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } });
+  const shapes = ['GBP 11 000 000', 'SAR -100,000', 'SAR 55m', 'SAR 55 000 000', 'EUR 13.000.000', '55٬000٬000', '٥٥٬٠٠٠٬٠٠٠', 'SAR 55', 55];
+  const dir = tree([
+    ...shapes.map((_, i) => plot(`BONA-T5${i}`, `LND-5${i}`)),
+    plot('BONA-T60', 'LND-60'),
+    listing('BONA-T61', 'VIL-61', { type: 'villa', kind: 'house' }),
+  ]);
+  try {
+    const out = sync(dir, [
+      ...shapes.map((price, i) => ({ id: `LND-5${i}`, status: 'available', price, currency: 'SAR' })),
+      { id: 'LND-60', status: 'available', price: 'SAR 9,500,000', currency: 'SAR' },
+      { id: 'VIL-61', status: 'reserved', price: 'SAR 7.5M', currency: 'SAR' },
+    ]);
+    shapes.forEach((price, i) => {
+      assert.match(out, new RegExp(`BONA-T5${i} REMOVED — land: TK's price ${JSON.stringify(String(price)).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} cannot be read in full \\(`), String(price));
+    });
+    assert.match(out, /BONA-T50 REMOVED — land: TK's price "GBP 11 000 000" cannot be read in full \(more than one figure\), so the cap cannot be checked/);
+    assert.match(out, /sync: BONA-T61 price "SAR 7\.5M" cannot be read in full \(a scale word after the figure\) — price left unchanged/);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(after), ['BONA-T60', 'BONA-T61'], 'every plot whose price cannot be read is off the site');
+    assert.equal(after['BONA-T60'].price.amount, 9_500_000);
+    assert.equal(after['BONA-T61'].price.amount, 1_000_000, 'a house keeps its price');
+    assert.equal(after['BONA-T61'].status, 'reserved', 'and its status still comes from TK');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a plot TK prices in GBP, or in any currency SAR_RATE knows, is checked against the land cap at its SAR value', () => {

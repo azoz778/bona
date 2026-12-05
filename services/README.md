@@ -363,10 +363,11 @@ copy in memory; a *first* load that yields nothing makes `/health` answer
 
 The committed file is not what the site shows. The deploy (`deploy.yml`) runs
 `scripts/sync-listings.mjs` in the build runner — status, price and tour from TK's public
-list (every page), plots over the land cap or without a published price dropped — and builds
-the site from that copy; nothing is committed back. If any page of TK's list cannot be read
-(or does not add up), the sync exits 1 and the deploy stops before it builds, so the site and
-its catalogue stay as they were (owner decision, 6 Dec 2026). So with `BONA_PUBLISHED_LISTINGS` on,
+list (every page), plots over the land cap or without a price it can read in full dropped —
+and builds the site from that copy; nothing is committed back. If any page of TK's list cannot
+be read (or does not add up, or the list moved while it was read), the sync exits 1 and the
+deploy stops before it builds, so the site and its catalogue stay as they were (owner
+decision, 6 Dec 2026). So with `BONA_PUBLISHED_LISTINGS` on,
 the API reads the live site's `/social-catalogue.json` (every built listing) at start and
 every 10 minutes (after a
 failure, the next request that comes 1 minute later or more tries again) and serves each
@@ -378,7 +379,7 @@ reached. With no catalogue yet and no kept one (the first start) it serves the f
 its land plots until the site answers: a plot is the one kind the sync takes off (the land
 cap, no published price), and only the site knows which plots it shows. A failed refresh
 keeps the last good catalogue, but once no GET has confirmed it for 30 minutes (a kept one
-counts from its `savedAt`) its plots are held back the same way until the site answers again;
+counts from its `savedAt`, which every good GET rewrites) its plots are held back the same way until the site answers again;
 houses and apartments keep the last price the site showed (journal: `listings.published`,
 `listings.published_cached`, `listings.published_failed` with `serving` =
 `last_catalogue`, `last_catalogue_without_land` or `committed_file_without_land`,

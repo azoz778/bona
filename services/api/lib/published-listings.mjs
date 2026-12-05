@@ -26,8 +26,9 @@
  *   - a last good catalogue no GET has confirmed for MAX_AGE_MS is stale (stale()): bona-api then serves it without its
  *     land plots, as with no catalogue, until the site answers again (Codex review of PR #108, round 3: a deploy that
  *     took a plot off while the GETs failed left bona-api quoting it, exact pin and all, for as long as they failed).
- *     A cache read back after a restart counts from its savedAt, when that content was first seen, so it is never taken
- *     for younger than it is; a cache without a usable savedAt is stale until the first GET answers;
+ *     Every GET that answers with a good catalogue rewrites the cache, the same content or not, so its savedAt is the last
+ *     confirmation, and a cache read back after a restart counts from it (Codex review of PR #108, round 5: it counted
+ *     from when the content was first seen); a cache without a usable savedAt is stale until the first GET answers;
  *   - refreshed every REFRESH_MS (start(): the real server's own loop, like lib/wa-link.mjs) and on use when due,
  *     RETRY_MS after a failure; callers never wait on the network. Logs carry counts and reasons, never content.
  * Zero dependencies: global fetch, AbortController, TextDecoder.
@@ -259,8 +260,11 @@ export function createPublishedListings({
         byId = next;
         version += 1;
         log({ level: 'info', evt: 'listings.published', count: next.size, version });
-        save(next);
       }
+      // Every good GET, the same content or not: the cache's savedAt is then the last confirmation, and a restart counts
+      // from it (Codex review of PR #108, round 5: the cache kept the time the content was first seen, so a restart and
+      // one 503 held the plots back although the site had confirmed them a minute before). One small file per refresh.
+      save(next);
       return true;
     }, (err) => {
       lastOk = false;

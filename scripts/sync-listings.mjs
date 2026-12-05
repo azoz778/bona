@@ -2,9 +2,10 @@
 // Refreshes status + price.amount + virtualTourUrl in src/data/listings.json from the TK public API.
 // Node 22+, ESM, no dependencies. The API is paged; the sync reads every page (fetchAllRows).
 // Any failure exits 1 and leaves listings.json as it was (owner decision 6 Dec 2026 on PR #108, "Stop the deploy"):
-// a page that fails (HTTP error, no answer in time, a body that is not JSON), a page sequence that does not add up
-// (fetchAllRows), or a crash. deploy.yml runs this before it builds and does not catch the exit code, so the deploy
-// stops and the live site, and the catalogue bona-api reads from it, stay as they were until a run reads the whole list.
+// a page that fails (HTTP error, no answer in time, a body that is not JSON), a page sequence that does not add up or a
+// list that moved while it was read (fetchAllRows), or a crash. deploy.yml runs this before it builds and does not catch
+// the exit code, so the deploy stops and the live site, and the catalogue bona-api reads from it, stay as they were until
+// a run reads the whole list.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
 // `price.onRequest` (a row TK sends without a price) and `virtualTourUrl` are ever written, and listings the
 // publication rules keep off the site are dropped; the file is rewritten only if something changed.
@@ -58,22 +59,50 @@ export function currenciesIn(text) {
 }
 
 /**
+ * No listing is priced under this (the lowest on TK's list on 5 Dec 2026 is a SAR 90,000 yearly rent), so a smaller
+ * figure is a shorthand the parser cannot read ("SAR 55" for 55m, "EUR 13.000" for 13 thousand).
+ */
+export const MIN_PRICE = 1_000;
+/** One whole figure: digits with commas in groups of three ("8,499,000") or without ("3552000"), and a decimal part. */
+const FIGURE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/;
+/** A scale word right after the figure ("55m", "7.5 million", "750k", "1.2bn", "55 مليون"); a currency code is none. */
+const SCALE = /^\s*(?:k|m|mm|mn|mio|mil|mill|million|millions|thousand|thousands|b|bn|bil|billion|billions|lakh|lakhs|crore|crores)(?![A-Za-z])|^\s*(?:ألف|الف|آلاف|الاف|مليون|ملايين|مليار)/i;
+const ARABIC_INDIC_DIGIT = /[\u0660-\u0669\u06F0-\u06F9]/;
+
+/**
  * "SAR 8,499,000", "starting from SAR 1,200,000", "1,450,000", "GBP 11,000,000", "£11,000,000", 3552000 ->
  * { amount, currency, currencies } (`currency` = the first named, null for none: TK's currency then; `currencies` = all of
  * them, see currenciesIn); null for no price: TK's own words for that ("Upon Request", "Price on request"), null, empty,
- * or no figure.
+ * no figure, or a figure of 0 or less.
+ *
+ * A figure the parser cannot read in full is { unreadable: why, currency, currencies }, with no amount: a second figure
+ * ("GBP 11 000 000", "EUR 13.000.000", "55٬000٬000", a range), a scale word after it ("SAR 55m", "7.5 million"), a minus
+ * sign before it, Arabic-Indic digits, or a figure under MIN_PRICE. Codex review of PR #108, round 5 (and the Claude
+ * review of 356ca67): the parser took the first run of digits, so a plot over the cap in one of these shapes went on the
+ * site at the small figure ("GBP 11 000 000" as GBP 11, "SAR -100,000" as SAR 100,000).
  */
 export function parsePrice(text) {
   // tk src/public-properties.js documents `price` as "numeric or string": a bare number is a price in TK's currency.
-  if (typeof text === 'number') return Number.isFinite(text) && text > 0 ? { amount: text, currency: null, currencies: [] } : null;
+  if (typeof text === 'number') {
+    if (!Number.isFinite(text) || text <= 0) return null;
+    if (text < MIN_PRICE) return { unreadable: `a figure under ${MIN_PRICE.toLocaleString('en-US')}`, currency: null, currencies: [] };
+    return { amount: text, currency: null, currencies: [] };
+  }
   if (typeof text !== 'string') return null;
   const t = text.trim();
   if (!t || /request/i.test(t)) return null;
-  const num = t.replace(/[^\d.,]/g, ' ').match(/\d[\d,]*(?:\.\d+)?/);
-  if (!num) return null;
-  const amount = Number(num[0].replace(/,/g, ''));
-  if (!Number.isFinite(amount) || amount <= 0) return null;
   const currencies = currenciesIn(t);
+  const cannot = (why) => ({ unreadable: why, currency: currencies[0] ?? null, currencies });
+  if (ARABIC_INDIC_DIGIT.test(t)) return cannot('Arabic-Indic digits');
+  const m = t.match(FIGURE);
+  if (!m) return null;
+  const after = t.slice(m.index + m[0].length);
+  if (/[-\u2212\u2013]$/.test(t.slice(0, m.index))) return cannot('a minus sign before the figure');
+  if (/\d/.test(after)) return cannot('more than one figure');
+  if (SCALE.test(after)) return cannot('a scale word after the figure');
+  const amount = Number(m[0].replace(/,/g, ''));
+  if (!Number.isFinite(amount) || amount <= 0) return null;
+  if (amount < MIN_PRICE) return cannot(`a figure under ${MIN_PRICE.toLocaleString('en-US')}`);
   return { amount, currency: currencies[0] ?? null, currencies };
 }
 
@@ -129,69 +158,96 @@ export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   }
 }
 
+/** A page's rows, checked: a data array, every row with an id, no id twice. Throws fail(why). */
+function pageRows(list, fail) {
+  if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
+  const ids = new Set();
+  list.forEach((r, i) => {
+    if (r == null || typeof r !== 'object' || r.id == null || String(r.id) === '') throw fail(`row ${i + 1} has no id`);
+    const id = String(r.id);
+    if (ids.has(id)) throw fail(`row ${id} twice on one page`);
+    ids.add(id);
+  });
+  return list;
+}
+
+/** One read of TK's paged list, page after page: { rows, pages }. Throws on the first page that does not add up. */
+async function readPages(api, fetchPage, pageSize, maxPages) {
+  const rows = [];
+  const seen = new Set();
+  let offset = 0;
+  for (let page = 1; ; page++) {
+    if (page > maxPages) throw new Error(`TK list has more than ${maxPages} pages`);
+    const fail = (why) => new Error(`TK page ${page} (offset ${offset}): ${why}`);
+    const u = new URL(api);
+    u.searchParams.set('limit', String(pageSize));
+    u.searchParams.set('offset', String(offset));
+    let json;
+    try { json = await fetchPage(u.href); } catch (e) { throw fail(e instanceof Error ? e.message : String(e)); }
+    if (Array.isArray(json)) throw fail("a bare list, not TK's paged answer { data, limit, offset, count }");
+    const list = pageRows(json?.data, fail);
+    if (!Number.isInteger(json.limit) || json.limit < 1 || json.limit > pageSize) throw fail(`limit ${JSON.stringify(json.limit)} (asked for ${pageSize})`);
+    if (json.offset !== offset) throw fail(`TK answered offset ${JSON.stringify(json.offset)} when asked for ${offset}`);
+    if (json.count !== list.length) throw fail(`count ${JSON.stringify(json.count)} but ${list.length} row(s)`);
+    if (list.length > json.limit) throw fail(`${list.length} rows on a page of ${json.limit}`);
+    for (const r of list) {
+      const id = String(r.id);
+      if (seen.has(id)) throw fail(`row ${id} was on an earlier page (TK's list changed while it was read)`);
+      seen.add(id);
+      rows.push(r);
+    }
+    if (list.length < json.limit) return { rows, pages: page };
+    offset += json.limit;
+  }
+}
+
 /**
  * Every row of TK's public list. The API is paged — `?limit=&offset=`, 50 rows by default, at most 200 a page,
  * answering `{ data, limit, offset, count }` with `count` = the rows on that page — and until 2026-12-05 the sync read
  * only the first page: with 68 rows, 18 listings never got a status or price update. So: page after page until one comes
- * back shorter than the page size TK answered with (which may be smaller than the one asked for), stepping the offset
- * by that size.
+ * back shorter than the page size TK answered with (which may be smaller than the one asked for, never larger), stepping
+ * the offset by that size.
  *
- * TK's offset counts its rows before it filters them (public-properties.js), so two pages can share a row; one row per
- * id is kept, the first. Anything else throws, naming the page and its offset (owner decision 6 Dec 2026: any page
- * that fails stops the deploy): a page that fails (fetchPage throws), a payload of the wrong shape, a row without an
- * id, an offset TK did not honour, a `count` that is not the rows on the page, more rows than the page size, a full
- * page with nothing new, more than `maxPages` pages, or a list with no row at all.
- * A bare array, or a source that cannot page (a data: URL in the tests), is the whole list in one request.
+ * TK's pages never share a row: its filters (status, requires_approval) run in the database query, before the offset,
+ * and its sanitizer drops nothing more (tk src/public-properties.js). A row on two pages means the list moved between
+ * two reads (an edit moves a row to the top, order=updated_at.desc, and the row pushed across the page boundary is read
+ * twice while the edited one is read on neither page), so it fails the read (Codex review of PR #108, round 5). A row
+ * that leaves the list between two pages leaves no such trace (the rows after it shift up one, and one is read on
+ * neither page), so a list of more than one page is read twice, and both reads must list the same rows in the same
+ * order; the second read's rows are used. One page (69 rows of 200 on 5 Dec 2026) comes from one query: read once.
+ *
+ * Anything else throws too, naming the page and its offset (owner decision 6 Dec 2026: any page that fails stops the
+ * deploy): a page that fails (fetchPage throws), an answer without TK's whole envelope (a bare list, or no integer
+ * `limit`, `offset` or `count`), a row without an id, an id twice, an offset TK did not honour, a `limit` larger than
+ * the page size asked for, a `count` that is not the rows on the page, more rows than `limit`, more than `maxPages`
+ * pages, or a list with no row at all. Only a source that cannot page (a data: URL in the tests) is the whole list in
+ * one request, a bare array or `{ data }`.
  *
  * @param {string} api  TK_PUBLIC_API
  * @param {{ fetchPage?: (url: string) => Promise<unknown>, pageSize?: number, maxPages?: number }} [o]
  * @returns {Promise<object[]>} the rows, in TK's order
  */
 export async function fetchAllRows(api, { fetchPage = fetchJson, pageSize = PAGE_SIZE, maxPages = MAX_PAGES } = {}) {
-  const paged = /^https?:$/.test(new URL(api).protocol);
-  const byId = new Map();
-  const keep = (list) => {
-    let fresh = 0;
-    for (const r of list) {
-      const id = String(r.id);
-      if (byId.has(id)) continue;
-      byId.set(id, r);
-      fresh++;
-    }
-    return fresh;
-  };
-  let offset = 0;
-  for (let page = 1; ; page++) {
-    if (page > maxPages) throw new Error(`TK list has more than ${maxPages} pages`);
-    const fail = (why) => new Error(`TK page ${page} (offset ${offset}): ${why}`);
-    let url = api;
-    if (paged) {
-      const u = new URL(api);
-      u.searchParams.set('limit', String(pageSize));
-      u.searchParams.set('offset', String(offset));
-      url = u.href;
-    }
+  let rows;
+  if (!/^https?:$/.test(new URL(api).protocol)) {
+    const fail = (why) => new Error(`TK page 1 (offset 0): ${why}`);
     let json;
-    try { json = await fetchPage(url); } catch (e) { throw fail(e instanceof Error ? e.message : String(e)); }
-    const list = Array.isArray(json) ? json : json?.data;
-    if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
-    const noId = list.findIndex((r) => r == null || typeof r !== 'object' || r.id == null || String(r.id) === '');
-    if (noId >= 0) throw fail(`row ${noId + 1} has no id`);
-    if (!paged || Array.isArray(json)) {
-      keep(list);
-      break;
+    try { json = await fetchPage(api); } catch (e) { throw fail(e instanceof Error ? e.message : String(e)); }
+    rows = pageRows(Array.isArray(json) ? json : json?.data, fail);
+  } else {
+    const first = await readPages(api, fetchPage, pageSize, maxPages);
+    rows = first.rows;
+    if (first.pages > 1) {
+      const again = await readPages(api, fetchPage, pageSize, maxPages);
+      const ids = (list) => JSON.stringify(list.map((r) => String(r.id)));
+      if (ids(again.rows) !== ids(first.rows)) {
+        throw new Error(`TK's list changed while it was read: a second read of its ${first.pages} pages listed other rows`);
+      }
+      rows = again.rows;
     }
-    if (json.offset !== undefined && json.offset !== offset) throw fail(`TK answered offset ${json.offset} when asked for ${offset}`);
-    const size = Number.isInteger(json.limit) && json.limit > 0 ? json.limit : pageSize;
-    if (list.length > size) throw fail(`${list.length} rows on a page of ${size}`);
-    if (json.count !== undefined && json.count !== list.length) throw fail(`count ${JSON.stringify(json.count)} but ${list.length} row(s)`);
-    const fresh = keep(list);
-    if (list.length < size) break;
-    if (fresh === 0) throw fail('a full page with no row not seen before (TK repeated a page)');
-    offset += size;
   }
-  if (byId.size === 0) throw new Error("TK's list came back empty");
-  return [...byId.values()];
+  if (rows.length === 0) throw new Error("TK's list came back empty");
+  return rows;
 }
 
 /** What a failed run prints (stderr) before it exits 1. */
@@ -200,9 +256,9 @@ const failed = (why) => `sync FAILED: ${why}. listings.json is left as it was an
 
 async function main() {
   let rows;
-  let pages = 0;
+  const offsets = [];
   try {
-    rows = await fetchAllRows(API, { fetchPage: (url) => { pages++; return fetchJson(url); } });
+    rows = await fetchAllRows(API, { fetchPage: (url) => { offsets.push(new URL(url).searchParams.get('offset')); return fetchJson(url); } });
   } catch (e) {
     // Owner decision 6 Dec 2026 on PR #108 ("Stop the deploy"). Review round 1 applied the pages that did arrive
     // ("sync partial"); Codex rounds 2-4 showed that a listing on the page that failed then kept its committed price,
@@ -236,11 +292,18 @@ async function main() {
     const parsed = parsePrice(priceText);
     const apiCurrency = (parsed && parsed.currency) || (api.currency ? String(api.currency).toUpperCase() : null);
     if (parsed && parsed.currencies.length > 1 && isLandKind(l)) {
-      // "EUR 2,000,000 (SAR 8,100,000)": the parser takes the first figure, and it cannot tell which currency that is
-      // in, so the cap cannot be checked. Fail closed for a plot; a house keeps the first currency (no cap applies).
+      // "EUR 2,000,000 (SAR 8,100,000)", "EUR/SAR 2,000,000": the parser cannot tell which currency the figure is in,
+      // so the cap cannot be checked. Fail closed for a plot; a house keeps the first currency (no cap applies).
       heldOff.set(l.id, `land: TK names more than one currency (${parsed.currencies.join(', ')}) in "${String(priceText).trim()}", so the cap cannot be checked`);
     }
-    if (!parsed && hasPriceField(api) && l.price && !l.price.onRequest) {
+    if (parsed?.unreadable) {
+      // A figure the parser cannot read in full (parsePrice: "GBP 11 000 000", "SAR 55m", "SAR -100,000"). Codex review of
+      // PR #108, round 5: it used to read the first digits, and a plot over the cap went on at that small figure. Nothing
+      // is written; a plot comes off the site (the cap cannot be checked), a house keeps its price, as for a currency change.
+      const shown = JSON.stringify(String(priceText).trim());
+      console.log(`sync: ${l.id} price ${shown} cannot be read in full (${parsed.unreadable}) — price left unchanged`);
+      if (isLandKind(l) && !heldOff.has(l.id)) heldOff.set(l.id, `land: TK's price ${shown} cannot be read in full (${parsed.unreadable}), so the cap cannot be checked`);
+    } else if (!parsed && hasPriceField(api) && l.price && !l.price.onRequest) {
       // TK publishes no price for this row: its words for that ("Upon Request", "Price on request"), or null, empty
       // or no figure at all. Codex reviews of PR #108: the old number used to stay, so a plot stayed on the site
       // although land without a published price is off it (isLandPublic, below), and a house went on quoting a price
@@ -301,7 +364,9 @@ async function main() {
     fs.renameSync(tmp, FILE);
   }
   const extra = missing.length ? `, ${missing.length} sourceRef(s) not in API: ${missing.join(' ')}` : '';
-  console.log(`sync: ${rows.length} API rows in ${pages} page${pages === 1 ? '' : 's'}, ${matched} matched, ${changes.length} change(s)${changes.length ? ' — ' + changes.join('; ') : ''}${extra}`);
+  const pages = new Set(offsets).size;
+  const twice = offsets.length > pages ? ' (read twice)' : '';
+  console.log(`sync: ${rows.length} API rows in ${pages} page${pages === 1 ? '' : 's'}${twice}, ${matched} matched, ${changes.length} change(s)${changes.length ? ' — ' + changes.join('; ') : ''}${extra}`);
   return 0;
 }
 

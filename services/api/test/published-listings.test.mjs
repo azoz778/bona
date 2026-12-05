@@ -327,16 +327,16 @@ test('the feed keeps its last good catalogue on disk; after a restart it serves 
     assert.equal(logs.at(-1).serving, 'last_catalogue');
     assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'and a failed GET keeps it');
 
-    // A new catalogue replaces the file; the same one again does not rewrite it.
+    // A new catalogue replaces the file; the same one again rewrites it too, with the time of that GET (round 5, below).
     const up = fakeFetch([catalogue([committed('BONA-005', { price: price(7_200_000) })])]);
     const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: up.fetch });
     await again.refresh();
     assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings[0].price.amount, 7_200_000);
-    const mtime = fs.statSync(cacheFile).mtimeMs;
     fs.utimesSync(cacheFile, new Date(0), new Date(0));
     await createPublishedListings({ siteUrl: SITE, cacheFile, fetch: up.fetch }).refresh();
-    assert.equal(fs.statSync(cacheFile).mtimeMs, 0, 'unchanged content is not written again');
-    assert.ok(mtime > 0);
+    assert.ok(fs.statSync(cacheFile).mtimeMs > 0, 'the same content, confirmed again: written again with the new time');
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings[0].price.amount, 7_200_000);
+    assert.deepEqual(fs.readdirSync(dir), ['published-listings.json'], 'no temp file left behind');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -369,8 +369,8 @@ test('a cache it cannot vouch for is ignored (the committed file until a GET suc
 // The last good catalogue never aged: when the GETs kept failing after a deploy had taken a plot off the site, bona-api
 // went on quoting the plot, exact pin and all, for as long as the site could not be reached. A catalogue no GET has
 // confirmed for MAX_AGE_MS is now served without its plots (as with no catalogue at all); houses and apartments keep its
-// prices. The next GET that answers lifts it. A cache read back after a restart counts from its savedAt (when that
-// content was first seen, so never younger than it really is).
+// prices. The next GET that answers lifts it. A cache read back after a restart counts from its savedAt: every GET that
+// answers with a good catalogue writes the cache with its time (round 5, below), so savedAt is the last confirmation.
 
 test('a catalogue no GET has confirmed for MAX_AGE_MS: its plots are held back until the site answers again', async () => {
   let t = 10_000_000;
@@ -444,6 +444,38 @@ test('a cache older than MAX_AGE_MS after a restart serves its houses but holds 
       assert.equal(feed.version(), 1, String(savedAt));
       assert.equal(feed.stale(), true, `a savedAt of ${savedAt} is not a confirmation time`);
     }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108, round 5: a GET that confirmed the same catalogue moved the confirmation time in memory only;
+// the cache kept the time its content was first seen. A restart, then one 503, held the plots back although the site had
+// confirmed them a minute before the restart.
+test('after a restart the cache counts from the last GET that confirmed it, not from when its content was first seen', async () => {
+  const dir = scratch();
+  const cacheFile = path.join(dir, 'published-listings.json');
+  try {
+    const t0 = Date.parse('2026-12-05T12:00:00Z');
+    let t = t0;
+    const site = catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })]);
+    const raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })];
+    const before = createPublishedListings({ siteUrl: SITE, cacheFile, now: () => t, fetch: fakeFetch([site]).fetch });
+    assert.equal(await before.refresh(), true);
+    t = t0 + MAX_AGE_MS - 60_000;
+    assert.equal(await before.refresh(), true, 'the same catalogue, confirmed again 29 minutes later');
+    assert.equal(before.version(), 1, 'the same content: no new version');
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).savedAt, new Date(t).toISOString(), 'the cache carries that confirmation');
+
+    t += 2 * 60_000; // the restart, a minute after the 30 minutes from the first GET; the site answers 503
+    const down = fakeFetch([{ status: 503 }]);
+    const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, now: () => t, fetch: down.fetch });
+    const inv = createInventory({ file: '/virtual.json', read: () => raw, published: restarted });
+    assert.equal(restarted.stale(), false, 'confirmed 2 minutes ago');
+    assert.equal(await restarted.refresh(), false);
+    assert.equal(down.calls.length, 1);
+    assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005', 'BONA-060'], 'the plot the site confirmed 2 minutes ago is served');
+    t = t0 + 2 * MAX_AGE_MS - 60_000; // 30 minutes after that confirmation
+    assert.equal(restarted.stale(), true);
+    assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'and held back MAX_AGE_MS after it, as before');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
