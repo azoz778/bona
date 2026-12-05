@@ -1,17 +1,20 @@
-// scripts/sync-listings.mjs runs in every deploy against TK's public list, and its catch-all turns
-// any crash into "sync skipped" with exit code 0, so a broken branch never fails CI: it silently
-// stops every status and price update. These tests run the real script in a scratch tree, with the
-// TK list served as a data: URL, so its update and removal paths actually execute. (2026-10-06: the over-cap branch
-// referenced an undefined variable; the first plot priced over the cap would have frozen the sync.)
+// scripts/sync-listings.mjs runs in every deploy against TK's public list. Its catch-all used to turn
+// any crash into "sync skipped" with exit code 0, so a broken branch never failed CI: it silently
+// stopped every status and price update. Since 6 Dec 2026 (owner decision on PR #108, "Stop the deploy") every
+// failure exits 1 and the deploy stops, but the update and removal paths still need a real run to be tested, so these
+// tests run the real script in a scratch tree, with the TK list served as a data: URL or by a local HTTP fake.
+// (2026-10-06: the over-cap branch referenced an undefined variable; the first plot priced over the cap would have
+// frozen the sync.)
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { createServer } from 'node:http';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fetchAllRows, MAX_PAGES, PAGE_SIZE } from '../sync-listings.mjs';
+import { fetchAllRows, fetchJson, MAX_PAGES, PAGE_SIZE, parsePrice } from '../sync-listings.mjs';
+import { SAR_RATE } from '../curate/rules.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 function tree(listings) {
@@ -27,8 +30,14 @@ function tree(listings) {
   fs.writeFileSync(path.join(dir, 'src/data/listings.json'), JSON.stringify(listings, null, 2) + '\n');
   return dir;
 }
+const dataUrl = (rows) => `data:application/json,${encodeURIComponent(JSON.stringify({ data: rows }))}`;
 const sync = (dir, rows) => execFileSync(process.execPath, [path.join(dir, 'scripts/sync-listings.mjs')], {
-  encoding: 'utf8', env: { ...process.env, TK_PUBLIC_API: `data:application/json,${encodeURIComponent(JSON.stringify({ data: rows }))}` } });
+  encoding: 'utf8', env: { ...process.env, TK_PUBLIC_API: dataUrl(rows) } });
+/** The real script, whatever its exit code: { status, stdout, stderr }. */
+const syncRun = (dir, api) => spawnSync(process.execPath, [path.join(dir, 'scripts/sync-listings.mjs')], {
+  encoding: 'utf8', env: { ...process.env, TK_PUBLIC_API: api } });
+/** What a failed run prints (stderr), whatever failed. */
+const FAILED = /^sync FAILED: .*listings\.json is left as it was.*the deploy stops.*the live site stays as it was/s;
 const read = (dir) => JSON.parse(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'));
 const listing = (id, sourceRef, extra) => ({ id, slug: id.toLowerCase(), sourceRef, status: 'available', category: 'buy',
   price: { amount: 1_000_000, currency: 'SAR', from: false, onRequest: false }, virtualTourUrl: null, ...extra });
@@ -151,13 +160,11 @@ test('fetchAllRows keeps one row per id when pages overlap (TK filters after its
   assert.deepEqual(rows.map((r) => r.id), ['R-0', 'R-1', 'R-2', 'R-3', 'R-4', 'R-5']);
 });
 
-test('fetchAllRows: a page that fails fails the call, and the error carries the rows of the pages before it', async () => {
+test('fetchAllRows: a page that fails fails the call, naming the page and its offset', async () => {
   const tk = tkPages(tkRows(7), { max: 3, fail: (offset) => offset === 3 });
-  const err = await fetchAllRows('https://tk.example.com/p', { fetchPage: tk.fetchPage }).then(() => null, (e) => e);
-  assert.match(String(err?.message), /HTTP 502/);
-  assert.deepEqual(err.rows.map((r) => r.id), ['R-0', 'R-1', 'R-2'], 'page one, whole; nothing from the page that failed');
-  const first = await fetchAllRows('https://tk.example.com/p', { fetchPage: tkPages(tkRows(7), { max: 3, fail: () => true }).fetchPage }).then(() => null, (e) => e);
-  assert.deepEqual(first.rows, [], 'a first page that fails carries no rows');
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: tk.fetchPage }), /^Error: TK page 2 \(offset 3\): HTTP 502$/);
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: tkPages(tkRows(7), { max: 3, fail: () => true }).fetchPage }),
+    /^Error: TK page 1 \(offset 0\): HTTP 502$/);
 });
 
 test('fetchAllRows is bounded: a list longer than maxPages fails instead of paging forever', async () => {
@@ -165,19 +172,58 @@ test('fetchAllRows is bounded: a list longer than maxPages fails instead of pagi
     const offset = Number(new URL(url).searchParams.get('offset'));
     return { data: tkRows(2, offset), limit: 2, offset, count: 2 };
   };
-  const err = await fetchAllRows('https://tk.example.com/p', { fetchPage: endless, maxPages: 5 }).then(() => null, (e) => e);
-  assert.match(String(err?.message), /more than 5 pages/);
-  assert.equal(err.rows.length, 10, 'the five pages that did arrive');
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: endless, maxPages: 5 }), /more than 5 pages/);
   assert.ok(MAX_PAGES * PAGE_SIZE >= 2000, 'room for far more than TK lists');
 });
 
 test('fetchAllRows refuses a server that ignores the offset or repeats a page', async () => {
   const ignores = async () => ({ data: tkRows(2), limit: 2, offset: 0, count: 2 });
-  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: ignores }), /answered offset 0 when asked for 2/);
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: ignores }), /TK page 2 \(offset 2\): TK answered offset 0 when asked for 2/);
   const repeats = async () => ({ data: tkRows(2), limit: 2, count: 2 });
-  const err = await fetchAllRows('https://tk.example.com/p', { fetchPage: repeats }).then(() => null, (e) => e);
-  assert.match(String(err?.message), /repeated/);
-  assert.deepEqual(err.rows.map((r) => r.id), ['R-0', 'R-1'], 'page one stands; the repeat added nothing');
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: repeats }), /TK page 2 \(offset 2\): .*repeated a page/);
+});
+
+// Owner decision 6 Dec 2026 on PR #108 ("Stop the deploy"): a page sequence that does not add up is a failed read, like
+// an HTTP error. TK's envelope is { data, limit, offset, count } with count = the rows on that page (tk
+// src/public-properties.js), every row carries its id, and the list is never empty (69 rows on 5 Dec).
+test('fetchAllRows: a page sequence that does not add up fails the call', async () => {
+  const pages = (...list) => { let i = 0; return async () => list[i++]; };
+  const api = 'https://tk.example.com/p';
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: tkRows(2), limit: 3, offset: 0, count: 3 }) }),
+    /TK page 1 \(offset 0\): count 3 but 2 row\(s\)/, 'a count that is not the rows on the page');
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: tkRows(2), limit: 2, offset: 0, count: 2 }, { data: tkRows(2, 2), limit: 2, offset: 2, count: '2' }) }),
+    /TK page 2 \(offset 2\): count "2" but 2 row\(s\)/, 'a count that is not a number');
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: tkRows(3), limit: 2, offset: 0, count: 3 }) }),
+    /TK page 1 \(offset 0\): 3 rows on a page of 2/, 'more rows than the page size TK answered with');
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: [tkRows(1)[0], { status: 'available', price: 'SAR 1' }], limit: 3, offset: 0, count: 2 }) }),
+    /TK page 1 \(offset 0\): row 2 has no id/, 'a row without an id');
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: [null], limit: 3, offset: 0, count: 1 }) }), /row 1 has no id/);
+  await assert.rejects(fetchAllRows(api, { fetchPage: pages({ data: [], limit: 200, offset: 0, count: 0 }) }), /TK's list came back empty/,
+    'an empty list (TK lists ~70 rows; its handler answers [] when its own query returns no array)');
+  await assert.rejects(fetchAllRows(api, { fetchPage: async () => [] }), /came back empty/, 'an empty bare array');
+  await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [] }) }), /came back empty/);
+});
+
+/** A local HTTP server answering every request with `handler`; resolves to its base URL and a close(). */
+async function serve(handler) {
+  const server = createServer(handler);
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}/p`, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
+}
+
+test('fetchJson: an HTTP error, a body that is not JSON, no answer in time and a refused connection all fail, each saying which', async () => {
+  const html = await serve((req, res) => res.writeHead(200, { 'content-type': 'text/html' }).end('<html>maintenance</html>'));
+  try { await assert.rejects(fetchJson(html.url), /^Error: a body that is not JSON \(24 bytes\)$/); } finally { await html.close(); }
+  const down = await serve((req, res) => res.writeHead(503).end('down'));
+  try { await assert.rejects(fetchJson(down.url), /^Error: HTTP 503$/); } finally { await down.close(); }
+  const hang = await serve(() => {});
+  try { await assert.rejects(fetchJson(hang.url, 200), /^Error: no answer within 0\.2s$/); } finally { await hang.close(); }
+  const gone = await serve(() => {});
+  await gone.close();
+  // ECONNREFUSED on Linux; WSL's mirrored loopback answers a closed port with a reset instead.
+  await assert.rejects(fetchJson(gone.url), /^Error: fetch failed \(ECONN(REFUSED|RESET)\)$/);
+  const ok = await serve((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":[{"id":"A"}]}'));
+  try { assert.deepEqual(await fetchJson(ok.url), { data: [{ id: 'A' }] }); } finally { await ok.close(); }
 });
 
 test('fetchAllRows: a bare array, or a source that cannot page (a data: URL), is the whole list in one request', async () => {
@@ -192,21 +238,32 @@ test('fetchAllRows: a bare array, or a source that cannot page (a data: URL), is
   await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: async () => ({ rows: [] }) }), /unexpected payload shape/);
 });
 
-/** The real script against a local fake of TK that pages by 2 (as TK would with a smaller MAX_LIMIT). */
-async function syncOverHttp(dir, rows, opts) {
+/**
+ * The real script against a local fake of TK that pages by `max` (as TK would with a smaller MAX_LIMIT). `answer(offset)`
+ * may replace a page's reply: a string is sent as a 200 body as it is, an object as JSON. Resolves to the exit status,
+ * stdout (`out`), stderr and the offsets asked for.
+ */
+async function syncOverHttp(dir, rows, { answer = () => null, ...opts } = {}) {
   const tk = tkPages(rows, opts);
   const server = createServer(async (req, res) => {
+    const url = new URL(req.url, 'http://127.0.0.1');
+    const special = answer(Number(url.searchParams.get('offset') ?? 0));
+    if (special != null) {
+      tk.asked.push({ limit: Number(url.searchParams.get('limit')), offset: Number(url.searchParams.get('offset') ?? 0) });
+      return res.writeHead(200, { 'content-type': 'application/json' }).end(typeof special === 'string' ? special : JSON.stringify(special));
+    }
     try {
-      const body = await tk.fetchPage(new URL(req.url, 'http://127.0.0.1').href);
+      const body = await tk.fetchPage(url.href);
       res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
     } catch { res.writeHead(502).end('bad gateway'); }
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
   try {
     const api = `http://127.0.0.1:${server.address().port}/api/public/properties`;
-    const out = await new Promise((resolve, reject) => execFile(process.execPath, [path.join(dir, 'scripts/sync-listings.mjs')],
-      { encoding: 'utf8', env: { ...process.env, TK_PUBLIC_API: api } }, (err, stdout) => (err ? reject(err) : resolve(stdout))));
-    return { out, asked: tk.asked };
+    const run = await new Promise((resolve) => execFile(process.execPath, [path.join(dir, 'scripts/sync-listings.mjs')],
+      { encoding: 'utf8', env: { ...process.env, TK_PUBLIC_API: api } },
+      (err, stdout, stderr) => resolve({ status: err ? err.code : 0, out: stdout, stderr })));
+    return { ...run, asked: tk.asked };
   } finally { await new Promise((r) => server.close(r)); }
 }
 
@@ -214,8 +271,9 @@ test('the deploy sync updates a listing that sits on a later page of TK\'s list'
   const dir = tree([listing('BONA-T8', 'VIL-8', { type: 'villa', kind: 'house' }), listing('BONA-T9', 'APT-9', { type: 'apartment', kind: 'apartment' })]);
   try {
     const rows = [...tkRows(4), { id: 'APT-9', status: 'reserved', price: 'SAR 1,100,000' }, { id: 'VIL-8', status: 'available', price: 'SAR 7,150,000' }];
-    const { out, asked } = await syncOverHttp(dir, rows, { max: 2 });
-    assert.doesNotMatch(out, /sync skipped/, out);
+    const { status, out, stderr, asked } = await syncOverHttp(dir, rows, { max: 2 });
+    assert.equal(status, 0, stderr);
+    assert.equal(stderr, '');
     assert.deepEqual(asked.map((a) => a.offset), [0, 2, 4, 6], 'pages until the empty one after the last full page');
     assert.match(out, /sync: 6 API rows in 4 pages, 2 matched, 3 change\(s\)/);
     const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
@@ -225,41 +283,96 @@ test('the deploy sync updates a listing that sits on a later page of TK\'s list'
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Codex review of PR #108: all-or-nothing threw away what page one said. A plot whose TK price crossed the land cap on
-// page one stayed on the site when page two failed, because the deploy then built from the committed price. Before the
-// sync read more than one page it would have been removed. Nothing in the sync acts on a row being ABSENT (an unmatched
-// listing is only reported), so the pages that did arrive are applied, exactly as a whole list would apply them.
-test('a later page that fails: the pages before it still apply (a plot over the cap on page one comes off), the rest is untouched', async () => {
+// Owner decision 6 Dec 2026 on PR #108, "Stop the deploy": if any page of TK's list fails, the build fails and the live
+// site stays as it was. (Round 1 of the review applied the pages that did arrive, "sync partial"; Codex rounds 2-4 showed
+// that a listing on the missing page then kept its committed price, which may be one the live site no longer shows.)
+// So nothing is applied: the run exits 1 with the reason, listings.json is not touched, and deploy.yml stops before the
+// build. A plot that crossed the cap on page one comes off at the next run that reads the whole list.
+test('a later page that fails stops the run: exit 1, the reason, and listings.json untouched (nothing from page one either)', async () => {
   const dir = tree([
     listing('BONA-T10', 'VIL-10', { type: 'villa', kind: 'house' }),
     listing('BONA-T11', 'LND-11', { type: 'land', kind: 'land', price: { amount: 40_000_000, currency: 'SAR', from: false, onRequest: false } }),
     listing('BONA-T12', 'VIL-12', { type: 'villa', kind: 'house' }),
   ]);
+  const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
   try {
     const rows = [{ id: 'VIL-10', status: 'sold', price: 'SAR 2,000,000' }, { id: 'LND-11', status: 'available', price: 'SAR 55,000,000' },
       ...tkRows(2), { id: 'VIL-12', status: 'reserved', price: 'SAR 3,000,000' }];
-    const { out, asked } = await syncOverHttp(dir, rows, { max: 2, fail: (offset) => offset === 2 });
+    const { status, out, stderr, asked } = await syncOverHttp(dir, rows, { max: 2, fail: (offset) => offset === 2 });
+    assert.equal(status, 1, 'a non-zero exit fails the deploy step');
     assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page that failed');
-    assert.doesNotMatch(out, /sync skipped/, out);
-    assert.match(out, /sync partial: HTTP 502/);
-    assert.match(out, /BONA-T11 REMOVED — land at\/above the SAR 50,000,000 cap/);
-    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
-    assert.deepEqual(Object.keys(after), ['BONA-T10', 'BONA-T12'], 'the over-cap plot is off the site');
-    assert.equal(after['BONA-T10'].status, 'sold', 'page one applied');
-    assert.equal(after['BONA-T10'].price.amount, 2_000_000);
-    assert.equal(after['BONA-T12'].status, 'available', 'a listing on a page that never arrived is untouched');
-    assert.equal(after['BONA-T12'].price.amount, 1_000_000);
+    assert.match(stderr, FAILED);
+    assert.match(stderr, /^sync FAILED: TK page 2 \(offset 2\): HTTP 502\./);
+    assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
+    assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before, 'listings.json is exactly as committed');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a first page that fails skips the run: listings.json is not touched', async () => {
+test('a first page that fails stops the run: exit 1, listings.json untouched', async () => {
   const dir = tree([listing('BONA-T13', 'VIL-13', { type: 'villa', kind: 'house' })]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
   try {
-    const { out } = await syncOverHttp(dir, [{ id: 'VIL-13', status: 'sold', price: 'SAR 2,000,000' }], { max: 2, fail: () => true });
-    assert.match(out, /sync skipped: HTTP 502/);
+    const { status, stderr } = await syncOverHttp(dir, [{ id: 'VIL-13', status: 'sold', price: 'SAR 2,000,000' }], { max: 2, fail: () => true });
+    assert.equal(status, 1);
+    assert.match(stderr, FAILED);
+    assert.match(stderr, /TK page 1 \(offset 0\): HTTP 502/);
     assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a page that is not JSON, or whose count does not add up, stops the run the same way', async () => {
+  const rows = [{ id: 'VIL-14', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(3)];
+  for (const [answer, why] of [
+    [(offset) => (offset === 2 ? '<html>502 Bad Gateway</html>' : null), /TK page 2 \(offset 2\): a body that is not JSON/],
+    [(offset) => (offset === 0 ? { data: rows.slice(0, 2), limit: 2, offset: 0, count: 5 } : null), /TK page 1 \(offset 0\): count 5 but 2 row\(s\)/],
+    [() => ({ data: [], limit: 200, offset: 0, count: 0 }), /TK's list came back empty/],
+  ]) {
+    const dir = tree([listing('BONA-T14', 'VIL-14', { type: 'villa', kind: 'house' })]);
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
+    try {
+      const { status, stderr } = await syncOverHttp(dir, rows, { max: 2, answer });
+      assert.equal(status, 1, stderr);
+      assert.match(stderr, FAILED);
+      assert.match(stderr, why);
+      assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('a crash stops the run too (it used to print "sync skipped" and exit 0)', () => {
+  const dir = tree([]);
+  try {
+    fs.writeFileSync(path.join(dir, 'src/data/listings.json'), '{ not json');
+    const r = syncRun(dir, dataUrl([{ id: 'VIL-1', status: 'available', price: 'SAR 1,000,000' }]));
+    assert.equal(r.status, 1, r.stderr);
+    assert.match(r.stderr, /^sync FAILED: .*JSON/);
+    assert.match(r.stderr, /the deploy stops/);
+    assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), '{ not json');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// The other half of "Stop the deploy": deploy.yml must not swallow the sync's exit code (it ran
+// `node scripts/sync-listings.mjs || echo "sync skipped"` until 6 Dec 2026), and nothing after it in the build job may
+// run on a failure, so the Pages artifact is never uploaded and the deploy job (needs: build) never starts.
+test('deploy.yml: a failed sync fails the build job before anything is built or uploaded', () => {
+  const yml = fs.readFileSync(path.join(ROOT, '.github/workflows/deploy.yml'), 'utf8');
+  const jobs = yml.slice(yml.indexOf('\njobs:\n'));
+  const build = jobs.slice(jobs.indexOf('\n  build:\n'), jobs.indexOf('\n  deploy:\n'));
+  assert.ok(build.length > 0 && jobs.includes('\n  deploy:\n'), 'a build job and a deploy job');
+  const code = build.split('\n').filter((l) => !/^\s*#/.test(l)).join('\n'); // comments may name what they forbid
+  const steps = code.split(/\n {6}- /).slice(1);
+  const at = (re) => steps.findIndex((s) => re.test(s));
+  const sync = at(/scripts\/sync-listings\.mjs/);
+  assert.ok(sync >= 0, 'the build job runs the sync');
+  assert.match(steps[sync], /\n {8}run: node scripts\/sync-listings\.mjs\s*$/, 'the step runs the sync and nothing else: no `|| ...`, no `; true`');
+  for (const later of [/scripts\/curate\/validate\.mjs/, /npm run build/, /upload-pages-artifact/]) {
+    assert.ok(at(later) > sync, `${later} runs after the sync`);
+  }
+  assert.doesNotMatch(code, /continue-on-error/, 'no step of the build job may carry on past a failure');
+  assert.doesNotMatch(code, /^\s+if:/m, 'no step of the build job runs on a failure (if: always() / failure())');
+  const deploy = jobs.slice(jobs.indexOf('\n  deploy:\n'));
+  assert.match(deploy, /\n {4}needs: build\n/, 'the deploy job starts only after a build job that passed');
+  assert.doesNotMatch(deploy.split(/\n {4}steps:\n/)[0], /\n {4}if:/, 'and it has no if: that would start it after a failed build');
 });
 
 // Codex reviews of PR #108. Round 1: TK switching a plot to "Upon Request" left the old number in place, so the plot
@@ -375,5 +488,78 @@ test('a plot whose TK price comes in another currency is checked against the lan
     assert.equal(after['BONA-T28'].price.amount, 9_000_000, 'a plot under the cap at TK\'s figure keeps its place, price left unchanged as before');
     assert.equal(after['BONA-T28'].price.currency, 'SAR');
     assert.equal(after['BONA-T31'].price.amount, 1_000_000, 'a house: price left unchanged, as before');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108, round 4: the parser knew SAR, AED, EUR, USD and OMR but not GBP, so "GBP 11,000,000" fell back
+// to TK's `currency` field, which TK always sends as SAR (its table has no currency column: public-properties.js
+// defaults it). A plot TK asks GBP 11m for (SAR 52.25m at SAR_RATE) went on the site at SAR 11m. The parser now reads
+// every currency SAR_RATE has a rate for, from SAR_RATE itself (in any case, glued to the figure or not, before or after
+// it), and €, £ and $; any other ISO 4217 code in capitals is still read as a currency (the cap has no rate for it, so a
+// plot comes off). The cap then runs on the SAR value: landCurrencyHold when the currency differs from the listing's,
+// isLandPublic when it is the same.
+test('the price parser reads every currency SAR_RATE has a rate for, as code or symbol, and no other word', () => {
+  assert.ok(Object.keys(SAR_RATE).includes('GBP'));
+  for (const code of Object.keys(SAR_RATE)) {
+    for (const text of [`${code} 11,000,000`, `${code.toLowerCase()} 11,000,000`, `${code}11,000,000`, `11,000,000 ${code}`, `Starting from ${code} 11,000,000 (net)`]) {
+      assert.deepEqual(parsePrice(text), { amount: 11_000_000, currency: code, currencies: [code] }, text);
+    }
+  }
+  for (const [text, code] of [['£11,000,000', 'GBP'], ['€ 13,000,000', 'EUR'], ['US$ 2,000,000', 'USD'], ['KWD 1,000,000', 'KWD'], ['1,000,000 QAR', 'QAR']]) {
+    assert.deepEqual(parsePrice(text), { amount: Number(text.replace(/[^\d]/g, '')), currency: code, currencies: [code] }, text);
+  }
+  // Every price string on TK's live list (5 Dec 2026, 69 rows) reads as before: SAR, EUR, AED or none.
+  for (const [text, amount, currency] of [
+    ['SAR 550,000 (Starting)', 550_000, 'SAR'], ['From SAR 7,000,000', 7_000_000, 'SAR'], ['SAR 90,000/year', 90_000, 'SAR'],
+    ['SAR 6,200,000 net', 6_200_000, 'SAR'], ['SAR 1,100,000 (Starting per unit)', 1_100_000, 'SAR'], ['starting from 1,600,000', 1_600_000, null],
+    ['SAR 14,300,000 (Starting - Rayana)', 14_300_000, 'SAR'], ['AED 6,800,000 (Starting)', 6_800_000, 'AED'], ['EUR 38,000,000', 38_000_000, 'EUR'],
+    ['3552000', 3_552_000, null], ['3,816,000', 3_816_000, null],
+  ]) {
+    assert.deepEqual(parsePrice(text), { amount, currency, currencies: currency ? [currency] : [] }, text);
+  }
+  for (const text of ['Upon Request', 'Price on request', '', 'Call the office']) assert.equal(parsePrice(text), null, text);
+  assert.deepEqual(parsePrice('EUR 2,000,000 (SAR 8,100,000)'), { amount: 2_000_000, currency: 'EUR', currencies: ['EUR', 'SAR'] });
+  assert.deepEqual(parsePrice(3_552_000), { amount: 3_552_000, currency: null, currencies: [] });
+});
+
+test('a plot TK prices in GBP, or in any currency SAR_RATE knows, is checked against the land cap at its SAR value', () => {
+  const plot = (id, ref, price = { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false }) =>
+    listing(id, ref, { type: 'land', kind: 'land', price });
+  const dir = tree([
+    plot('BONA-T32', 'LND-32'),
+    plot('BONA-T33', 'LND-33'),
+    plot('BONA-T34', 'LND-34'),
+    plot('BONA-T35', 'LND-35', { amount: 2_000_000, currency: 'GBP', from: false, period: null, onRequest: false }),
+    plot('BONA-T36', 'LND-36'),
+    plot('BONA-T37', 'LND-37'),
+    plot('BONA-T39', 'LND-39'),
+    listing('BONA-T38', 'VIL-38', { type: 'villa', kind: 'house' }),
+  ]);
+  try {
+    const out = sync(dir, [
+      { id: 'LND-32', status: 'available', price: 'GBP 11,000,000', currency: 'SAR' },
+      { id: 'LND-33', status: 'available', price: 'GBP 2,000,000', currency: 'SAR' },
+      { id: 'LND-34', status: 'available', price: '£11,000,000', currency: 'SAR' },
+      { id: 'LND-35', status: 'available', price: 'GBP 11,000,000', currency: 'SAR' },
+      { id: 'LND-36', status: 'available', price: 'gbp11,000,000', currency: 'SAR' },
+      { id: 'LND-37', status: 'available', price: 'EUR 2,000,000 (SAR 8,100,000)', currency: 'SAR' },
+      { id: 'LND-39', status: 'available', price: 'SAR 9,500,000', currency: 'SAR' },
+      { id: 'VIL-38', status: 'available', price: 'GBP 11,000,000', currency: 'SAR' },
+    ]);
+    assert.doesNotMatch(out, /sync skipped/, out);
+    assert.match(out, /BONA-T32 currency mismatch \(API GBP vs local SAR\) — price left unchanged/);
+    assert.match(out, /BONA-T32 REMOVED — land: TK asks GBP 11,000,000 \(52,250,000 SAR eq\.\), at\/above the SAR 50,000,000 cap/);
+    assert.match(out, /BONA-T34 REMOVED — land: TK asks GBP 11,000,000 \(52,250,000 SAR eq\.\)/);
+    assert.match(out, /BONA-T35 price 2000000 -> 11000000/, 'the same currency as the listing: the price is updated');
+    assert.match(out, /BONA-T35 REMOVED — land at\/above the SAR 50,000,000 cap \(52,250,000 SAR eq\.\)/, 'and the cap runs on its SAR value');
+    assert.match(out, /BONA-T36 REMOVED — land: TK asks GBP 11,000,000/);
+    assert.match(out, /BONA-T37 REMOVED — land: TK names more than one currency \(EUR, SAR\)/);
+    assert.doesNotMatch(out, /BONA-T3[389] REMOVED/, out);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(after), ['BONA-T33', 'BONA-T39', 'BONA-T38']);
+    assert.deepEqual([after['BONA-T33'].price.amount, after['BONA-T33'].price.currency], [9_000_000, 'SAR'],
+      'GBP 2m (SAR 9.5m) is under the cap: the plot stays, its price left unchanged as for any currency change');
+    assert.equal(after['BONA-T39'].price.amount, 9_500_000);
+    assert.deepEqual([after['BONA-T38'].price.amount, after['BONA-T38'].price.currency], [1_000_000, 'SAR'], 'a house: price left unchanged, no cap');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

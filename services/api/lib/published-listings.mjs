@@ -5,7 +5,8 @@
  * Why this exists. src/data/listings.json in git is not what the site shows. The deploy (.github/workflows/deploy.yml,
  * on every push to main and daily at 06:00 Riyadh) runs scripts/sync-listings.mjs in the build runner: status, price
  * and tour come from TK's public list, plots that cross the land cap are dropped, and the site is built from that copy.
- * Nothing is committed back. bona-api reads the committed file (the VPS checkout, pulled every 5 min), so on
+ * Nothing is committed back. A sync that cannot read TK's whole list fails the deploy, so the site, and this catalogue,
+ * stay as they were. bona-api reads the committed file (the VPS checkout, pulled every 5 min), so on
  * 5 Dec 2026 it quoted BONA-005 at SAR 6,700,000 while the site said 7,150,000. The site publishes the listings it was
  * built from at /social-catalogue.json (src/pages/social-catalogue.json.ts: every listing, through publicListing()),
  * so bona-api reads that, the same refreshed data the pages were built from.

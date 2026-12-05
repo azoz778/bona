@@ -364,7 +364,9 @@ copy in memory; a *first* load that yields nothing makes `/health` answer
 The committed file is not what the site shows. The deploy (`deploy.yml`) runs
 `scripts/sync-listings.mjs` in the build runner — status, price and tour from TK's public
 list (every page), plots over the land cap or without a published price dropped — and builds
-the site from that copy; nothing is committed back. So with `BONA_PUBLISHED_LISTINGS` on,
+the site from that copy; nothing is committed back. If any page of TK's list cannot be read
+(or does not add up), the sync exits 1 and the deploy stops before it builds, so the site and
+its catalogue stay as they were (owner decision, 6 Dec 2026). So with `BONA_PUBLISHED_LISTINGS` on,
 the API reads the live site's `/social-catalogue.json` (every built listing) at start and
 every 10 minutes (after a
 failure, the next request that comes 1 minute later or more tries again) and serves each

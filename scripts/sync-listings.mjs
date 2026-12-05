@@ -1,8 +1,10 @@
 #!/usr/bin/env node
 // Refreshes status + price.amount + virtualTourUrl in src/data/listings.json from the TK public API.
-// Node 22+, ESM, no dependencies. Safe to run in CI: network failure => exit 0 ("sync skipped").
-// The API is paged; the sync reads every page (fetchAllRows). When a later page fails, the pages that did arrive are
-// applied ("sync partial"): nothing here acts on a row being absent, so a part of the list is never worse than none.
+// Node 22+, ESM, no dependencies. The API is paged; the sync reads every page (fetchAllRows).
+// Any failure exits 1 and leaves listings.json as it was (owner decision 6 Dec 2026 on PR #108, "Stop the deploy"):
+// a page that fails (HTTP error, no answer in time, a body that is not JSON), a page sequence that does not add up
+// (fetchAllRows), or a crash. deploy.yml runs this before it builds and does not catch the exit code, so the deploy
+// stops and the live site, and the catalogue bona-api reads from it, stay as they were until a run reads the whole list.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
 // `price.onRequest` (a row TK sends without a price) and `virtualTourUrl` are ever written, and listings the
 // publication rules keep off the site are dropped; the file is rewritten only if something changed.
@@ -11,7 +13,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isLandKind, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
+import { isLandKind, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, SAR_RATE, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
 
 const API = process.env.TK_PUBLIC_API || 'https://dashboard.azoz.uk/api/public/properties';
 /** Per page. */
@@ -32,22 +34,47 @@ const STATUS_MAP = { available: 'available', sold: 'sold', reserved: 'reserved' 
  */
 export const hasPriceField = (row) => row != null && typeof row === 'object' && ('price' in row || 'price_text' in row);
 
+/** Every ISO 4217 code the runtime knows (Node's ICU: ~160). */
+const ISO_CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
+const CURRENCY_SYMBOLS = { '€': 'EUR', '£': 'GBP', '$': 'USD' };
+
 /**
- * "SAR 8,499,000", "starting from SAR 1,200,000", "1,450,000", "EUR 38,000,000", 3552000 -> { amount, currency } ; null for
- * no price: TK's own words for that ("Upon Request", "Price on request"), null, empty, or no figure.
+ * The currencies a TK price text names, in order, each once. A code SAR_RATE has a rate for, in any case; any other
+ * ISO 4217 code in capitals (KWD, QAR: a currency the cap has no rate for, never SAR); and €, £, $. A code may touch the
+ * figure ("GBP11,000,000") but not another letter ("SARS" is no code). Codex review of PR #108, round 4: the list was
+ * written out by hand (SAR, AED, EUR, USD, OMR) and missed GBP, which SAR_RATE has; TK's `currency` field is always SAR
+ * (its table has no currency column, so tk src/public-properties.js defaults it), so a GBP price was read as SAR. The
+ * codes now come from SAR_RATE itself.
+ */
+export function currenciesIn(text) {
+  const out = [];
+  for (const m of String(text).matchAll(/(?<![A-Za-z])([A-Za-z]{3})(?![A-Za-z])|([€£$])/g)) {
+    const word = m[1];
+    const code = m[2] ? CURRENCY_SYMBOLS[m[2]] : word.toUpperCase();
+    const known = m[2] || Object.hasOwn(SAR_RATE, code) || (word === code && ISO_CURRENCIES.has(code));
+    if (known && !out.includes(code)) out.push(code);
+  }
+  return out;
+}
+
+/**
+ * "SAR 8,499,000", "starting from SAR 1,200,000", "1,450,000", "GBP 11,000,000", "£11,000,000", 3552000 ->
+ * { amount, currency, currencies } (`currency` = the first named, null for none: TK's currency then; `currencies` = all of
+ * them, see currenciesIn); null for no price: TK's own words for that ("Upon Request", "Price on request"), null, empty,
+ * or no figure.
  */
 export function parsePrice(text) {
   // tk src/public-properties.js documents `price` as "numeric or string": a bare number is a price in TK's currency.
-  if (typeof text === 'number') return Number.isFinite(text) && text > 0 ? { amount: text, currency: null } : null;
+  if (typeof text === 'number') return Number.isFinite(text) && text > 0 ? { amount: text, currency: null, currencies: [] } : null;
   if (typeof text !== 'string') return null;
   const t = text.trim();
   if (!t || /request/i.test(t)) return null;
-  const cur = (t.match(/\b(SAR|AED|EUR|USD|OMR)\b/i) || [])[1];
   const num = t.replace(/[^\d.,]/g, ' ').match(/\d[\d,]*(?:\.\d+)?/);
   if (!num) return null;
   const amount = Number(num[0].replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount <= 0) return null;
-  return { amount, currency: cur ? cur.toUpperCase() : null };
+  const currencies = currenciesIn(t);
+  return { amount, currency: currencies[0] ?? null, currencies };
 }
 
 /**
@@ -83,14 +110,20 @@ export function parseTourUrl(value) {
   return v.startsWith('https://') && matterportIdOf(v) ? v : null;
 }
 
-/** One GET of a page of TK's list, parsed. */
-async function fetchJson(url) {
+/** One GET of a page of TK's list, parsed. Throws, saying which: `HTTP <status>`, no answer in time, a body that is not JSON. */
+export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), TIMEOUT_MS);
+  const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: ac.signal, headers: { accept: 'application/json', 'user-agent': 'bona-sync/1.0' } });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return await res.json();
+    const body = await res.text();
+    try { return JSON.parse(body); } catch { throw new Error(`a body that is not JSON (${body.length} bytes)`); }
+  } catch (e) {
+    if (e?.name === 'AbortError') throw new Error(`no answer within ${timeoutMs / 1000}s`);
+    const cause = e?.cause?.code ?? e?.cause?.message; // fetch's own "fetch failed" says nothing more
+    if (cause) throw new Error(`${e.message} (${cause})`);
+    throw e;
   } finally {
     clearTimeout(timer);
   }
@@ -98,14 +131,16 @@ async function fetchJson(url) {
 
 /**
  * Every row of TK's public list. The API is paged — `?limit=&offset=`, 50 rows by default, at most 200 a page,
- * answering `{ data, limit, offset, count }` — and until 2026-12-05 the sync read only the first page: with 68 rows,
- * 18 listings never got a status or price update. So: page after page until one comes back shorter than the page
- * size TK answered with (which may be smaller than the one asked for), stepping the offset by that size.
+ * answering `{ data, limit, offset, count }` with `count` = the rows on that page — and until 2026-12-05 the sync read
+ * only the first page: with 68 rows, 18 listings never got a status or price update. So: page after page until one comes
+ * back shorter than the page size TK answered with (which may be smaller than the one asked for), stepping the offset
+ * by that size.
  *
  * TK's offset counts its rows before it filters them (public-properties.js), so two pages can share a row; one row per
- * id is kept, the first. A page that fails, a payload of the wrong shape, an offset TK did not honour, a full page with
- * nothing new, or more than `maxPages` pages throws, and the error carries `rows`: those of the pages before it, whole
- * (none when the first page fails). main() applies them ("sync partial"); none at all is "sync skipped".
+ * id is kept, the first. Anything else throws, naming the page and its offset (owner decision 6 Dec 2026: any page
+ * that fails stops the deploy): a page that fails (fetchPage throws), a payload of the wrong shape, a row without an
+ * id, an offset TK did not honour, a `count` that is not the rows on the page, more rows than the page size, a full
+ * page with nothing new, more than `maxPages` pages, or a list with no row at all.
  * A bare array, or a source that cannot page (a data: URL in the tests), is the whole list in one request.
  *
  * @param {string} api  TK_PUBLIC_API
@@ -118,63 +153,62 @@ export async function fetchAllRows(api, { fetchPage = fetchJson, pageSize = PAGE
   const keep = (list) => {
     let fresh = 0;
     for (const r of list) {
-      const id = r?.id == null ? '' : String(r.id);
-      if (!id || byId.has(id)) continue;
+      const id = String(r.id);
+      if (byId.has(id)) continue;
       byId.set(id, r);
       fresh++;
     }
     return fresh;
   };
   let offset = 0;
-  try {
-    for (let page = 1; ; page++) {
-      if (page > maxPages) throw new Error(`TK list has more than ${maxPages} pages`);
-      let url = api;
-      if (paged) {
-        const u = new URL(api);
-        u.searchParams.set('limit', String(pageSize));
-        u.searchParams.set('offset', String(offset));
-        url = u.href;
-      }
-      const json = await fetchPage(url);
-      const list = Array.isArray(json) ? json : json?.data;
-      if (!Array.isArray(list)) throw new Error('unexpected payload shape');
-      if (!paged || Array.isArray(json)) {
-        keep(list);
-        break;
-      }
-      if (json.offset !== undefined && json.offset !== offset) throw new Error(`TK API answered offset ${json.offset} when asked for ${offset}`);
-      const size = Number.isInteger(json.limit) && json.limit > 0 ? json.limit : pageSize;
-      const fresh = keep(list);
-      if (list.length < size) break;
-      if (fresh === 0) throw new Error(`TK API repeated a page at offset ${offset}`);
-      offset += size;
+  for (let page = 1; ; page++) {
+    if (page > maxPages) throw new Error(`TK list has more than ${maxPages} pages`);
+    const fail = (why) => new Error(`TK page ${page} (offset ${offset}): ${why}`);
+    let url = api;
+    if (paged) {
+      const u = new URL(api);
+      u.searchParams.set('limit', String(pageSize));
+      u.searchParams.set('offset', String(offset));
+      url = u.href;
     }
-  } catch (e) {
-    const err = e instanceof Error ? e : new Error(String(e));
-    err.rows = [...byId.values()];
-    throw err;
+    let json;
+    try { json = await fetchPage(url); } catch (e) { throw fail(e instanceof Error ? e.message : String(e)); }
+    const list = Array.isArray(json) ? json : json?.data;
+    if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
+    const noId = list.findIndex((r) => r == null || typeof r !== 'object' || r.id == null || String(r.id) === '');
+    if (noId >= 0) throw fail(`row ${noId + 1} has no id`);
+    if (!paged || Array.isArray(json)) {
+      keep(list);
+      break;
+    }
+    if (json.offset !== undefined && json.offset !== offset) throw fail(`TK answered offset ${json.offset} when asked for ${offset}`);
+    const size = Number.isInteger(json.limit) && json.limit > 0 ? json.limit : pageSize;
+    if (list.length > size) throw fail(`${list.length} rows on a page of ${size}`);
+    if (json.count !== undefined && json.count !== list.length) throw fail(`count ${JSON.stringify(json.count)} but ${list.length} row(s)`);
+    const fresh = keep(list);
+    if (list.length < size) break;
+    if (fresh === 0) throw fail('a full page with no row not seen before (TK repeated a page)');
+    offset += size;
   }
+  if (byId.size === 0) throw new Error("TK's list came back empty");
   return [...byId.values()];
 }
+
+/** What a failed run prints (stderr) before it exits 1. */
+const failed = (why) => `sync FAILED: ${why}. listings.json is left as it was and this run exits 1, so the deploy stops `
+  + 'before it builds: the live site stays as it was until a run reads all of TK\'s list (re-run the deploy once TK answers).';
 
 async function main() {
   let rows;
   let pages = 0;
-  let partial = false;
   try {
     rows = await fetchAllRows(API, { fetchPage: (url) => { pages++; return fetchJson(url); } });
   } catch (e) {
-    const why = e.name === 'AbortError' ? `timeout after ${TIMEOUT_MS / 1000}s` : e.message;
-    if (!e.rows?.length) {
-      console.log(`sync skipped: ${why}`);
-      return 0;
-    }
-    // Codex review of PR #108: throwing the whole list away let a cap crossing seen on page one republish the plot
-    // (the deploy then builds from the committed price). The pages that arrived are applied; the rest waits a run.
-    rows = e.rows;
-    partial = true;
-    console.log(`sync partial: ${why}; applying the ${rows.length} row(s) that arrived before it`);
+    // Owner decision 6 Dec 2026 on PR #108 ("Stop the deploy"). Review round 1 applied the pages that did arrive
+    // ("sync partial"); Codex rounds 2-4 showed that a listing on the page that failed then kept its committed price,
+    // which may not be the one the live site shows (a plot over the cap among them). Nothing is applied now.
+    console.error(failed(e.message));
+    return 1;
   }
   const byId = new Map(rows.map((r) => [String(r.id), r]));
 
@@ -201,6 +235,11 @@ async function main() {
     const priceText = api.price == null || (typeof api.price === 'string' && !api.price.trim()) ? api.price_text : api.price;
     const parsed = parsePrice(priceText);
     const apiCurrency = (parsed && parsed.currency) || (api.currency ? String(api.currency).toUpperCase() : null);
+    if (parsed && parsed.currencies.length > 1 && isLandKind(l)) {
+      // "EUR 2,000,000 (SAR 8,100,000)": the parser takes the first figure, and it cannot tell which currency that is
+      // in, so the cap cannot be checked. Fail closed for a plot; a house keeps the first currency (no cap applies).
+      heldOff.set(l.id, `land: TK names more than one currency (${parsed.currencies.join(', ')}) in "${String(priceText).trim()}", so the cap cannot be checked`);
+    }
     if (!parsed && hasPriceField(api) && l.price && !l.price.onRequest) {
       // TK publishes no price for this row: its words for that ("Upon Request", "Price on request"), or null, empty
       // or no figure at all. Codex reviews of PR #108: the old number used to stay, so a plot stayed on the site
@@ -213,7 +252,7 @@ async function main() {
     } else if (parsed && apiCurrency !== l.price.currency) {
       console.log(`sync: ${l.id} currency mismatch (API ${apiCurrency ?? 'none'} vs local ${l.price.currency}) — price left unchanged`);
       const hold = isLandKind(l) ? landCurrencyHold(parsed.amount, apiCurrency, l.price.period ?? null) : null;
-      if (hold) heldOff.set(l.id, hold);
+      if (hold && !heldOff.has(l.id)) heldOff.set(l.id, hold);
     } else if (parsed) {
       if (l.price.amount !== parsed.amount) {
         changes.push(`${l.id} price ${l.price.amount ?? 'null'} -> ${parsed.amount}`);
@@ -262,10 +301,14 @@ async function main() {
     fs.renameSync(tmp, FILE);
   }
   const extra = missing.length ? `, ${missing.length} sourceRef(s) not in API: ${missing.join(' ')}` : '';
-  console.log(`sync${partial ? ' (partial)' : ''}: ${rows.length} API rows in ${pages} page${pages === 1 ? '' : 's'}, ${matched} matched, ${changes.length} change(s)${changes.length ? ' — ' + changes.join('; ') : ''}${extra}`);
+  console.log(`sync: ${rows.length} API rows in ${pages} page${pages === 1 ? '' : 's'}, ${matched} matched, ${changes.length} change(s)${changes.length ? ' — ' + changes.join('; ') : ''}${extra}`);
   return 0;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-  main().then((code) => process.exit(code)).catch((e) => { console.log(`sync skipped: ${e.message}`); process.exit(0); });
+  main().then((code) => process.exit(code)).catch((e) => {
+    console.error(failed(`crashed: ${e?.message ?? e}`));
+    if (e?.stack) console.error(e.stack);
+    process.exit(1);
+  });
 }
