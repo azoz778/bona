@@ -2,19 +2,20 @@
 // Refreshes status + price.amount + virtualTourUrl in src/data/listings.json from the TK public API.
 // Node 22+, ESM, no dependencies. The API is paged; the sync reads every page (fetchAllRows).
 // Any failure exits 1 and leaves listings.json as it was (owner decision 6 Dec 2026 on PR #108, "Stop the deploy"):
-// a page that fails (HTTP error, no answer in time, a body that is not JSON), a page sequence that does not add up or a
-// list that moved while it was read (fetchAllRows), or a crash. deploy.yml runs this before it builds and does not catch
-// the exit code, so the deploy stops and the live site, and the catalogue bona-api reads from it, stay as they were until
-// a run reads the whole list.
+// a page that fails (HTTP error, no answer in time, a body that is not JSON), a page sequence that does not add up, a row
+// that is not TK's (no id, no price field) or a list that moved while it was read (fetchAllRows), or a crash. deploy.yml
+// runs this before it builds and does not catch the exit code, so the deploy stops and the live site, and the catalogue
+// bona-api reads from it, stay as they were until a run reads the whole list.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
 // `price.onRequest` (a row TK sends without a price) and `virtualTourUrl` are ever written, and listings the
-// publication rules keep off the site are dropped; the file is rewritten only if something changed.
+// publication rules keep off the site are dropped; the file is rewritten only if something changed. A price is written
+// only when the validator's price rules still pass for that listing (priceProblems).
 // virtualTourUrl is filled from the API's `virtual_tour_url` only when the local value is null
 // (a non-null local value is never overwritten, and an empty API value never clears ours).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isLandKind, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, SAR_RATE, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
+import { isLandKind, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, modelsProblems, SAR_RATE, sarAmount, subsidisedPriceProblems, withdrawnAdvertising } from './curate/rules.mjs';
 
 const API = process.env.TK_PUBLIC_API || 'https://dashboard.azoz.uk/api/public/properties';
 /** Per page. */
@@ -27,13 +28,6 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILE = path.join(ROOT, 'src', 'data', 'listings.json');
 
 const STATUS_MAP = { available: 'available', sold: 'sold', reserved: 'reserved' };
-
-/**
- * Does this TK row say anything about its price? TK always sends `price` (tk src/public-properties.js: `row.price ??
- * null`), so a null there is TK saying it has none. A row with neither field (a fake, a cut-down payload) says nothing,
- * and the listing keeps its price.
- */
-export const hasPriceField = (row) => row != null && typeof row === 'object' && ('price' in row || 'price_text' in row);
 
 /** Every ISO 4217 code the runtime knows (Node's ICU: ~160). */
 const ISO_CURRENCIES = new Set(Intl.supportedValuesOf('currency'));
@@ -63,6 +57,12 @@ export function currenciesIn(text) {
  * figure is a shorthand the parser cannot read ("SAR 55" for 55m, "EUR 13.000" for 13 thousand).
  */
 export const MIN_PRICE = 1_000;
+/**
+ * The words a plot's price may carry besides its figure and its currency (parsePrice, `land`): TK's own words around a
+ * price ("starting from SAR 1,200,000", "SAR 6,200,000 net", "SAR 550,000 (Starting)"), none of which changes the figure
+ * or the currency.
+ */
+export const PRICE_WORDS = new Set(['from', 'starting', 'starts', 'start', 'price', 'asking', 'total', 'net', 'only']);
 /** One whole figure: digits with commas in groups of three ("8,499,000") or without ("3552000"), and a decimal part. */
 const FIGURE = /\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/;
 /** A scale word right after the figure ("55m", "7.5 million", "750k", "1.2bn", "55 مليون"); a currency code is none. */
@@ -77,11 +77,19 @@ const ARABIC_INDIC_DIGIT = /[\u0660-\u0669\u06F0-\u06F9]/;
  *
  * A figure the parser cannot read in full is { unreadable: why, currency, currencies }, with no amount: a second figure
  * ("GBP 11 000 000", "EUR 13.000.000", "55٬000٬000", a range), a scale word after it ("SAR 55m", "7.5 million"), a minus
- * sign before it, Arabic-Indic digits, or a figure under MIN_PRICE. Codex review of PR #108, round 5 (and the Claude
- * review of 356ca67): the parser took the first run of digits, so a plot over the cap in one of these shapes went on the
- * site at the small figure ("GBP 11 000 000" as GBP 11, "SAR -100,000" as SAR 100,000).
+ * sign before it (a space between them too: "SAR - 100,000", Codex review of PR #108, round 6), Arabic-Indic digits, or
+ * a figure under MIN_PRICE. Codex review of PR #108, round 5 (and the Claude review of 356ca67): the parser took the first
+ * run of digits, so a plot over the cap in one of these shapes went on the site at the small figure ("GBP 11 000 000" as
+ * GBP 11, "SAR -100,000" as SAR 100,000).
+ *
+ * `land` (a plot): any word other than a currency currenciesIn reads and PRICE_WORDS makes the price unreadable too.
+ * Codex review of PR #108, round 6 (and the Claude review of e071b73): "kwd 5,000,000" read as SAR 5m (a lowercase code
+ * with no rate in SAR_RATE is no currency: "all", "top", "try", "mad" and "cup" are ISO codes too), and so did currency
+ * words ("13,000,000 euros"), short forms ("KD", "RO") and a price per square metre ("SAR 4,500 per m²"). The owner's land
+ * rule keeps a plot off the site unless its price is read for sure, so such a plot comes off. A house is read as before:
+ * it has no cap, and TK's words around a house price ("SAR 1,100,000 (Starting per unit)") must not stop its updates.
  */
-export function parsePrice(text) {
+export function parsePrice(text, { land = false } = {}) {
   // tk src/public-properties.js documents `price` as "numeric or string": a bare number is a price in TK's currency.
   if (typeof text === 'number') {
     if (!Number.isFinite(text) || text <= 0) return null;
@@ -97,9 +105,14 @@ export function parsePrice(text) {
   const m = t.match(FIGURE);
   if (!m) return null;
   const after = t.slice(m.index + m[0].length);
-  if (/[-\u2212\u2013]$/.test(t.slice(0, m.index))) return cannot('a minus sign before the figure');
+  if (/[-\u2212\u2013]\s*$/.test(t.slice(0, m.index))) return cannot('a minus sign before the figure');
   if (/\d/.test(after)) return cannot('more than one figure');
   if (SCALE.test(after)) return cannot('a scale word after the figure');
+  if (land) {
+    const words = [...t.matchAll(/\p{L}+/gu)].map((w) => w[0])
+      .filter((w) => !PRICE_WORDS.has(w.toLowerCase()) && !(w.length === 3 && currenciesIn(w).length));
+    if (words.length) return cannot(`a word it does not read (${words.join(', ')})`);
+  }
   const amount = Number(m[0].replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount <= 0) return null;
   if (amount < MIN_PRICE) return cannot(`a figure under ${MIN_PRICE.toLocaleString('en-US')}`);
@@ -158,7 +171,11 @@ export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   }
 }
 
-/** A page's rows, checked: a data array, every row with an id, no id twice. Throws fail(why). */
+/**
+ * A page's rows, checked: a data array, every row with an id and a `price` field, no id twice. Throws fail(why). TK sends
+ * `price` on every row (tk src/public-properties.js: `price: row.price ?? null`), null for none; a row without it is not
+ * TK's answer (Codex review of PR #108, round 6: a plot on such a row kept its committed price and its place).
+ */
 function pageRows(list, fail) {
   if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
   const ids = new Set();
@@ -166,18 +183,24 @@ function pageRows(list, fail) {
     if (r == null || typeof r !== 'object' || r.id == null || String(r.id) === '') throw fail(`row ${i + 1} has no id`);
     const id = String(r.id);
     if (ids.has(id)) throw fail(`row ${id} twice on one page`);
+    if (!Object.hasOwn(r, 'price')) throw fail(`row ${id} has no price field (TK sends \`price\` on every row, null for none)`);
     ids.add(id);
   });
   return list;
 }
 
-/** One read of TK's paged list, page after page: { rows, pages }. Throws on the first page that does not add up. */
+/**
+ * One read of TK's paged list, page after page, to an empty page: { rows, pages } (`pages` = the pages that had rows).
+ * Throws on the first page that does not add up.
+ */
 async function readPages(api, fetchPage, pageSize, maxPages) {
   const rows = [];
   const seen = new Set();
   let offset = 0;
+  /** The last page that came back short: { offset, rows, limit }. The page after it must be empty. */
+  let short = null;
   for (let page = 1; ; page++) {
-    if (page > maxPages) throw new Error(`TK list has more than ${maxPages} pages`);
+    if (page > maxPages && !short) throw new Error(`TK list has more than ${maxPages} pages`);
     const fail = (why) => new Error(`TK page ${page} (offset ${offset}): ${why}`);
     const u = new URL(api);
     u.searchParams.set('limit', String(pageSize));
@@ -190,23 +213,36 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
     if (json.offset !== offset) throw fail(`TK answered offset ${JSON.stringify(json.offset)} when asked for ${offset}`);
     if (json.count !== list.length) throw fail(`count ${JSON.stringify(json.count)} but ${list.length} row(s)`);
     if (list.length > json.limit) throw fail(`${list.length} rows on a page of ${json.limit}`);
+    if (short && list.length) {
+      throw fail(`${list.length} row(s) after a short page (offset ${short.offset} answered ${short.rows} of ${short.limit}): TK cut a page short, or its list changed while it was read`);
+    }
+    if (!list.length) return { rows, pages: page - 1 };
     for (const r of list) {
       const id = String(r.id);
       if (seen.has(id)) throw fail(`row ${id} was on an earlier page (TK's list changed while it was read)`);
       seen.add(id);
       rows.push(r);
     }
-    if (list.length < json.limit) return { rows, pages: page };
-    offset += json.limit;
+    if (list.length < json.limit) {
+      // TK's answer has no total, so a short page may be the end or a page cut short (Codex review of PR #108, round 6):
+      // ask for the row after it, which must not exist.
+      short = { offset, rows: list.length, limit: json.limit };
+      offset += list.length;
+    } else {
+      offset += json.limit;
+    }
   }
 }
 
 /**
  * Every row of TK's public list. The API is paged — `?limit=&offset=`, 50 rows by default, at most 200 a page,
  * answering `{ data, limit, offset, count }` with `count` = the rows on that page — and until 2026-12-05 the sync read
- * only the first page: with 68 rows, 18 listings never got a status or price update. So: page after page until one comes
- * back shorter than the page size TK answered with (which may be smaller than the one asked for, never larger), stepping
- * the offset by that size.
+ * only the first page: with 68 rows, 18 listings never got a status or price update. So: page after page, stepping the
+ * offset by the page size TK answered with (which may be smaller than the one asked for, never larger), until a page
+ * comes back empty. TK's answer has no total, so a page shorter than its size may be the end of the list or a page cut
+ * short (Codex review of PR #108, round 6: offset 2 answered one row of 2 on both reads, and the over-cap plot at offset
+ * 3 was never read). After a short page the read asks for the next row (offset + the rows read): that page must be empty
+ * (TK answers it { data: [], limit, offset, count: 0 }; live API checked 2026-12-06), and a row there fails the read.
  *
  * TK's pages never share a row: its filters (status, requires_approval) run in the database query, before the offset,
  * and its sanitizer drops nothing more (tk src/public-properties.js). A row on two pages means the list moved between
@@ -214,14 +250,15 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
  * twice while the edited one is read on neither page), so it fails the read (Codex review of PR #108, round 5). A row
  * that leaves the list between two pages leaves no such trace (the rows after it shift up one, and one is read on
  * neither page), so a list of more than one page is read twice, and both reads must list the same rows in the same
- * order; the second read's rows are used. One page (69 rows of 200 on 5 Dec 2026) comes from one query: read once.
+ * order; the second read's rows are used. One page of rows (69 of 200 on 6 Dec 2026) comes from one query: read once
+ * (two requests: the page and the empty one after it).
  *
  * Anything else throws too, naming the page and its offset (owner decision 6 Dec 2026: any page that fails stops the
  * deploy): a page that fails (fetchPage throws), an answer without TK's whole envelope (a bare list, or no integer
- * `limit`, `offset` or `count`), a row without an id, an id twice, an offset TK did not honour, a `limit` larger than
- * the page size asked for, a `count` that is not the rows on the page, more rows than `limit`, more than `maxPages`
- * pages, or a list with no row at all. Only a source that cannot page (a data: URL in the tests) is the whole list in
- * one request, a bare array or `{ data }`.
+ * `limit`, `offset` or `count`), a row without an id or without a `price` field, an id twice, an offset TK did not
+ * honour, a `limit` larger than the page size asked for, a `count` that is not the rows on the page, more rows than
+ * `limit`, rows after a short page, more than `maxPages` pages, or a list with no row at all. Only a source that cannot
+ * page (a data: URL in the tests) is the whole list in one request, a bare array or `{ data }` (its rows checked the same).
  *
  * @param {string} api  TK_PUBLIC_API
  * @param {{ fetchPage?: (url: string) => Promise<unknown>, pageSize?: number, maxPages?: number }} [o]
@@ -250,6 +287,15 @@ export async function fetchAllRows(api, { fetchPage = fetchJson, pageSize = PAGE
   return rows;
 }
 
+/**
+ * The validator's rules on a listing's price that a price from TK can break (validate.mjs runs them before the build): a
+ * Sakani price needs a published price above it (subsidisedPriceProblems), and a development whose unit models carry
+ * prices quotes the lowest of them (modelsProblems). Codex review of PR #108, round 6: a valid `price: null` for such a
+ * listing (BONA-W023 in its fixture) set the headline on request, the validator then rejected the file, and the deploy
+ * stopped on a valid answer from TK, which no owner decision covers.
+ */
+export const priceProblems = (l) => [...subsidisedPriceProblems(l.price, l.category), ...modelsProblems(l)];
+
 /** What a failed run prints (stderr) before it exits 1. */
 const failed = (why) => `sync FAILED: ${why}. listings.json is left as it was and this run exits 1, so the deploy stops `
   + 'before it builds: the live site stays as it was until a run reads all of TK\'s list (re-run the deploy once TK answers).';
@@ -257,8 +303,17 @@ const failed = (why) => `sync FAILED: ${why}. listings.json is left as it was an
 async function main() {
   let rows;
   const offsets = [];
+  /** The offsets whose page had rows (the empty page that ends a read is no page of the list). */
+  const withRows = new Set();
+  const fetchPage = async (url) => {
+    const offset = new URL(url).searchParams.get('offset');
+    offsets.push(offset);
+    const json = await fetchJson(url);
+    if ((Array.isArray(json) ? json : json?.data)?.length) withRows.add(offset);
+    return json;
+  };
   try {
-    rows = await fetchAllRows(API, { fetchPage: (url) => { offsets.push(new URL(url).searchParams.get('offset')); return fetchJson(url); } });
+    rows = await fetchAllRows(API, { fetchPage });
   } catch (e) {
     // Owner decision 6 Dec 2026 on PR #108 ("Stop the deploy"). Review round 1 applied the pages that did arrive
     // ("sync partial"); Codex rounds 2-4 showed that a listing on the page that failed then kept its committed price,
@@ -272,7 +327,7 @@ async function main() {
   const changes = [];
   let matched = 0;
   const missing = [];
-  /** id -> why: plots TK prices in another currency at or over the cap (landCurrencyHold). */
+  /** id -> why: plots whose cap cannot be checked at TK's price, or TK prices in another currency at or over it. */
   const heldOff = new Map();
 
   for (const l of listings) {
@@ -289,7 +344,10 @@ async function main() {
 
     // `price` first, as before; an empty one falls back to `price_text` (TK's pre-formatted label, null today).
     const priceText = api.price == null || (typeof api.price === 'string' && !api.price.trim()) ? api.price_text : api.price;
-    const parsed = parsePrice(priceText);
+    const parsed = parsePrice(priceText, { land: isLandKind(l) });
+    const priceBefore = structuredClone(l.price);
+    const problemsBefore = priceProblems(l);
+    const priceChanges = [];
     const apiCurrency = (parsed && parsed.currency) || (api.currency ? String(api.currency).toUpperCase() : null);
     if (parsed && parsed.currencies.length > 1 && isLandKind(l)) {
       // "EUR 2,000,000 (SAR 8,100,000)", "EUR/SAR 2,000,000": the parser cannot tell which currency the figure is in,
@@ -303,13 +361,13 @@ async function main() {
       const shown = JSON.stringify(String(priceText).trim());
       console.log(`sync: ${l.id} price ${shown} cannot be read in full (${parsed.unreadable}) — price left unchanged`);
       if (isLandKind(l) && !heldOff.has(l.id)) heldOff.set(l.id, `land: TK's price ${shown} cannot be read in full (${parsed.unreadable}), so the cap cannot be checked`);
-    } else if (!parsed && hasPriceField(api) && l.price && !l.price.onRequest) {
+    } else if (!parsed && l.price && !l.price.onRequest) {
       // TK publishes no price for this row: its words for that ("Upon Request", "Price on request"), or null, empty
       // or no figure at all. Codex reviews of PR #108: the old number used to stay, so a plot stayed on the site
       // although land without a published price is off it (isLandPublic, below), and a house went on quoting a price
       // TK no longer shows (BONA-005 at SAR 7,150,000). Now every kind is "on request", in the shape of every
       // on-request listing in the file (amount null); the plot then comes off below, a house or apartment stays on.
-      changes.push(`${l.id} price ${l.price.amount ?? 'null'} -> on request`);
+      priceChanges.push(`${l.id} price ${l.price.amount ?? 'null'} -> on request`);
       l.price.onRequest = true;
       l.price.amount = null;
     } else if (parsed && apiCurrency !== l.price.currency) {
@@ -318,8 +376,20 @@ async function main() {
       if (hold && !heldOff.has(l.id)) heldOff.set(l.id, hold);
     } else if (parsed) {
       if (l.price.amount !== parsed.amount) {
-        changes.push(`${l.id} price ${l.price.amount ?? 'null'} -> ${parsed.amount}`);
+        priceChanges.push(`${l.id} price ${l.price.amount ?? 'null'} -> ${parsed.amount}`);
         l.price.amount = parsed.amount;
+      }
+    }
+    if (priceChanges.length) {
+      // Applied only if the validator's price rules still pass for this listing (priceProblems); a problem it already
+      // had is not the sync's. Otherwise the price is left as it was, and a plot comes off (its cap cannot be checked).
+      const added = priceProblems(l).filter((p) => !problemsBefore.includes(p));
+      if (added.length) {
+        l.price = priceBefore;
+        console.log(`sync: ${priceChanges.join('; ')} not applied: the validator would reject it (${added.join('; ')}) — price left unchanged`);
+        if (isLandKind(l) && !heldOff.has(l.id)) heldOff.set(l.id, `land: TK's price cannot be applied (${added.join('; ')}), so the cap cannot be checked`);
+      } else {
+        changes.push(...priceChanges);
       }
     }
 
@@ -364,8 +434,8 @@ async function main() {
     fs.renameSync(tmp, FILE);
   }
   const extra = missing.length ? `, ${missing.length} sourceRef(s) not in API: ${missing.join(' ')}` : '';
-  const pages = new Set(offsets).size;
-  const twice = offsets.length > pages ? ' (read twice)' : '';
+  const pages = withRows.size;
+  const twice = offsets.length > new Set(offsets).size ? ' (read twice)' : '';
   console.log(`sync: ${rows.length} API rows in ${pages} page${pages === 1 ? '' : 's'}${twice}, ${matched} matched, ${changes.length} change(s)${changes.length ? ' — ' + changes.join('; ') : ''}${extra}`);
   return 0;
 }
