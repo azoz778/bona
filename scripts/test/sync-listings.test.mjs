@@ -262,28 +262,82 @@ test('a first page that fails skips the run: listings.json is not touched', asyn
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-// Codex review of PR #108: TK switching a plot to "Upon Request" left the old number in place, so the plot stayed on the
-// site although land without a published price is off it (rules.mjs isLandPublic). A plot TK prices on request now has
-// no published price. A house keeps its last price, as before: the land rule is the only one that reads "no price".
-test('a plot TK marks "Upon Request" has no published price and comes off the site; a house keeps its price', () => {
+// Codex reviews of PR #108. Round 1: TK switching a plot to "Upon Request" left the old number in place, so the plot
+// stayed on the site although land without a published price is off it (rules.mjs isLandPublic). Round 2: the same for a
+// plot TK sends with a null or empty price, and a house kept quoting a price TK no longer publishes (BONA-005 would have
+// gone on at SAR 7,150,000). TK's rows always carry `price` (tk src/public-properties.js: `row.price ?? null`), and its
+// own words for "no price" are "Upon Request" and "Price on request".
+// Now: a matched row whose price is not a price (on-request words, null, empty, no figure) has no published price.
+// Every kind then shows "on request" (onRequest: true, amount null: the shape of every on-request listing in the file);
+// a plot without a price comes off the site, a house or an apartment stays on it. A row without a price field says
+// nothing about the price and changes nothing.
+test('a matched row TK sends without a price: a plot comes off the site, a house stays on it "on request"', () => {
+  const plot = (id, ref, amount) => listing(id, ref, { type: 'land', kind: 'land', price: { amount, currency: 'SAR', from: false, period: null, onRequest: false } });
   const dir = tree([
-    listing('BONA-T14', 'LND-14', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
-    listing('BONA-T15', 'LND-15', { type: 'land', kind: 'land', price: { amount: 8_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
-    listing('BONA-T16', 'VIL-16', { type: 'villa', kind: 'house' }),
+    plot('BONA-T14', 'LND-14', 9_000_000),
+    plot('BONA-T15', 'LND-15', 8_000_000),
+    plot('BONA-T17', 'LND-17', 7_000_000),
+    plot('BONA-T18', 'LND-18', 6_000_000),
+    plot('BONA-T19', 'LND-19', 5_000_000),
+    listing('BONA-T16', 'VIL-16', { type: 'villa', kind: 'house', price: { amount: 7_150_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    listing('BONA-T20', 'APT-20', { type: 'apartment', kind: 'apartment' }),
+    listing('BONA-T21', 'VIL-21', { type: 'villa', kind: 'house' }),
+    plot('BONA-T22', 'LND-22', 4_000_000),
   ]);
   try {
     const out = sync(dir, [
       { id: 'LND-14', status: 'available', price: 'Upon Request' },
       { id: 'LND-15', status: 'available', price: null, price_text: 'Price on request' },
+      { id: 'LND-17', status: 'available', price: null, price_text: null },
+      { id: 'LND-18', status: 'available', price: '   ' },
+      { id: 'LND-19', status: 'available', price: 'Call the office' },
       { id: 'VIL-16', status: 'available', price: 'Upon Request' },
+      { id: 'APT-20', status: 'available', price: null, price_text: null },
+      { id: 'VIL-21', status: 'reserved' },
+      { id: 'LND-22', status: 'available' },
     ]);
     assert.doesNotMatch(out, /sync skipped/, out);
     assert.match(out, /BONA-T14 price 9000000 -> on request/);
     assert.match(out, /BONA-T14 REMOVED — land at\/above the SAR 50,000,000 cap \(no published price\)/);
-    assert.match(out, /BONA-T15 REMOVED/);
-    const after = read(dir);
-    assert.deepEqual(after.map((l) => l.id), ['BONA-T16']);
-    assert.equal(after[0].price.amount, 1_000_000, 'the house keeps its price');
-    assert.equal(after[0].price.onRequest, false);
+    for (const id of ['BONA-T15', 'BONA-T17', 'BONA-T18', 'BONA-T19']) assert.match(out, new RegExp(`${id} REMOVED — land at/above`), id);
+    assert.match(out, /BONA-T16 price 7150000 -> on request/);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(after), ['BONA-T16', 'BONA-T20', 'BONA-T21', 'BONA-T22'], 'every plot without a price is off the site');
+    assert.deepEqual(after['BONA-T16'].price, { amount: null, currency: 'SAR', from: false, period: null, onRequest: true },
+      'the house stays on the site and quotes no price, as TK');
+    assert.equal(after['BONA-T20'].price.onRequest, true, 'an apartment TK sends with a null price: on request');
+    assert.equal(after['BONA-T20'].price.amount, null);
+    assert.deepEqual(after['BONA-T21'].price, { amount: 1_000_000, currency: 'SAR', from: false, onRequest: false },
+      'a row with no price field says nothing about the price');
+    assert.equal(after['BONA-T21'].status, 'reserved');
+    assert.equal(after['BONA-T22'].price.amount, 4_000_000, 'a plot whose row has no price field keeps its price and its place');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a listing already on request stays as it is when TK still says so: no change, no rewrite', () => {
+  const dir = tree([listing('BONA-T23', 'VIL-23', { type: 'villa', kind: 'house', price: { amount: null, currency: 'EUR', from: false, period: null, onRequest: true } })]);
+  const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
+  try {
+    const out = sync(dir, [{ id: 'VIL-23', status: 'available', price: 'Upon Request' }]);
+    assert.match(out, /1 matched, 0 change\(s\)/, out);
+    assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a bare number from TK is a price (TK documents `price` as numeric or string), and an empty `price` falls back to `price_text`', () => {
+  const dir = tree([
+    listing('BONA-T24', 'VIL-24', { type: 'villa', kind: 'house' }),
+    listing('BONA-T25', 'LND-25', { type: 'land', kind: 'land', price: { amount: 3_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    listing('BONA-T26', 'APT-26', { type: 'apartment', kind: 'apartment' }),
+  ]);
+  try {
+    const out = sync(dir, [{ id: 'VIL-24', status: 'available', price: 3_552_000, currency: 'SAR' }, { id: 'LND-25', status: 'available', price: 3_552_000, currency: 'SAR' },
+      { id: 'APT-26', status: 'available', price: ' ', price_text: 'SAR 2,000,000', currency: 'SAR' }]);
+    assert.doesNotMatch(out, /on request|REMOVED|sync skipped/, out);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.equal(after['BONA-T24'].price.amount, 3_552_000);
+    assert.equal(after['BONA-T24'].price.onRequest, false);
+    assert.equal(after['BONA-T25'].price.amount, 3_552_000, 'the plot keeps its place at the new price');
+    assert.equal(after['BONA-T26'].price.amount, 2_000_000, 'a blank `price` is not "no price" while `price_text` has one');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

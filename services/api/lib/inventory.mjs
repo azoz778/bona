@@ -49,6 +49,11 @@ export function kindOf(listing) {
   return KIND_BY_TYPE[String(listing?.type ?? '').toLowerCase()] ?? 'house';
 }
 
+/** A land plot by its kind or by its type (scripts/curate/rules.mjs isLandKind): either one is enough to hold it back. */
+const isPlot = (listing) => kindOf(listing) === 'land' || KIND_BY_TYPE[String(listing?.type ?? '').toLowerCase()] === 'land';
+/** served()'s view key while the published feed has no catalogue (a feed's version() is never negative). */
+const NO_CATALOGUE = -2;
+
 const TYPE_LABELS = {
   villa: { en: 'Villa', ar: 'فيلا' }, apartment: { en: 'Apartment', ar: 'شقة' },
   penthouse: { en: 'Penthouse', ar: 'بنتهاوس' }, mansion: { en: 'Mansion', ar: 'قصر' },
@@ -521,7 +526,8 @@ export function readInventoryFile(file) {
  * `published` (lib/published-listings.mjs, BONA_PUBLISHED_LISTINGS): what is served is
  * then what the live site shows: each listing the site lists, with the site's price and
  * status (the deploy's TK sync never writes them back to the file). Until the first
- * catalogue arrives, the file as it is. `ok()` still speaks for the file.
+ * catalogue arrives (and with no cache from before a restart), the file without its land
+ * plots. `ok()` still speaks for the file.
  */
 export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reloadMs = RELOAD_MS, statMs = STAT_MS, now = () => Date.now(), read = readInventoryFile, published = null } = {}) {
   let listings = [];
@@ -567,13 +573,16 @@ export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reload
   let viewVersion = -1;
   function served() {
     const raw = maybeReload();
-    const byId = published?.current() ?? null;
-    if (!byId) return raw;
-    const v = published.version();
-    if (view === null || viewOf !== raw || viewVersion !== v) {
-      view = applyPublished(raw, byId);
+    if (!published) return raw;
+    const byId = published.current() ?? null;
+    // No catalogue yet (the first start, no cache, the site not answered or not reachable): the file without its land.
+    // Codex review of PR #108, round 2: serving the whole file then quoted a plot the deploy's sync had taken off the
+    // site for crossing the land cap. A plot is the one kind a TK change takes off; only the site knows which it shows.
+    const key = byId ? published.version() : NO_CATALOGUE;
+    if (view === null || viewOf !== raw || viewVersion !== key) {
+      view = byId ? applyPublished(raw, byId) : raw.filter((l) => !isPlot(l));
       viewOf = raw;
-      viewVersion = v;
+      viewVersion = key;
     }
     return view;
   }

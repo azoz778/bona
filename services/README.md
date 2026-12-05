@@ -363,16 +363,19 @@ copy in memory; a *first* load that yields nothing makes `/health` answer
 
 The committed file is not what the site shows. The deploy (`deploy.yml`) runs
 `scripts/sync-listings.mjs` in the build runner — status, price and tour from TK's public
-list (every page), plots over the land cap dropped — and builds the site from that copy;
-nothing is committed back. So with `BONA_PUBLISHED_LISTINGS` on, the API reads the live
-site's `/social-catalogue.json` (every built listing) at start and every 10 minutes (after a
+list (every page), plots over the land cap or without a published price dropped — and builds
+the site from that copy; nothing is committed back. So with `BONA_PUBLISHED_LISTINGS` on,
+the API reads the live site's `/social-catalogue.json` (every built listing) at start and
+every 10 minutes (after a
 failure, the next request that comes 1 minute later or more tries again) and serves each
 committed listing the site lists, with the site's price and status; a listing the site does
 not list is not served (taken off by the sync, or committed after the last build). The last
 good catalogue is kept in `$BONA_DATA/published-listings.json` (id, status and price only),
 and a restart starts from it, so a plot the site took off stays off while the site cannot be
-reached. With no catalogue yet and no kept one (the first start) it serves the file as it is;
-a failed refresh keeps the last good catalogue (journal: `listings.published`,
+reached. With no catalogue yet and no kept one (the first start) it serves the file without
+its land plots until the site answers: a plot is the one kind the sync takes off (the land
+cap, no published price), and only the site knows which plots it shows. A failed refresh
+keeps the last good catalogue (journal: `listings.published`,
 `listings.published_cached`, `listings.published_failed`, `listings.published_cache_failed`).
 
 ---

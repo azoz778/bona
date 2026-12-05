@@ -4,14 +4,14 @@
 // The API is paged; the sync reads every page (fetchAllRows). When a later page fails, the pages that did arrive are
 // applied ("sync partial"): nothing here acts on a row being absent, so a part of the list is never worse than none.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
-// `price.onRequest` (a plot TK prices on request) and `virtualTourUrl` are ever written, and listings the
+// `price.onRequest` (a row TK sends without a price) and `virtualTourUrl` are ever written, and listings the
 // publication rules keep off the site are dropped; the file is rewritten only if something changed.
 // virtualTourUrl is filled from the API's `virtual_tour_url` only when the local value is null
 // (a non-null local value is never overwritten, and an empty API value never clears ours).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isLandKind, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
+import { isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
 
 const API = process.env.TK_PUBLIC_API || 'https://dashboard.azoz.uk/api/public/properties';
 /** Per page. */
@@ -25,11 +25,20 @@ const FILE = path.join(ROOT, 'src', 'data', 'listings.json');
 
 const STATUS_MAP = { available: 'available', sold: 'sold', reserved: 'reserved' };
 
-/** TK's own words for "no published price": "Upon Request", "Price on request". */
-export const isOnRequestText = (text) => typeof text === 'string' && /request/i.test(text);
+/**
+ * Does this TK row say anything about its price? TK always sends `price` (tk src/public-properties.js: `row.price ??
+ * null`), so a null there is TK saying it has none. A row with neither field (a fake, a cut-down payload) says nothing,
+ * and the listing keeps its price.
+ */
+export const hasPriceField = (row) => row != null && typeof row === 'object' && ('price' in row || 'price_text' in row);
 
-/** "SAR 8,499,000", "starting from SAR 1,200,000", "1,450,000", "EUR 38,000,000" -> { amount, currency } ; "Upon Request" -> null */
+/**
+ * "SAR 8,499,000", "starting from SAR 1,200,000", "1,450,000", "EUR 38,000,000", 3552000 -> { amount, currency } ; null for
+ * no price: TK's own words for that ("Upon Request", "Price on request"), null, empty, or no figure.
+ */
 export function parsePrice(text) {
+  // tk src/public-properties.js documents `price` as "numeric or string": a bare number is a price in TK's currency.
+  if (typeof text === 'number') return Number.isFinite(text) && text > 0 ? { amount: text, currency: null } : null;
   if (typeof text !== 'string') return null;
   const t = text.trim();
   if (!t || /request/i.test(t)) return null;
@@ -169,15 +178,19 @@ async function main() {
       l.status = status;
     }
 
-    const priceText = api.price ?? api.price_text;
+    // `price` first, as before; an empty one falls back to `price_text` (TK's pre-formatted label, null today).
+    const priceText = api.price == null || (typeof api.price === 'string' && !api.price.trim()) ? api.price_text : api.price;
     const parsed = parsePrice(priceText);
     const apiCurrency = (parsed && parsed.currency) || (api.currency ? String(api.currency).toUpperCase() : null);
-    if (!parsed && isOnRequestText(priceText) && isLandKind(l) && l.price && !l.price.onRequest) {
-      // A plot TK prices "on request" has no published price, and land without one is off the site (isLandPublic,
-      // below). Codex review of PR #108: the old number used to stay, and the plot with it. A house keeps its last
-      // price, as before: no house rule reads "no price".
+    if (!parsed && hasPriceField(api) && l.price && !l.price.onRequest) {
+      // TK publishes no price for this row: its words for that ("Upon Request", "Price on request"), or null, empty
+      // or no figure at all. Codex reviews of PR #108: the old number used to stay, so a plot stayed on the site
+      // although land without a published price is off it (isLandPublic, below), and a house went on quoting a price
+      // TK no longer shows (BONA-005 at SAR 7,150,000). Now every kind is "on request", in the shape of every
+      // on-request listing in the file (amount null); the plot then comes off below, a house or apartment stays on.
       changes.push(`${l.id} price ${l.price.amount ?? 'null'} -> on request`);
       l.price.onRequest = true;
+      l.price.amount = null;
     } else if (parsed && apiCurrency && apiCurrency !== l.price.currency) {
       console.log(`sync: ${l.id} currency mismatch (API ${apiCurrency} vs local ${l.price.currency}) — price left unchanged`);
     } else if (parsed && apiCurrency === l.price.currency) {

@@ -228,17 +228,48 @@ test('BONA-005: bona-api quotes the SAR 7,150,000 the site shows, not the 6,700,
   assert.equal(inv.count(), 2);
 });
 
-test('a listing the site does not list is not served; with no catalogue yet the committed file is served as before', () => {
-  const raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-055', { kind: 'land', type: 'land', price: price(48_000_000) })];
+// Codex review of PR #108, round 2: with no catalogue yet (the first start, no cache, the site not answered or not
+// reachable) bona-api served the committed file, so a plot the deploy's sync had taken off the site for crossing the
+// land cap was quoted again, exact pin and all. Until the site's catalogue arrives, the committed file is served WITHOUT
+// its land: a plot is the one kind a TK change takes off the site, and only the site knows which plots it shows.
+test('a listing the site does not list is not served; with no catalogue yet the committed file is served without its land', () => {
+  const raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-055', { kind: 'land', type: 'land', price: price(48_000_000) }),
+    committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })];
   const feed = liveFeed(null);
   const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
-  assert.equal(inv.exact('BONA-005').price.amount, 6_700_000, 'no catalogue yet: today\'s behaviour');
-  assert.equal(inv.count(), 2);
-  feed.publish(catalogue([committed('BONA-005', { price: price(7_150_000) })]));
-  assert.equal(inv.exact('BONA-055'), null, 'off the site, off bona-api');
+  assert.equal(inv.exact('BONA-005').price.amount, 6_700_000, 'no catalogue yet: the committed house');
+  assert.equal(inv.exact('BONA-055'), null, 'no catalogue yet: no plot, the site may have taken it off');
   assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005']);
+  assert.deepEqual(inv.search({ kind: 'land' }).map((l) => l.id), []);
+  assert.equal(inv.count(), 1);
+  assert.equal(inv.all(), inv.all(), 'the same view while nothing changed');
+  assert.equal(inv.ok(), true, 'ok() still speaks for the file');
+  feed.publish(catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })]));
+  assert.equal(inv.exact('BONA-055'), null, 'off the site, off bona-api');
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005', 'BONA-060'], 'a plot the site shows is served once the catalogue says so');
   assert.equal(inv.exact('BONA-005').price.amount, 7_150_000, 'a new catalogue applies on the next call');
   assert.equal(inv.ok(), true);
+});
+
+test('with a feed that has no catalogue, a plot is held back whether the GET is pending or failed; the restart cache lifts it at once', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-published-cache-'));
+  try {
+    const raw = [committed('BONA-005'), committed('BONA-060', { kind: 'land', type: 'land', price: price(2_150_000) })];
+    let answer;
+    const pending = new Promise((r) => { answer = r; });
+    const slow = createPublishedListings({ siteUrl: SITE, cacheFile: path.join(dir, 'published-listings.json'),
+      fetch: async () => { await pending; throw new Error('ECONNREFUSED'); } });
+    const inv = createInventory({ file: '/virtual.json', read: () => raw, published: slow });
+    assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'the first GET is in flight');
+    answer();
+    assert.equal(await slow.refresh(), false);
+    assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'and it failed');
+    const ok = createPublishedListings({ siteUrl: SITE, cacheFile: path.join(dir, 'published-listings.json'), fetch: fakeFetch([catalogue(raw)]).fetch });
+    assert.equal(await ok.refresh(), true);
+    const restarted = createPublishedListings({ siteUrl: SITE, cacheFile: path.join(dir, 'published-listings.json'), fetch: fakeFetch([new Error('down')]).fetch });
+    const again = createInventory({ file: '/virtual.json', read: () => raw, published: restarted });
+    assert.deepEqual(again.all().map((l) => l.id), ['BONA-005', 'BONA-060'], 'the cached catalogue lists the plot: served before any GET');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('a new committed file and a new catalogue each re-apply; neither is applied twice', () => {

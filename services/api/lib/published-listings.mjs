@@ -17,8 +17,9 @@
  *   - the last good catalogue is kept on disk (`cacheFile`, BONA_DATA/published-listings.json: id, status and price
  *     only) and a restart starts from it, so a plot the site took off stays off while the site cannot be reached
  *     (Codex review of PR #108). A cache that does not parse is ignored, and one that cannot be written is logged;
- *   - no catalogue yet and no cache (the first start, the site unreachable since; or the switch off): the committed
- *     file, as before;
+ *   - no catalogue yet and no cache (the first start, the site unreachable since): the committed file without its
+ *     land plots (lib/inventory.mjs served(); Codex review of PR #108, round 2), since a plot is the one kind the
+ *     deploy's sync takes off the site; the switch off: the committed file, as before;
  *   - a catalogue is used whole or not at all (parseCatalogue): one that does not parse, lists nothing or carries one
  *     value it cannot vouch for is a failed refresh, and the last good one stays;
  *   - refreshed every REFRESH_MS (start(): the real server's own loop, like lib/wa-link.mjs) and on use when due,
