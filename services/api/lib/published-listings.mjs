@@ -14,13 +14,18 @@
  *   - price and status come from the catalogue; every other field from the committed file (the catalogue carries no
  *     descriptions, brochure or map). A listing the catalogue does not list is not served: the site's sync took it
  *     off (the land cap), or it was committed after the last build and is not on the site yet;
- *   - no catalogue yet (the site unreachable since start, or the switch off): the committed file, as before;
+ *   - the last good catalogue is kept on disk (`cacheFile`, BONA_DATA/published-listings.json: id, status and price
+ *     only) and a restart starts from it, so a plot the site took off stays off while the site cannot be reached
+ *     (Codex review of PR #108). A cache that does not parse is ignored, and one that cannot be written is logged;
+ *   - no catalogue yet and no cache (the first start, the site unreachable since; or the switch off): the committed
+ *     file, as before;
  *   - a catalogue is used whole or not at all (parseCatalogue): one that does not parse, lists nothing or carries one
  *     value it cannot vouch for is a failed refresh, and the last good one stays;
  *   - refreshed every REFRESH_MS (start(): the real server's own loop, like lib/wa-link.mjs) and on use when due,
  *     RETRY_MS after a failure; callers never wait on the network. Logs carry counts and reasons, never content.
  * Zero dependencies: global fetch, AbortController, TextDecoder.
  */
+import fs from 'node:fs';
 
 export const CATALOGUE_PATH = '/social-catalogue.json';
 /** The inventory's own reload interval (lib/inventory.mjs RELOAD_MS). */
@@ -34,6 +39,8 @@ const MAX_LISTINGS = 5_000;
 const ID_RE = /^BONA-[A-Z0-9-]{1,20}$/;
 const STATUSES = new Set(['available', 'reserved', 'sold']);
 const PERIODS = new Set(['month', 'year']);
+/** The cache's name in BONA_DATA (createApp). */
+export const CACHE_FILE = 'published-listings.json';
 
 class CatalogueError extends Error {
   constructor(reason, detail = reason) { super(`catalogue: ${detail}`); this.reason = reason; }
@@ -134,27 +141,57 @@ async function readCapped(res, maxBytes) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
+/** A catalogue as the cache keeps it: what parseCatalogue reads back, id, status and price only. */
+const cacheBody = (byId, savedAt) => JSON.stringify({ version: 1, savedAt, listings: [...byId].map(([id, v]) => ({ id, status: v.status, price: v.price })) });
+
 /**
- * @param {{ siteUrl?: string, fetch?: typeof globalThis.fetch, now?: () => number, refreshMs?: number,
+ * @param {{ siteUrl?: string, cacheFile?: string|null, fetch?: typeof globalThis.fetch, now?: () => number, refreshMs?: number,
  *   retryMs?: number, timeoutMs?: number, maxBytes?: number, log?: (o: object) => void }} [opts]
- * @returns {{ url: string|null, current(): Map|null, version(): number, refresh(): Promise<boolean>,
+ * @returns {{ url: string|null, cacheFile: string|null, current(): Map|null, version(): number, refresh(): Promise<boolean>,
  *   start(o?: { every?: Function, clear?: Function }): void, stop(): void }}
- *   current: the last good catalogue (null before the first), starting a refresh when one is due;
- *   version: +1 each time a catalogue with different content is accepted; refresh: one GET now, or the one in flight.
+ *   current: the last good catalogue (null before the first, unless the cache had one), starting a refresh when one is
+ *   due; version: +1 each time a catalogue with different content is accepted; refresh: one GET now, or the one in flight.
  */
 export function createPublishedListings({
-  siteUrl, fetch = globalThis.fetch, now = () => Date.now(), refreshMs = REFRESH_MS, retryMs = RETRY_MS,
+  siteUrl, cacheFile = null, fetch = globalThis.fetch, now = () => Date.now(), refreshMs = REFRESH_MS, retryMs = RETRY_MS,
   timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_CATALOGUE_BYTES, log = () => {},
 } = {}) {
   const url = catalogueUrl(siteUrl);
   let byId = null;
   let signature = '';
   let version = 0;
+  if (cacheFile) {
+    // The last good catalogue from before the restart. The first use still asks the site at once (attemptedAt is null).
+    try {
+      const cached = parseCatalogue(JSON.parse(fs.readFileSync(cacheFile, 'utf8')));
+      byId = cached;
+      signature = JSON.stringify([...cached]);
+      version = 1;
+      log({ level: 'info', evt: 'listings.published_cached', count: cached.size });
+    } catch (err) {
+      if (err?.code !== 'ENOENT') {
+        log({ level: 'warn', evt: 'listings.published_cache_failed', reason: err instanceof CatalogueError ? err.reason : err instanceof SyntaxError ? 'bad_json' : 'read' });
+      }
+    }
+  }
   let attemptedAt = null;
   let lastOk = false;
   let failures = 0;
   let inflight = null;
   let loop = null;
+
+  /** Replace the cache with `next` (temp file + rename); a failure is logged and changes nothing else. */
+  function save(next) {
+    if (!cacheFile) return;
+    const tmp = `${cacheFile}.${process.pid}.tmp`;
+    try {
+      fs.writeFileSync(tmp, cacheBody(next, new Date(now()).toISOString()), { mode: 0o600 });
+      fs.renameSync(tmp, cacheFile);
+    } catch {
+      try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
+      log({ level: 'warn', evt: 'listings.published_cache_failed', reason: 'write' });
+    }
+  }
 
   async function getOnce() {
     const ac = new AbortController();
@@ -201,6 +238,7 @@ export function createPublishedListings({
         byId = next;
         version += 1;
         log({ level: 'info', evt: 'listings.published', count: next.size, version });
+        save(next);
       }
       return true;
     }, (err) => {
@@ -220,6 +258,7 @@ export function createPublishedListings({
 
   return {
     url,
+    cacheFile,
     current() {
       if (due()) refresh();
       return byId;

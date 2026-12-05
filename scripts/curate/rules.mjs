@@ -615,7 +615,7 @@ export function isPublishable(l, withdrawals = []) {
 export const LAND_PRICE_CAP = 50_000_000;
 
 /** A land listing: by `kind` (the built form) or by `type` (curated/intake rows before build). */
-const isLandKind = (l) => l?.kind === 'land' || ['land', 'plot'].includes(String(l?.type ?? '').toLowerCase());
+export const isLandKind = (l) => l?.kind === 'land' || ['land', 'plot'].includes(String(l?.type ?? '').toLowerCase());
 
 /**
  * May this listing be published, as far as the LAND cap is concerned?

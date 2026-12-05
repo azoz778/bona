@@ -263,6 +263,77 @@ test('without a feed the inventory is exactly the committed file (the eval, the 
   assert.deepEqual(inv.all(), file);
 });
 
+/* ---------------- the cache on disk (Codex review of PR #108) ---------------- */
+// Without it, a restart while the site cannot be reached served the committed file again: a plot the deploy's sync had
+// taken off the site for crossing the land cap was back in bona-api, exact pin and all, until a GET succeeded. The feed
+// now keeps its last good catalogue in BONA_DATA and starts from it.
+
+const scratch = () => fs.mkdtempSync(path.join(os.tmpdir(), 'bona-published-cache-'));
+
+test('the feed keeps its last good catalogue on disk; after a restart it serves that one before any GET, and through a failed one', async () => {
+  const dir = scratch();
+  const cacheFile = path.join(dir, 'published-listings.json');
+  try {
+    const raw = [committed('BONA-005', { price: price(6_700_000) }), committed('BONA-055', { kind: 'land', type: 'land', price: price(48_000_000) })];
+    const first = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([catalogue([committed('BONA-005', { price: price(7_150_000) })])]).fetch });
+    assert.equal(await first.refresh(), true);
+    const saved = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
+    assert.equal(saved.version, 1);
+    assert.deepEqual(saved.listings, [{ id: 'BONA-005', status: 'available', price: price(7_150_000) }], 'id, status and price only');
+    assert.deepEqual(fs.readdirSync(dir), ['published-listings.json'], 'no temp file left behind');
+
+    // The restart: the site cannot be reached.
+    const down = fakeFetch([new Error('ECONNREFUSED')]);
+    const logs = [];
+    const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: down.fetch, log: (o) => logs.push(o) });
+    assert.equal(feed.version(), 1);
+    assert.deepEqual(logs, [{ level: 'info', evt: 'listings.published_cached', count: 1 }]);
+    const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
+    assert.equal(inv.exact('BONA-055'), null, 'the plot the site took off stays off, before any GET has answered');
+    assert.equal(inv.exact('BONA-005').price.amount, 7_150_000);
+    assert.equal(await feed.refresh(), false);
+    assert.equal(down.calls.length, 1, 'the first use still asks the site at once');
+    assert.equal(logs.at(-1).serving, 'last_catalogue');
+    assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'and a failed GET keeps it');
+
+    // A new catalogue replaces the file; the same one again does not rewrite it.
+    const up = fakeFetch([catalogue([committed('BONA-005', { price: price(7_200_000) })])]);
+    const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: up.fetch });
+    await again.refresh();
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings[0].price.amount, 7_200_000);
+    const mtime = fs.statSync(cacheFile).mtimeMs;
+    fs.utimesSync(cacheFile, new Date(0), new Date(0));
+    await createPublishedListings({ siteUrl: SITE, cacheFile, fetch: up.fetch }).refresh();
+    assert.equal(fs.statSync(cacheFile).mtimeMs, 0, 'unchanged content is not written again');
+    assert.ok(mtime > 0);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a cache it cannot vouch for is ignored (the committed file until a GET succeeds); a cache that cannot be written is logged, never thrown', async () => {
+  const dir = scratch();
+  try {
+    const cacheFile = path.join(dir, 'published-listings.json');
+    const quiet = [];
+    assert.equal(createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, log: (o) => quiet.push(o) }).current(), null);
+    assert.deepEqual(quiet.filter((o) => o.evt !== 'listings.published_failed'), [], 'no cache yet is not worth a line');
+    for (const [body, reason] of [['not json', 'bad_json'], [JSON.stringify({ version: 2, listings: [] }), 'invalid'], [JSON.stringify({ version: 1, listings: [{ id: 'BONA-001', status: 'gone' }] }), 'invalid']]) {
+      fs.writeFileSync(cacheFile, body);
+      const logs = [];
+      const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, log: (o) => logs.push(o) });
+      assert.equal(feed.version(), 0, reason);
+      assert.equal(feed.current(), null, `${reason}: the committed file, as with no catalogue`);
+      assert.deepEqual(logs[0], { level: 'warn', evt: 'listings.published_cache_failed', reason }, reason);
+    }
+    const logs = [];
+    const unwritable = createPublishedListings({ siteUrl: SITE, cacheFile: path.join(dir, 'missing-dir', 'published-listings.json'),
+      fetch: fakeFetch([catalogue([committed('BONA-005')])]).fetch, log: (o) => logs.push(o) });
+    assert.equal(await unwritable.refresh(), true, 'the catalogue is still used');
+    assert.equal(unwritable.current().size, 1);
+    assert.deepEqual(logs.map((o) => [o.evt, o.reason]), [['listings.published', undefined], ['listings.published_cache_failed', 'write']]);
+    assert.equal(createPublishedListings({ siteUrl: SITE }).cacheFile, null, 'no cache unless asked for');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 /* ---------------- config + wiring ---------------- */
 
 test('BONA_PUBLISHED_LISTINGS: on in production (the VPS unit sets NODE_ENV=production), off elsewhere, 0/1 override', () => {
@@ -290,6 +361,9 @@ test('createApp: the inventory reads through the feed when the config turns it o
     apps.push(on);
     assert.equal(on.publishedListings, feed);
     assert.equal(on.inventory.exact('BONA-005').price.amount, 7_150_000);
+    const own = createApp({ config: { ...config, dataDir: fs.mkdtempSync(path.join(dir, 'own-')), publishedListings: true }, sendWhatsApp: async () => ({ ok: true }), log: () => {} });
+    apps.push(own);
+    assert.equal(own.publishedListings.cacheFile, path.join(own.cfg.dataDir, 'published-listings.json'), 'its own feed keeps the cache in BONA_DATA');
     const off = createApp({ config: { ...config, dataDir: fs.mkdtempSync(path.join(dir, 'off-')), publishedListings: false }, sendWhatsApp: async () => ({ ok: true }), log: () => {} });
     apps.push(off);
     assert.equal(off.publishedListings, null);

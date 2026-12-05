@@ -42,7 +42,7 @@ import { createPoller } from './lib/wa-poller.mjs';
 import { importJsonl } from './lib/import-legacy.mjs';
 import { createBudget } from './lib/budget.mjs';
 import { createInventory } from './lib/inventory.mjs';
-import { createPublishedListings } from './lib/published-listings.mjs';
+import { CACHE_FILE as PUBLISHED_CACHE_FILE, createPublishedListings } from './lib/published-listings.mjs';
 import { createUnits } from './lib/units.mjs';
 import { createStore } from './lib/store.mjs';
 import { createRetellClient, createHealthProbe, RetellError } from './lib/retell.mjs';
@@ -292,7 +292,10 @@ export function createApp(options = {}) {
   const cfg = options.config ?? loadConfig();
   const log = options.log ?? ((obj) => jsonLog(obj.level ?? 'info', obj));
   // The live site's price and status for each listing (lib/published-listings.mjs), when cfg.publishedListings is on.
-  const publishedListings = options.publishedListings ?? (cfg.publishedListings ? createPublishedListings({ siteUrl: cfg.siteUrl, log }) : null);
+  // The last good catalogue is kept in BONA_DATA, so a restart while the site is unreachable starts from it.
+  const publishedListings = options.publishedListings ?? (cfg.publishedListings ? createPublishedListings({
+    siteUrl: cfg.siteUrl, log, cacheFile: cfg.dataDir ? path.join(cfg.dataDir, PUBLISHED_CACHE_FILE) : null,
+  }) : null);
   const inventory = options.inventory ?? createInventory({ file: cfg.inventoryFile, siteUrl: cfg.siteUrl, published: publishedListings });
   // Per-unit stock sits beside listings.json in the same checkout, so one path
   // decides both and a redeploy can never leave them pointing at different trees.

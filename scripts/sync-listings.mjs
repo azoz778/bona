@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 // Refreshes status + price.amount + virtualTourUrl in src/data/listings.json from the TK public API.
 // Node 22+, ESM, no dependencies. Safe to run in CI: network failure => exit 0 ("sync skipped").
-// The API is paged; the sync reads every page (fetchAllRows) and uses the list only when all of it arrived.
-// Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`
-// and `virtualTourUrl` are ever written, and the file is rewritten only if something changed.
+// The API is paged; the sync reads every page (fetchAllRows). When a later page fails, the pages that did arrive are
+// applied ("sync partial"): nothing here acts on a row being absent, so a part of the list is never worse than none.
+// Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
+// `price.onRequest` (a plot TK prices on request) and `virtualTourUrl` are ever written, and listings the
+// publication rules keep off the site are dropped; the file is rewritten only if something changed.
 // virtualTourUrl is filled from the API's `virtual_tour_url` only when the local value is null
 // (a non-null local value is never overwritten, and an empty API value never clears ours).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
+import { isLandKind, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, sarAmount, withdrawnAdvertising } from './curate/rules.mjs';
 
 const API = process.env.TK_PUBLIC_API || 'https://dashboard.azoz.uk/api/public/properties';
 /** Per page. */
@@ -22,6 +24,9 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILE = path.join(ROOT, 'src', 'data', 'listings.json');
 
 const STATUS_MAP = { available: 'available', sold: 'sold', reserved: 'reserved' };
+
+/** TK's own words for "no published price": "Upon Request", "Price on request". */
+export const isOnRequestText = (text) => typeof text === 'string' && /request/i.test(text);
 
 /** "SAR 8,499,000", "starting from SAR 1,200,000", "1,450,000", "EUR 38,000,000" -> { amount, currency } ; "Upon Request" -> null */
 export function parsePrice(text) {
@@ -72,8 +77,9 @@ async function fetchJson(url) {
  * size TK answered with (which may be smaller than the one asked for), stepping the offset by that size.
  *
  * TK's offset counts its rows before it filters them (public-properties.js), so two pages can share a row; one row per
- * id is kept, the first. All or nothing: a page that fails, a payload of the wrong shape, an offset TK did not honour,
- * a full page with nothing new, or more than `maxPages` pages throws, and the run is "sync skipped" — never half a list.
+ * id is kept, the first. A page that fails, a payload of the wrong shape, an offset TK did not honour, a full page with
+ * nothing new, or more than `maxPages` pages throws, and the error carries `rows`: those of the pages before it, whole
+ * (none when the first page fails). main() applies them ("sync partial"); none at all is "sync skipped".
  * A bare array, or a source that cannot page (a data: URL in the tests), is the whole list in one request.
  *
  * @param {string} api  TK_PUBLIC_API
@@ -94,28 +100,34 @@ export async function fetchAllRows(api, { fetchPage = fetchJson, pageSize = PAGE
     return fresh;
   };
   let offset = 0;
-  for (let page = 1; ; page++) {
-    if (page > maxPages) throw new Error(`TK list has more than ${maxPages} pages`);
-    let url = api;
-    if (paged) {
-      const u = new URL(api);
-      u.searchParams.set('limit', String(pageSize));
-      u.searchParams.set('offset', String(offset));
-      url = u.href;
+  try {
+    for (let page = 1; ; page++) {
+      if (page > maxPages) throw new Error(`TK list has more than ${maxPages} pages`);
+      let url = api;
+      if (paged) {
+        const u = new URL(api);
+        u.searchParams.set('limit', String(pageSize));
+        u.searchParams.set('offset', String(offset));
+        url = u.href;
+      }
+      const json = await fetchPage(url);
+      const list = Array.isArray(json) ? json : json?.data;
+      if (!Array.isArray(list)) throw new Error('unexpected payload shape');
+      if (!paged || Array.isArray(json)) {
+        keep(list);
+        break;
+      }
+      if (json.offset !== undefined && json.offset !== offset) throw new Error(`TK API answered offset ${json.offset} when asked for ${offset}`);
+      const size = Number.isInteger(json.limit) && json.limit > 0 ? json.limit : pageSize;
+      const fresh = keep(list);
+      if (list.length < size) break;
+      if (fresh === 0) throw new Error(`TK API repeated a page at offset ${offset}`);
+      offset += size;
     }
-    const json = await fetchPage(url);
-    const list = Array.isArray(json) ? json : json?.data;
-    if (!Array.isArray(list)) throw new Error('unexpected payload shape');
-    if (!paged || Array.isArray(json)) {
-      keep(list);
-      break;
-    }
-    if (json.offset !== undefined && json.offset !== offset) throw new Error(`TK API answered offset ${json.offset} when asked for ${offset}`);
-    const size = Number.isInteger(json.limit) && json.limit > 0 ? json.limit : pageSize;
-    const fresh = keep(list);
-    if (list.length < size) break;
-    if (fresh === 0) throw new Error(`TK API repeated a page at offset ${offset}`);
-    offset += size;
+  } catch (e) {
+    const err = e instanceof Error ? e : new Error(String(e));
+    err.rows = [...byId.values()];
+    throw err;
   }
   return [...byId.values()];
 }
@@ -123,11 +135,20 @@ export async function fetchAllRows(api, { fetchPage = fetchJson, pageSize = PAGE
 async function main() {
   let rows;
   let pages = 0;
+  let partial = false;
   try {
     rows = await fetchAllRows(API, { fetchPage: (url) => { pages++; return fetchJson(url); } });
   } catch (e) {
-    console.log(`sync skipped: ${e.name === 'AbortError' ? `timeout after ${TIMEOUT_MS / 1000}s` : e.message}`);
-    return 0;
+    const why = e.name === 'AbortError' ? `timeout after ${TIMEOUT_MS / 1000}s` : e.message;
+    if (!e.rows?.length) {
+      console.log(`sync skipped: ${why}`);
+      return 0;
+    }
+    // Codex review of PR #108: throwing the whole list away let a cap crossing seen on page one republish the plot
+    // (the deploy then builds from the committed price). The pages that arrived are applied; the rest waits a run.
+    rows = e.rows;
+    partial = true;
+    console.log(`sync partial: ${why}; applying the ${rows.length} row(s) that arrived before it`);
   }
   const byId = new Map(rows.map((r) => [String(r.id), r]));
 
@@ -148,9 +169,16 @@ async function main() {
       l.status = status;
     }
 
-    const parsed = parsePrice(api.price ?? api.price_text);
+    const priceText = api.price ?? api.price_text;
+    const parsed = parsePrice(priceText);
     const apiCurrency = (parsed && parsed.currency) || (api.currency ? String(api.currency).toUpperCase() : null);
-    if (parsed && apiCurrency && apiCurrency !== l.price.currency) {
+    if (!parsed && isOnRequestText(priceText) && isLandKind(l) && l.price && !l.price.onRequest) {
+      // A plot TK prices "on request" has no published price, and land without one is off the site (isLandPublic,
+      // below). Codex review of PR #108: the old number used to stay, and the plot with it. A house keeps its last
+      // price, as before: no house rule reads "no price".
+      changes.push(`${l.id} price ${l.price.amount ?? 'null'} -> on request`);
+      l.price.onRequest = true;
+    } else if (parsed && apiCurrency && apiCurrency !== l.price.currency) {
       console.log(`sync: ${l.id} currency mismatch (API ${apiCurrency} vs local ${l.price.currency}) — price left unchanged`);
     } else if (parsed && apiCurrency === l.price.currency) {
       if (l.price.amount !== parsed.amount) {
@@ -197,7 +225,7 @@ async function main() {
     fs.renameSync(tmp, FILE);
   }
   const extra = missing.length ? `, ${missing.length} sourceRef(s) not in API: ${missing.join(' ')}` : '';
-  console.log(`sync: ${rows.length} API rows in ${pages} page${pages === 1 ? '' : 's'}, ${matched} matched, ${changes.length} change(s)${changes.length ? ' — ' + changes.join('; ') : ''}${extra}`);
+  console.log(`sync${partial ? ' (partial)' : ''}: ${rows.length} API rows in ${pages} page${pages === 1 ? '' : 's'}, ${matched} matched, ${changes.length} change(s)${changes.length ? ' — ' + changes.join('; ') : ''}${extra}`);
   return 0;
 }
 

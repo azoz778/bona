@@ -151,9 +151,13 @@ test('fetchAllRows keeps one row per id when pages overlap (TK filters after its
   assert.deepEqual(rows.map((r) => r.id), ['R-0', 'R-1', 'R-2', 'R-3', 'R-4', 'R-5']);
 });
 
-test('fetchAllRows is all or nothing: a page that fails fails the whole list', async () => {
+test('fetchAllRows: a page that fails fails the call, and the error carries the rows of the pages before it', async () => {
   const tk = tkPages(tkRows(7), { max: 3, fail: (offset) => offset === 3 });
-  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: tk.fetchPage }), /HTTP 502/);
+  const err = await fetchAllRows('https://tk.example.com/p', { fetchPage: tk.fetchPage }).then(() => null, (e) => e);
+  assert.match(String(err?.message), /HTTP 502/);
+  assert.deepEqual(err.rows.map((r) => r.id), ['R-0', 'R-1', 'R-2'], 'page one, whole; nothing from the page that failed');
+  const first = await fetchAllRows('https://tk.example.com/p', { fetchPage: tkPages(tkRows(7), { max: 3, fail: () => true }).fetchPage }).then(() => null, (e) => e);
+  assert.deepEqual(first.rows, [], 'a first page that fails carries no rows');
 });
 
 test('fetchAllRows is bounded: a list longer than maxPages fails instead of paging forever', async () => {
@@ -161,7 +165,9 @@ test('fetchAllRows is bounded: a list longer than maxPages fails instead of pagi
     const offset = Number(new URL(url).searchParams.get('offset'));
     return { data: tkRows(2, offset), limit: 2, offset, count: 2 };
   };
-  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: endless, maxPages: 5 }), /more than 5 pages/);
+  const err = await fetchAllRows('https://tk.example.com/p', { fetchPage: endless, maxPages: 5 }).then(() => null, (e) => e);
+  assert.match(String(err?.message), /more than 5 pages/);
+  assert.equal(err.rows.length, 10, 'the five pages that did arrive');
   assert.ok(MAX_PAGES * PAGE_SIZE >= 2000, 'room for far more than TK lists');
 });
 
@@ -169,7 +175,9 @@ test('fetchAllRows refuses a server that ignores the offset or repeats a page', 
   const ignores = async () => ({ data: tkRows(2), limit: 2, offset: 0, count: 2 });
   await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: ignores }), /answered offset 0 when asked for 2/);
   const repeats = async () => ({ data: tkRows(2), limit: 2, count: 2 });
-  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: repeats }), /repeated/);
+  const err = await fetchAllRows('https://tk.example.com/p', { fetchPage: repeats }).then(() => null, (e) => e);
+  assert.match(String(err?.message), /repeated/);
+  assert.deepEqual(err.rows.map((r) => r.id), ['R-0', 'R-1'], 'page one stands; the repeat added nothing');
 });
 
 test('fetchAllRows: a bare array, or a source that cannot page (a data: URL), is the whole list in one request', async () => {
@@ -217,13 +225,65 @@ test('the deploy sync updates a listing that sits on a later page of TK\'s list'
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a later page that fails skips the whole run: listings.json is not touched with half a list', async () => {
-  const dir = tree([listing('BONA-T10', 'VIL-10', { type: 'villa', kind: 'house' })]);
+// Codex review of PR #108: all-or-nothing threw away what page one said. A plot whose TK price crossed the land cap on
+// page one stayed on the site when page two failed, because the deploy then built from the committed price. Before the
+// sync read more than one page it would have been removed. Nothing in the sync acts on a row being ABSENT (an unmatched
+// listing is only reported), so the pages that did arrive are applied, exactly as a whole list would apply them.
+test('a later page that fails: the pages before it still apply (a plot over the cap on page one comes off), the rest is untouched', async () => {
+  const dir = tree([
+    listing('BONA-T10', 'VIL-10', { type: 'villa', kind: 'house' }),
+    listing('BONA-T11', 'LND-11', { type: 'land', kind: 'land', price: { amount: 40_000_000, currency: 'SAR', from: false, onRequest: false } }),
+    listing('BONA-T12', 'VIL-12', { type: 'villa', kind: 'house' }),
+  ]);
+  try {
+    const rows = [{ id: 'VIL-10', status: 'sold', price: 'SAR 2,000,000' }, { id: 'LND-11', status: 'available', price: 'SAR 55,000,000' },
+      ...tkRows(2), { id: 'VIL-12', status: 'reserved', price: 'SAR 3,000,000' }];
+    const { out, asked } = await syncOverHttp(dir, rows, { max: 2, fail: (offset) => offset === 2 });
+    assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page that failed');
+    assert.doesNotMatch(out, /sync skipped/, out);
+    assert.match(out, /sync partial: HTTP 502/);
+    assert.match(out, /BONA-T11 REMOVED — land at\/above the SAR 50,000,000 cap/);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(after), ['BONA-T10', 'BONA-T12'], 'the over-cap plot is off the site');
+    assert.equal(after['BONA-T10'].status, 'sold', 'page one applied');
+    assert.equal(after['BONA-T10'].price.amount, 2_000_000);
+    assert.equal(after['BONA-T12'].status, 'available', 'a listing on a page that never arrived is untouched');
+    assert.equal(after['BONA-T12'].price.amount, 1_000_000);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a first page that fails skips the run: listings.json is not touched', async () => {
+  const dir = tree([listing('BONA-T13', 'VIL-13', { type: 'villa', kind: 'house' })]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
   try {
-    const rows = [{ id: 'VIL-10', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(3)];
-    const { out } = await syncOverHttp(dir, rows, { max: 2, fail: (offset) => offset === 2 });
+    const { out } = await syncOverHttp(dir, [{ id: 'VIL-13', status: 'sold', price: 'SAR 2,000,000' }], { max: 2, fail: () => true });
     assert.match(out, /sync skipped: HTTP 502/);
-    assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before, 'page 1 alone is not applied');
+    assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108: TK switching a plot to "Upon Request" left the old number in place, so the plot stayed on the
+// site although land without a published price is off it (rules.mjs isLandPublic). A plot TK prices on request now has
+// no published price. A house keeps its last price, as before: the land rule is the only one that reads "no price".
+test('a plot TK marks "Upon Request" has no published price and comes off the site; a house keeps its price', () => {
+  const dir = tree([
+    listing('BONA-T14', 'LND-14', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    listing('BONA-T15', 'LND-15', { type: 'land', kind: 'land', price: { amount: 8_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    listing('BONA-T16', 'VIL-16', { type: 'villa', kind: 'house' }),
+  ]);
+  try {
+    const out = sync(dir, [
+      { id: 'LND-14', status: 'available', price: 'Upon Request' },
+      { id: 'LND-15', status: 'available', price: null, price_text: 'Price on request' },
+      { id: 'VIL-16', status: 'available', price: 'Upon Request' },
+    ]);
+    assert.doesNotMatch(out, /sync skipped/, out);
+    assert.match(out, /BONA-T14 price 9000000 -> on request/);
+    assert.match(out, /BONA-T14 REMOVED — land at\/above the SAR 50,000,000 cap \(no published price\)/);
+    assert.match(out, /BONA-T15 REMOVED/);
+    const after = read(dir);
+    assert.deepEqual(after.map((l) => l.id), ['BONA-T16']);
+    assert.equal(after[0].price.amount, 1_000_000, 'the house keeps its price');
+    assert.equal(after[0].price.onRequest, false);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

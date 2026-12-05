@@ -316,7 +316,7 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_TOOL_TOKEN` | *(generated)* | 32 hex; gates `/v1/tools/*` and the webhook |
 | `BONA_ALLOW_QUERY_TOKEN` | `0` | `1` also accepts `?token=` on `/v1/tools/*` (the webhook always does) |
 | `BONA_TRUSTED_PROXY` | — | comma separated; addresses allowed to set `CF-Connecting-IP` |
-| `BONA_DATA` | `~/bona-data` | `bona.db`, `leads.jsonl`, `calls.jsonl`, `chats.jsonl` |
+| `BONA_DATA` | `~/bona-data` | `bona.db`, `leads.jsonl`, `calls.jsonl`, `chats.jsonl`, `published-listings.json` |
 | `BONA_DB_FILE` | `$BONA_DATA/bona.db` | the SQLite store (WAL; created 0600) |
 | `BONA_REPO` | `~/bona-bot` | checkout whose `src/data/listings.json` is served |
 | `BONA_INVENTORY_FILE` | — | overrides the two rules above outright |
@@ -365,11 +365,15 @@ The committed file is not what the site shows. The deploy (`deploy.yml`) runs
 `scripts/sync-listings.mjs` in the build runner — status, price and tour from TK's public
 list (every page), plots over the land cap dropped — and builds the site from that copy;
 nothing is committed back. So with `BONA_PUBLISHED_LISTINGS` on, the API reads the live
-site's `/social-catalogue.json` (every built listing) at start and every 10 minutes (1 minute
-after a failure) and serves each committed listing the site lists, with the site's price and
-status; a listing the site does not list is not served (taken off by the sync, or committed
-after the last build). Until the first catalogue arrives it serves the file as it is; a failed
-refresh keeps the last good catalogue (journal: `listings.published` / `listings.published_failed`).
+site's `/social-catalogue.json` (every built listing) at start and every 10 minutes (after a
+failure, the next request that comes 1 minute later or more tries again) and serves each
+committed listing the site lists, with the site's price and status; a listing the site does
+not list is not served (taken off by the sync, or committed after the last build). The last
+good catalogue is kept in `$BONA_DATA/published-listings.json` (id, status and price only),
+and a restart starts from it, so a plot the site took off stays off while the site cannot be
+reached. With no catalogue yet and no kept one (the first start) it serves the file as it is;
+a failed refresh keeps the last good catalogue (journal: `listings.published`,
+`listings.published_cached`, `listings.published_failed`, `listings.published_cache_failed`).
 
 ---
 
