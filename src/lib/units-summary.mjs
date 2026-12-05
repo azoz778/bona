@@ -1,5 +1,5 @@
 /* Summarise a developer unit sheet (src/data/units.json record) for the listing page.
-   Plain JS so Astro and `node --test` (Node 22 in CI, no TS stripping) import the same code.
+   Plain JS so Astro and `node --test` (no TS stripping) import the same code.
    Every number comes from the sheet; a unit without a printed cash price is skipped (TAQEEM). */
 
 export const MAX_SHEET_AGE_DAYS = 90;
@@ -92,6 +92,21 @@ export function recordFor(unitsData, listingId) {
 export function liveSummary(record, listing, now = new Date()) {
   if (!record || listing?.status !== 'available' || !isSheetCurrent(record, now)) return null;
   return unitSummary(record);
+}
+
+/** The machine-readable copy of the units table (data-units-summary on its container, ProjectDetails.astro): the
+    summary the table prints, rebuilt key by key, so it carries only what the page shows (no unit ref, no plan, no
+    instalment price, not even the rows' internal key). bona-api's search_units quotes exactly this from the live page
+    (services/api/lib/published-units.mjs, DESIGN §4.5); null when there is no live summary (no table, no attribute). */
+export function unitsSummaryData(summary, listingId) {
+  if (!summary) return null;
+  return {
+    listingId, count: summary.count, areaMin: summary.areaMin, areaMax: summary.areaMax, cashFrom: summary.cashFrom,
+    delivery: summary.delivery, updated: summary.updated,
+    rows: summary.rows.map((r) => ({
+      label: { en: r.label.en, ar: r.label.ar }, count: r.count, areaMin: r.areaMin, areaMax: r.areaMax, cashFrom: r.cashFrom,
+    })),
+  };
 }
 
 const num = (n) => new Intl.NumberFormat('en-US').format(n);

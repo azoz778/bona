@@ -466,3 +466,259 @@ test('retell_funds_out / retell_funds_alerted: absent is \'\', only \'\' or a ms
   assert.deepEqual(SETTINGS_ALLOWED.dana_enabled, ['0', '1'], 'the switches keep their lists');
   s.close();
 });
+
+/* -------------------- the automation switches and markers (PLAN T04, DESIGN §5.1) -------------------- */
+
+const NEW_SWITCHES = {
+  own_inbox: ['0', 'ownInboxEnabled'],
+  owner_as_client: ['0', 'ownerAsClientEnabled'],
+  calendar_booking: ['0', 'calendarBookingEnabled'],
+  owner_notes: ['1', 'ownerNotesEnabled'],
+  email_replies: ['0', 'emailRepliesEnabled'],
+  owner_mail_copy: ['1', 'ownerMailCopyEnabled'],
+  dana_brain: ['0', 'danaBrainEnabled'],
+};
+
+test('the automation switches ship with their DESIGN §5.1 defaults, and only an exact "1" is on', () => {
+  const { s, team } = teamHarness();
+  for (const [key, [dflt, accessor]] of Object.entries(NEW_SWITCHES)) {
+    assert.equal(SETTINGS_DEFAULTS[key], dflt, `${key} default`);
+    assert.deepEqual(SETTINGS_ALLOWED[key], ['0', '1'], `${key} is a switch`);
+    assert.equal(team.getSetting(key), dflt, `${key} read before any write`);
+    assert.equal(typeof team[accessor], 'function', `${key} has an accessor`);
+    assert.equal(team[accessor](), dflt === '1', `${key} accessor follows the default`);
+    assert.equal(team.isOn(key), dflt === '1', `${key} isOn follows the default`);
+    assert.equal(team.setSetting(key, '1', { by: 'USR-1' }), '1');
+    assert.equal(team[accessor](), true);
+    assert.equal(s.db.prepare('SELECT updated_by FROM settings WHERE key = ?').get(key).updated_by, 'USR-1');
+    assert.equal(team.setSetting(key, '0'), '0');
+    assert.equal(team[accessor](), false);
+    for (const bad of ['', 'yes', 'on', 'true', '2', ' 1', '1 ']) {
+      assert.equal(codeOf(() => team.setSetting(key, bad)), 'bad_setting_value', `${key} = ${JSON.stringify(bad)}`);
+    }
+    // Old or corrupt data written past setSetting: anything but the exact '1' is off,
+    // even for the two switches that ship on.
+    for (const corrupt of ['true', 'on', ' 1', '1.0', 'yes']) {
+      s.db.prepare('INSERT OR REPLACE INTO settings (key, value, updated, updated_by) VALUES (?,?,?,NULL)').run(key, corrupt, NOW);
+      assert.equal(team[accessor](), false, `${key} = ${JSON.stringify(corrupt)} is off`);
+      assert.equal(team.isOn(key), false);
+    }
+  }
+  assert.equal(team.isOn('no_such_setting'), false, 'an unknown key is never on');
+  assert.equal(team.isOn('brain_out'), false, 'a marker is never a switch');
+  s.close();
+});
+
+test('the automation switches are independent of each other and of the three switches that exist today', () => {
+  const { s, team } = teamHarness();
+  const snapshot = () => Object.fromEntries([...Object.keys(NEW_SWITCHES), 'sending_enabled', 'inbox_replies', 'dana_enabled'].map((k) => [k, team.getSetting(k)]));
+  const before = snapshot();
+  team.setSetting('own_inbox', '1');
+  assert.deepEqual(snapshot(), { ...before, own_inbox: '1' });
+  team.setSetting('dana_brain', '1');
+  assert.deepEqual(snapshot(), { ...before, own_inbox: '1', dana_brain: '1' });
+  assert.equal(team.danaEnabled(), false, 'dana_brain does not switch Dana on');
+  s.close();
+});
+
+test('the instant markers (brain_out, mail_since, mail_from_ok) ship empty and take only \'\' or a ms timestamp', () => {
+  const { s, team } = teamHarness();
+  for (const key of ['brain_out', 'mail_since', 'mail_from_ok']) {
+    assert.equal(SETTINGS_DEFAULTS[key], '', `${key} ships empty`);
+    assert.equal(team.getSetting(key), '');
+    assert.equal(team.setSetting(key, String(NOW)), String(NOW));
+    assert.equal(team.setSetting(key, ''), '');
+    for (const bad of ['yes', '-1', '1.5', ' 1', '1e12', '12345678901234567', 'NaN', '2026-11-27']) {
+      assert.equal(codeOf(() => team.setSetting(key, bad)), 'bad_setting_value', `${key} = ${bad}`);
+    }
+  }
+  s.close();
+});
+
+test('brainOutSince reads the brain_out marker as a ms instant, or null while the AI service is fine', () => {
+  const { s, team } = teamHarness();
+  assert.equal(team.brainOutSince(), null);
+  team.setSetting('brain_out', String(NOW));
+  assert.equal(team.brainOutSince(), NOW);
+  team.setSetting('brain_out', '0');
+  assert.equal(team.brainOutSince(), null, 'zero is not an instant');
+  team.setSetting('brain_out', '');
+  assert.equal(team.brainOutSince(), null);
+  s.db.prepare("INSERT OR REPLACE INTO settings (key, value, updated, updated_by) VALUES ('brain_out','soon',?,NULL)").run(NOW);
+  assert.equal(team.brainOutSince(), null, 'corrupt data is no instant');
+  s.close();
+});
+
+test('brainOutSince is null for a stored value no clock can show: past a safe integer, or past the last date a Date holds', () => {
+  const { s, team } = teamHarness();
+  // Each fits the write pattern (16 digits at most), so only the read can refuse it; a banner
+  // "not answering since — Riyadh time" would otherwise claim an outage from junk.
+  for (const junk of ['9999999999999999', '9007199254740993', '8640000000000000', '8639999999999999']) {
+    team.setSetting('brain_out', junk);
+    assert.equal(team.brainOutSince(), null, junk);
+  }
+  const late = Date.UTC(9999, 11, 31, 20, 59);
+  team.setSetting('brain_out', String(late));
+  assert.equal(team.brainOutSince(), late, 'a far but real date is still an instant');
+  s.close();
+});
+
+test('owner_summary_day takes \'\' or a YYYY-MM-DD day only', () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.owner_summary_day, '');
+  assert.equal(team.setSetting('owner_summary_day', '2026-11-27'), '2026-11-27');
+  assert.equal(team.setSetting('owner_summary_day', ''), '');
+  for (const bad of ['2026-13-01', '2026-11-32', '2026-00-10', '26-11-27', '2026-11-27T08:00', String(NOW), '2026/11/27', ' 2026-11-27']) {
+    assert.equal(codeOf(() => team.setSetting('owner_summary_day', bad)), 'bad_setting_value', bad);
+  }
+  s.close();
+});
+
+test("owner_command_ts (PR-A2) takes '' or comma-separated <switch>:<ms> pairs only, and is no switch", () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.owner_command_ts, '');
+  for (const ok of ['', `owner_as_client:${NOW}`, `owner_as_client:${NOW},dana_enabled:${NOW + 1}`]) {
+    assert.equal(team.setSetting('owner_command_ts', ok), ok);
+  }
+  for (const bad of ['owner_as_client', `owner_as_client:${NOW},`, `,owner_as_client:${NOW}`, `Owner:${NOW}`, 'own_inbox:-1', 'own_inbox:1.5',
+    'own_inbox:12345678901234567', `own_inbox:${NOW} `, `own_inbox:${NOW};dana_enabled:1`]) {
+    assert.equal(codeOf(() => team.setSetting('owner_command_ts', bad)), 'bad_setting_value', bad);
+  }
+  assert.equal(team.isOn('owner_command_ts'), false, 'a marker is never a switch');
+  s.close();
+});
+
+test("greeting_seen (PR-A2, Codex T07 r5) takes '' or up to 500 comma-separated <text hash>.<chat hash>.<ms> marks only, and is no switch", () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.greeting_seen, '');
+  const mark = (i = 0) => `${'aB3-_'.repeat(3)}${i % 10}.${'Zz9_-'.repeat(2)}x.${NOW + i}`;
+  for (const ok of ['', mark(), `${mark(0)},${mark(1)}`, Array.from({ length: 500 }, (_, i) => mark(i)).join(',')]) {
+    assert.equal(team.setSetting('greeting_seen', ok), ok);
+  }
+  const bad = [
+    Array.from({ length: 501 }, (_, i) => mark(i)).join(','), `${mark()},`, `,${mark()}`, mark().replace('.', ':'),
+    `${'a'.repeat(15)}.${'b'.repeat(11)}.${NOW}`, `${'a'.repeat(16)}.${'b'.repeat(12)}.${NOW}`, `${'a'.repeat(16)}.${'b'.repeat(11)}.`,
+    `${'a'.repeat(16)}.${'b'.repeat(11)}.12345678901234567`, `${'a'.repeat(16)}.${'b'.repeat(11)}.-1`, `${'a+/='.repeat(4)}.${'b'.repeat(11)}.${NOW}`,
+    'Back tomorrow', '966500000000', `${mark()} `,
+  ];
+  for (const v of bad) assert.equal(codeOf(() => team.setSetting('greeting_seen', v)), 'bad_setting_value', v.slice(0, 60));
+  assert.equal(team.isOn('greeting_seen'), false, 'a marker is never a switch');
+  s.close();
+});
+
+test('brain_usd_day / brain_usd_month take only YYYY-MM-DD:<int> / YYYY-MM:<int> micro-USD counters (or \'\')', () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.brain_usd_day, '');
+  assert.equal(SETTINGS_DEFAULTS.brain_usd_month, '');
+  for (const ok of ['2026-11-27:0', '2026-11-27:1234567', '2026-11-27:300000000', '']) {
+    assert.equal(team.setSetting('brain_usd_day', ok), ok, ok);
+  }
+  for (const ok of ['2026-11:0', '2026-11:20000000', '']) {
+    assert.equal(team.setSetting('brain_usd_month', ok), ok, ok);
+  }
+  const badDay = ['2026-11-27', '2026-11:5', '2026-11-27:', '2026-11-27:-1', '2026-11-27:1.5', '2026-11-27:01', '2026-13-27:5',
+    '2026-11-32:5', '2026-11-27:5 ', '2026-11-27:1e9', '2026-11-27:12345678901234567', String(NOW)];
+  for (const bad of badDay) assert.equal(codeOf(() => team.setSetting('brain_usd_day', bad)), 'bad_setting_value', `day ${bad}`);
+  const badMonth = ['2026-11', '2026-11-27:5', '2026-13:5', '2026-00:5', '2026-11:', '2026-11:-1', '2026-11:1.5', '2026-11:007', '2026-11:5x'];
+  for (const bad of badMonth) assert.equal(codeOf(() => team.setSetting('brain_usd_month', bad)), 'bad_setting_value', `month ${bad}`);
+  s.close();
+});
+
+test('the month-alert markers take \'\' or YYYY-MM with an optional :80 / :100 level', () => {
+  const { s, team } = teamHarness();
+  for (const key of ['brain_month_alerted', 'dana_month_alerted']) {
+    assert.equal(SETTINGS_DEFAULTS[key], '', `${key} ships empty`);
+    for (const ok of ['2026-11', '2026-11:80', '2026-11:100', '']) assert.equal(team.setSetting(key, ok), ok, `${key} = ${ok}`);
+    for (const bad of ['2026-13', '2026-11:50', '2026-11:', '2026-11-27', String(NOW), 'yes', '2026-11:80,100']) {
+      assert.equal(codeOf(() => team.setSetting(key, bad)), 'bad_setting_value', `${key} = ${bad}`);
+    }
+  }
+  s.close();
+});
+
+test('mail_cursor is an opaque state string: visible ASCII only, at most 256 characters', () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.mail_cursor, '');
+  for (const ok of ['', 'sb2k', 'a1B2-c3_d4.e5:f6/g7+h8=', 'x'.repeat(256)]) assert.equal(team.setSetting('mail_cursor', ok), ok);
+  for (const bad of ['has space', 'tab\there', 'line\nbreak', 'x'.repeat(257), 'ü']) {
+    assert.equal(codeOf(() => team.setSetting('mail_cursor', bad)), 'bad_setting_value', JSON.stringify(bad));
+  }
+  s.close();
+});
+
+test('every setting key has an allowed list or pattern: none accepts any string', () => {
+  for (const key of Object.keys(SETTINGS_DEFAULTS)) {
+    const allowed = SETTINGS_ALLOWED[key];
+    assert.ok(Array.isArray(allowed) || allowed instanceof RegExp, `${key} has no allowed values`);
+    const dflt = SETTINGS_DEFAULTS[key];
+    assert.ok(Array.isArray(allowed) ? allowed.includes(dflt) : allowed.test(dflt), `${key}'s default is itself allowed`);
+  }
+});
+
+/* ---------------- PR-A2 (PLAN T07 test 3; DESIGN §3.2): the owner's test override ---------------- */
+
+/**
+ * A fake test switch the way lib/owner-test.mjs answers it: `active()` and BONA_OWNER_JID's
+ * digits (`ownerDigits()`), and the owner's users-row lid while active (`ownerLid()`).
+ */
+function fakeOwnerTest(s, { ownerDigits = '966500000010', on = true } = {}) {
+  const t = {
+    on,
+    active() { return this.on; },
+    ownerDigits: () => ownerDigits,
+    ownerLid() { return this.on ? (s.db.prepare('SELECT wa_lid FROM users WHERE phone_e164 = ?').get(ownerDigits)?.wa_lid ?? null) : null; },
+  };
+  return t;
+}
+
+test("the test override: while the test is active, only BONA_OWNER_JID's digits and his users-row lid stop being excluded", () => {
+  const s = openDb(':memory:');
+  let t = null;
+  // Handed in as a function: index.mjs builds the test switch after the team (it reads the team).
+  const team = createTeam(s, { now: () => NOW, ownerTest: () => t });
+  team.ensureOwner({ phone: '966500000010', name: 'Owner' });
+  team.addUser({ name: 'Second Owner', phone: '966500000011', role: 'owner' });
+  team.addUser({ name: 'Colleague', phone: '966500000012', role: 'staff' });
+  learnTeamLid(s, '966500000010', '100000000000010@lid');
+  learnTeamLid(s, '966500000011', '100000000000011@lid');
+  learnTeamLid(s, '966500000012', '100000000000012@lid');
+  const lead = (over) => ({ lead_id: 'L-1', phone_e164: null, wa_jid: null, wa_lid: null, ...over });
+
+  const before = () => {
+    for (const phone of ['966500000010', '966500000011', '966500000012']) assert.equal(team.isExcludedPhone(phone), true, phone);
+    for (const lid of ['100000000000010@lid', '100000000000011@lid', '100000000000012@lid']) {
+      assert.equal(isExcludedLead(team, s, lead({ wa_lid: lid })), true, lid);
+    }
+  };
+  before();
+  t = fakeOwnerTest(s);
+  // Active: the owner's number, phone jid and lid are a client's chat; nobody else's.
+  assert.equal(team.isExcludedPhone('966500000010'), false);
+  assert.equal(team.isExcludedPhone('+966 50 000 0010'), false, 'normalised like every other number');
+  assert.equal(isExcludedLead(team, s, lead({ phone_e164: '966500000010', wa_jid: '966500000010@s.whatsapp.net', wa_lid: '100000000000010@lid' })), false);
+  assert.equal(isExcludedLead(team, s, lead({ wa_lid: '100000000000010@lid' })), false, 'his lid alone');
+  assert.equal(team.isExcludedPhone('966500000011'), true, 'another owner-role account stays excluded: never role-based');
+  assert.equal(team.isExcludedPhone('966500000012'), true, 'the colleague stays excluded');
+  assert.equal(isExcludedLead(team, s, lead({ wa_lid: '100000000000011@lid' })), true);
+  assert.equal(isExcludedLead(team, s, lead({ wa_lid: '100000000000012@lid' })), true, "the colleague's lid stays excluded");
+  // His lid with a colleague's number is still the colleague's chat.
+  assert.equal(isExcludedLead(team, s, lead({ phone_e164: '966500000012', wa_lid: '100000000000010@lid' })), true);
+  // The never list still wins over the override.
+  team.addNever({ phone: '966500000010', note: 'test' });
+  assert.equal(team.isExcludedPhone('966500000010'), true, 'a never-list number is never a client, the owner\'s included');
+  team.removeNever('966500000010');
+  // Off again, and a switch that throws: excluded (fail closed).
+  t.on = false;
+  before();
+  t = { active() { throw new Error('state lost'); }, ownerDigits: () => '966500000010', ownerLid: () => '100000000000010@lid' };
+  before();
+  // Handed in as the module itself, too.
+  const direct = createTeam(s, { now: () => NOW, ownerTest: fakeOwnerTest(s) });
+  assert.equal(direct.isExcludedPhone('966500000010'), false);
+  assert.equal(direct.isExcludedPhone('966500000011'), true);
+  // No test switch handed in: exactly as before.
+  const plain = createTeam(s, { now: () => NOW });
+  assert.equal(plain.isExcludedPhone('966500000010'), true);
+  assert.equal(isExcludedLead(plain, s, lead({ wa_lid: '100000000000010@lid' })), true);
+  s.close();
+});

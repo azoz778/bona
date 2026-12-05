@@ -11,7 +11,8 @@
  *
  * Message text is personal data. Nothing here logs, and nothing here puts text into an
  * error message. A login code never reaches the file: a `code` outbox row stores NULL
- * text whatever the caller passes (design §4.2).
+ * text whatever the caller passes (design §4.2). Nor does an owner note (DESIGN §7.1): a
+ * `note` row stores NULL text too, so a note about a client is never stored text.
  */
 import { newId } from '../db.mjs';
 import { INBOX_STATES, MAX_PROPERTY_WORDS } from './eligibility.mjs';
@@ -37,7 +38,11 @@ const SEND_DAY_MS = 86_400_000;
 /**
  * A real-estate chat to check (D17) is kept this long after its last property message, and
  * a dismissed one (the owner's "Not a client") this long after he dismissed it, only so it
- * is not listed again. The privacy page states both.
+ * is not listed again (and, on Bona's own number, so the chat stays out: PR-A1). The
+ * shared-number text states both (services/deploy/vps/rollback/privacy-shared-number.json, on
+ * the page only after a PR-D1r, the personal-number rollback). Bona's own number keeps no open
+ * row with a phone (`pruneCandidates({ phones: true })`, PR-A1), only a dismissed chat's ids,
+ * for the year D1 names.
  */
 export const CANDIDATE_KEEP_MS = 30 * 86_400_000;
 export const DISMISSED_KEEP_MS = 365 * 86_400_000;
@@ -91,11 +96,21 @@ const IN_CHAT = "l.inbox_state = 'in' AND (l.wa_jid IS NOT NULL OR l.wa_lid IS N
 // the owner decides.
 const UNSURE_CHAT = "(l.inbox_state = 'unsure' OR l.inbox_state IS NULL) AND (l.wa_jid IS NOT NULL OR l.wa_lid IS NOT NULL)";
 
+/** The outbox kinds that keep no text (and, from the sender, no lead): a login code, an owner note. */
+const TEXTLESS_KINDS = new Set(['code', 'note']);
+/** `wa_outbox.media_kind` (db v8): null is a text; a brochure goes as a 'document' and keeps sender_kind 'dana'. */
+export const OUTBOX_MEDIA_KINDS = ['document'];
+
 /**
  * @param {ReturnType<import('../db.mjs').openDb>} store
- * @param {{ now?: () => number }} [o]
+ * @param {{ now?: () => number, onPurge?: (leadId: string) => void }} [o]
+ *   `onPurge(leadId)` is called by `purgeLead`, inside its transaction and before anything is
+ *   deleted (PR-F2b, critic round 2 #15): the one seam through which the viewing bookings and
+ *   the owner-notes ledger forget a purged chat (index.mjs fans it out). A subscriber only
+ *   writes rows (never the network); one that throws rolls the whole purge back.
  */
-export function createInboxStore(store, { now = () => Date.now() } = {}) {
+export function createInboxStore(store, { now = () => Date.now(), onPurge = () => {} } = {}) {
+  if (typeof onPurge !== 'function') throw new TypeError('createInboxStore: onPurge must be a function');
   const { db, transaction } = store;
   const stmts = new Map();
   const prep = (sql) => {
@@ -236,22 +251,27 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
    * Written before the HTTP call, so a send that dies half-way still counts against the
    * day cap and can still be matched to the message it became. A `send_id` already there
    * is left exactly as it is: a double submit gets the row the first submit made. A new
-   * staff or Dana row of a chat moves that chat's revision on (`revision`).
+   * staff or Dana row of a chat moves that chat's revision on (`revision`). An owner note's
+   * row belongs to no chat whatever the caller passes (DESIGN §7.1): a note about client X
+   * never sits under X. `media_kind` is null for a text, 'document' for a brochure (its `text`
+   * is the caption); a code or a note keeps none, as it keeps no text.
    *
    * @returns {{ inserted: boolean, row: object }}
    */
-  function insertOutbox({ send_id, lead_id = null, jid, text = null, user_id = null, sender_kind, status = 'pending', covers_ts = null } = {}) {
+  function insertOutbox({ send_id, lead_id = null, jid, text = null, user_id = null, sender_kind, status = 'pending', covers_ts = null, media_kind = null } = {}) {
     if (!send_id) throw new RangeError('send_id is required');
     if (!jid) throw new RangeError('jid is required');
     if (!OUTBOX_KINDS.includes(sender_kind)) throw new RangeError(`unknown outbox kind ${sender_kind}`);
     if (!OUTBOX_STATUSES.includes(status)) throw new RangeError(`unknown outbox status ${status}`);
+    if (media_kind !== null && media_kind !== undefined && !OUTBOX_MEDIA_KINDS.includes(media_kind)) throw new RangeError(`unknown media kind ${media_kind}`);
     const t = now();
-    const stored = sender_kind === 'code' ? null : capText(text);
-    const chatId = str(lead_id);
+    const stored = TEXTLESS_KINDS.has(sender_kind) ? null : capText(text);
+    const chatId = sender_kind === 'note' ? null : str(lead_id);
+    const media = TEXTLESS_KINDS.has(sender_kind) ? null : (media_kind ?? null);
     return transaction(() => {
-      const { changes } = prep(`INSERT OR IGNORE INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts)
-                                VALUES (?,?,?,?,?,?,?,NULL,?,?,NULL,?)`)
-        .run(String(send_id), chatId, String(jid), stored, str(user_id), sender_kind, status, t, t, hasNumber(covers_ts) ? toTs(covers_ts) : null);
+      const { changes } = prep(`INSERT OR IGNORE INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, media_kind)
+                                VALUES (?,?,?,?,?,?,?,NULL,?,?,NULL,?,?)`)
+        .run(String(send_id), chatId, String(jid), stored, str(user_id), sender_kind, status, t, t, hasNumber(covers_ts) ? toTs(covers_ts) : null, media);
       if (changes === 1 && chatId !== null && (sender_kind === 'staff' || sender_kind === 'dana')) bump(chatId);
       return { inserted: changes === 1, row: getOutbox(send_id) };
     });
@@ -261,17 +281,25 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
    * `key_id`/`error` left out (undefined) are kept as they are; null clears them. A staff or
    * Dana row of a chat leaving `pending` moves that chat's revision on (`revision`), in the
    * same transaction.
+   *
+   * Marking a row `accepted` that already is keeps its `updated` (PLAN T07, PR-B2 #94): the
+   * poller's match of WhatsApp's copy (ingest.mjs) and the HTTP 2xx (wa-send.mjs) both accept a
+   * send, in either order, and the first acceptance is the answer time owner-notes reads. A key
+   * handed in is still written: a 2xx names its send exactly.
    */
   function updateOutbox(sendId, { status, key_id = undefined, error = undefined } = {}) {
     if (!OUTBOX_STATUSES.includes(status)) throw new RangeError(`unknown outbox status ${status}`);
-    const sets = ['status = ?', 'updated = ?'];
-    const vals = [status, now()];
-    if (key_id !== undefined) { sets.push('key_id = ?'); vals.push(str(key_id)); }
-    if (error !== undefined) { sets.push('error = ?'); vals.push(error === null ? null : String(error).slice(0, MAX_ERROR)); }
     const id = String(sendId ?? '');
-    vals.push(id);
+    const t = now();
     return transaction(() => {
       const before = prep('SELECT status, lead_id, sender_kind FROM wa_outbox WHERE send_id = ?').get(id);
+      if (!before) return false;
+      const sets = ['status = ?'];
+      const vals = [status];
+      if (!(before.status === 'accepted' && status === 'accepted')) { sets.push('updated = ?'); vals.push(t); }
+      if (key_id !== undefined) { sets.push('key_id = ?'); vals.push(str(key_id)); }
+      if (error !== undefined) { sets.push('error = ?'); vals.push(error === null ? null : String(error).slice(0, MAX_ERROR)); }
+      vals.push(id);
       const updated = prep(`UPDATE wa_outbox SET ${sets.join(', ')} WHERE send_id = ?`).run(...vals).changes === 1;
       if (updated && before.status === 'pending' && status !== 'pending' && before.lead_id !== null
           && (before.sender_kind === 'staff' || before.sender_kind === 'dana')) bump(before.lead_id);
@@ -285,14 +313,37 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
    * identical text, created within `windowMs` of the record either way. Lead-level, not
    * jid-level, because the record may carry the chat's lid while the row carries its
    * phone jid (P2-17). Read-only: the caller decides to resolve it.
+   *
+   * A caption finds a brochure only and a text a text only (PLAN T07, PR-A2): `document: true`
+   * (the record is a document) looks at Dana rows with media_kind 'document', anything else at
+   * rows with no media_kind. Otherwise a Dana PDF whose caption is an unsure staff reply's words
+   * would settle that reply and be stored as a person's answer, and a typed text the brochure.
+   * Only a plain text or a document's caption is ever asked for (ingest.mjs `outboxRowFor`): a
+   * photo's or a video's caption is no send of ours.
    */
-  function resolveUncertain({ leadId, text, ts, windowMs = 120_000 } = {}) {
+  function resolveUncertain({ leadId, text, ts, windowMs = 120_000, document = false } = {}) {
     if (!leadId || text === null || text === undefined || text === '' || !hasNumber(ts)) return null;
+    const kind = document ? "sender_kind = 'dana' AND media_kind = 'document'" : 'media_kind IS NULL';
     return plain(prep(`SELECT * FROM wa_outbox
                        WHERE lead_id = ? AND status IN ('uncertain','pending') AND key_id IS NULL
-                         AND text = ? AND ABS(created - ?) <= ?
+                         AND text = ? AND ABS(created - ?) <= ? AND ${kind}
                        ORDER BY created ASC, rowid ASC LIMIT 1`)
       .get(String(leadId), capText(text), toTs(ts), num(windowMs)));
+  }
+
+  /**
+   * The brochure an outbound DOCUMENT record most likely is, when neither its key nor its caption
+   * found it (PLAN T07 test 12): the oldest unresolved Dana row of the same LEAD with media_kind
+   * 'document', created within `windowMs` of the record either way. Read-only, like
+   * `resolveUncertain`; the caller decides to resolve it.
+   */
+  function resolveUncertainDocument({ leadId, ts, windowMs = 120_000 } = {}) {
+    if (!leadId || !hasNumber(ts)) return null;
+    return plain(prep(`SELECT * FROM wa_outbox
+                       WHERE lead_id = ? AND sender_kind = 'dana' AND media_kind = 'document'
+                         AND status IN ('uncertain','pending') AND key_id IS NULL AND ABS(created - ?) <= ?
+                       ORDER BY created ASC, rowid ASC LIMIT 1`)
+      .get(String(leadId), toTs(ts), num(windowMs)));
   }
 
   /** Staff and Dana sends of one chat that did not (surely) go: the newest 20, oldest first. */
@@ -306,8 +357,9 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
   /**
    * Sends that may have gone since `sinceTs` — the durable day cap (P2-4). A failed send
    * never reached WhatsApp, so it does not count; an uncertain one may have. `excludeJid` /
-   * `excludeJids` (at most two) leave out the chats outside the shared budget: the owner's
-   * and the instance's own (one jid while BONA_WA_INSTANCE_JID is unset).
+   * `excludeJids` (at most two) leave out what is outside the shared budget: login codes and
+   * owner notes to the owner's chat and to the instance's own (one jid while
+   * BONA_WA_INSTANCE_JID is unset). A Dana or staff send to either still counts (critic C13).
    */
   function countSentSince(sinceTs, { excludeJid = null, excludeJids = [] } = {}) {
     const ex = [...new Set([excludeJid, ...excludeJids].map(str).filter(Boolean))];
@@ -315,7 +367,7 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
     const [a = null, b = null] = ex;
     return prep(`SELECT COUNT(*) AS n FROM wa_outbox
                  WHERE status IN ('pending','accepted','uncertain') AND created >= ?
-                   AND (? IS NULL OR jid != ?) AND (? IS NULL OR jid != ?)`)
+                   AND NOT (sender_kind IN ('code','note') AND ((? IS NOT NULL AND jid = ?) OR (? IS NOT NULL AND jid = ?)))`)
       .get(num(sinceTs), a, a, b, b).n;
   }
 
@@ -331,17 +383,18 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
             WHERE lead_id IN (SELECT lead_id FROM wa_outbox
                               WHERE status = 'pending' AND created < ? AND sender_kind IN ('staff','dana') AND lead_id IS NOT NULL)`)
         .run(cutoff);
-      return prep("UPDATE wa_outbox SET status = 'uncertain', error = 'interrupted', updated = ? WHERE status = 'pending' AND created < ?")
+      return prep("UPDATE wa_outbox SET status = 'uncertain', error = COALESCE(error, 'interrupted'), updated = ? WHERE status = 'pending' AND created < ?")
         .run(now(), cutoff).changes;
     });
   }
 
   /**
    * Rows that only ever feed the day cap go once they are out of its window: login codes,
-   * and the stubs `purgeLead` leaves of a purged chat's sends (no text, no chat).
+   * owner notes (DESIGN §7.1; no text, no chat), and the stubs `purgeLead` leaves of a purged
+   * chat's sends (no text, no chat).
    */
   const pruneCodeRows = (beforeTs) => prep(`DELETE FROM wa_outbox
-                                            WHERE (sender_kind = 'code' OR (sender_kind IN ('staff','dana') AND lead_id IS NULL))
+                                            WHERE (sender_kind IN ('code','note') OR (sender_kind IN ('staff','dana') AND lead_id IS NULL))
                                               AND created < ?`).run(num(beforeTs)).changes;
 
   /* -------------------- read marks -------------------- */
@@ -367,8 +420,12 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
    * after this person's read mark or, with none, after their account was made (P2-8) —
    * a new colleague does not start with every old message unread. `handler_name` is null
    * for a handler who has been deactivated: the chat has nobody on it now.
+   *
+   * `proofOnly: true` (T08, DESIGN §13.2): only the chats joined by proof (`inbox_via` NULL),
+   * left out in the SQL so the limit counts only what is listed. The dashboard asks for it
+   * while Bona's number is not checked. Without it the query is exactly as before.
    */
-  function listInbox({ userId = null, userCreated = 0, limit = 200 } = {}) {
+  function listInbox({ userId = null, userCreated = 0, limit = 200, proofOnly = false } = {}) {
     return prep(`SELECT l.*,
                    (SELECT COUNT(*) FROM wa_messages m
                      WHERE m.lead_id = l.lead_id AND m.direction = 'in'
@@ -378,7 +435,7 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
                  FROM leads l
                  LEFT JOIN wa_messages lm ON lm.rowid = (SELECT m2.rowid FROM wa_messages m2 WHERE m2.lead_id = l.lead_id ORDER BY m2.ts DESC, m2.rowid DESC LIMIT 1)
                  LEFT JOIN users u ON u.user_id = l.handler_user_id AND u.active = 1
-                 WHERE ${IN_CHAT}
+                 WHERE ${IN_CHAT}${proofOnly === true ? ' AND l.inbox_via IS NULL' : ''}
                  ORDER BY (unread > 0) DESC, COALESCE(l.last_msg_ts, l.inbox_since, l.created) DESC, l.rowid DESC
                  LIMIT ?`)
       .all(str(userId), num(userCreated), clampLimit(limit, 200)).map(leadRow);
@@ -539,6 +596,79 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
   }
 
   /**
+   * A person answered the chat: a hold that waits for one (`dana_hold_reason` with no
+   * `dana_hold_until`, db v8) is over. A timed hold stays until its end. True when one was cleared.
+   *
+   * With `ts` (the answer's own WhatsApp time; ingest.mjs always hands it in), only an answer
+   * written after what set the hold ends it (Codex T07 r2): a refresh or a catch-up can find,
+   * long after, a reply the poller missed, and one typed before the hold went on is no answer to
+   * it. The hold's own start is not stored (db v8 keeps its reason and its end only); what puts
+   * a chat on such a hold is the assistant's own send in it (`send_failed` after a failed send,
+   * `booking_unconfirmed` after a confirmation that did not go), so the answer must be newer than
+   * every assistant send of the chat, by its `created`, and by its `updated` while it is not
+   * `accepted` (when it failed or went unsure). An accepted row's `updated` is when the send was
+   * accepted, which for an unsure one is when the poller read WhatsApp's copy (updateOutbox): a
+   * catch-up that reads that copy before a person's newer reply would otherwise keep the hold
+   * (Claude T07 r6). That send went, so it is bounded by when it was written. Client messages
+   * never keep the hold, older or newer (DESIGN §6.3, "until a human writes"; Codex T07 r3): a
+   * follow-up the poller stored before a refresh found the reply says nothing of when the reply
+   * was written. A `loop` hold, set on the client's messages with no send of its own, is bounded
+   * the same way: a reply newer than the assistant's last send ends it. A `ts` that is no number
+   * ends nothing. Without `ts` (a caller with no message, like the button), as before.
+   */
+  function clearHumanHold(leadId, { ts } = {}) {
+    const id = String(leadId ?? '');
+    if (ts === undefined) {
+      return prep(`UPDATE leads SET dana_hold_reason = NULL, dana_hold_until = NULL
+                   WHERE lead_id = ? AND dana_hold_reason IS NOT NULL AND dana_hold_until IS NULL`).run(id).changes === 1;
+    }
+    if (!hasNumber(ts)) return false;
+    const at = toTs(ts);
+    return prep(`UPDATE leads SET dana_hold_reason = NULL, dana_hold_until = NULL
+                 WHERE lead_id = ? AND dana_hold_reason IS NOT NULL AND dana_hold_until IS NULL
+                   AND NOT EXISTS (SELECT 1 FROM wa_outbox WHERE lead_id = ? AND sender_kind = 'dana'
+                                     AND (created >= ? OR (status <> 'accepted' AND updated >= ?)))`)
+      .run(id, id, at, at).changes === 1;
+  }
+
+  /**
+   * An assistant send that was unsure or cut off has just been accepted (ingest.mjs): its bound
+   * in clearHumanHold drops from its old `updated` (`upTo`, when it went unsure) to its
+   * `created` (`after`). A person's reply stored before the copy was read, and written in
+   * between, was refused then and ends the hold now, as it would have had the copy been read
+   * first: the order a catch-up reads them in decides nothing (Codex T07 r4). Asks
+   * clearHumanHold, the same rule, with the newest stored human reply (staff/owner_number) of
+   * the chat stamped after `after` and no later than `upTo`: no other reply's verdict changed
+   * (one newer than `upTo` was never held back by this send), and a record with no time of its
+   * own, stored at its read time, comes after the span unless it was read while the send was
+   * on its way. True when the hold was cleared.
+   */
+  function recheckHumanHold(leadId, { after, upTo } = {}) {
+    if (!hasNumber(after) || !hasNumber(upTo) || toTs(upTo) <= toTs(after)) return false;
+    const id = String(leadId ?? '');
+    const newest = prep(`SELECT MAX(ts) AS ts FROM wa_messages WHERE lead_id = ? AND direction = 'out'
+                           AND sender_kind IN ('staff','owner_number') AND ts > ? AND ts <= ?`).get(id, toTs(after), toTs(upTo))?.ts;
+    return hasNumber(newest) ? clearHumanHold(id, { ts: newest }) : false;
+  }
+
+  /**
+   * The owner's test switch went on (DESIGN §3.2, PR-A2): his lead starts again as a stranger's
+   * chat would. Out of any inbox state (a sticky `out` from an earlier test would block this
+   * one), no floor (the join sets it: PR-A1), no hand-over, no stop, no hold, no human clock, no
+   * Retell chat. `inbox_via` stays: it is stamped at the join and never rewritten. Guarded to
+   * the lead whose PHONE is the owner's digits (`ownerPhone`): any other lead is refused.
+   * @returns {boolean} true when his lead was reset
+   */
+  function reopenOwnerTest(leadId, { ownerPhone = null } = {}) {
+    const phone = typeof ownerPhone === 'string' && /^\d{8,15}$/.test(ownerPhone) ? ownerPhone : null;
+    if (!leadId || !phone) return false;
+    return prep(`UPDATE leads SET inbox_state = NULL, inbox_since = NULL, history_from = NULL, needs_human = 0, dana_off = 0,
+                   dana_hold_until = NULL, dana_hold_reason = NULL, last_human_out_ts = NULL, dana_chat_id = NULL, dana_chat_ts = NULL,
+                   updated = ?
+                 WHERE lead_id = ? AND phone_e164 = ?`).run(now(), String(leadId), phone).changes === 1;
+  }
+
+  /**
    * Dana's sends since `sinceTs` — one chat's, or everyone's — counted from the outbox so a
    * restart cannot hand out a fresh hour or day (P4-6). A `failed` row sent nothing.
    */
@@ -547,6 +677,29 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
     if (!hasNumber(sinceTs)) throw new RangeError('sinceTs is required');
     return prep(`SELECT COUNT(*) AS n FROM wa_outbox WHERE sender_kind = 'dana' AND status <> 'failed' AND created >= ?
                    AND (? IS NULL OR lead_id = ?)`).get(toTs(sinceTs), str(leadId), str(leadId)).n;
+  }
+
+  /**
+   * Dana's TURNS since `sinceTs` — one chat's, or everyone's (DESIGN §6.3, critic C5): the
+   * caps count answers, not bubbles, so a turn that went as a text and a brochure is one.
+   * A turn is one chat's `covers_ts` (the newest client message her batch answered, written
+   * with every row of that turn): distinct per chat, so two chats answered for a message of
+   * the same second are two turns. Counted from the outbox like `countDanaSends`, so a
+   * restart cannot hand out a fresh window; a `failed` row sent nothing. A purged chat's
+   * stubs (no lead) still count, each chat's apart: the stub keeps its jid, which stands in for
+   * the lead it lost, so two purged chats answered in the same second stay two turns. A row
+   * with no `covers_ts` (written before the column) has nothing to group it by: it is a turn of
+   * its own, so the count can run high there but never low.
+   */
+  function countDanaTurns({ leadId = null, sinceTs } = {}) {
+    // A cap read must never fail open.
+    if (!hasNumber(sinceTs)) throw new RangeError('sinceTs is required');
+    return prep(`SELECT COUNT(*) AS n FROM (
+                   SELECT DISTINCT COALESCE(lead_id, 'jid:' || jid) AS chat, covers_ts,
+                          CASE WHEN covers_ts IS NULL THEN send_id END AS lone
+                   FROM wa_outbox
+                   WHERE sender_kind = 'dana' AND status <> 'failed' AND created >= ? AND (? IS NULL OR lead_id = ?))`)
+      .get(toTs(sinceTs), str(leadId), str(leadId)).n;
   }
 
   /**
@@ -609,11 +762,17 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
    * `dana_introduced`): a chat that comes back is a fresh conversation, and she introduces
    * herself again (P4-12).
    *
+   * First, inside the same transaction and before anything is deleted, `onPurge(leadId)` (the
+   * store's option): the viewing bookings and the owner-notes ledger forget the chat there, so
+   * `leaveInbox`, `retentionPurge` and the test switch-off all reach them through this one
+   * call. A subscriber that throws rolls the purge back with it.
+   *
    * @returns {{ messages: number, outbox: number, gaps: number, reads: number }}
    */
   function purgeLead(leadId) {
     const id = String(leadId ?? '');
     return transaction(() => {
+      onPurge(id);
       const t = now();
       const sends = "lead_id = ? AND sender_kind IN ('staff','dana')";
       const counts = {
@@ -804,22 +963,51 @@ export function createInboxStore(store, { now = () => Date.now() } = {}) {
    * dismissed before `dismissedBefore`. Exactly at a cutoff is not older than it; a cutoff
    * that is not a number deletes nothing.
    *
-   * @returns {{ open: number, dismissed: number }}
+   * With `phones: true` (PR-A1 calls it once per start while the configured number is Bona's
+   * own: DESIGN §3.1, "no property-word record on Bona's own number"), every OPEN row that
+   * holds a number (a phone, or a phone jid) goes too, counted as `phones`. A dismissed row stays
+   * (its ids carry the owner's "Not a client"), and so does a lid-only row. Without it the
+   * results are the old ones.
+   *
+   * @returns {{ open: number, dismissed: number, phones?: number }}
    */
-  function pruneCandidates({ openBefore, dismissedBefore } = {}) {
-    return transaction(() => ({
-      open: prep("DELETE FROM inbox_candidates WHERE state = 'open' AND last_ts < ?").run(num(openBefore)).changes,
-      dismissed: prep("DELETE FROM inbox_candidates WHERE state = 'dismissed' AND updated < ?").run(num(dismissedBefore)).changes,
-    }));
+  function pruneCandidates({ openBefore, dismissedBefore, phones = false } = {}) {
+    return transaction(() => {
+      const out = {
+        open: prep("DELETE FROM inbox_candidates WHERE state = 'open' AND last_ts < ?").run(num(openBefore)).changes,
+        dismissed: prep("DELETE FROM inbox_candidates WHERE state = 'dismissed' AND updated < ?").run(num(dismissedBefore)).changes,
+      };
+      if (phones === true) {
+        out.phones = prep("DELETE FROM inbox_candidates WHERE state = 'open' AND (phone_e164 IS NOT NULL OR jid IS NOT NULL)").run().changes;
+      }
+      return out;
+    });
+  }
+
+  /**
+   * The dismissed row (the owner's "Not a client" on Chats to check) that holds any of these
+   * ids, by number first, then jid, then lid; null for an open row or no id (PR-A1 keeps such a
+   * chat out under the own rule: DESIGN §3.1). One prepared statement per id, like findCandidate.
+   */
+  function dismissedCandidateFor({ phone = null, jid = null, lid = null } = {}) {
+    const ids = { phone: idOf(phone), jid: idOf(jid), lid: idOf(lid) };
+    const row = (ids.phone ? prep("SELECT * FROM inbox_candidates WHERE phone_e164 = ? AND state = 'dismissed'").get(ids.phone) : null)
+      ?? (ids.jid ? prep("SELECT * FROM inbox_candidates WHERE jid = ? AND state = 'dismissed'").get(ids.jid) : null)
+      ?? (ids.lid ? prep("SELECT * FROM inbox_candidates WHERE lid = ? AND state = 'dismissed'").get(ids.lid) : null)
+      ?? null;
+    return candidateRow(row);
   }
 
   return {
     upsertMessage, messagesFor, newestTs, revision, hasMessages, countMessages, unreadSpan, messageByKey,
-    insertOutbox, getOutbox, outboxByKey, updateOutbox, resolveUncertain, openOutboxFor, countSentSince, markStalePending, pruneCodeRows,
+    insertOutbox, getOutbox, outboxByKey, updateOutbox, resolveUncertain, resolveUncertainDocument, openOutboxFor, countSentSince,
+    markStalePending, pruneCodeRows,
     markRead, listInbox, unreadTotal, listUnsure, countUnsure, isUnsureChat, inChatsWithoutMessages, listedLeads,
     addGap, gapsFor, clearGap, clearJoinGaps,
-    setInboxState, setHandler, setNeedsHuman, noteHumanOutbound, countDanaSends, countDanaTests, humanOutboundAfter, unansweredClientMessages,
+    setInboxState, setHandler, setNeedsHuman, noteHumanOutbound, clearHumanHold, recheckHumanHold, reopenOwnerTest,
+    countDanaSends, countDanaTurns, countDanaTests, humanOutboundAfter, unansweredClientMessages,
     purgeLead, leaveInbox, retentionPurge,
     noteCandidate, listCandidates, countCandidates, getCandidate, dismissCandidate, removeCandidate, removeCandidatesFor, pruneCandidates,
+    dismissedCandidateFor,
   };
 }

@@ -298,7 +298,13 @@ never logged. `process.env` always wins over a file.
 | `~/.secrets/retell.env` | `RETELL_API_KEY` |
 | `~/.secrets/evolution-api.env` | `EVOLUTION_API_URL`, `EVOLUTION_API_KEY` |
 | `~/.secrets/bona-services.env` | everything below |
-| `~/.secrets/bona-marketing.env` | `META_PIXEL_ID`, `META_CAPI_TOKEN`, `META_TEST_EVENT_CODE`, `GA4_MEASUREMENT_ID`, `GA4_API_SECRET`, `SNAP_PIXEL_ID`, `SNAP_CAPI_TOKEN` — read last, so it wins among files; every key optional, and a missing one skips that destination rather than failing (the fan-out marks those rows `skipped`). Template: `deploy/bona-marketing.env.example`, copied there by `install.sh` |
+| `~/.secrets/bona-marketing.env` | `META_PIXEL_ID`, `META_CAPI_TOKEN`, `META_TEST_EVENT_CODE`, `GA4_MEASUREMENT_ID`, `GA4_API_SECRET`, `SNAP_PIXEL_ID`, `SNAP_CAPI_TOKEN` — read after `bona-services.env`, so it wins over it; every key optional, and a missing one skips that destination rather than failing (the fan-out marks those rows `skipped`). Template: `deploy/bona-marketing.env.example`, copied there by `install.sh` |
+| `~/.secrets/bona-vps.env` | the VPS's own `BONA_*` knobs (the full-automation keys below) — VPS only, written there (0600), read **last**, so it wins over every other file (`process.env` still wins over it). Not in `deploy/vps/lib.sh` `SECRET_FILES`, so `sync-secrets.sh` never overwrites it. Missing = `{}` |
+
+The AI key (`~/.secrets/bona-brain.env`) and the mailbox password (`~/.secrets/bona-mail.env`) are not
+in this list on purpose: each is read only by the module that needs it, so neither reaches `cfg.env`.
+`lib/config.mjs` never reads a generic `OPENAI_API_KEY` / `ANTHROPIC_API_KEY`, and drops every
+`OPENAI_*` / `ANTHROPIC_*` / `BONA_OPENAI_*` / `BONA_ANTHROPIC_*` name from `cfg.env`.
 
 | Variable | Default | Notes |
 |---|---|---|
@@ -323,8 +329,8 @@ never logged. `process.env` always wins over a file.
 | `BONA_WA_NOTIFY` | `1` | `0` stops the WhatsApp lead note and team members' replies from the dashboard inbox; login codes still go |
 | `BONA_WA_POLL` | `1` | the in-process WhatsApp poller defaults to ON inside the process (`lib/config.mjs`); opt out with `BONA_WA_POLL=0` in `bona-services.env`. No unit sets it — an `Environment=` line would override the file (§10) |
 | `BONA_WA_POLL_MS` | `20000` | poll interval; each tick reads the last 2 minutes of `chat/findMessages`. 20 s since Phase 2 of the team inbox (it was 45 s); the VPS sets it in `bona-services.env`, and a value there wins over this default |
-| `BONA_WA_INSTANCE` | `abdulaziz-personal` | the Evolution instance every read and send uses (poller, backfill, notes, codes, replies, Dana). On the VPS `bona` (Bona's own WhatsApp) since the 2026-11-19 move; the PC file keeps `abdulaziz-personal` for bona-intake |
-| `BONA_WA_INSTANCE_JID` | unset | that instance's own number (`966576267694@s.whatsapp.net` on the VPS): the chat the poller never reads, the number a sent record's alt may name, outside the shared send budget. Unset or blank = `BONA_OWNER_JID`, the state before the move: removing the line is the rollback. Never defaulted by `provision.mjs`; a value that is not a phone jid is logged at start-up (`wa.instance_jid_invalid`, no value) |
+| `BONA_WA_INSTANCE` | `abdulaziz-personal` | the Evolution instance every read and send uses (poller, backfill, notes, codes, replies, Dana). On the VPS `bona2` (Bona's own WhatsApp) since the 26 Nov 2026 cutover (the first instance, `bona`, was logged out by WhatsApp and deleted); the PC file keeps `abdulaziz-personal` for bona-intake |
+| `BONA_WA_INSTANCE_JID` | unset | that instance's own number (`966576267694@s.whatsapp.net` on the VPS): the chat the poller never reads, the number a sent record's alt may name, outside the shared send budget. Unset or blank = `BONA_OWNER_JID`, the state before the move: removing the line is the rollback. Never defaulted by `provision.mjs`; a value that is not a phone jid is treated as unset (the owner's number; `/health` `ownNumber` = `"invalid"`) and logged at start-up (`wa.instance_jid_invalid`, no value) |
 | `BONA_OWNER_JID` | `966593296933@s.whatsapp.net` | the owner: where lead notes and his login codes go (sent from the instance), the owner account seeded on every start, the one login code that may pass the Sending switch |
 | `BONA_FANOUT_MS` | `20000` | fan-out worker interval (Meta CAPI, GA4 MP, Snap CAPI) |
 | `BONA_DB_FILE` | `${BONA_DATA}/bona.db` | the SQLite lead store (0600); set only to move it |
@@ -336,6 +342,14 @@ never logged. `process.env` always wins over a file.
 | `BONA_RATE_EVENTS` / `BONA_RATE_ENQUIRY` | `240` / `6` | per IP per minute |
 | `BONA_FANOUT_MS` | `20000` | ad-platform fan-out worker interval; `0` turns the worker off |
 | `BONA_FANOUT_REQUIRE_CONSENT` | `1` | fan out only for a session that accepted ads (PDPL) |
+| `BONA_WA_LINKED_AT` | unset | full automation: when Bona's own number was linked, an ISO instant **with its offset** (`2026-11-26T05:25:00+03:00`); unset or anything else = the strictest warm-up tier |
+| `BONA_WA_PERSONAL_INSTANCES` | `abdulaziz-personal` | comma separated; instances that are never Bona's (the identity guard). `abdulaziz-personal` is always in the list |
+| `BONA_DANA_TURNS_MONTH_ALERT` | `1500` | a volume alert at 80% and 100% of this many turns a month |
+| `BONA_GCAL_SA_FILE` / `BONA_GCAL_CALENDAR_ID` / `BONA_GCAL_EXTRA_BUSY_IDS` | unset | the viewing calendar: the service-account key file, the calendar id, extra busy calendars (comma separated); env only, never the repo |
+| `BONA_KUMA_WA_LINK_PUSH` | unset | the Kuma push URL for the WhatsApp link probe |
+| `BONA_BRAIN_MODEL` / `_BACKUP_MODEL` / `_CLASSIFY_MODEL` | `gpt-5.6-sol` / `gpt-6.1-terra` / `gpt-6.1-terra` | the AI service's models; a value that is not a plain model id is the default |
+| `BONA_BRAIN_BACKUP_MODE` | `answer` | `answer` or `handover` (the backup is never called); any other value is `handover` |
+| `BONA_BRAIN_MONTH_ALERT_USD` / `_DAY_STOP_USD` / `_MONTH_STOP_USD` | `40` / `20` / `300` | the month check-in alert and the runaway stops, in $; a value that is not a plain positive number is the default |
 
 Inventory resolution order: `BONA_INVENTORY_FILE` → `$BONA_REPO/src/data/listings.json`
 → the checkout the service is running from. The file's mtime is checked with one cheap
@@ -473,7 +487,7 @@ itself, `lib/env.mjs`). The refusal prints the steps; they are:
     # ~/.config/systemd/user/bona-api.service.d/wa-own-number.conf
     [Service]
     EnvironmentFile=%h/.secrets/bona-api-pc-wa.env
-    # ~/.secrets/bona-api-pc-wa.env (0600): BONA_WA_INSTANCE=bona and BONA_WA_INSTANCE_JID=966576267694@s.whatsapp.net
+    # ~/.secrets/bona-api-pc-wa.env (0600): BONA_WA_INSTANCE=bona2 and BONA_WA_INSTANCE_JID=966576267694@s.whatsapp.net
     # then: systemctl --user daemon-reload
 
 `rollback.sh --personal-instance` starts the twin on the personal number instead, with a warning:
@@ -482,9 +496,43 @@ before it stops anything, while the unit still loads `bona-api-pc-wa.env`: the t
 poll and send through Bona's instance after all. It prints the two commands that take the drop-in
 away (`rm` the `.conf` above, then `systemctl --user daemon-reload`).
 
-`sync-secrets.sh` keeps the VPS's own `BONA_WA_INSTANCE` / `BONA_WA_INSTANCE_JID` (lib.sh
-`VPS_KEEP_KEYS`), and copies nothing when it cannot read them; run it only from a checkout that has
-that guard.
+`sync-secrets.sh` keeps the VPS's own lines for the keys set there on purpose (lib.sh `vps_keep_keys`):
+in `bona-services.env` `BONA_WA_INSTANCE` / `BONA_WA_INSTANCE_JID`, `BONA_WA_POLL_MS` and the push pair
+`BONA_VAPID_PUBLIC` / `BONA_VAPID_PRIVATE`; in `bona-marketing.env` the three `TIKTOK_*` keys. Any other key a
+VPS file has and the PC copy lacks stops the copy before anything is sent, with the key names (never a value):
+add it to the PC file, or run `sync-secrets.sh --force` to drop it on the VPS. It copies nothing when it cannot
+read the VPS, or when an answer is not whole (each one gives every file a record and ends with `= end`) or does not
+look like the VPS files (a banner or a profile script on stdout, two reads that disagree). Every read of a key line,
+on both machines and in the merge, is one awk function (lib.sh `KEY_AWK`) that reads it as `lib/env.mjs` does,
+white space included (a BOM, a no-break space, `export ` with a space). Run it only from a checkout that has these
+guards (PR-INFRA, 2026-11-27).
+
+`deploy.sh` snapshots `~/bona-data/bona.db` after the tests and before the restart (`db-snapshot.mjs`:
+VACUUM INTO, 0600, integrity-checked, `~/bona-data/release-backups/bona-deploy-<UTC time>.db`, newest 5 kept,
+never the one just made; a file without Bona's schema, such as a zero-byte one, is refused; one run per label
+at a time, `release-backups/.bona-<label>.lock`); a failed snapshot leaves the running service as it is. Each
+deploy also deletes every snapshot in `release-backups` older than 30 days, of every label (`--max-age-days 30`,
+judged by the UTC time in its name), and every temp copy a snapshot run that was killed left behind
+(`.bona-<label>-<UTC time>.db.<pid>.<random>.partial`, a whole copy when the run died after the copy and before it
+was checked and named) once its file is older than 1 day; a younger one can be a run still writing it, so it stays.
+Other files and sub-folders there are not touched. A copy by hand:
+`ssh hermes-vps '~/.local/opt/node-v24.19.0-linux-x64/bin/node /opt/bona/services/deploy/vps/db-snapshot.mjs --label pre-v8'`;
+its own run deletes nothing, and the first deploy after it is 30 days old deletes it. Nothing deletes a snapshot
+between deploys: when no deploy has run for a while, the copies there can be older than 30 days, so delete them by
+hand (`ls ~/bona-data/release-backups`; the name says when each was made). The snapshots are whole copies of
+bona.db, so every lead and conversation is in them, including conversations the live database has deleted since: a
+deletion request must reach `~/bona-data/release-backups` too (delete the person's rows from each copy, or delete
+the copies and take a new one), and a labelled copy such as `pre-v8` can be deleted by hand sooner, once its
+migration is verified. The privacy notice (`src/data/privacy.json`) does not name these copies yet: the two copies
+it says the automatic deletion does not reach are the WhatsApp gateway and the phones; the sentence on database
+backups kept for up to 30 days comes with PR-D1 (PLAN T15), not with this change.
+
+To restore a snapshot (the last resort, owner OK; on the VPS; the copies there are the newest 5 deploys and any copy
+by hand, going back at most 30 days before the last deploy): stop bona-api (`sudo -n systemctl stop bona-api`),
+check that nothing else has the database open (`ls -l /proc/[0-9]*/fd 2>/dev/null | grep -F bona-data/bona.db`
+prints nothing), move `~/bona-data/bona.db-wal` and `~/bona-data/bona.db-shm` aside (SQLite replays a WAL left
+beside the restored file onto it, so the restore would quietly not restore), copy the snapshot to
+`~/bona-data/bona.db`, `chmod 600` it, then start bona-api (`sudo -n systemctl start bona-api`).
 
 ### Legacy / rollback only: the PC installer
 
@@ -634,7 +682,7 @@ Groups, status broadcasts and the instance's own chat (`BONA_WA_INSTANCE_JID`, e
 from `key.remoteJidAlt` and stores both jids. Evolution is **never** given a webhook: until the
 2026-11-19 move the instance was your personal WhatsApp, which another agent also uses, and
 nothing consumes its events (checked 2026-09-27: no webhook, websocket or queue; Lisa reads on
-demand and sends only on your request, through the same API). Bona's own instance (`bona`) is
+demand and sends only on your request, through the same API). Bona's own instance (`bona2`) was
 created with none either.
 
 *Matched-only storage* (your decision). An incoming message is kept, as a new lead or on the
@@ -714,7 +762,7 @@ untouched, so an Evolution outage loses nothing and shows up only as growing lag
 | `unmatched` | messages discarded since the store was created (it lives in the cursor row, so it survives restarts) |
 | `matched` | messages kept since this process started |
 | `running` | whether the interval is on |
-| `ownNumber` | `"instance"` when `BONA_WA_INSTANCE_JID` is set, `"owner"` when it falls back to `BONA_OWNER_JID`; never the digits |
+| `ownNumber` | `"instance"` when `BONA_WA_INSTANCE_JID` is a phone JID, `"owner"` when it is unset or blank (falls back to `BONA_OWNER_JID`), `"invalid"` when it is set but not a phone JID (also falls back to `BONA_OWNER_JID`); never the digits |
 
 `ok` never depends on any of it: a poller that is behind is a gap in attribution, not a
 site that stopped answering.
@@ -1043,8 +1091,16 @@ a chat known only by its `@lid` is refused (`lid_only`) and answered from the ph
 `lid` digits are not a phone number. Every reply passes the gate the login codes pass
 (`lib/wa-send.mjs`): the Sending switch, `BONA_WA_NOTIFY` not `0` (§4; a login code does
 not need it), 20 a minute overall, 6 a minute per recipient, 30 a minute per person, and
-500 a day — counted from `wa_outbox` over a rolling 24 h (messages to the owner's chat and
-to the instance's own number do not count), so a restart does not reset it. The form
+500 a day — counted from `wa_outbox` over a rolling 24 h, so a restart does not reset it.
+Only a login code or an owner note (kind `note`, below) to the owner's chat or to the
+instance's own number stays out of the shared minute and day budget; Dana's answers and a
+team reply into the owner's own chat (his test chat) count like any client's. A note goes to
+the owner's jid alone (anyone else is `bad_recipient`), pays its own 6 a minute (a separate
+limiter key from Dana's sends into that chat), and its outbox row keeps the message id but no
+text and no lead. No production caller sends a note yet: the site form's new-enquiry note
+still goes the way it always has (`lib/wa.mjs`, to the owner's chat only), outside this gate
+(no Sending switch, no per-minute limit, no outbox row), until the notes ledger (PR-B2) moves
+it onto this kind and holds a note the gate refuses for now. The reply form
 carries a random `send_id`, and its outbox row is written before the HTTP call, so a double
 submit gets the first answer back, never a second message. A reply is `accepted` only when
 Evolution answers with a `key.id`. A timeout, a network error other than a refused
@@ -1149,7 +1205,7 @@ dismissed one a year after it was dismissed (`candidatesExpired`, `dismissalsExp
 
 #### Dana on WhatsApp (Phase 4)
 
-When a client writes in a Bona inbox chat and nobody on the team has answered for 24 hours, Dana answers on WhatsApp from the instance's number (Bona's own since 2026-11-19), through the same sender as a team member's reply. She ships **off**: `settings.dana_enabled` is `'0'` until an owner turns her on from the Team page ("Dana on WhatsApp"). Before that, an owner can let her **test on one chat** from that chat's page ("Let Dana test on this chat"); anyone on the team can turn her **off for one chat** ("Turn Dana off for this chat"). Off for a chat also ends a test on it. While she is off, the Team page says how many chats are under test.
+When a client writes in a Bona inbox chat and nobody on the team has answered for 24 hours, Dana answers on WhatsApp from the instance's number (Bona's own since 2026-11-19), through the same sender as a team member's reply. She ships **off**: `settings.dana_enabled` is `'0'` until an owner turns her on from the Team page ("The AI assistant on WhatsApp", button "Turn the AI assistant on"). Before that, an owner can let her **test on one chat** from that chat's page ("Let Dana test on this chat"); anyone on the team can turn her **off for one chat** ("Turn Dana off for this chat"). Off for a chat also ends a test on it. While she is off, the Team page says how many chats are under test.
 
 She is a separate Retell LLM and chat agent (`retell/provision.mjs --whatsapp-only`; ids `waLlmId` / `waChatAgentId` in `retell/ids.json`, or `BONA_RETELL_WA_CHAT_AGENT_ID`) on the site's knowledge base, with `search_properties`, `search_units` and `request_human`. Without an agent id `/health` shows `dana.configured: false` and nothing is sent. She is never built on the Retell mock: with `BONA_RETELL_MOCK=1` she is not configured and start-up logs one `dana.mock_off` warning. On shutdown she is given up to 4 s to finish what is in flight.
 

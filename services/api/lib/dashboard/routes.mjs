@@ -30,13 +30,14 @@
  * Phone numbers are masked everywhere a list is rendered and whole only on the one
  * page (and the one JSON route) that exists to show a single person's record.
  */
+import { getSystemErrorMap } from 'node:util';
 import { enquiryNotifications } from '../enquiry-receipt.mjs';
-import { tasksForLead, openTasks, countOpenTasks, addTask, updateTask } from '../lead-tasks.mjs';
+import { tasksForLead, openTasks, countOpenTasks, addTask, updateTask, CALENDAR_BOOKED } from '../lead-tasks.mjs';
 import { STAGES, tokenHash } from '../db.mjs';
 import { createLimiter } from '../ratelimit.mjs';
 import { enqueueStage } from '../fanout.mjs';
 import { createStats, dayKey } from './stats.mjs';
-import { createAuth } from './auth.mjs';
+import { createAuth, parseCookies, CODE_TTL_MS } from './auth.mjs';
 import { createTiktokAccounts, AccountsError } from '../tiktok-accounts.mjs';
 import { tiktokAccountsPage, tiktokContinuePage, validateTiktokDraft } from './render-tiktok.mjs';
 import { teamPage } from './render-team.mjs';
@@ -88,6 +89,75 @@ export const PAGE_SECURITY_HEADERS = { ...SECURITY_HEADERS, 'Content-Security-Po
 const WORKER_CSP = "default-src 'none'; connect-src 'self'; img-src 'self'";
 
 export const MAX_NOTE = 2000;
+/**
+ * The full automation's switches (2026-11-27 DESIGN §5.1), all owner-only on the Team page
+ * like the three before them. Each ships off except owner_notes and owner_mail_copy, and
+ * each is read only by the module its own task builds.
+ */
+export const GO_LIVE_SWITCHES = ['own_inbox', 'owner_as_client', 'calendar_booking', 'owner_notes', 'email_replies', 'owner_mail_copy', 'dana_brain'];
+/** The built-in error classes a hook failure may be named by: their names are never data. */
+const ERROR_CLASSES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError', 'AbortError', 'TimeoutError']);
+/**
+ * The system codes a hook failure may be named by, as a list, never a pattern: a code shaped
+ * like one (`ERR_966…`, `ESARA`) can carry anything. The errno names are Node's own table
+ * (libuv's, `ECONNRESET`, `EAI_AGAIN`, …); SQLite's primary result codes; and the Node codes
+ * these seams can meet, `ERR_SQLITE_ERROR` (node:sqlite) first.
+ */
+const SYSTEM_CODES = new Set([
+  ...[...getSystemErrorMap().values()].map(([name]) => name),
+  ...['ERROR', 'INTERNAL', 'PERM', 'ABORT', 'BUSY', 'LOCKED', 'NOMEM', 'READONLY', 'INTERRUPT', 'IOERR', 'CORRUPT', 'NOTFOUND', 'FULL',
+    'CANTOPEN', 'PROTOCOL', 'EMPTY', 'SCHEMA', 'TOOBIG', 'CONSTRAINT', 'MISMATCH', 'MISUSE', 'NOLFS', 'AUTH', 'FORMAT', 'RANGE', 'NOTADB']
+    .map((c) => `SQLITE_${c}`),
+  'ERR_SQLITE_ERROR', 'ERR_INVALID_STATE', 'ERR_INVALID_ARG_TYPE', 'ERR_INVALID_ARG_VALUE', 'ERR_OUT_OF_RANGE', 'ABORT_ERR',
+]);
+/**
+ * What a failed hook is logged as: a known system code, else a built-in class name, else
+ * `Error`. Each property is read once, so the value checked is the value logged; and an error
+ * that throws when read (a getter, a Proxy) is plain `Error`, so naming a failure never fails,
+ * not in a catch and not in a rejection handler.
+ */
+const errorLabel = (err) => {
+  try {
+    const code = err?.code;
+    if (typeof code === 'string' && SYSTEM_CODES.has(code)) return code;
+    const name = err?.name;
+    return typeof name === 'string' && ERROR_CLASSES.has(name) ? name : 'Error';
+  } catch {
+    return 'Error';
+  }
+};
+/**
+ * The kinds of function whose body does not run, or does not finish, when it is called, by
+ * tag and by prototype: a tag of its own can hide what a function is from the first check,
+ * and only a swapped prototype as well gets past both (Codex r4). A bound function or a
+ * Proxy around one keeps both, so it is caught too.
+ */
+const NOT_SYNC_TAGS = new Set(['[object AsyncFunction]', '[object GeneratorFunction]', '[object AsyncGeneratorFunction]']);
+const NOT_SYNC_PROTOS = [async function () {}, function* () {}, async function* () {}].map((f) => Object.getPrototypeOf(f));
+const isNotSync = (fn) => NOT_SYNC_TAGS.has(Object.prototype.toString.call(fn))
+  || NOT_SYNC_PROTOS.some((proto) => Object.prototype.isPrototypeOf.call(proto, fn));
+/**
+ * Watch a hook's thenable without trusting its `then` (Codex r4). `then` is the value already
+ * read from it, so it is not read again, and it is called now, as before. A native promise is
+ * what settles: `onRejected` runs at most once, when the thenable rejects, when its `then`
+ * throws before settling it, or when its `then` is itself async and the promise that `then`
+ * hands back rejects (a rejection no one else would ever handle). One that has resolved, or a
+ * second callback, settles nothing more, and a resolution with a promise is followed, all as
+ * the language does it. Never throws, and nothing it is handed ends as an unhandled rejection.
+ */
+function watchThenable(out, then, onRejected) {
+  let reject;
+  let back;
+  const settled = new Promise((resolve, rej) => {
+    reject = rej;
+    back = then.call(out, resolve, rej); // a throw here rejects `settled`, unless it has settled
+  });
+  // Only a genuine promise can reject unhandled; Promise.prototype.then refuses anything else.
+  try { Promise.prototype.then.call(back, undefined, reject); } catch { /* not a promise: nothing to watch */ }
+  settled.then(undefined, (err) => {
+    try { onRejected(err); } catch { /* the log itself failed: nothing left to tell */ }
+  });
+}
 /** After an owner's join, Dana answers the waiting message only when it is this recent (U5). */
 export const MOVE_ANSWER_WINDOW_MS = 6 * 3_600_000;
 /**
@@ -114,6 +184,21 @@ export function isDay(value) {
   const d = new Date(`${s}T00:00:00Z`);
   return !Number.isNaN(d.getTime()) && d.toISOString().slice(0, 10) === s;
 }
+
+/**
+ * Where a login may return to (DESIGN §3.3): a lead's page or an inbox chat, by id, so the link
+ * in an owner note opens that lead after a re-login. Nothing else is ever followed: no other
+ * page, no `..`, no second slash, no scheme, nothing encoded, nothing over 80 characters of id.
+ */
+export const LOGIN_NEXT_RE = /^\/dashboard\/(leads|inbox)\/[A-Za-z0-9-]{1,80}$/;
+/** The return-to path when `value` is one (a string matching LOGIN_NEXT_RE), else null. */
+export const loginNext = (value) => (typeof value === 'string' && LOGIN_NEXT_RE.test(value) ? value : null);
+/**
+ * The return-to rides the code step in this cookie as well as in the forms' hidden field, so a
+ * redirect that cannot read the form (a refusal before the body) or an old code tab keeps it.
+ * Scoped like the try nonce (auth.mjs): only the login routes ever see it, for the code's life.
+ */
+export const NEXT_COOKIE_NAME = 'bona_dash_next';
 
 /** Does this request belong to the dashboard? Used by the server before anything else runs. */
 const ownsDashboardPath = (p) => p === '/dashboard' || p.startsWith('/dashboard/') || p === '/v1/admin' || p.startsWith('/v1/admin/');
@@ -197,12 +282,39 @@ export function readBody(req, maxBytes, { drainTo = 0 } = {}) {
  * @param {ReturnType<import('../wa-send.mjs').createSender>} [o.sender]             the one sender; its `reply` answers a chat
  * @param {ReturnType<import('../inbox/backfill.mjs').createBackfill>} [o.backfill]  per-chat Evolution reads: refresh, join history
  * @param {ReturnType<import('../alerts.mjs').createAlerts>} [o.alerts]              phone alerts (design §5); without it push is off and the pulse still works
+ * @param {(key: string, value: string) => unknown} [o.onSettingChanged]  told once per real change of a Team-page switch,
+ *   after it is saved (2026-11-27 DESIGN §3.2: the test switch's lifecycle). index.mjs wires it (T05); default a no-op
+ * @param {{ onTaskChange?: (task: object, patch: { status: string, dueTs: number|undefined }) => unknown,
+ *   onLeadLeaving?: (leadId: string) => void }} [o.hooks]  the viewing seam (DESIGN §8.4): a task the owner changed,
+ *   and a chat about to leave the inbox (Not a client, a new colleague's or never-list number). Defaults are no-ops.
+ *   Each is called on `hooks` itself, so a module's methods keep their `this`
+ * @param {() => object} [o.ops]                         the Team page's Ops panel counts (DESIGN §5.4); T14 wires the real one
+ *
+ * onSettingChanged, onTaskChange and ops never decide the owner's action: they run after the
+ * write, and one that throws or rejects is logged as `dash.hook_failed` while the action goes
+ * through as it would without it. onLeadLeaving is the one gate (DESIGN §8.4: the purge marks
+ * first, then deletes; like the store's onPurge): it must be a plain synchronous function, since
+ * it only writes rows and never calls the network, and it runs inside the transaction of the step
+ * that takes the chat out. When it throws (whatever it throws), nothing of that step is kept: the
+ * chat stays in with its transcript, a new colleague or never-list number is not added, no audit
+ * row is written, the hook's own row writes go back, and the request fails (500); the owner can
+ * simply try again. That holds because `team` and `inbox` are built on this same `db`
+ * (index.mjs); the step's audit rows are written once it has committed, best-effort as
+ * everywhere (lib/audit.mjs). An async or generator function is refused the same way before it
+ * is called (known by its tag or its prototype), so none of its work starts; one disguised past
+ * both is refused when it returns, a generator by the iterator it hands back (its body has not
+ * run) and an async one by its promise. A plain function that returns a promise is refused
+ * too, but only what it wrote before returning goes back: the rollback covers synchronous
+ * writes, and refusing the promise cannot cancel work it has already started. Every failure is
+ * logged by hook name, target id and a known class or system code only, never with the error's
+ * words. Hooks are read inside the guard too, so a getter that throws is a failed hook.
  */
 export function createDashboardRoutes({
   db, cfg = {}, inventory = null, fanout = null, app = null,
   sendWhatsApp = null, probeRetell = null,
   team = null, audit = null, sendCode = null,
-  inbox = null, sender = null, backfill = null, alerts = null,
+  inbox = null, sender = null, backfill = null, alerts = null, ownerTest = null,
+  onSettingChanged = () => {}, hooks = {}, ops = () => ({}),
   auth = null, stats = null, tiktokAccounts = null, log = () => {}, now = () => Date.now(),
 } = {}) {
   const statistics = stats ?? createStats({ db, now });
@@ -219,6 +331,102 @@ export function createDashboardRoutes({
     verify: createLimiter({ capacity: 20, perMs: 60_000, now }),
     page: createLimiter({ capacity: 240, perMs: 60_000, now }),
   };
+
+  /* -------------------- seams for the modules other tasks build -------------------- */
+
+  /**
+   * A hook's failure, by name and target id only: its message could carry a calendar id or a
+   * name, and so could a `code` or `name` it set itself. Only a built-in error class or a
+   * system code on the list (`SQLITE_BUSY`, `ERR_SQLITE_ERROR`, `ECONNRESET`) is named;
+   * anything else is `Error`.
+   */
+  const hookFailed = (hook, target, err) => log({
+    level: 'warn', evt: 'dash.hook_failed', hook, target: target ?? null, error: errorLabel(err),
+  });
+  /**
+   * Run one injected hook, sync or async, without letting it decide the owner's action: a
+   * throw or a rejection is logged and swallowed. `self` is the object the hook came from,
+   * so a method keeps its `this`. Returns what the hook returned, or undefined when it threw
+   * or returned a promise (nothing here waits for one). Its `then` is read once, here, so a
+   * caller never reads the hook's result outside this guard to ask again; and a thenable is
+   * logged at most once, whatever its `then` does (watchThenable).
+   */
+  function callHook(hook, target, fn, self, args) {
+    if (typeof fn !== 'function') return undefined;
+    try {
+      const out = fn.apply(self, args);
+      if (out === null || (typeof out !== 'object' && typeof out !== 'function')) return out;
+      const then = out.then;
+      if (typeof then !== 'function') return out;
+      watchThenable(out, then, (err) => hookFailed(hook, target, err));
+      return undefined;
+    } catch (err) {
+      hookFailed(hook, target, err);
+      return undefined;
+    }
+  }
+  /**
+   * callHook for the method `name` of `self`, read inside the guard: a getter or a Proxy that
+   * throws when the hook is looked up is a failed hook (logged), never a failed action (Codex r4).
+   */
+  function callMethod(self, name, target, args) {
+    let fn;
+    try {
+      fn = self?.[name];
+    } catch (err) {
+      hookFailed(name, target, err);
+      return undefined;
+    }
+    return callHook(name, target, fn, self, args);
+  }
+  /**
+   * The chat is about to leave the inbox and lose its transcript: the viewing seam marks the
+   * lead's bookings first (DESIGN §8.4, T10). Unlike the other hooks this one gates, and it
+   * runs inside the transaction of the step it guards (`inboxOut`, `addPerson`, the never
+   * list's add): a throw is logged by name and rethrown in fixed words (the 500's `dash.failed`
+   * line never carries the hook's own), so the purge after it does not run and every row the
+   * step wrote so far, the hook's own marks included, goes back. Whether it threw is kept apart
+   * from what it threw: `throw undefined` (or null, 0, '', false) blocks the step like an Error.
+   *
+   * A hook that is not a plain synchronous function broke the contract, and is refused like a
+   * throw (logged as a TypeError). An async or generator function is refused before it is
+   * called, by its tag or its prototype, so none of its work starts: an async body would write
+   * its marks after the step's rollback, a generator body never. One disguised past both (its
+   * own tag and a swapped prototype) is refused when it returns: a generator by the iterator it
+   * hands back, whose body has not run, so the purge never goes ahead without its marks. A
+   * function that returns a promise is refused once it has returned, since nothing says it has
+   * marked anything; only its synchronous writes go back, and how the promise settles later is
+   * dropped (watchThenable), never an unhandled rejection.
+   */
+  function beforeLeadLeaves(leadId) {
+    let threw = false;
+    let failure;
+    const refuse = (err) => { if (!threw) { threw = true; failure = err; } };
+    try {
+      const fn = hooks?.onLeadLeaving;
+      if (typeof fn !== 'function') return;
+      if (isNotSync(fn)) {
+        refuse(new TypeError('onLeadLeaving is not a synchronous function'));
+      } else {
+        const out = fn.call(hooks, leadId);
+        if (out !== null && (typeof out === 'object' || typeof out === 'function')) {
+          const then = out.then;
+          if (typeof then === 'function') {
+            refuse(new TypeError('onLeadLeaving returned a promise'));
+            watchThenable(out, then, () => {});
+          } else if (typeof out.next === 'function') {
+            refuse(new TypeError('onLeadLeaving returned an iterator'));
+          }
+        }
+      }
+    } catch (err) {
+      refuse(err);
+    }
+    if (threw) {
+      hookFailed('onLeadLeaving', leadId, failure);
+      throw new Error('onLeadLeaving failed; the chat stays in the inbox');
+    }
+  }
 
   /* -------------------- responses -------------------- */
 
@@ -279,6 +487,27 @@ export function createDashboardRoutes({
 
   /** 302 for a navigation that never got started; 303 after a form post. */
   const toLogin = (res, query = '', status = 302) => redirect(res, `/dashboard/login${query}`, status);
+
+  /* -------------------- login return-to (DESIGN §3.3) -------------------- */
+
+  /** `query` with the return-to added, when there is one. */
+  const withNext = (query, next) => (next ? `${query}${query ? '&' : '?'}next=${encodeURIComponent(next)}` : query);
+  const nextAttributes = 'HttpOnly; Secure; SameSite=Lax; Path=/dashboard/login';
+  function addSetCookie(res, value) {
+    const existing = res.getHeader?.('Set-Cookie');
+    const list = existing === undefined ? [] : (Array.isArray(existing) ? existing : [existing]);
+    res.setHeader('Set-Cookie', [...list, value]);
+  }
+  const cookiesOf = (req) => parseCookies(req.headers.cookie);
+  /** The browser's return-to cookie, checked like the field: the server set it, but a sibling host can plant one. */
+  const nextCookie = (req) => {
+    const jar = cookiesOf(req);
+    return Object.hasOwn(jar, NEXT_COOKIE_NAME) ? loginNext(jar[NEXT_COOKIE_NAME]) : null;
+  };
+  const hasNextCookie = (req) => Object.hasOwn(cookiesOf(req), NEXT_COOKIE_NAME);
+  const setNextCookie = (res, next) => addSetCookie(res, `${NEXT_COOKIE_NAME}=${encodeURIComponent(next)}; ${nextAttributes}; Max-Age=${CODE_TTL_MS / 1000}`);
+  /** Cleared only when the browser has one: a login without a return-to sends exactly the cookies it did before. */
+  const clearNextCookie = (req, res) => { if (hasNextCookie(req)) addSetCookie(res, `${NEXT_COOKIE_NAME}=; ${nextAttributes}; Max-Age=0`); };
 
   /* -------------------- gates -------------------- */
 
@@ -369,7 +598,7 @@ export function createDashboardRoutes({
     const step = url.searchParams.get('step') === 'code' ? 'code' : 'request';
     const error = url.searchParams.get('error');
     const sent = url.searchParams.get('sent') === '1';
-    return loginPage({ step, error: knownError(error), sent });
+    return loginPage({ step, error: knownError(error), sent, next: loginNext(url.searchParams.get('next')) });
   }
 
   async function loginCode({ req, res, ip }) {
@@ -381,39 +610,59 @@ export function createDashboardRoutes({
     }
     const parsed = await fieldsOf(req);
     if (!parsed.ok) return refuseBody(req, res, parsed);
+    // The login form's hidden return-to (DESIGN §3.3); anything else is no return-to at all.
+    const next = loginNext(parsed.fields.next);
     const out = await authenticator.requestCode({ phone: parsed.fields.phone, ip });
+    // Every code request decides the return-to, whatever its outcome: a refused one (a limit)
+    // leaves the earlier code and its try nonce live, so an earlier lead's cookie must not
+    // outlast a request that did not name it. A valid next sets it; anything else clears it.
+    if (next) setNextCookie(res, next);
+    else clearNextCookie(req, res);
     if (!out.ok) {
       // A number that is not a number goes back to the first step to be retyped; a limit
       // stays on the code step (a code may already be on its way).
       const step = out.error === 'bad_phone' ? '' : 'step=code&';
-      return toLogin(res, `?${step}error=${encodeURIComponent(out.error)}`, 303);
+      return toLogin(res, withNext(`?${step}error=${encodeURIComponent(out.error)}`, next), 303);
     }
     // The nonce is what lets this browser — and only this browser — spend the code's
     // five attempts. See the header of `auth.mjs`.
     authenticator.setTryCookie(res, out.nonce);
-    return toLogin(res, '?step=code&sent=1', 303);
+    return toLogin(res, withNext('?step=code&sent=1', next), 303);
   }
 
   async function loginVerify({ req, res, ip }) {
+    // Before the body is read only the cookie can say where the login was going.
+    const carried = nextCookie(req);
     if (!sameOrigin(req)) {
       log({ level: 'warn', evt: 'dash.origin_rejected', path: '/dashboard/login/verify', ip });
-      return toLogin(res, '?step=code&error=forbidden', 303);
+      return toLogin(res, withNext('?step=code&error=forbidden', carried), 303);
     }
-    if (!limiters.verify.take(`dashverify:${ip}`).ok) return toLogin(res, '?step=code&error=rate_limited', 303);
+    if (!limiters.verify.take(`dashverify:${ip}`).ok) return toLogin(res, withNext('?step=code&error=rate_limited', carried), 303);
     const parsed = await fieldsOf(req);
     if (!parsed.ok) return refuseBody(req, res, parsed);
+    // A form that names a return-to decides it: one that is not a deep link is none at all, and
+    // an earlier login's cookie must not take its place. Only a form without the field uses it.
+    const given = Object.hasOwn(parsed.fields, 'next');
+    const next = given ? loginNext(parsed.fields.next) : carried;
+    let dropped = false;
+    const dropNext = () => { if (!dropped) { dropped = true; clearNextCookie(req, res); } };
+    if (given && !next) dropNext();
 
     const ua = String(req.headers['user-agent'] ?? '').slice(0, 300) || null;
     const out = authenticator.verify(parsed.fields.code, ua, { nonce: authenticator.readTryCookie(req) });
     if (!out.ok) {
       // A burnt or spent code is finished; take its nonce with it rather than leaving a
       // cookie that can only ever produce the same refusal.
-      if (out.error === 'attempts' || out.error === 'used' || out.error === 'expired') authenticator.clearTryCookie(res);
-      return toLogin(res, `?step=code&error=${encodeURIComponent(out.error)}`, 303);
+      if (out.error === 'attempts' || out.error === 'used' || out.error === 'expired') {
+        authenticator.clearTryCookie(res);
+        dropNext();
+      }
+      return toLogin(res, withNext(`?step=code&error=${encodeURIComponent(out.error)}`, next), 303);
     }
     authenticator.clearTryCookie(res);
+    dropNext();
     authenticator.setCookie(res, out.token);
-    return redirect(res, '/dashboard');
+    return redirect(res, next ?? '/dashboard');
   }
 
   /**
@@ -439,6 +688,8 @@ export function createDashboardRoutes({
     }
     authenticator.clearCookie(res);
     authenticator.clearTryCookie(res);
+    // Always: the browser never sends this cookie here (its Path is /dashboard/login), so the request cannot show it (Codex r4).
+    addSetCookie(res, `${NEXT_COOKIE_NAME}=; ${nextAttributes}; Max-Age=0`);
     return toLogin(res, '', 303);
   }
 
@@ -623,6 +874,7 @@ export function createDashboardRoutes({
       journey: statistics.leadJourney(leadId),
       tasks: tasksForLead(db, leadId),
       notifications: enquiryNotifications(db, leadId),
+      chatHidden: viaHidden(lead),
       saved: saved === 'stage' || saved === 'note' || saved === 'task' ? saved : null,
       error: knownError(error),
       now: now(),
@@ -673,6 +925,15 @@ export function createDashboardRoutes({
     }));
   }
 
+  /**
+   * The Ops panel's counts; a failing `ops()` is logged and the page opens with the placeholder.
+   * callHook has already turned a promise into undefined, so nothing of the result is read here.
+   */
+  function opsCounts() {
+    const out = callHook('ops', null, ops, undefined, []);
+    return out !== null && typeof out === 'object' ? out : {};
+  }
+
   function teamView({ res, url, me }) {
     if (me.role !== 'owner') return sendHtml(res, 403, messagePage({ title: 'Owners only', message: 'Only an owner can open the Team page.', me }));
     return sendHtml(res, 200, teamPage({
@@ -686,6 +947,11 @@ export function createDashboardRoutes({
       danaTests: inbox ? inbox.countDanaTests() : 0,
       // Since when Retell has refused Dana for lack of credit (2026-10-05 R2): the red banner.
       fundsOut: fundsOutSince(team),
+      // Since when the AI service has not answered (the `brain_out` marker): its own banner.
+      brainOut: team.brainOutSince(),
+      // The go-live switches (DESIGN §5.1), each read fail-closed: only an exact '1' is on.
+      switches: Object.fromEntries(GO_LIVE_SWITCHES.map((k) => [k, team.isOn(k)])),
+      ops: opsCounts(),
       ok: url.searchParams.get('ok'),
       error: url.searchParams.get('error'),
     }));
@@ -776,8 +1042,17 @@ export function createDashboardRoutes({
       }
       if(!task)throw new RangeError('Task not found');
       audit?.record({userId:me.user_id,action:'lead_task',target:leadId,meta:{taskId:task.task_id,kind:task.kind,status:task.status}});
+      // A changed task (not a new one) goes to the viewing seam: a cancelled booked viewing
+      // cancels its calendar event there (DESIGN §8.4, T10). Its failure never fails the save,
+      // not even when looking the hook up throws (callMethod reads it inside the guard).
+      if(fields.task_id)callMethod(hooks,'onTaskChange',task.task_id,[task,{status:String(fields.status),dueTs}]);
       return answer(res,{form,back:back+'?ok=task',status:200,payload:{ok:true,task}});
-    }catch{return answer(res,{form,back:back+'?error=bad_task',status:400,payload:{error:'bad_task'}});}
+    }catch(err){
+      // A viewing the assistant booked on the calendar moves in Google Calendar only; the
+      // daily reconcile brings its new time back (DESIGN §3.3, §8.4; lead-tasks updateTask).
+      if(err?.code===CALENDAR_BOOKED)return answer(res,{form,back:back+'?error=calendar_booked',status:409,payload:{error:'calendar_booked'}});
+      return answer(res,{form,back:back+'?error=bad_task',status:400,payload:{error:'bad_task'}});
+    }
   }
 
   function addNote({ res, fields, form, me }, leadId) {
@@ -888,24 +1163,39 @@ export function createDashboardRoutes({
    * A number that has just become a colleague's or a never-list one is never a client
    * (§3.5, P2-7): the chat stored under it, if any, leaves the inbox and its transcript
    * goes now, not at the next daily upkeep, and it leaves the owner's list of real-estate
-   * chats to check (D17). Audited by lead id only. Built without the inbox (older tests,
-   * tools), there is nothing stored to take out.
+   * chats to check (D17). Built without the inbox (older tests, tools), there is nothing
+   * stored to take out. Returns the id of the lead it took out, or null; the caller audits it
+   * (`inbox_out`, by lead id only) once the step has committed.
+   *
+   * Its caller runs it in the same transaction as the write that made the number excluded,
+   * so the two are one step: when the viewing seam refuses, the new account or never-list row
+   * goes back with the rest, and the owner's retry is a clean first try (no `duplicate_phone`,
+   * no excluded chat left for the daily sweep to purge without its marks). The audit rows stay
+   * outside it: lib/audit.mjs swallows a failed insert, and an error that makes SQLite roll the
+   * whole transaction back (SQLITE_FULL, SQLITE_IOERR) must not undo, or half undo, the step
+   * that already happened.
    */
-  function leaveInboxFor(digits, me) {
-    if (!inbox || !digits) return;
+  function leaveInboxFor(digits) {
+    if (!inbox || !digits) return null;
     inbox.removeCandidatesFor({ phone: digits, jid: `${digits}@s.whatsapp.net` });
     const lead = db.getLeadByPhone(digits) ?? db.getLeadByJid(`${digits}@s.whatsapp.net`);
-    if (!lead || lead.inbox_state === 'out') return;
+    if (!lead || lead.inbox_state === 'out') return null;
+    // Before the purge, so the viewing seam still finds what it must cancel (DESIGN §8.4, T10);
+    // when it throws, the whole step goes back and the request fails.
+    beforeLeadLeaves(lead.lead_id);
     inbox.leaveInbox(lead.lead_id);
-    audit?.record({ userId: me.user_id, action: 'inbox_out', target: lead.lead_id });
+    return lead.lead_id;
   }
 
   function addPerson(ctx) {
     const { fields, me } = ctx;
     return teamWrite(ctx, () => {
-      const u = team.addUser({ name: asText(fields.name), phone: asText(fields.phone), role: fields.role === 'owner' ? 'owner' : 'staff' });
+      const { u, left } = db.transaction(() => {
+        const added = team.addUser({ name: asText(fields.name), phone: asText(fields.phone), role: fields.role === 'owner' ? 'owner' : 'staff' });
+        return { u: added, left: leaveInboxFor(added.phone_e164) };
+      });
       audit?.record({ userId: me.user_id, action: 'team_add', target: u.user_id, meta: { role: u.role } });
-      leaveInboxFor(u.phone_e164, me);
+      if (left) audit?.record({ userId: me.user_id, action: 'inbox_out', target: left });
     }, 'added');
   }
 
@@ -952,18 +1242,26 @@ export function createDashboardRoutes({
       }, 'never_removed');
     }
     return teamWrite(ctx, () => {
-      const row = team.addNever({ phone: asText(fields.phone), note: asText(fields.note), by: me.user_id });
+      const left = db.transaction(() => {
+        const row = team.addNever({ phone: asText(fields.phone), note: asText(fields.note), by: me.user_id });
+        return leaveInboxFor(row.phone_e164);
+      });
       audit?.record({ userId: me.user_id, action: 'never_add' });
-      leaveInboxFor(row.phone_e164, me);
+      if (left) audit?.record({ userId: me.user_id, action: 'inbox_out', target: left });
     }, 'never_added');
   }
 
-  /** The owner's switches, as the Team page posts them: one per form. */
-  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled'];
+  /**
+   * The owner's switches, as the Team page posts them: one per form. The markers
+   * (`brain_out`, `owner_summary_day`, `mail_from_ok`, …) are not here, so the form can never
+   * set one; code and, later, their own audited actions do.
+   */
+  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', ...GO_LIVE_SWITCHES];
 
   function saveSetting(ctx) {
     const { fields, me } = ctx;
-    return teamWrite(ctx, () => {
+    let changed = null;
+    const answered = teamWrite(ctx, () => {
       // Exactly one switch per post, the way the Team page's buttons send it: none, or
       // two at once, is refused rather than guessed at.
       const keys = SWITCHES.filter((k) => Object.hasOwn(fields, k));
@@ -975,9 +1273,17 @@ export function createDashboardRoutes({
       // it ever reaches the row. Coercing here (the old `=== '0' ? '0' : '1'`) would
       // have defeated that check by handing it only ever '0' or '1' to approve.
       const value = asText(fields[key]);
-      team.setSetting(key, value, { by: me.user_id });
+      const before = team.getSetting(key);
+      const after = team.setSetting(key, value, { by: me.user_id });
       audit?.record({ userId: me.user_id, action: 'setting', target: key, meta: { value } });
+      if (after !== before) changed = [key, after];
     }, 'setting');
+    // Once per real change, after the row is saved and its audit recorded: a repeat of the
+    // same value, or a refused one, tells nobody. (The audit is best-effort here as for every
+    // audited action: lib/audit.mjs logs a failed insert as `audit.failed` and never undoes
+    // the owner's write, so a saved change is still a change the hook must hear.)
+    if (changed) callHook('onSettingChanged', changed[0], onSettingChanged, undefined, changed);
+    return answered;
   }
 
   /* -------------------- the Bona inbox -------------------- */
@@ -997,8 +1303,34 @@ export function createDashboardRoutes({
   /** A colleague's or a never-list number, however the lead row holds it (lib/team.mjs). */
   const excludedLead = (lead) => isExcludedLead(team, db, lead);
 
-  /** Rule 1: the one test every inbox read and write goes through first. */
-  const openChat = (lead) => Boolean(lead && lead.inbox_state === 'in' && (lead.wa_jid || lead.wa_lid) && !excludedLead(lead));
+  /**
+   * The rollback guard (DESIGN §3.2 and §13.2 step 2, critic round 2 #13): a chat that joined
+   * under the own-number rule (`inbox_via` set) is not in the inbox while Bona's number is not
+   * checked (ownerTest.ownNumberOk() false), as ingest refuses its records then: never listed,
+   * opened, read from WhatsApp or answered (on the personal number, after a rollback). It stays
+   * on the Leads page. Fails closed: no ownerTest, or one that throws, reads as not checked. A
+   * chat joined by proof (`inbox_via` NULL) is untouched.
+   */
+  const ownNumberOk = () => {
+    try { return ownerTest?.ownNumberOk?.() === true; } catch { return false; }
+  };
+  /** True when the rollback guard keeps this lead out of the inbox right now. */
+  const viaHidden = (lead, checked = null) => Boolean(lead?.inbox_via) && !(checked ?? ownNumberOk());
+
+  /** Rule 1: the one test every inbox read and write goes through first (the rollback guard included). */
+  const openChat = (lead) => Boolean(lead && lead.inbox_state === 'in' && (lead.wa_jid || lead.wa_lid) && !excludedLead(lead) && !viaHidden(lead));
+
+  /**
+   * One person's Inbox rows, with rule 1 and the rollback guard applied. While the guard is on
+   * the store leaves the own-number chats out in its SQL (`proofOnly`), before its limit, so
+   * they cannot crowd older proof-joined chats off the list; the filter here stays as a belt.
+   * The guard is asked once a list.
+   */
+  const inboxRows = (user, limit) => {
+    const checked = ownNumberOk();
+    return inbox.listInbox({ userId: user.user_id, userCreated: user.created ?? 0, limit, proofOnly: !checked })
+      .filter((l) => !excludedLead(l) && !viaHidden(l, checked));
+  };
 
   /**
    * The push key rides on `me` (P3-13): the VAPID public key when push is configured,
@@ -1019,7 +1351,7 @@ export function createDashboardRoutes({
   function withUnread(user) {
     if (!inbox) return withKey(user);
     try {
-      const rows = inbox.listInbox({ userId: user.user_id, userCreated: user.created ?? 0, limit: 1000 }).filter((l) => !excludedLead(l));
+      const rows = inboxRows(user, 1000);
       return withKey({ ...user, unread: rows.reduce((n, r) => n + (Number(r.unread) || 0), 0) });
     } catch (err) {
       log({ level: 'warn', evt: 'dash.unread_failed', error: String(err?.message ?? err).slice(0, 200) });
@@ -1152,8 +1484,50 @@ export function createDashboardRoutes({
    */
   const candidatesShown = () => inbox.listCandidates({ limit: CANDIDATES_SHOWN }).filter((c) => !excludedCandidate(c));
 
+  /** How far back "Chats to check" lists the old out leads that wrote (DESIGN §3.1). */
+  const OLD_OUT_MS = 30 * 86_400_000;
+  let oldOutStmt = null;
+  /**
+   * An out lead the owner marked before the move that wrote under the own rule (DESIGN §3.1,
+   * critic round 2 #12): the poller keeps nothing it wrote and raises the `old_out_wrote` alert,
+   * one ledger row a lead a day (`al:old_out_wrote:<lead>:<day>`). Listed from those rows of
+   * the last 30 days, whatever became of the note: the lead id and the newest time only, the
+   * name read from the lead row, never a word it wrote. Only a lead still `out` (Move brings it
+   * in, as today), in the SQL before the limit, and not a colleague's or a never-list number,
+   * read page by page until the list is full, so neither kind can crowd an eligible lead out.
+   * An alert older than the lead's newest *Not a client* (its latest `inbox_out` audit row) is
+   * handled: the owner moved it in and marked it out again since, so only a newer one lists it.
+   * A dismissed chat to check that wrote (a candidate's row, no lead) is not listed: it has no
+   * lead to name or move, and it stays dismissed. A read that fails is an empty list, never a
+   * page that will not open.
+   */
+  function oldOutShown() {
+    try {
+      oldOutStmt ??= db.db.prepare(`SELECT n.lead_id AS lead_id, MAX(n.created) AS ts FROM owner_notes n
+        JOIN leads l ON l.lead_id = n.lead_id AND l.inbox_state = 'out'
+        LEFT JOIN (SELECT target, MAX(ts) AS out_ts FROM audit_log WHERE action = 'inbox_out' GROUP BY target) o ON o.target = n.lead_id
+        WHERE n.kind = 'alert' AND n.dedupe_key GLOB 'al:old_out_wrote:*' AND n.created >= ?
+          AND (o.out_ts IS NULL OR n.created > o.out_ts)
+        GROUP BY n.lead_id ORDER BY ts DESC, n.lead_id LIMIT ? OFFSET ?`);
+      const since = now() - OLD_OUT_MS;
+      const out = [];
+      for (let offset = 0; out.length < CANDIDATES_SHOWN; offset += CANDIDATES_SHOWN) {
+        const rows = oldOutStmt.all(since, CANDIDATES_SHOWN, offset);
+        for (const row of rows) {
+          const lead = db.getLead(row.lead_id);
+          if (lead && !excludedLead(lead) && out.length < CANDIDATES_SHOWN) out.push({ lead_id: lead.lead_id, name: lead.name, ts: row.ts });
+        }
+        if (rows.length < CANDIDATES_SHOWN) break;
+      }
+      return out;
+    } catch (err) {
+      log({ level: 'warn', evt: 'dash.section_failed', section: 'old_out', error: errorLabel(err) });
+      return [];
+    }
+  }
+
   /** The Inbox list's rows for one person, in the list's own order, with rule 1 applied. */
-  const inboxRowsFor = (me) => inbox.listInbox({ userId: me.user_id, userCreated: me.created ?? 0 }).filter((l) => !excludedLead(l));
+  const inboxRowsFor = (me) => inboxRows(me, undefined);
   /** What the Inbox list is drawn from (P3-12): a change in any of it redraws the list. */
   const listToken = (rows) => `${rows.length}:${rows.reduce((n, r) => n + (Number(r.unread) || 0), 0)}:${rows.reduce((m, r) => Math.max(m, Number(r.last_msg_ts) || 0), 0)}`;
 
@@ -1240,16 +1614,17 @@ export function createDashboardRoutes({
       const focusLead = /^[A-Za-z0-9_-]{1,64}$/.test(focusRaw ?? '') ? db.getLead(focusRaw) : null;
       const focus = focusLead && inbox.isUnsureChat(focusLead.lead_id) && !excludedLead(focusLead) ? focusLead.lead_id : null;
       return sendHtml(res, 200, unsurePage({
-        me, rows: inbox.listUnsure({ first: focus }).filter((l) => !excludedLead(l)), candidates: candidatesShown(), ok, error, now: now(), focus,
+        me, rows: inbox.listUnsure({ first: focus }).filter((l) => !excludedLead(l)), candidates: candidatesShown(), oldOut: oldOutShown(),
+        ok, error, now: now(), focus,
       }));
     }
     const rows = inboxRowsFor(me);
     return sendHtml(res, 200, inboxPage({
       me,
       rows,
-      // Counted from the rows the Unsure tab shows (the guesses and the chats to check),
-      // never the store's raw counts. Staff get none: the tab is not theirs.
-      unsureCount: owner ? inbox.listUnsure({ limit: 1000 }).filter((l) => !excludedLead(l)).length + candidatesShown().length : 0,
+      // Counted from the rows the Unsure tab shows (the guesses, the chats to check and the
+      // old out leads that wrote, T08), never the store's raw counts. Staff get none: the tab is not theirs.
+      unsureCount: owner ? inbox.listUnsure({ limit: 1000 }).filter((l) => !excludedLead(l)).length + candidatesShown().length + oldOutShown().length : 0,
       ok,
       error,
       now: now(),
@@ -1294,6 +1669,9 @@ export function createDashboardRoutes({
     // deactivated (or signed out) meanwhile must not send on the strength of a check made
     // before. The sender reads the member again right before its outbox row as well.
     if (!currentUser(req)) return signedOut(res, form);
+    // And the chat, asked again for the same reason: the identity check can fail while the
+    // refresh is out, and the sender has no own-number gate of its own (DESIGN §13.2).
+    if (!openChat(db.getLead(leadId))) return refuseChat(res, form, me);
 
     const text = asText(fields.text).replace(/\r\n?/g, '\n').trim();
     const out = await sender.reply({ sendId: asText(fields.send_id), leadId, userId: me.user_id, text, seenRev: asRev(fields.seen_rev) });
@@ -1388,11 +1766,32 @@ export function createDashboardRoutes({
     return answer(res, { form, back: `${back}?ok=dana`, status: 200, payload: { ok: true, ...patch } });
   }
 
+  /**
+   * "Let the AI answer again" (DESIGN §3.3): anyone on the team, in a chat of the inbox (rule
+   * 1), clears the chat's stop (`dana_off`, the client's own since PR-B3) and the assistant's
+   * hold (`dana_hold_until`, `dana_hold_reason`). The page says to use it only if the client
+   * asked. It writes the lead row and the audit row (`dana_chat`, the patch as meta) and nothing
+   * else: no message, no wake; the assistant answers the client's next message under its usual
+   * rules. Logged by lead id only.
+   */
+  function inboxAnswerAgain({ res, form, me }, leadId) {
+    const back = `/dashboard/inbox/${encodeURIComponent(leadId)}`;
+    if (!openChat(db.getLead(leadId))) return refuseChat(res, form, me);
+    const patch = { dana_off: 0, dana_hold_until: null, dana_hold_reason: null };
+    db.updateLead(leadId, patch);
+    audit?.record({ userId: me.user_id, action: 'dana_chat', target: leadId, meta: patch });
+    log({ evt: 'dash.dana_again', leadId });
+    return answer(res, { form, back: `${back}?ok=again`, status: 200, payload: { ok: true, ...patch } });
+  }
+
   async function inboxMove({ res, form, me }, leadId) {
     const lead = db.getLead(leadId);
     const leadPage = `/dashboard/leads/${encodeURIComponent(leadId)}`;
     if (!lead) return answer(res, { form, back: '/dashboard/inbox?error=not_a_chat', status: 404, payload: { error: 'not_found' } });
     if (excludedLead(lead)) return answer(res, { form, back: `${leadPage}?error=excluded`, status: 400, payload: { error: 'excluded' } });
+    // The rollback guard (DESIGN §13.2): an own-number client is not brought in, nor its history
+    // read, while Bona's number is not checked.
+    if (viaHidden(lead)) return answer(res, { form, back: `${leadPage}?error=number_unchecked`, status: 409, payload: { error: 'number_unchecked' } });
     // Nothing to read a chat by: no jid, no lid, no phone to make a jid of.
     if (!lead.wa_jid && !lead.wa_lid && !lead.phone_e164) return answer(res, { form, back: `${leadPage}?error=not_a_chat`, status: 400, payload: { error: 'not_a_chat' } });
     const t = now();
@@ -1413,8 +1812,15 @@ export function createDashboardRoutes({
     const lead = db.getLead(leadId);
     if (!lead) return answer(res, { form, back: '/dashboard/inbox?error=not_a_chat', status: 404, payload: { error: 'not_found' } });
     // Not a client (design §4.1): out now, the transcript gone now, and it never comes
-    // back on its own — only the owner's Move or Add brings it in again.
-    const purged = inbox.leaveInbox(leadId);
+    // back on its own — only the owner's Move or Add brings it in again. The viewing seam
+    // hears first, while the lead is still as it was (DESIGN §8.4, T10), in one transaction
+    // with the purge: when either fails, the chat stays in with its transcript, the marks go
+    // back with it, and the request fails, rather than lose one half of the pair. The audit
+    // row follows the commit, as on main (see leaveInboxFor).
+    const purged = db.transaction(() => {
+      beforeLeadLeaves(leadId);
+      return inbox.leaveInbox(leadId);
+    });
     audit?.record({ userId: me.user_id, action: 'inbox_out', target: leadId });
     log({ evt: 'dash.inbox_out', leadId, messages: purged.messages });
     const back = lead.inbox_state === 'in' ? '/dashboard/inbox?ok=out' : '/dashboard/inbox?tab=unsure&ok=out';
@@ -1427,6 +1833,7 @@ export function createDashboardRoutes({
     const digits = /[@:a-zA-Z]/.test(raw) ? null : normalisePhone(raw);
     if (!digits || digits.startsWith('0')) return answer(res, { form, back: '/dashboard/inbox?error=bad_phone', status: 400, payload: { error: 'bad_phone' } });
     if (team.isExcludedPhone(digits)) return answer(res, { form, back: '/dashboard/inbox?error=excluded', status: 400, payload: { error: 'excluded' } });
+    if (viaHidden(db.getLeadByPhone(digits))) return answer(res, { form, back: '/dashboard/inbox?error=number_unchecked', status: 409, payload: { error: 'number_unchecked' } });
     const t = now();
     // The one lead write path; `owner_added` never fans out and is born in the inbox (P2-5).
     const { lead } = createOrMergeLead(db, { phone: digits, waJid: `${digits}@s.whatsapp.net` }, {
@@ -1465,6 +1872,7 @@ export function createDashboardRoutes({
       inbox.removeCandidatesFor(ids);
       return answer(res, { form, back: `${unsure}&error=excluded`, status: 400, payload: { error: 'excluded' } });
     }
+    if (viaHidden(existing)) return answer(res, { form, back: `${unsure}&error=number_unchecked`, status: 409, payload: { error: 'number_unchecked' } });
     const t = now();
     const { lead } = createOrMergeLead(db, { name: c.name, phone: c.phone_e164, waJid: c.jid, waLid: c.lid }, {
       channel: 'whatsapp', matchMethod: 'owner_added', now: t, dataDir: cfg.dataDir,
@@ -1519,8 +1927,8 @@ export function createDashboardRoutes({
   const INBOX_PATH = /^\/dashboard\/inbox\/([A-Za-z0-9_-]{1,64})$/;
   const ADMIN_LEAD = /^\/v1\/admin\/leads\/([A-Za-z0-9_-]{1,64})(?:\/(stage|note|task))?$/;
   const ADMIN_TEAM = /^\/v1\/admin\/team\/([A-Za-z0-9_-]{1,64})\/(deactivate|reactivate|role)$/;
-  const ADMIN_INBOX = /^\/v1\/admin\/inbox\/([A-Za-z0-9_-]{1,64})\/(reply|handler|move|out|dana)$/;
-  /** Inbox writes only an owner makes (D9); reply and handler are anyone's on the team. */
+  const ADMIN_INBOX = /^\/v1\/admin\/inbox\/([A-Za-z0-9_-]{1,64})\/(reply|handler|move|out|dana|answer_again)$/;
+  /** Inbox writes only an owner makes (D9); reply, handler, the Dana switch and "Let the AI answer again" are anyone's on the team. */
   const OWNER_INBOX_WRITES = new Set(['move', 'out']);
   /** The owner's decisions on a real-estate chat to check (D17): his alone. */
   const ADMIN_CANDIDATE = /^\/v1\/admin\/inbox\/candidates\/([A-Za-z0-9_-]{1,64})\/(move|dismiss)$/;
@@ -1539,7 +1947,10 @@ export function createDashboardRoutes({
     /* --- login, the only pages reachable signed out --- */
     if (p === '/dashboard/login') {
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' });
-      if (signedIn(req)) return redirect(res, '/dashboard', 302);
+      // A page that names a return-to decides it, as the forms do: one that is not a deep link
+      // is none, and an earlier login's cookie must not stand in for it at the verify.
+      if (url.searchParams.has('next') && !loginNext(url.searchParams.get('next'))) clearNextCookie(req, res);
+      if (signedIn(req)) return redirect(res, loginNext(url.searchParams.get('next')) ?? '/dashboard', 302);
       return sendHtml(res, 200, loginView(req, url));
     }
     if (p === '/dashboard/login/code') {
@@ -1566,7 +1977,8 @@ export function createDashboardRoutes({
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' });
       return pushLatest({ res, me: user });
     }
-    if (!user) return toLogin(res);
+    // A deep link to a lead or a chat (a note's lead link) keeps where it was going (DESIGN §3.3).
+    if (!user) return toLogin(res, withNext('', loginNext(p)));
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' });
     // A thread marks itself read before it is drawn, so it counts its own badge.
     const threadMatch = INBOX_PATH.exec(p);
@@ -1669,6 +2081,7 @@ export function createDashboardRoutes({
       if (what === 'reply') return inboxReply({ ...ctx, req }, leadId);
       if (what === 'handler') return inboxHandler(ctx, leadId);
       if (what === 'dana') return inboxDana(ctx, leadId);
+      if (what === 'answer_again') return inboxAnswerAgain(ctx, leadId);
       if (what === 'move') return inboxMove(ctx, leadId);
       return inboxOut(ctx, leadId);
     }
