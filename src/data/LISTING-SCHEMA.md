@@ -101,7 +101,7 @@ The WhatsApp intake publishes them; all four keys are optional and left out when
 ### Round 2 as implemented (2026-09-05, data agent)
 - `kind` is emitted by `scripts/curate/build.mjs` from `type` and enforced by `validate.mjs` (a `kind` that disagrees with `type` fails).
 - `project`, `unit`, `map` are always present in the JSON, `null` when not applicable (consumers can test truthiness).
-- **Land listings** (`kind: "land"`): `map` is REQUIRED and must be the exact plot pin (never a district-level pin); `specs.plotSqm` required; `images` may be 1–10 and each `src` may be a site-local still `"/land/<PLOT-ID>.jpg"` (served from `public/land/`, `thumb: null`) produced by `scripts/curate/land-stills.mjs` from TK's Esri tile proxy — `images[0]` is z=17 (the plot), `images[1]` is z=15 (context). The z=17 frame carries a small ring at the pin. Consumers must not prefix these with a CDN host.
+- **Land listings** (`kind: "land"`): `map` is REQUIRED and must be the exact plot pin (never a district-level pin); `specs.plotSqm` required; `images` may be 1–10 and each `src` may be a site-local still `"/land/<PLOT-ID>.jpg"` (served from `public/land/`, `thumb: null`) produced by `scripts/curate/land-stills.mjs` from TK's Esri tile proxy — `images[0]` is z=17 (the plot), `images[1]` is z=15 (context). The z=17 frame carries a small ring at the pin. Consumers must not prefix these with a CDN host. A plot over the land cap has no pin and no still in this repo ("Land over the cap" below).
 - **Image sharing**: images are unique across listings EXCEPT between listings that share the same `project.developer.en` (units of one development legitimately reuse the developer's renders). `images[0]` (the hero) is unique across the whole file, so a project's units never render identical cards.
 - **Units**: `project.name` matches the parent project page's `title` when the unit belongs to that named project (Kian Residence units in Al Nahda → `kayan-residence-al-nahda`). Units in the same developer's other buildings carry their own `project.name` (e.g. "Kian Al-Masiah — Building 113, Al Nuzhah") and link by `project.developer`. `unit.unitRef` is the TK unit id (also `sourceRef`), `unit.block` the building number, `unit.floor` the floor(s) offered as a string (e.g. `"1st, 2nd or 3rd"`).
 - `virtualTourUrl` must be a full `https://my.matterport.com/show/?m=<id>` URL; `scripts/sync-listings.mjs` fills it from the API when local is null and never clears a local value.
@@ -150,6 +150,24 @@ Only listings whose `sourceRef` exists in TK's live public API (scripts/tk-publi
 
 ## Land (owner decision 2026-09-05 21:00)
 Land plots are curated (13 in listings.source.mjs, stills in public/land/) but NOT published: `LAND_PUBLIC = false` in build.mjs. Share plot details only on enquiry. The /properties/land/ route is not generated while there are no land listings.
+
+## Land over the cap (owner decision 2026-12-06, "Remove going forward")
+A plot that `rules.mjs` `isLandPublic()` keeps off the site (SAR 50,000,000 and above, or no published price) keeps its
+exact pin and its satellite stills out of this public repo too, not only out of `listings.json`: Pages serves every file
+in `public/land/` at `/land/<name>.jpg` whether a page links it or not.
+- In `scripts/curate/listings.source.mjs` such a plot carries `map: null` and `images: []`, and `public/land/` holds no
+  still of it. The entry itself stays (ids are positional; title, price and copy come from TK's public API).
+- Since 2026-12-06 that is LND-007, LND-008, LND-010, LND-011, LND-012, LND-013 and LND-014. Their pins and stills were
+  committed from 2026-09-05 (d39dc1a) to 2026-12-06 and stay in git history: there is no history rewrite.
+- Their exact pins and stills live outside git, in the owner's private data: `~/bona-data/private/land-over-cap/` on the
+  PC (`pins.json` + `stills/`), made from git history. Nothing reads that folder: bona-api only sees `listings.json`,
+  which does not hold these plots, and the site build does not need them. Share plot details on enquiry, as before.
+- To publish one after its price comes under the cap: in the same change, set its `map` from `pins.json`, put its
+  stills back (or run `scripts/curate/land-stills.mjs`) and name them in `images`.
+- Guard: `rules.mjs` `overCapLandLeaks()`. `scripts/curate/build.mjs` refuses to build (so the WhatsApp intake refuses
+  to publish) and `scripts/test/land-overcap-private.test.mjs` fails (CI and the deploy run it) when an over-cap plot,
+  curated or intake, carries a `map` or names a `/land/` still, or when `public/land/` holds a still that no plot under
+  the cap names.
 
 ## WhatsApp intake (2026-09-05, `services/intake`)
 The owner publishes a listing by dropping a property brochure PDF into a WhatsApp group whose
