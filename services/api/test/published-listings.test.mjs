@@ -60,6 +60,8 @@ test('parseCatalogue: id → the price and status the site shows', () => {
   assert.deepEqual(byId.get('BONA-W014'), { status: 'reserved', price: price(701_500, { from: true, subsidisedAmount: 650_000 }) });
   const onRequest = parseCatalogue(catalogue([committed('BONA-007', { price: { amount: null, currency: 'SAR', from: false, period: null, onRequest: true } })]));
   assert.equal(onRequest.get('BONA-007').price.amount, null);
+  const zeroOnRequest = parseCatalogue(catalogue([committed('BONA-008', { price: price(0, { onRequest: true }) })]));
+  assert.equal(zeroOnRequest.get('BONA-008').price.onRequest, true, 'what validate.mjs lets the site build, bona-api accepts');
 });
 
 test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is used entire or not at all', () => {

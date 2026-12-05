@@ -51,11 +51,18 @@ export function catalogueUrl(siteUrl) {
 const isAmount = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 const optionalBool = (v) => v === undefined || typeof v === 'boolean';
 
-/** The price exactly as the site prints it (src/lib/i18n.ts formatPrice), or a CatalogueError. */
+/**
+ * The price exactly as the site prints it (src/lib/i18n.ts formatPrice), or a CatalogueError. The bar is the site's own
+ * validator (scripts/curate/validate.mjs), never stricter: a catalogue the site builds is one bona-api accepts (the dist
+ * test test/published-listings-catalogue.test.mjs holds that). An amount is a number > 0, or null; an on-request price
+ * may carry any number (the site prints none).
+ */
 function checkPrice(p, id) {
   if (p === null) return null;
   if (typeof p !== 'object' || Array.isArray(p)) throw new CatalogueError('invalid', `${id} price is not an object`);
-  if (!(p.amount === null || p.amount === undefined || isAmount(p.amount))) throw new CatalogueError('invalid', `${id} price amount`);
+  const amountOk = p.amount === null || p.amount === undefined || isAmount(p.amount)
+    || (p.onRequest === true && typeof p.amount === 'number' && Number.isFinite(p.amount));
+  if (!amountOk) throw new CatalogueError('invalid', `${id} price amount`);
   if (!(typeof p.currency === 'string' && /^[A-Z]{3}$/.test(p.currency))) throw new CatalogueError('invalid', `${id} price currency`);
   if (!optionalBool(p.from) || !optionalBool(p.onRequest)) throw new CatalogueError('invalid', `${id} price flags`);
   if (!(p.period === null || p.period === undefined || PERIODS.has(p.period))) throw new CatalogueError('invalid', `${id} price period`);
