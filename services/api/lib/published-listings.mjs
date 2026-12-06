@@ -1,6 +1,7 @@
 /**
- * Published listings: the price and status of every listing AS THE LIVE SITE SHOWS THEM (DESIGN §1.1: answer from the
- * website only, published prices, never an unpublished one).
+ * Published listings: the price of every listing AS THE LIVE SITE SHOWS IT (DESIGN §1.1: answer from the website only,
+ * published prices, never an unpublished one), and a listing on sale only when the site and the committed file both
+ * say so.
  *
  * Why this exists. src/data/listings.json in git is not what the site shows. The deploy (.github/workflows/deploy.yml,
  * on every push to main and daily at 06:00 Riyadh) runs scripts/sync-listings.mjs in the build runner: status, price
@@ -12,12 +13,18 @@
  * so bona-api reads that, the same refreshed data the pages were built from.
  *
  * Rules:
- *   - price, status and category come from the catalogue; every other field from the committed file (the catalogue
- *     carries no descriptions, brochure or map). The category comes with the price because the site's validator checks
- *     the two together (a period on a rent only), and it is the section the site lists the listing in (Codex review of
- *     PR #108, fix round after 4b72bf5: a sale search served a rent at "SAR 23,000 / month"). A listing the catalogue
- *     does not list is not served: the site's sync took it off (the land cap), or it was committed after the last build
- *     and is not on the site yet;
+ *   - price and category come from the catalogue; every other field from the committed file (the catalogue carries no
+ *     descriptions, brochure or map). The category comes with the price because the site's validator checks the two
+ *     together (a period on a rent only), and it is the section the site lists the listing in (Codex review of PR #108,
+ *     fix round after 4b72bf5: a sale search served a rent at "SAR 23,000 / month"). A listing the catalogue does not
+ *     list is not served: the site's sync took it off (the land cap), or it was committed after the last build and is
+ *     not on the site yet;
+ *   - the status is 'available' only when the committed file AND the catalogue both say so (servedStatus): the committed
+ *     status can only take a listing off sale, never put one back, as in tools.mjs search_units (PR #86, round 6). A
+ *     listing committed as sold or reserved while the site has not rebuilt yet (a delayed or failed Pages deploy) keeps
+ *     its committed status (fix round after a43b7c5, Codex finding 1 and Claude must-fix 1: the catalogue's "available"
+ *     won, and search_units quoted it and viewing_slots offered viewings); one the site has off sale takes the site's.
+ *     So a listing committed as sold that TK puts back on sale stays off sale here until listings.json says available;
  *   - the last good catalogue is kept on disk (`cacheFile`, BONA_DATA/published-listings.json: id, status, category,
  *     type and price only) and a restart starts from it, so a plot the site took off stays off while the site cannot
  *     be reached (Codex review of PR #108). A cache that does not parse is ignored, and one that cannot be written is
@@ -187,13 +194,27 @@ export function parseCatalogue(json) {
 }
 
 /**
- * What bona-api serves: each committed listing the site lists, with the site's price, status and category
- * (parseCatalogue checked the price against that category; fix round after 4b72bf5, finding 3: the price went on the
- * committed category, so a site built from a newer commit that moved a listing to rent served a sale at "SAR 23,000 /
- * month"); a listing the site does not list is left out, and the catalogue never adds one. A committed plot (isLandKind, by its kind or its type) is
- * served only at a price under the land cap: a catalogue that gives the plot another type than the committed file does
- * (a newer commit, or a catalogue the site did not build) passes parseCatalogue's land check, and the plot would be
- * quoted, exact pin and all (fix round after 90355da, finding 3). Neither input is mutated.
+ * The status bona-api serves for a listing: 'available' only when the committed file and the site both say so;
+ * otherwise the committed status when it is not 'available' (sold or reserved in a newer commit the site has not been
+ * rebuilt from yet), else the site's. The committed status can only take a listing off sale, never put it back on.
+ * @param {unknown} committed  the committed listing's status
+ * @param {string} site  the catalogue's status (parseCatalogue: one of STATUSES)
+ */
+export function servedStatus(committed, site) {
+  if (committed === 'available' && site === 'available') return 'available';
+  return committed !== 'available' ? committed : site;
+}
+
+/**
+ * What bona-api serves: each committed listing the site lists, with the site's price and category (parseCatalogue
+ * checked the price against that category; fix round after 4b72bf5, finding 3: the price went on the committed
+ * category, so a site built from a newer commit that moved a listing to rent served a sale at "SAR 23,000 / month") and
+ * the status servedStatus() gives (fix round after a43b7c5: the site's status alone put a listing committed as sold back
+ * on sale until the site rebuilt); a listing the site does not list is left out, and the catalogue never adds one. A
+ * committed plot (isLandKind, by its kind or its type) is served only at a price under the land cap: a catalogue that
+ * gives the plot another type than the committed file does (a newer commit, or a catalogue the site did not build)
+ * passes parseCatalogue's land check, and the plot would be quoted, exact pin and all (fix round after 90355da,
+ * finding 3). Neither input is mutated.
  * @param {object[]} listings  the committed listings.json
  * @param {Map<string, { status: string, category: string, type: string, price: object }>} byId  parseCatalogue()
  */
@@ -203,7 +224,7 @@ export function applyPublished(listings, byId) {
     const site = byId.get(l?.id);
     if (!site) continue;
     if (isLandKind(l) && !landPricePublic(site.price)) continue;
-    out.push({ ...l, status: site.status, category: site.category, price: { ...site.price } });
+    out.push({ ...l, status: servedStatus(l.status, site.status), category: site.category, price: { ...site.price } });
   }
   return out;
 }

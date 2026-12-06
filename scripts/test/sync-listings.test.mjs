@@ -598,6 +598,37 @@ test('fetchJson: a redirect fails, saying its status, and its target is never as
   }
 });
 
+/** `text` as UTF-8 bytes with `bytes` in place of `marker` (which it has once). */
+function spliceBytes(text, marker, bytes) {
+  const parts = text.split(marker);
+  assert.equal(parts.length, 2, `${marker} once`);
+  return Buffer.concat([Buffer.from(parts[0]), Buffer.from(bytes), Buffer.from(parts[1])]);
+}
+/** An id with bytes that are not UTF-8: what res.text() read as an id with U+FFFD in it. */
+const BAD_UTF8_IDS = [
+  ['0xFF as the last byte of the id', [...Buffer.from('LND-6'), 0xff]],
+  ['a lead byte 0xC3 cut short after the id', [...Buffer.from('LND-62'), 0xc3]],
+  ['an overlong "-" (0xC0 0xAD)', [...Buffer.from('LND'), 0xc0, 0xad, ...Buffer.from('62')]],
+];
+
+// Fix round after a43b7c5 (Codex finding 2, Claude must-fix 2): fetchJson read the body with res.text(), which turns bytes
+// that are not UTF-8 into U+FFFD. A later page whose plot id had such a byte gave an id that matched no listing (U+FFFD is
+// a visible symbol, not in ID_BLANK), so the plot kept its committed price and the run exited 0. JSON text is UTF-8 (RFC
+// 8259): a body that is not fails like a body that is not JSON.
+test('fetchJson: a body that is not UTF-8 fails, saying so; UTF-8 with Arabic text parses as before', async () => {
+  const page = JSON.stringify({ data: [{ id: '@ID@', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' }], limit: 200, offset: 0, count: 1 });
+  for (const [what, bytes] of BAD_UTF8_IDS) {
+    const body = spliceBytes(page, '@ID@', bytes);
+    const s = await serve((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(body));
+    try { await assert.rejects(fetchJson(s.url), new RegExp(`^Error: a body that is not UTF-8 \\(${body.length} bytes\\)$`), what); } finally { await s.close(); }
+  }
+  const arabic = { data: [{ id: 'LND-62', title: 'أرض سكنية في أبحر الشمالية', status: 'available', price: '٥٥٬٠٠٠٬٠٠٠ ريال', currency: 'SAR' }], limit: 200, offset: 0, count: 1 };
+  const body = Buffer.from(JSON.stringify(arabic));
+  assert.equal(body[0], 0x7b, 'no BOM: the body starts with "{"');
+  const ok = await serve((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(body));
+  try { assert.deepEqual(await fetchJson(ok.url), arabic); } finally { await ok.close(); }
+});
+
 test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in one request, a bare array or { data }', async () => {
   let calls = 0;
   const bare = await fetchAllRows('data:application/json,[]', { fetchPage: async () => { calls++; return tkRows(250); } });
@@ -613,7 +644,8 @@ test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in
 
 /**
  * The real script against a local fake of TK that pages by `max` (as TK would with a smaller MAX_LIMIT). `answer(offset)`
- * may replace a page's reply: a string is sent as a body as it is, an object as JSON. `code(offset)` is the HTTP status
+ * may replace a page's reply: a string (as UTF-8) or a Buffer (its bytes) is sent as the body as it is, anything else as
+ * JSON. `code(offset)` is the HTTP status
  * of a page's reply (200, TK's, unless the test says otherwise), and `headers(offset)` any other headers it carries (a
  * `location`, say). Each of the three also gets the request's URL. Resolves to the exit status, stdout (`out`), stderr
  * and the offsets asked for.
@@ -627,7 +659,7 @@ async function syncOverHttp(dir, rows, { answer = () => null, code = () => 200, 
     const head = { 'content-type': 'application/json', ...headers(offset, url) };
     if (special != null) {
       tk.asked.push({ limit: Number(url.searchParams.get('limit')), offset });
-      return res.writeHead(code(offset, url), head).end(typeof special === 'string' ? special : JSON.stringify(special));
+      return res.writeHead(code(offset, url), head).end(typeof special === 'string' || Buffer.isBuffer(special) ? special : JSON.stringify(special));
     }
     try {
       const body = await tk.fetchPage(url.href);
@@ -954,6 +986,45 @@ test('a later page with a row whose id is blank, or has a space or an invisible 
       assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
+});
+
+// Fix round after a43b7c5 (Codex finding 2, Claude must-fix 2), through the real script: a later page whose plot id had a
+// byte that is not UTF-8 (0xFF, a cut 0xC3, an overlong "-") read as an id with U+FFFD in it, matched no listing, and the
+// plot (SAR 55,000,000 on TK) kept its committed price: exit 0. It stops the run now (owner decision 6 Dec 2026, "Stop
+// the deploy"): exit 1, listings.json byte for byte.
+test('a later page whose body is not UTF-8 stops the run: exit 1, listings.json byte for byte; UTF-8 with Arabic text still syncs', async () => {
+  const plot = { id: 'LND-62', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' };
+  const rows = [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1), plot];
+  const fresh = () => tree([
+    listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
+    listing('BONA-T62', 'LND-62', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+  ]);
+  for (const [what, bytes] of BAD_UTF8_IDS) {
+    const dir = fresh();
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+    try {
+      const body = spliceBytes(JSON.stringify({ data: [{ ...plot, id: '@ID@' }], limit: 2, offset: 2, count: 1 }), '@ID@', bytes);
+      const { status, out, stderr, asked } = await syncOverHttp(dir, rows, { max: 2, answer: (offset) => (offset === 2 ? body : null) });
+      assert.equal(status, 1, `${what}: ${stderr}${out}`);
+      assert.deepEqual(asked.map((a) => a.offset), [0, 2], `${what}: stops at the page`);
+      assert.match(stderr, FAILED);
+      assert.match(stderr, new RegExp(`^sync FAILED: TK page 2 \\(offset 2\\): a body that is not UTF-8 \\(${body.length} bytes\\)\\.`), what);
+      assert.doesNotMatch(out, /^sync[ :(]/m, `${what}: no "sync:" summary, no partial apply`);
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), `${what}: listings.json byte for byte as committed`);
+      assert.deepEqual(fs.readdirSync(path.join(dir, 'src/data')), ['listings.json'], `${what}: no temp file left behind`);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // The same page in UTF-8 (no BOM) with Arabic text in it: read, and the plot comes off (over the cap), exit 0.
+  const dir = fresh();
+  try {
+    const body = Buffer.from(JSON.stringify({ data: [{ ...plot, title: 'أرض سكنية في أبحر الشمالية' }], limit: 2, offset: 2, count: 1 }));
+    assert.equal(body[0], 0x7b, 'no BOM: the body starts with "{"');
+    const { status, out, stderr } = await syncOverHttp(dir, rows, { max: 2, answer: (offset) => (offset === 2 ? body : null) });
+    assert.equal(status, 0, stderr + out);
+    assert.equal(stderr, '');
+    assert.match(out, /BONA-T62 REMOVED — land at\/above the SAR 50,000,000 cap/);
+    assert.deepEqual(read(dir).map((l) => [l.id, l.status]), [['BONA-T60', 'sold']], 'the page-one update lands, the plot is off');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 // Codex review of PR #108, fix round after ac562cc (finding 3), through the real script: a later page with the status

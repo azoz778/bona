@@ -1,5 +1,5 @@
-// lib/published-listings.mjs: bona-api quotes the price and status the LIVE SITE shows (DESIGN §1.1: published prices
-// only), read from the site's /social-catalogue.json, not the committed listings.json the deploy's TK sync never
+// lib/published-listings.mjs: bona-api quotes the price the LIVE SITE shows (DESIGN §1.1: published prices only), and a
+// listing as on sale only when the site and the committed file both say so, read from the site's /social-catalogue.json, not the committed listings.json the deploy's TK sync never
 // writes back (5 Dec 2026: BONA-005 was SAR 6,700,000 in bona-api and 7,150,000 on the site). Fake fetch only: no test
 // touches the network. Ids, slugs and figures are made up, except where a test names the real BONA-005 case.
 import assert from 'node:assert/strict';
@@ -207,7 +207,7 @@ test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is
   }
 });
 
-test('applyPublished: price, status and category from the site, everything else from listings.json; a listing the site does not list is not served', () => {
+test('applyPublished: price and category from the site, a status the site has off sale too, everything else from listings.json; a listing the site does not list is not served', () => {
   const plot = committed('BONA-055', { kind: 'land', type: 'land', price: price(48_000_000) });
   const raw = [committed('BONA-005', { price: price(6_700_000) }), plot, committed('BONA-010')];
   const site = parseCatalogue(catalogue([
@@ -227,11 +227,47 @@ test('applyPublished: price, status and category from the site, everything else 
   assert.equal(site.get('BONA-005').price.amount, 7_150_000, 'nor the catalogue');
 });
 
+// Codex and Claude reviews of PR #108 at a43b7c5 (the same finding): applyPublished took the status from the site alone,
+// so a catalogue the site had not rebuilt yet (a delayed or failed Pages deploy; with "Stop the deploy" a failed deploy
+// lasts as long as TK cannot be read) put a listing the committed file had marked sold or reserved back on sale:
+// search_units quoted its units and viewing_slots offered viewings (tools.test.mjs). tools.mjs states the rule (PR #86,
+// round 6): the local status can only remove a quote, never add one. The status served is 'available' only when both
+// say so; otherwise the committed status when it is not 'available', else the site's. The price stays the site's.
+test('applyPublished: a listing is available only when the committed file and the site both say so; the price stays the site\'s', () => {
+  const STATUSES = ['available', 'reserved', 'sold'];
+  for (const mine of STATUSES) {
+    for (const shown of STATUSES) {
+      const what = `committed ${mine}, site ${shown}`;
+      const raw = [committed('BONA-030', { status: mine, price: price(2_000_000) })];
+      const site = parseCatalogue(catalogue([committed('BONA-030', { status: shown, price: price(2_250_000) })]));
+      const [served] = applyPublished(raw, site);
+      assert.equal(served.status, mine === 'available' ? shown : mine, what);
+      assert.equal(served.status === 'available', mine === 'available' && shown === 'available', `${what}: available only when both say so`);
+      assert.deepEqual(served.price, price(2_250_000), `${what}: the price the site shows`);
+      assert.equal(raw[0].status, mine, `${what}: the loaded copy is not mutated`);
+      assert.equal(site.get('BONA-030').status, shown, `${what}: nor the catalogue`);
+    }
+  }
+  // Through the inventory, as every tool reads it: committed sold, the site not rebuilt yet (available).
+  const raw = [committed('BONA-031', { status: 'sold', price: price(3_000_000) }), committed('BONA-032', { status: 'reserved' }),
+    committed('BONA-033', { price: price(4_000_000) }), committed('BONA-034')];
+  const inv = createInventory({ file: '/virtual.json', read: () => raw, published: liveFeed(catalogue([
+    committed('BONA-031', { price: price(3_100_000) }), committed('BONA-032'), committed('BONA-033', { price: price(4_400_000) }),
+    committed('BONA-034', { status: 'sold' }),
+  ])) });
+  assert.deepEqual(inv.all().map((l) => [l.id, l.status]), [['BONA-031', 'sold'], ['BONA-032', 'reserved'], ['BONA-033', 'available'], ['BONA-034', 'sold']]);
+  assert.equal(inv.find('BONA-031').status, 'sold', 'committed sold: not back on sale from a catalogue the site has not rebuilt');
+  assert.equal(inv.details('BONA-032', 'en').status, 'reserved', 'listing_details says reserved too');
+  assert.equal(inv.exact('BONA-031').price.amount, 3_100_000, 'the price is still the one the site shows');
+  assert.equal(inv.exact('BONA-033').price.amount, 4_400_000, 'both available: available, at the price the site shows');
+  assert.equal(inv.find('BONA-034').status, 'sold', 'the site took it off sale: sold');
+});
+
 // Codex review of PR #108, fix round after 4b72bf5 (finding 3), and the Claude review of 4b72bf5 (non-blocking 2):
 // parseCatalogue checks a price against the catalogue's category, but applyPublished put it on the committed category.
 // A site built from a newer commit that moved a listing to rent, with the VPS checkout still saying "buy", served a sale
-// at "SAR 23,000 / month" (a sale search found it), and the other way round a rent with no period. The price, status
-// and category now all come from the site: the pair the site's validator checked, the section the site lists it in.
+// at "SAR 23,000 / month" (a sale search found it), and the other way round a rent with no period. The price and the
+// category now both come from the site: the pair the site's validator checked, the section the site lists it in.
 test('applyPublished: the category comes from the site with its price, so a category change between the two revisions never mixes them', () => {
   const raw = [committed('BONA-020', { price: price(2_300_000) }), committed('BONA-021', { category: 'rent', price: price(23_000, { period: 'month' }) })];
   const site = parseCatalogue(catalogue([

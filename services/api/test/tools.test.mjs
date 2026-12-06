@@ -9,6 +9,7 @@ import { saveNeeds as realSaveNeeds } from '../lib/lead-tasks.mjs';
 import { createInventory, readInventoryFile, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { createUnits, WORKTREE_UNITS } from '../lib/units.mjs';
 import { createPublishedUnits } from '../lib/published-units.mjs';
+import { parseCatalogue } from '../lib/published-listings.mjs';
 import { recordFor, unitSummary } from '../lib/units-summary.mjs';
 import { createStore } from '../lib/store.mjs';
 import { normaliseLead, leadNote, appendLead, appendJsonl } from '../lib/leads.mjs';
@@ -493,6 +494,18 @@ function w014Inventory(status = 'available') {
   return createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.azoz.uk', read: () => [w014] });
 }
 
+/**
+ * The inventory production serves (BONA_PUBLISHED_LISTINGS on, lib/published-listings.mjs): `committedList` is the
+ * checkout's listings.json; the live site's catalogue is the real listings.json with the status `siteStatus` for `id`,
+ * through parseCatalogue (a fake feed: no network).
+ */
+function publishedInventory(committedList, id, siteStatus) {
+  const shown = readInventoryFile(WORKTREE_LISTINGS).map((l) => ({ id: l.id, status: l.id === id ? siteStatus : l.status, category: l.category, type: l.type, price: l.price }));
+  const byId = parseCatalogue({ version: 1, listings: shown });
+  const published = { current: () => byId, version: () => 1, stale: () => false };
+  return createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.azoz.uk', read: () => committedList, published });
+}
+
 /** A fake live site: `answer(url, callNo)` gives a page (a string: 200), a Response, or an Error (thrown). */
 function fakeSite(answer) {
   const calls = [];
@@ -746,6 +759,35 @@ test('search_units: a listing the inventory does not list as available, an unkno
   try {
     notPublished((await gone.ask('bona-whatsapp')).result, 'a 404');
   } finally { gone.cleanup(); }
+});
+
+// Codex and Claude reviews of PR #108 at a43b7c5: on the inventory production serves (the site's catalogue), a committed
+// sold or reserved W014 was quoted while the site, not rebuilt yet, still listed it as available (the catalogue's status
+// won). The rule above holds there too: the local status can only remove a quote, never add one.
+test('search_units on the inventory production serves: committed sold or reserved and the site not rebuilt yet (available) → not published; so is site sold; both available → quoted', async () => {
+  const template = readInventoryFile(WORKTREE_LISTINGS)[0];
+  const w014 = (status) => [{ ...template, id: 'BONA-W014', slug: 'darco-prime-waterfront-fixture', status }];
+  for (const [mine, shown] of [['sold', 'available'], ['reserved', 'available'], ['available', 'sold'], ['available', 'reserved']]) {
+    const what = `committed ${mine}, site ${shown}`;
+    const inventory = publishedInventory(w014(mine), 'BONA-W014', shown);
+    assert.notEqual(inventory.find('BONA-W014').status, 'available', what);
+    const h = unitsHarness({ extra: { inventory } });
+    try {
+      for (const source of SOURCES) {
+        const { raw, result } = await h.ask(source);
+        notPublished(result, `${what}, ${source}`);
+        assertNoUnpublished(raw);
+      }
+      assert.deepEqual(h.site.calls, [], `${what}: the page is not asked`);
+      assert.equal(h.store.getCall('units-bona-web'), null, `${what}: no project card`);
+    } finally { h.cleanup(); }
+  }
+  const inventory = publishedInventory(w014('available'), 'BONA-W014', 'available');
+  assert.equal(inventory.find('BONA-W014').status, 'available');
+  const h = unitsHarness({ extra: { inventory } });
+  try {
+    for (const source of SOURCES) assert.deepEqual((await h.ask(source)).result.summary, PUBLISHED_CUT, `both available, ${source}: the live page's rows`);
+  } finally { h.cleanup(); }
 });
 
 test('search_units: by default it reads the live page of the site the service is configured with (siteUrl: BONA_SITE or site.json)', async () => {
@@ -1040,6 +1082,52 @@ test('viewing_slots and book_viewing on the real viewing module: booking off →
     assert.deepEqual(dump(h.db), before, 'book_viewing validates and writes nothing: no booking row, no task, no lead change');
     assert.equal(h.db.db.prepare('SELECT COUNT(*) n FROM viewing_bookings').get().n, 0);
   } finally { h.cleanup(); }
+});
+
+// Codex and Claude reviews of PR #108 at a43b7c5: on the inventory production serves (the site's catalogue), viewing_slots
+// offered viewings of a listing the committed file had as sold, because the site, not rebuilt yet, still listed it as
+// available (lib/viewing.mjs bookableListing reads the served status). A listing is bookable only when both say available.
+test('viewing_slots and book_viewing on the inventory production serves: committed sold or reserved and the site not rebuilt yet (available) → not bookable; so is site sold; both available → bookable', async () => {
+  const { createViewing } = await import('../lib/viewing.mjs');
+  const { createTeam } = await import('../lib/team.mjs');
+  const gcal = {
+    configured: true,
+    async freeBusy() { return { ok: true, busy: [] }; },
+    async holidays() { return { ok: true, dates: new Set() }; },
+    cachedHolidays: () => new Set(),
+    async insert() { throw new Error('the tools never insert an event'); },
+    async get() { return { ok: false, code: 'not_found', gone: true }; },
+    health: () => ({ configured: true, ok: true, lastErrorCode: null }),
+  };
+  const real = readInventoryFile(WORKTREE_LISTINGS);
+  assert.equal(real.find((l) => l.id === 'BONA-W003')?.status, 'available', 'the fixture: W003 is available in listings.json');
+  const withW003 = (status) => real.map((l) => (l.id === 'BONA-W003' ? { ...l, status } : l));
+  for (const [mine, shown, bookable] of [['sold', 'available', false], ['reserved', 'available', false], ['available', 'sold', false],
+    ['available', 'reserved', false], ['available', 'available', true]]) {
+    const what = `committed ${mine}, site ${shown}`;
+    const inv = publishedInventory(withW003(mine), 'BONA-W003', shown);
+    const h = b4();
+    try {
+      const team = createTeam(h.db);
+      team.setSetting('calendar_booking', '1');
+      const ownerTest = { autoMode: (l) => Boolean(l) };
+      const viewing = createViewing({ db: h.db, cfg: { siteUrl: 'https://bona.example.com', publicApi: 'https://api.example.com' }, team, ownerTest, inventory: inv, gcal, now: () => h.clock.t });
+      const tools = createToolHandlers({ ...h.deps, inventory: inv, ownerTest, viewing, now: () => h.clock.t });
+      const run = async (name, args) => JSON.parse(await tools.run(name, { chat: { chat_id: `wa:${B4_LEAD}`, metadata: { source: 'bona-whatsapp', lead_id: B4_LEAD } }, args }, { inProcess: true }));
+      h.lead();
+      const slots = await run('viewing_slots', { listing_id: 'BONA-W003' });
+      assert.equal(slots.bookable, bookable, what);
+      const booked = await run('book_viewing', { listing_id: 'BONA-W003', slot_id: B4_SLOT });
+      assert.equal(booked.reserved, bookable, what);
+      if (bookable) {
+        assert.ok(slots.slots.some((s) => s.slot_id === B4_SLOT), `${what}: the Sunday 10:00 slot is offered`);
+      } else {
+        assert.deepEqual([slots.reason, booked.reason], ['listing', 'listing'], what);
+        assert.equal(slots.slots, undefined, `${what}: no slot offered`);
+      }
+      assert.equal(h.db.db.prepare('SELECT COUNT(*) n FROM viewing_bookings').get().n, 0, `${what}: nothing written`);
+    } finally { h.cleanup(); }
+  }
 });
 
 test('send_brochure: BLOCKED_BROCHURES (W011, W018, W024) and a home without one → false; Dana\'s first message → the link; otherwise the PDF (3 MB)', async () => {

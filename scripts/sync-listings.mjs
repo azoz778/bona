@@ -2,9 +2,10 @@
 // Refreshes status + price.amount + virtualTourUrl in src/data/listings.json from the TK public API.
 // Node 22+, ESM, no dependencies. The API is paged; the sync reads every page (fetchAllRows).
 // Any failure exits 1 and leaves listings.json as it was (owner decision 6 Dec 2026 on PR #108, "Stop the deploy"):
-// a page that fails (an HTTP status other than 200, no answer in time, a body that is not JSON), a page sequence that does
-// not add up, a row that is not TK's (no id, no price field, no status TK sends, no currency, an id, price, status,
-// currency or tour of a type TK never sends) or a list that moved while it was read (fetchAllRows), or a crash.
+// a page that fails (an HTTP status other than 200, no answer in time, a body that is not UTF-8 or not JSON), a page
+// sequence that does not add up, a row that is not TK's (no id, no price field, no status TK sends, no currency, an id,
+// price, status, currency or tour of a type TK never sends) or a list that moved while it was read (fetchAllRows), or a
+// crash.
 // deploy.yml runs this before it builds and does not catch the exit code, so the deploy stops and the live site, and the
 // catalogue bona-api reads from it, stay as they were until a run reads the whole list.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
@@ -273,14 +274,22 @@ export function parseTourUrl(value) {
   return v.startsWith('https://') && matterportIdOf(v) ? v : null;
 }
 
+/** Strict UTF-8: bytes that are not UTF-8 throw (res.text() replaced them with U+FFFD). A BOM is skipped, as before. */
+const UTF8 = new TextDecoder('utf-8', { fatal: true });
+
 /**
- * One GET of a page of TK's list, parsed. Throws, saying which: `HTTP <status>`, no answer in time, a body that is not JSON.
+ * One GET of a page of TK's list, parsed. Throws, saying which: `HTTP <status>`, no answer in time, a body that is not
+ * UTF-8 or not JSON.
  * TK's handler answers 200 (tk src/public-properties.js: res.json(), 400 or 500 for an error), so any other status is not
  * its answer, a 2xx one too. Codex review of PR #108, fix round after 4b72bf5: `res.ok` took any 2xx, and a later page
  * answered 206 Partial Content with an empty envelope ended the read, so the rows after it were never read (exit 0).
  * A redirect is not its answer either, so it is not followed (redirect: 'manual' hands back the 3xx itself, which fails
  * as `HTTP 3xx`). Fix round after ac3371e (Codex finding 2, Claude must-fix 1): fetch followed it by default, and a later
  * page answered 302 to a URL that answered 200 with an empty envelope at the asked offset ended the read (exit 0).
+ * The body must be UTF-8 (JSON text is, RFC 8259), decoded strictly: a body that is not fails as `a body that is not
+ * UTF-8`. Fix round after a43b7c5 (Codex finding 2, Claude must-fix 2): res.text() turned the bad bytes into U+FFFD,
+ * so a later page whose plot id had one (0xFF, a cut 0xC3, an overlong "-") read as an id that matched no listing, and
+ * the plot kept its committed price (exit 0).
  */
 export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   const ac = new AbortController();
@@ -291,8 +300,10 @@ export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
       res.body?.cancel?.().catch(() => {});
       throw new Error(`HTTP ${res.status}`);
     }
-    const body = await res.text();
-    try { return JSON.parse(body); } catch { throw new Error(`a body that is not JSON (${body.length} bytes)`); }
+    const bytes = await res.arrayBuffer();
+    let body;
+    try { body = UTF8.decode(bytes); } catch { throw new Error(`a body that is not UTF-8 (${bytes.byteLength} bytes)`); }
+    try { return JSON.parse(body); } catch { throw new Error(`a body that is not JSON (${bytes.byteLength} bytes)`); }
   } catch (e) {
     if (e?.name === 'AbortError') throw new Error(`no answer within ${timeoutMs / 1000}s`);
     const cause = e?.cause?.code ?? e?.cause?.message; // fetch's own "fetch failed" says nothing more
