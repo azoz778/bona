@@ -62,7 +62,7 @@ Run each in EN and AR (`/` and `/ar/`), at 375 and 1440.
 | 5 | API unreachable — point at a dead port, e.g. `?concierge_api=http://127.0.0.1:4998` | The calm offline card, composer disabled, WhatsApp link and "Try again" |
 | 6 | Expired session — `curl http://127.0.0.1:4111/__stub/expire-next`, then send a message | The 404 is invisible to the visitor: a new session is opened, the message is resent once, the reply arrives, **no** offline card. One `404 (Not Found)` line in the console is the drill itself |
 | 7 | **Call us** in the panel head | A `tel:` link to Bona's phone line (`+966576267694` today); on a phone it opens the dialler, on a desktop whatever handles `tel:`. No tab, no orb, no microphone prompt, and no request to any Retell or LiveKit host in the network panel |
-| 8 | In-site navigation with the panel open | The conversation survives and the panel re-opens on the next page. Leaving the site (`pagehide`) ends nothing on the server; the session expires after two hours |
+| 8 | In-site navigation with the panel open | The conversation survives and the panel re-opens on the next page. Leaving the site (`pagehide`) ends nothing on the server; the session expires after two hours without a message |
 | 9 | "New conversation" | The log empties, `sessionStorage['bona.chat.<locale>']` is cleared, a fresh greeting arrives |
 
 ### Accessibility

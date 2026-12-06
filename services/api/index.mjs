@@ -12,6 +12,7 @@
  *   POST /v1/chat/end              { sessionId }             -> { ok }
  *        (the website chat: Retell by default; the brain, route `web`, while BONA_WEB_CHAT_BRAIN=1, PLAN T28)
  *   POST /v1/call/token            { locale, page? }         -> { accessToken, callId, transport?, url?, iceServers? }
+ *        (503 not_provisioned while BONA_WEB_CHAT_BRAIN=1: the site's Call tab is a tel: link since T28)
  *   GET  /v1/call/:callId/context                            -> { listings, updatedAt }
  *   POST /v1/tools/<name>?token=   (Retell custom tools)
  *   POST /v1/retell/webhook?token= (Retell agent events)
@@ -31,7 +32,8 @@ import { previousEnquiry, saveEnquiryReceipt, recoverPendingNotifications } from
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { loadConfig, redacted, BRAIN_DEFAULTS } from './lib/config.mjs';
+import { loadConfig, redacted, BRAIN_DEFAULTS, siteNumbers } from './lib/config.mjs';
+import { normalisePhone } from './lib/phone.mjs';
 import { corsHeaders, isAllowedOrigin } from './lib/cors.mjs';
 import { isLegacyHost, legacyRedirectUrl } from './lib/legacy.mjs';
 import { createLimiter, clientIp, trustedPeer } from './lib/ratelimit.mjs';
@@ -94,7 +96,8 @@ const WEB_TURN_MS = 25_000;
 /**
  * The website's share of the brain's $ stops (BONA_BRAIN_DAY_STOP_USD / _MONTH_STOP_USD, shared with WhatsApp): at half
  * of either the website refuses new turns (503, the widget's offline card), so an anonymous caller can never use up
- * the money WhatsApp clients need.
+ * the money WhatsApp clients need. The brain holds every paid request of a website turn to it too (`spendShare`), with
+ * the website's requests in flight counted at their most, so parallel turns cannot pass it (T28 fix round 1).
  */
 const WEB_SPEND_SHARE = 0.5;
 /** What a website turn the reply guard or the model refused says instead: no price, no number, a principal on WhatsApp. */
@@ -561,6 +564,8 @@ export function createApp(options = {}) {
     log,
   });
   const maxTurns = cfg.maxTurnsPerSession ?? 40;
+  /** Bona's own numbers (site.json phone and WhatsApp): never the website visitor's phone (T28 fix round 1, Claude B2). */
+  const ownNumbers = new Set(siteNumbers());
   // Dana on WhatsApp (design §6, Phase 4). Her own Retell chat agent (retell/provision.mjs
   // --whatsapp-only; never the site's), the one sender, the alerts for her hand-over, the
   // bounded per-chat re-read before she sends, and the Retell day budget. Without an agent id
@@ -1325,8 +1330,11 @@ export function createApp(options = {}) {
     const sessionId = String(body.sessionId ?? '');
     const session = store.getSession(sessionId);
     // The brain's session: no Retell chat to end; the store's onDrop writes its chats.jsonl line (webChatDropped).
+    // While a reply is still running the chat ends right after it (brainChatMessage), so that reply's create_lead
+    // still finds the session's phone and the transcript keeps the last exchange (T28 fix round 1, Codex 4).
     if (session?.engine === 'brain') {
-      store.endSession(sessionId);
+      if (session.inFlight) session.endAfterTurn = true;
+      else store.endSession(sessionId);
       return { ok: true };
     }
     if (session?.chatId) {
@@ -1439,7 +1447,9 @@ export function createApp(options = {}) {
     session.turns += 1;
     let turn;
     try {
-      const phones = phonesIn([...session.history.filter((h) => h.role === 'user').map((h) => h.content), text]);
+      // Bona's own number, quoted back ("or should I text you on +966 57 626 7694?"), is never the visitor's.
+      const phones = phonesIn([...session.history.filter((h) => h.role === 'user').map((h) => h.content), text])
+        .filter((p) => !ownNumbers.has(normalisePhone(p) ?? p));
       if (phones.length) session.contactPhone = phones.at(-1);
       turn = await brain.turn({
         route: 'web', leadId: sid, language: session.locale, autoMode: false,
@@ -1447,37 +1457,42 @@ export function createApp(options = {}) {
         batchText: text,
         ...(session.pagePath ? { leadFacts: { page: session.pagePath } } : {}),
         turnContext: { firstReply: session.turns === 1 },
-        toolNames: routeToolNames('web'), earlierReplies: [], deadlineMs: WEB_TURN_MS,
+        toolNames: routeToolNames('web'), earlierReplies: [], deadlineMs: WEB_TURN_MS, spendShare: WEB_SPEND_SHARE,
       });
     } catch {
       turn = { ok: false, code: 'bad_response' };
     } finally {
       session.inFlight = false;
     }
-    if (turn?.ok !== true) {
-      const code = BRAIN_CODES.includes(turn?.code) ? turn.code : 'bad_response';
-      log({ level: 'warn', evt: 'chat.message', sessionId: sid, turns: session.turns, engine: 'brain', code });
-      if (code !== 'guard' && code !== 'refusal') throw aiUnavailable();
-      const line = WEB_FALLBACK[session.locale === 'ar' ? 'ar' : 'en'];
+    try {
+      if (turn?.ok !== true) {
+        const code = BRAIN_CODES.includes(turn?.code) ? turn.code : 'bad_response';
+        log({ level: 'warn', evt: 'chat.message', sessionId: sid, turns: session.turns, engine: 'brain', code });
+        if (code !== 'guard' && code !== 'refusal') throw aiUnavailable();
+        const line = WEB_FALLBACK[session.locale === 'ar' ? 'ar' : 'en'];
+        store.addHistory(sid, 'user', text);
+        store.addHistory(sid, 'assistant', line);
+        return { messages: [{ role: 'agent', text: line }], actions: [{ type: 'whatsapp', message: '' }] };
+      }
+      const result = extractActions(turn.messages ?? [], { inventory, siteUrl: cfg.siteUrl });
+      for (const action of result.actions) {
+        if (action.type === 'show_listing') store.addCard(sid, action.listing);
+      }
+      if (!result.messages.length) result.messages.push({ role: 'agent', text: WEB_NO_ANSWER[session.locale === 'ar' ? 'ar' : 'en'] });
+      // A lead only when create_lead saved one (extractActions counts any create_lead call).
+      delete result.leadCaptured;
+      if ((turn.toolCalls ?? []).some(savedLead)) {
+        session.leadCaptured = true;
+        result.leadCaptured = true;
+      }
       store.addHistory(sid, 'user', text);
-      store.addHistory(sid, 'assistant', line);
-      return { messages: [{ role: 'agent', text: line }], actions: [{ type: 'whatsapp', message: '' }] };
+      store.addHistory(sid, 'assistant', result.messages.map((m) => m.text).join('\n'));
+      log({ evt: 'chat.message', sessionId: sid, turns: session.turns, actions: result.actions.length, engine: 'brain', code: null });
+      return result;
+    } finally {
+      // /v1/chat/end came while this reply ran: the chat ends now, with this exchange in its transcript (Codex 4).
+      if (session.endAfterTurn) store.endSession(sid);
     }
-    const result = extractActions(turn.messages ?? [], { inventory, siteUrl: cfg.siteUrl });
-    for (const action of result.actions) {
-      if (action.type === 'show_listing') store.addCard(sid, action.listing);
-    }
-    if (!result.messages.length) result.messages.push({ role: 'agent', text: WEB_NO_ANSWER[session.locale === 'ar' ? 'ar' : 'en'] });
-    // A lead only when create_lead saved one (extractActions counts any create_lead call).
-    delete result.leadCaptured;
-    if ((turn.toolCalls ?? []).some(savedLead)) {
-      session.leadCaptured = true;
-      result.leadCaptured = true;
-    }
-    store.addHistory(sid, 'user', text);
-    store.addHistory(sid, 'assistant', result.messages.map((m) => m.text).join('\n'));
-    log({ evt: 'chat.message', sessionId: sid, turns: session.turns, actions: result.actions.length, engine: 'brain', code: null });
-    return result;
   }
 
   /**
@@ -1502,6 +1517,13 @@ export function createApp(options = {}) {
   async function callToken(body, server = {}) {
     const locale = asLocale(body.locale);
     const page = body.page && typeof body.page === 'object' ? body.page : null;
+    // The website chat on the brain (T28): the site has no Call tab any more (a tel: link), so no Retell web call
+    // either; 503 not_provisioned, the day's unit given back (Claude r1 note 3).
+    if (cfg.webChatBrain === true) {
+      const err = new Error('the website has no web call while its chat is on the brain');
+      err.code = 'NOT_PROVISIONED';
+      throw err;
+    }
     if (!cfg.voiceAgentId) {
       const err = new Error('voice agent not provisioned — run services/api/retell/provision.mjs');
       err.code = 'NOT_PROVISIONED';

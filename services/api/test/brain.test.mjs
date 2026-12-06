@@ -504,6 +504,91 @@ test('T28: a configured brain answers route web with the website prompt, the fiv
   assert.equal(asked.calls[1].messages.at(-1).content, '{"error":"tool_not_offered"}');
 });
 
+/* T28 fix round 1: the website's turns never take the brain away from WhatsApp (its breaker, /health, its $). */
+const webArgs = (over = {}) => turnArgs({ route: 'web', leadId: '0123456789abcdef0123456789abcdef', toolNames: WEB_TOOLS, autoMode: false, earlierReplies: [], ...over });
+const pause = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); });
+
+test('T28 r1 (Claude B1): a turn whose caller gave it less time than the brain\'s own (the website) owns its timeouts: three never open the shared breaker or turn /health red, and the next WhatsApp turn answers; the same three on the brain\'s own deadline still do', async () => {
+  const L = { callMs: 40, turnMs: 60, backupMinMs: 50 };
+  const h = harness({ now: Date.now, limits: L, script: ['hang', 'hang', 'hang', reply('WhatsApp answers.')] });
+  for (let i = 0; i < 3; i += 1) assert.deepEqual(await h.brain.turn(webArgs({ deadlineMs: 59 })), { ok: false, code: 'timeout' }, `web ${i + 1}`);
+  assert.equal(h.calls.length, 3);
+  assert.deepEqual(h.alerts, [], 'no brain_out note');
+  assert.equal(h.brain.ops().breaker, false, 'the breaker stays closed');
+  assert.equal(h.brain.health().ok, true, '/health stays green');
+  const wa = await h.brain.turn(turnArgs());
+  assert.equal(wa.ok, true, 'the next WhatsApp turn answers');
+  assert.equal(h.calls.length, 4);
+  // WhatsApp's own turns (the brain's own deadline, the same timing): as on main, three open it.
+  const own = harness({ now: Date.now, limits: L, script: ['hang', 'hang', 'hang'] });
+  for (let i = 0; i < 3; i += 1) assert.equal((await own.brain.turn(turnArgs())).code, 'timeout');
+  assert.deepEqual(own.alerts, [{ code: 'brain_out', meta: { code: 'down' } }]);
+  assert.equal(own.brain.ops().breaker, true);
+  assert.equal(own.brain.health().ok, false);
+});
+
+test('T28 r1 (Claude B1): on the website a down counts toward the shared breaker only when every model failed (the backup ran, or there is none), as a WhatsApp turn\'s would', async () => {
+  const L = { callMs: 1000, turnMs: 400, backupMinMs: 50 };
+  // The main model fails too late in the website's deadline for the backup restart: no verdict on the provider.
+  const late = async () => { await pause(40); return http(500, {}); };
+  const h = harness({ now: Date.now, limits: L, script: [late, late, late, reply('WhatsApp answers.')] });
+  for (let i = 0; i < 3; i += 1) assert.equal((await h.brain.turn(webArgs({ deadlineMs: 80 }))).code, 'down', `web ${i + 1}`);
+  assert.equal(h.calls.length, 3, 'no time for the backup');
+  assert.deepEqual(h.alerts, []);
+  assert.equal(h.brain.ops().breaker, false);
+  assert.equal(h.brain.health().ok, true);
+  assert.equal((await h.brain.turn(turnArgs())).ok, true);
+  // Both models fail at once: the provider is down for WhatsApp too, and the website's three open it.
+  const both = harness({ now: Date.now, limits: L, script: Array.from({ length: 6 }, () => http(500, {})) });
+  for (let i = 0; i < 3; i += 1) assert.equal((await both.brain.turn(webArgs({ deadlineMs: 300 }))).code, 'down');
+  assert.equal(both.calls.length, 6, 'main and backup every time (still a shortened turn: 300 ms of the brain\'s 400)');
+  assert.deepEqual(both.alerts, [{ code: 'brain_out', meta: { code: 'down' } }]);
+  assert.equal(both.brain.health().ok, false);
+  // No backup model (handover): the main model is every model.
+  const solo = harness({ backupMode: 'handover', now: Date.now, limits: L, script: [late, late, late] });
+  for (let i = 0; i < 3; i += 1) assert.equal((await solo.brain.turn(webArgs({ deadlineMs: 80 }))).code, 'down');
+  assert.equal(solo.brain.ops().breaker, true);
+});
+
+test('T28 r1 (Claude B1): a website turn that is the half-open trial and runs out of its own time only frees the trial: the breaker is not held open another 5 min, and the next WhatsApp turn is the trial', async () => {
+  let off = 0;
+  const h = harness({ backupMode: 'handover', now: () => Date.now() + off, limits: { callMs: 40, turnMs: 60, backupMinMs: 50 }, script: [http(500, {}), http(500, {}), http(500, {}), 'hang', reply('Closed again.')] });
+  for (let i = 0; i < 3; i += 1) assert.equal((await h.brain.turn(turnArgs())).code, 'down');
+  assert.equal(h.brain.ops().breaker, true, 'WhatsApp opened it');
+  off += 5 * MIN;
+  assert.equal((await h.brain.turn(webArgs({ deadlineMs: 59 }))).code, 'timeout', 'the website turn was the trial');
+  assert.equal(h.calls.length, 4);
+  const wa = await h.brain.turn(turnArgs());
+  assert.equal(wa.ok, true, 'the WhatsApp turn is the trial at once and closes it');
+  assert.equal(h.calls.length, 5);
+  assert.equal(h.brain.ops().breaker, false);
+});
+
+test('T28 r1 (Codex 3): a turn capped at a share of the $ stops (spendShare: the website\'s half) is checked before every paid request, with its requests in flight held against it at their most: 20 parallel website turns never take the spend past the share, and WhatsApp still answers', async () => {
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const COSTLY = { input_tokens: 10_000, output_tokens: 300 }; // $0.056 a request on gpt-5.6-sol, nothing cached
+  const held = async () => { await gate; return reply('Here is one home.', COSTLY); };
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: Array.from({ length: 40 }, () => held) });
+  const runs = Array.from({ length: 20 }, (_, i) => h.brain.turn(webArgs({ leadId: `web-session-${i}`, spendShare: 0.5 })));
+  for (let i = 0; i < 100; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  open();
+  const out = await Promise.all(runs);
+  const answered = out.filter((r) => r.ok).length;
+  assert.ok(answered >= 1, 'the website still answers below its share');
+  assert.deepEqual([...new Set(out.filter((r) => !r.ok).map((r) => r.code))], ['budget']);
+  assert.equal(h.calls.length, answered, 'a refused website turn sent no request');
+  const spent = h.brain.ops().usdToday;
+  assert.ok(spent <= 0.5, `the website stays within its half of the $1 day stop (spent ${spent})`);
+  assert.deepEqual(h.alerts.filter((a) => a.code === 'brain_spend'), [], 'the share is no stop: no stop alert');
+  const wa = await h.brain.turn(turnArgs());
+  assert.equal(wa.ok, true, 'WhatsApp still answers');
+  // No share (WhatsApp, email): nothing is held, as on main.
+  const plain = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: Array.from({ length: 5 }, () => reply('Fine.', COSTLY)) });
+  const five = await Promise.all(Array.from({ length: 5 }, () => plain.brain.turn(turnArgs())));
+  assert.equal(five.every((r) => r.ok), true);
+});
+
 /* ---------------- the Responses API transport (T25b; PLAN T00 step 7) ---------------- */
 
 /**

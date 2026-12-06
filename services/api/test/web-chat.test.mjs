@@ -218,6 +218,7 @@ test('switch on: a message is one brain turn on route web with the session\'s hi
     assert.deepEqual(input.toolNames, routeToolNames('web'));
     assert.deepEqual(input.earlierReplies, []);
     assert.equal(input.deadlineMs, 25_000);
+    assert.equal(input.spendShare, 0.5, 'the brain holds every paid request of the turn to the website\'s half of the $ stops');
     assert.deepEqual(input.turnContext, { firstReply: true });
     assert.deepEqual(input.leadFacts, { page: `/ar/properties/${LISTING.slug}/` });
     assert.deepEqual(first.body.messages, [{ role: 'agent', text: 'One home matches.' }]);
@@ -308,6 +309,80 @@ test('real brain: create_lead saves the number the visitor typed, no OpenAI requ
     assert.equal(three.status, 200);
     assert.ok(ai.calls[5].raw.includes('tool_not_offered'), 'book_viewing on the website answers tool_not_offered');
     assert.equal(app.db.db.prepare('SELECT COUNT(*) n FROM viewing_bookings').get().n, 0, 'nothing booked');
+  });
+});
+
+test('T28 r1 (Claude B2): Bona\'s own number, however the visitor writes it, is never kept as the visitor\'s phone', async () => {
+  for (const bona of ['+966 57 626 7694', '0576267694', '00966576267694', '٠٥٧٦٢٦٧٦٩٤', 'wa.me/966576267694']) {
+    const openai = [aiText('Thanks, Sara.'), aiTools(['create_lead', { name: 'Sara', interest: 'a villa' }]), aiText('Saved; a principal will be in touch.')];
+    await withWeb({ realBrain: true, openai }, async ({ app, open, say }) => {
+      const { sessionId } = await open({ locale: 'en' });
+      assert.equal((await say(sessionId, 'I am Sara, my number is 050 000 0011')).status, 200);
+      const r = await say(sessionId, `ok, or should I just text you on ${bona}?`);
+      assert.equal(r.status, 200, bona);
+      assert.equal(r.body.leadCaptured, true, bona);
+      const lead = app.db.db.prepare("SELECT phone_e164 FROM leads WHERE channel = 'concierge_chat'").get();
+      assert.equal(lead.phone_e164, '966500000011', `${bona}: the visitor's own number`);
+      assert.equal(app.db.db.prepare("SELECT COUNT(*) n FROM leads WHERE phone_e164 = '966576267694'").get().n, 0, bona);
+    });
+  }
+  // Only Bona's number: the visitor's phone stays unknown (create_lead says phone_on_file false; the prompt asks once).
+  const openai = [aiTools(['create_lead', { name: 'Omar', interest: 'land' }]), aiText('Thank you, Omar.')];
+  await withWeb({ realBrain: true, openai }, async ({ app, open, say, ai }) => {
+    const { sessionId } = await open({ locale: 'en' });
+    assert.equal((await say(sessionId, 'I am Omar, I will text you on +966 57 626 7694')).status, 200);
+    assert.equal(app.store.getSession(sessionId).contactPhone, null);
+    assert.equal(app.db.db.prepare("SELECT COUNT(*) n FROM leads WHERE phone_e164 = '966576267694'").get().n, 0);
+    assert.ok(ai.calls[1].raw.includes('\\"phone_on_file\\":false'), 'the model is told no phone is on file');
+  });
+});
+
+test('T28 r1 (Codex 4): /v1/chat/end while a reply is still running ends the chat after that reply: create_lead still gets the typed phone, and the transcript keeps the last exchange', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const openai = [
+    async () => { await gate; return aiTools(['create_lead', { name: 'Sara', interest: 'a villa' }]); },
+    aiText('Thank you, Sara. A principal will be in touch.'),
+  ];
+  await withWeb({ realBrain: true, openai }, async ({ app, open, say, call, chats, ai }) => {
+    const { sessionId } = await open({ locale: 'en' });
+    const pending = say(sessionId, 'I am Sara, 050 000 0011, please call me about a villa');
+    try {
+      while (ai.calls.length === 0) await new Promise((resolve) => { setTimeout(resolve, 5); });
+      assert.deepEqual(await (await call('/v1/chat/end', { sessionId })).json(), { ok: true });
+      assert.deepEqual(chats(), [], 'no line while the reply runs');
+      assert.equal((await say(sessionId, 'are you there?')).status, 429, 'one message at a time, still');
+    } finally {
+      release(); // a failed check above must not leave the reply (and the server) hanging
+    }
+    const r = await pending;
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(r.body.leadCaptured, true);
+    const lead = app.db.db.prepare("SELECT phone_e164 FROM leads WHERE channel = 'concierge_chat'").get();
+    assert.equal(lead?.phone_e164, '966500000011', 'the typed number reached create_lead');
+    const lines = chats();
+    assert.equal(lines.length, 1, 'one line, once the reply is done');
+    assert.equal(lines[0].end, 'end');
+    assert.equal(lines[0].turns, 1);
+    assert.equal(lines[0].leadCaptured, true);
+    assert.ok(lines[0].transcript.endsWith('\nAgent: Thank you, Sara. A principal will be in touch.'), lines[0].transcript);
+    assert.equal(app.store.getSession(sessionId), null, 'ended');
+    assert.equal((await say(sessionId, 'hello?')).status, 404);
+  });
+});
+
+test('T28 r1: with the switch on /v1/call/token opens no Retell call (503 not_provisioned, the calls unit given back); off it is main\'s', async () => {
+  await withWeb({}, async ({ app, call, retell }) => {
+    const r = await call('/v1/call/token', { locale: 'en' });
+    assert.equal(r.status, 503);
+    assert.equal((await r.json()).error, 'not_provisioned');
+    assert.deepEqual(retell.calls, []);
+    assert.equal(app.budget.counters().calls, 0, 'refunded');
+  });
+  await withWeb({ on: false }, async ({ call, retell }) => {
+    const r = await call('/v1/call/token', { locale: 'en' });
+    assert.equal(r.status, 200);
+    assert.deepEqual(retell.calls.map(([k]) => k), ['createWebCall']);
   });
 });
 

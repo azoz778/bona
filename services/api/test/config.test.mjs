@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig, redacted, siteDefaults, SITE_FILE } from '../lib/config.mjs';
+import { loadConfig, redacted, siteDefaults, siteNumbers, SITE_FILE } from '../lib/config.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
 
 /** A throwaway site.json with whatever shape the test needs. */
@@ -246,4 +246,15 @@ test('BONA_WEB_CHAT_BRAIN (T28): only an exact "1" puts the website chat on the 
   }
   assert.equal(redacted(cfgOf({ BONA_WEB_CHAT_BRAIN: '1' })).webChatBrain, true, 'redacted() says whether it is on (not a secret)');
   assert.equal(redacted(cfgOf({})).webChatBrain, false);
+});
+
+test('siteNumbers() (T28 r1): Bona\'s own numbers from site.json (phone and WhatsApp) as E.164 digits; the literal only when the file says none', () => {
+  assert.deepEqual(siteNumbers(), ['966576267694'], 'the repo\'s own site.json');
+  const { file, cleanup } = siteFile({ phone: { e164: '+966 12 000 0001' }, whatsapp: { e164: '+966500000002', wa: '966500000002' } });
+  assert.deepEqual(siteNumbers(file), ['966120000001', '966500000002']);
+  cleanup();
+  const empty = siteFile({ url: 'https://example.test/' });
+  assert.deepEqual(siteNumbers(empty.file), ['966576267694']);
+  empty.cleanup();
+  assert.deepEqual(siteNumbers('/nonexistent/site.json'), ['966576267694']);
 });

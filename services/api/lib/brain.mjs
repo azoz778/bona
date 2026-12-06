@@ -17,7 +17,7 @@
  * the VPS as the key's owner before every restart, so a test must never pick the key up.
  *
  *   turn({ route:'wa'|'mail'|'web', leadId, language:'ar'|'en', autoMode, history, batchText, leadFacts,
- *          turnContext:{ firstReply }, toolNames, earlierReplies, deadlineMs = 40 000 })
+ *          turnContext:{ firstReply }, toolNames, earlierReplies, deadlineMs = 40 000, spendShare? })
  *     → { ok:true, model, backup, rounds, ms, usd, usage:{in, cached, out, reasoning},
  *         toolCalls:[{id, name, args, result, ok}], messages:[Retell-shaped], guard:{ repaired } }
  *     | { ok:false, code }  (lib/brain/errors.mjs)
@@ -26,7 +26,16 @@
  *              guarded=1; T12); their amounts are allowed again. Email and web hand in none.
  *   route 'web' (T28): the website chat, from index.mjs while BONA_WEB_CHAT_BRAIN=1. leadId is the chat session id
  *              (no LEAD- id, so never journalled), toolNames the five website tools, leadFacts { page } only,
- *              deadlineMs 25 000; its tools reach index.mjs's runTool wrapper (the session's metadata, the typed phone).
+ *              deadlineMs 25 000, spendShare 0.5; its tools reach index.mjs's runTool wrapper (the session's
+ *              metadata, the typed phone).
+ *   deadlineMs below LIMITS.turnMs (the website's): the caller gave the turn less time than the brain's own, so a
+ *              failure that time decided says nothing of the provider WhatsApp meets. A timeout, or a failure before
+ *              every model was tried (the backup had no time), never counts toward the shared breaker or /health's
+ *              10 minutes, and as the half-open trial it only frees the trial (T28 fix round 1, Claude B1).
+ *   spendShare (0 < share < 1; the website's 0.5): before each paid request of the turn the totals, plus every
+ *              capped request still in flight, plus this one, each at the most it can cost (`mostMicro`), must stay
+ *              below that share of the day and the month stop, else the turn ends `budget` (no request, no stop
+ *              alert: the share is no stop). So parallel website turns can never spend WhatsApp's part (Codex 3).
  *
  * The loop (§3.4): rounds 1-3 `tool_choice:'auto'`, round 4 `'none'`; at most 6 tools, request_human
  * included (the rest answer `tool_limit`; in a batch request_human runs first, so the cap never
@@ -83,7 +92,7 @@ import { checkReply, REPAIR_NOTE } from './reply-guard.mjs';
 import { identity as personaIdentity } from './persona.mjs';
 import { DEFAULT_BASE_URL, providerFor } from './brain/providers.mjs';
 import { codeFromHttp, codeFromThrown, BACKUP_CODES, OUT_CODES, CODES } from './brain/errors.mjs';
-import { requestBody, parseCompletion, assistantMessage, safetyIdentifier, cacheKey, retryAfterMs, usageOf, RESPONSES_PATH, MODELS_PATH } from './brain/openai.mjs';
+import { requestBody, parseCompletion, assistantMessage, safetyIdentifier, cacheKey, retryAfterMs, usageOf, RESPONSES_PATH, MODELS_PATH, MAX_OUTPUT_TOKENS } from './brain/openai.mjs';
 import { toolsFor, routeToolNames, schemaArgNames } from './brain/tool-schemas.mjs';
 import { loadPrompts, systemPrompt, contextNote, clientTurn, PROMPT_DIR, CHANNEL_SECTIONS } from './brain/prompt.mjs';
 import { minimise as defaultMinimise, minimiseParts } from './brain/minimise.mjs';
@@ -97,6 +106,9 @@ export const LIMITS = Object.freeze({
   historyChars: 3_000, batchChars: 4_000, outMs: 10 * 60_000, rateCooldownMs: 60_000, rateWindowMs: 5 * 60_000, rateCount: 3, rateRetryMaxMs: 3_000,
   breakerCount: 3, breakerWindowMs: 10 * 60_000, breakerOpenMs: 5 * 60_000, bugCount: 3, bugWindowMs: 60 * 60_000, failedWindowMs: 10 * 60_000,
 });
+
+/** Tokens a request may bill beyond the UTF-8 bytes of its body (role and tool framing): the share hold's margin (T28). */
+const FRAMING_TOKENS = 2_000;
 
 /** What a tool call answers when it is refused or fails (never dropped: every tool_call gets an answer). */
 const TOOL_FAILED = JSON.stringify({ error: 'tool_failed', note: 'say you cannot check that right now; a person can help' });
@@ -294,6 +306,8 @@ export function createBrain(deps = {}) {
     unsaved: { day: '', dayMicro: 0, month: '', monthMicro: 0 },
     /** Marker writes whose commit is unknown (refused, and the read-back failed): settled by the next read. */
     attempts: {},
+    /** The most the share-capped requests in flight can cost (micro-USD, `mostMicro`), held against their share. */
+    shareHeld: 0,
     turns: [],
   };
 
@@ -527,6 +541,25 @@ export function createBrain(deps = {}) {
     if (!cur.readable || !cur.saved) return 'budget';
     return overBudget(cur) ? 'budget' : null;
   }
+  /**
+   * The most one request can cost: every UTF-8 byte of its body as an uncached input token (a token is at least one
+   * byte), plus FRAMING_TOKENS for the message framing, and its whole output cap. It leans high, as prices.mjs does.
+   */
+  function mostMicro(model, payload, body) {
+    const out = Number.isSafeInteger(body?.max_output_tokens) && body.max_output_tokens > 0 ? body.max_output_tokens : MAX_OUTPUT_TOKENS;
+    return prices.costMicroUsd(model, { in: Buffer.byteLength(payload, 'utf8') + FRAMING_TOKENS, cached: 0, out });
+  }
+  /**
+   * A turn capped at a share of the runaway stops (`spendShare`; T28, the website's half): 'budget' when the totals,
+   * plus every capped request in flight (`state.shareHeld`), plus this one at its most (`micro`) reach that share of
+   * the day or the month stop, else null. No alert: the share is no stop (index.mjs journals it once a day).
+   */
+  function shareGate(share, micro) {
+    const cur = readSpend(now());
+    if (!cur.readable) return 'budget';
+    const reaches = (spent, stop) => spent + state.shareHeld + micro >= stop * 1e6 * share;
+    return reaches(cur.dayMicro, usd.dayStop) || reaches(cur.monthMicro, usd.monthStop) ? 'budget' : null;
+  }
 
   /* ---------------- one model call ---------------- */
   /**
@@ -549,34 +582,49 @@ export function createBrain(deps = {}) {
     if (left <= 0) return fail('timeout');
     if (slot) ctx.allow[slot] -= 1;
     const body = requestBody({ model, messages, tools: ctx.tools, toolChoice, cacheKey: ctx.cacheKey, safetyId: ctx.safetyId, responseFormat: ctx.responseFormat });
+    const payload = JSON.stringify(body);
+    // A share-capped turn (the website, T28): this request at its most, held against the share until its cost is counted.
+    let reserved = 0;
+    if (ctx.share) {
+      const most = mostMicro(model, payload, body);
+      if (shareGate(ctx.share, most)) return fail('budget');
+      reserved = most;
+      state.shareHeld += reserved;
+    }
     const started = now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(limits.callMs, left)));
     let res = null;
     let text = '';
     let thrown = null;
-    try {
-      res = await fetchImpl(`${baseUrl}${RESPONSES_PATH}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      text = await res.text();
-    } catch (err) {
-      thrown = err;
-    } finally {
-      clearTimeout(timer);
-    }
     let json = null;
-    if (!thrown) { try { json = JSON.parse(text); } catch { json = null; } }
-    const usage = json ? usageOf(json) : { in: 0, cached: 0, out: 0, reasoning: 0 };
-    const micro = prices.costMicroUsd(model, usage);
-    if (acc) {
-      for (const k of ['in', 'cached', 'out', 'reasoning']) acc.usage[k] += usage[k];
-      acc.micro += micro;
+    let usage = { in: 0, cached: 0, out: 0, reasoning: 0 };
+    try {
+      try {
+        res = await fetchImpl(`${baseUrl}${RESPONSES_PATH}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: payload,
+          signal: controller.signal,
+        });
+        text = await res.text();
+      } catch (err) {
+        thrown = err;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!thrown) { try { json = JSON.parse(text); } catch { json = null; } }
+      if (json) usage = usageOf(json);
+      const micro = prices.costMicroUsd(model, usage);
+      if (acc) {
+        for (const k of ['in', 'cached', 'out', 'reasoning']) acc.usage[k] += usage[k];
+        acc.micro += micro;
+      }
+      spend(micro);
+    } finally {
+      // Its cost is counted now (or it never had one): what was held for it goes.
+      state.shareHeld -= reserved;
     }
-    spend(micro);
     let out;
     if (thrown) out = fail(codeFromThrown(thrown));
     else if (!res.ok) out = fail(codeFromHttp(res.status, json));
@@ -728,8 +776,13 @@ export function createBrain(deps = {}) {
     if (code === 'down' || code === 'timeout') b.openUntil = now() + limits.breakerOpenMs;
     else { b.open = false; b.fails = []; }
   }
-  /** After a turn that called a model: the out state (cleared only by the out trial, `outTrial`), the breaker, the bug count. */
-  function settle(code, wasTrial, outTrial) {
+  /**
+   * After a turn that called a model: the out state (cleared only by the out trial, `outTrial`), the breaker, the bug count.
+   * `own` (T28 fix round 1): the failure is the caller's own, not the provider's (a turn given less time than the brain's
+   * own that timed out, or ended before it could try every model): it never counts toward the breaker or /health's 10
+   * minutes, and as the half-open trial a down or timeout of its own only frees the trial (nothing learnt).
+   */
+  function settle(code, wasTrial, outTrial, own = false) {
     const t = now();
     const b = state.breaker;
     if (code === null) {
@@ -741,13 +794,15 @@ export function createBrain(deps = {}) {
       return;
     }
     if (OUT_CODES.has(code)) enterOut(code);
-    if (BACKUP_CODES.has(code) || OUT_CODES.has(code)) state.lastFailedAllAt = t;
+    // quota and auth hold for the whole key, whoever met them.
+    const counts = !own || OUT_CODES.has(code);
+    if (counts && (BACKUP_CODES.has(code) || OUT_CODES.has(code))) state.lastFailedAllAt = t;
     if (code === 'bad_response') noteBug();
     if (wasTrial) {
-      endTrial(code);
+      endTrial(!counts && (code === 'down' || code === 'timeout') ? undefined : code);
       return;
     }
-    if (code === 'down' || code === 'timeout') {
+    if (counts && (code === 'down' || code === 'timeout')) {
       b.fails = [...b.fails.filter((x) => t - x < limits.breakerWindowMs), t];
       if (!b.open && b.fails.length >= limits.breakerCount) {
         b.open = true;
@@ -844,10 +899,13 @@ export function createBrain(deps = {}) {
     if (startOnBackup && !answerBackup) return end(fail('rate'));
 
     const turnMs = Number.isFinite(input.deadlineMs) && input.deadlineMs > 0 ? Math.min(input.deadlineMs, limits.turnMs) : limits.turnMs;
+    // The caller gave the turn less time than the brain's own (the website's 25 s, T28): see settle()'s `own`.
+    const shortened = turnMs < limits.turnMs;
+    const share = typeof input.spendShare === 'number' && input.spendShare > 0 && input.spendShare < 1 ? input.spendShare : null;
     const offeredTools = toolsFor(route, Array.isArray(input.toolNames) ? input.toolNames : undefined);
     const client = clientRows(input.history, Array.isArray(input.batchParts) ? input.batchParts : [String(input.batchText ?? '')]);
     const ctx = {
-      route, language, leadId, logLead, outTrial, trial,
+      route, language, leadId, logLead, outTrial, trial, share,
       // request_human calls that ran in any attempt of this turn (attempt()): the result always carries them.
       handover: [],
       deadline: started + turnMs,
@@ -882,7 +940,9 @@ export function createBrain(deps = {}) {
     if (!res.ok) {
       // Stopped by the out gate (another caller opened the outage): no request was sent, so the out state, the
       // breaker and the bug count stay as they are (runTurn's finally frees a breaker trial).
-      if (!res.gated) settle(res.code, wasTrial, outTrial);
+      // A shortened turn's timeout, or its failure before every model was tried (the backup had no time), is its own.
+      const own = shortened && (res.code === 'timeout' || (BACKUP_CODES.has(res.code) && !backup && answerBackup));
+      if (!res.gated) settle(res.code, wasTrial, outTrial, own);
       return end(fail(res.code));
     }
     settle(null, wasTrial, outTrial);

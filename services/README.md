@@ -56,7 +56,8 @@ of Retell. It is off until `BONA_WEB_CHAT_BRAIN=1` is in `bona-vps.env` (exactly
 code merges inert; with the switch off the chat routes are the Retell path above, byte for byte.
 
 - **Session** (`/v1/chat/session`): no Retell call. One `chats` unit of the day's budget (shared with Dana's legacy
-  Retell sessions), the nameless greeting, a session in memory (2 h, 40 turns) whose chat id is `web:<sid>`. A brain
+  Retell sessions), the nameless greeting, a session in memory (ends after 2 h without a message; 40 turns) whose chat
+  id is `web:<sid>`. A brain
   that is not configured (no `~/.secrets/bona-brain.env`) answers `503 not_provisioned` and gives the unit back.
 - **Message** (`/v1/chat/message`): one `brain.turn({ route:'web' })` with the session's own history, the page path
   (only a path the site has, as quoted data), the five website tools (`search_properties`, `show_property`,
@@ -64,10 +65,21 @@ code merges inert; with the switch off the chat routes are the Retell path above
   through `lib/actions.mjs` as Retell's did (cards, `[[navigate:…]]`, `[[whatsapp:…]]`). One message at a time
   (`429 busy`); every brain failure is `503 ai_unavailable`; a reply the guard or the model refused is one fixed line
   with a WhatsApp button.
+- **WhatsApp's health is not the website's**: the website's 25 s turn cannot always reach the backup model, so a
+  website turn that times out, or fails before every model was tried, never counts toward the brain's shared breaker
+  or `/health`'s `dana.brainOk`, and as the breaker's half-open trial it only frees the trial. Quota and auth still
+  hold for everyone, and a website turn on which both models fail counts as a WhatsApp one does.
 - **The visitor's phone**: the model never sees it (`minimise()` turns it into `[phone]`); `phonesIn()` keeps the
-  number the visitor typed on the session, and `create_lead` takes it from code (`extra.visitorPhone`) only.
+  number the visitor typed on the session (the last one, never Bona's own number from `site.json`), and `create_lead`
+  takes it from code (`extra.visitorPhone`) only.
 - **Money**: the website stops at half of the brain's day or month $ stop (`503 ai_unavailable`, one `chat.web_share`
-  journal line a day), so WhatsApp keeps the other half.
+  journal line a day), so WhatsApp keeps the other half. The brain checks that half before every paid request of a
+  website turn (`spendShare`), with the website's requests still in flight counted at their most (every byte of the
+  request as an uncached token, plus its output cap), so parallel chats cannot pass it.
+- **Ending**: `/v1/chat/end` while a reply runs ends the chat right after that reply (its lead keeps the phone, its
+  transcript the last exchange).
+- **No web call**: with the switch on, `/v1/call/token` answers `503 not_provisioned` (the site's Call tab is a
+  `tel:` link).
 - **Alerts**: with the switch on the brain counts as in use, so an outage alert reaches the owner (note and push).
 - **Transcript**: `chats.jsonl` gets one line per finished chat (`engine:"brain"`, §8 data files).
 
