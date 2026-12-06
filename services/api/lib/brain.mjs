@@ -36,9 +36,11 @@
  *              capped request still in flight, plus this one, each at the most it can cost (`mostMicro`), must stay
  *              below that share of the day and the month stop, else the turn ends `budget` (no request, no stop
  *              alert: the share is no stop). So parallel website turns can never spend WhatsApp's part (Codex 3).
- *              A capped request whose cost cannot be read (its answer lost or cut off, our timeout, a reset after
- *              sending) is counted at that most, never at 0; an error answer or a connection that never opened costs
- *              nothing (fix round 2, Codex 1).
+ *              A capped request whose cost cannot be read (its answer lost or cut off, a usage without both token
+ *              counts, our timeout, a reset after sending, a gateway timeout status) is counted at that most, never at
+ *              0 or a part; an HTTP error answer (whatever its body), a response that failed on the provider's side or
+ *              a connection that never opened costs nothing (fix round 2, Codex 1; fix round 3, Codex r3 1 and
+ *              Claude r3 note 1: `costUnread`).
  *
  * The loop (§3.4): rounds 1-3 `tool_choice:'auto'`, round 4 `'none'`; at most 6 tools, request_human
  * included (the rest answer `tool_limit`; in a batch request_human runs first, so the cap never
@@ -118,12 +120,29 @@ const FRAMING_TOKENS = 2_000;
  */
 const NEVER_SENT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 /**
- * True when a request's cost cannot be read: no usage came back, and neither an error answer from the provider (which
- * bills nothing) nor a connection that never opened says it cost nothing (its answer lost or cut off, our timeout, a
- * reset after sending). The share-capped website counts such a request at its most (T28 fix round 2, Codex 1).
+ * An HTTP error status a gateway gives when it stopped waiting for the provider (request timeout, gateway timeout,
+ * Cloudflare's 520 unknown origin answer and 524 origin timeout): the provider may still have run the request.
+ */
+const MAY_HAVE_RUN_STATUSES = new Set([408, 504, 520, 524]);
+/** A usage whose cost can be read: both token counts, as numbers, and some input (every request sends some). */
+function usageRead(u) {
+  return !!u && typeof u === 'object' && Number.isSafeInteger(u.input_tokens) && u.input_tokens > 0
+    && Number.isSafeInteger(u.output_tokens) && u.output_tokens >= 0;
+}
+/**
+ * True when a request's cost cannot be read (T28 fix rounds 2 and 3). It can be read from a usage with both token
+ * counts (fix round 3, Codex r3 1: `{}` or one count alone is not read as 0 or a part). It is known to be nothing for
+ * an HTTP error answer, whatever its body (fix round 3, Claude r3 note 1: the provider bills a response it completed,
+ * and answers that with a 2xx), unless a gateway timeout status says the provider may still have run it; for a
+ * response that failed on the provider's side (`status:'failed'` with its error); and for a connection that never
+ * opened. Anything else cannot be read (a 2xx answer lost or cut off, a usage without its counts, our timeout, a
+ * reset after sending): the share-capped website counts such a request at its most.
  */
 function costUnread(thrown, res, json) {
-  if (json && typeof json === 'object' && (json.usage || json.error)) return false;
+  const body = json && typeof json === 'object' ? json : null;
+  if (usageRead(body?.usage)) return false;
+  if (res && !res.ok) return MAY_HAVE_RUN_STATUSES.has(res.status);
+  if (body?.status === 'failed' && body.error && typeof body.error === 'object') return false;
   if (thrown && !res && NEVER_SENT_CODES.has(thrown.cause?.code)) return false;
   return true;
 }

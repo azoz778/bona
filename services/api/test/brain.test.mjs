@@ -643,6 +643,82 @@ test('T28 r2 (Codex 1): website requests whose answers are lost one after anothe
   assert.equal(h.calls.length, sent + 1);
 });
 
+/* T28 fix round 3: what "its cost can be read" means (Codex r3 1: the token counts; Claude r3 note 1: an HTTP error answer). */
+const unreadLines = (h) => h.logs.filter((e) => e.evt === 'brain.call' && e.costUnread === true).length;
+
+test('T28 r3 (Codex r3 1): a completed website reply whose usage lacks a token count ({}, input only, output only, no input) is counted at its most, never at 0 or a part, and still answers; a full usage counts its own cost; WhatsApp counts what it reads, as on main', async () => {
+  for (const [label, usage] of [
+    ['usage {}', {}],
+    ['input only', { input_tokens: 10_000 }],
+    ['output only', { output_tokens: 300 }],
+    ['no input', { input_tokens: 0, output_tokens: 0 }],
+  ]) {
+    const h = harness({ script: [reply('Here is one home.', usage)] });
+    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true, `${label}: the reply still goes out`);
+    assert.equal(h.calls.length, 1, label);
+    assert.equal(microToday(h), mostOf(h.calls[0]), `${label}: counted at its most`);
+    assert.equal(unreadLines(h), 1, `${label}: journalled costUnread`);
+    const wa = harness({ script: [reply('Here is one home.', usage)] });
+    assert.equal((await wa.brain.turn(turnArgs())).ok, true, label);
+    const read = costMicroUsd(wa.calls[0].body.model, { in: usage.input_tokens ?? 0, cached: 0, out: usage.output_tokens ?? 0 });
+    assert.equal(microToday(wa), read, `${label}: WhatsApp counts what it reads, as on main`);
+    assert.equal(unreadLines(wa), 0, label);
+  }
+  const full = harness({ script: [reply('Here is one home.')] });
+  assert.equal((await full.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true);
+  assert.equal(microToday(full), costMicroUsd(full.calls[0].body.model, { in: 10_000, cached: 8_000, out: 300 }), 'a full usage counts its own cost');
+  assert.equal(unreadLines(full), 0);
+});
+
+test('T28 r3 (Codex r3 1): website replies with an empty usage, one after another, reach the website\'s share and stop there (budget, no further request), and WhatsApp still answers', async () => {
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: Array.from({ length: 40 }, () => reply('Here is one home.', {})) });
+  const codes = [];
+  for (let i = 0; i < 40; i += 1) codes.push((await h.brain.turn(webArgs({ leadId: `web-session-${i}`, spendShare: 0.5 }))).code ?? 'ok');
+  assert.ok(codes.includes('budget'), `the share is reached (codes ${[...new Set(codes)].join(',')})`);
+  const sent = h.calls.length;
+  assert.ok(sent < 40, `refused turns send nothing (${sent} requests)`);
+  assert.ok(h.brain.ops().usdToday <= 0.5, `the website stays within its half of the $1 day stop (counted ${h.brain.ops().usdToday})`);
+  h.queue.length = 0;
+  assert.equal((await h.brain.turn(turnArgs())).ok, true, 'WhatsApp still answers');
+  assert.equal(h.calls.length, sent + 1);
+});
+
+test('T28 r3 (Claude r3 note 1): an HTTP error answer is an answer: on the website it costs nothing whatever its body (a 502 HTML page, a 500 {}, a 503 text, a 400 {}), as an OpenAI error answer does; only a timeout status (408, 504, 520, 524), after which the provider may still have run the request, is counted at its most', async () => {
+  const page = (status) => ({ status, json: '<html><body><h1>Bad gateway</h1></body></html>' });
+  for (const [label, script] of [
+    ['502 HTML page', [page(502), page(502)]],
+    ['500 {}', [http(500, {}), http(500, {})]],
+    ['503 text', [{ status: 503, json: 'upstream connect error' }, { status: 503, json: 'upstream connect error' }]],
+    ['400 {}', [http(400, {}), http(400, {})]],
+  ]) {
+    const h = harness({ script });
+    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false, label);
+    assert.equal(h.calls.length, 2, `${label}: main and backup`);
+    assert.equal(microToday(h), 0, `${label}: an error answer costs nothing`);
+    assert.equal(unreadLines(h), 0, label);
+  }
+  for (const status of [408, 504, 520, 524]) {
+    const h = harness({ script: [page(status), page(status)] });
+    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false, String(status));
+    assert.equal(h.calls.length, 2, String(status));
+    assert.equal(microToday(h), h.calls.reduce((sum, c) => sum + mostOf(c), 0), `${status}: the provider may have run it: counted at its most`);
+    assert.equal(unreadLines(h), 2, String(status));
+  }
+});
+
+test('T28 r3 (Claude r3 note 1): a long run of gateway error pages never closes the website for the day: after 12 failing website turns the meter is still at 0 and the website answers', async () => {
+  const page = { status: 502, json: '<html><body><h1>502 Bad Gateway</h1></body></html>' };
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [...Array.from({ length: 24 }, () => page), reply('Here is one home.')] });
+  for (let i = 0; i < 12; i += 1) {
+    assert.equal((await h.brain.turn(webArgs({ leadId: `web-session-${i}`, spendShare: 0.5 }))).code, 'down', `turn ${i}`);
+    h.advance(6 * MIN); // never 3 in the breaker's 10 minutes: every turn reaches the provider
+  }
+  assert.equal(h.calls.length, 24);
+  assert.equal(microToday(h), 0);
+  const r = await h.brain.turn(webArgs({ spendShare: 0.5 }));
+  assert.equal(r.ok, true, `the website answers (${r.code})`);
+});
+
 /* ---------------- the Responses API transport (T25b; PLAN T00 step 7) ---------------- */
 
 /**
