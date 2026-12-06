@@ -9,7 +9,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   applyPublished, catalogueUrl, createPublishedListings, parseCatalogue,
-  CATALOGUE_PATH, FETCH_TIMEOUT_MS, MAX_AGE_MS, MAX_CATALOGUE_BYTES, REFRESH_MS, RETRY_MS,
+  CATALOGUE_PATH, FETCH_TIMEOUT_MS, MAX_AGE_MS, MAX_CATALOGUE_BYTES, MAX_LISTINGS, MIN_LISTINGS, REFRESH_MS, RETRY_MS,
 } from '../lib/published-listings.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { loadConfig } from '../lib/config.mjs';
@@ -23,11 +23,25 @@ const committed = (id, extra = {}) => ({
   price: price(1_000_000), specs: { beds: 4, baths: 5, areaSqm: 400 }, images: [], description: { en: ['A villa.'], ar: ['فيلا.'] },
   sourceRef: `VIL-${id.slice(-3)}`, ...extra,
 });
-/** What src/pages/social-catalogue.json.ts publishes: version 1, every built listing through publicListing(). */
+/**
+ * Houses no test commits (BONA-W9####), so applyPublished never serves them: a catalogue of fewer listings than the site
+ * builds (validate.mjs: 24 to 80, MIN_LISTINGS) is padded with them (fix round after 3c72509: a smaller one is refused).
+ */
+const filler = (n) => Array.from({ length: Math.max(0, n) }, (_, i) => committed(`BONA-W9${String(i).padStart(4, '0')}`));
+const isFiller = (id) => /^BONA-W9\d{4}$/.test(id);
+/** The ids of a parsed catalogue (or a list of listings) without the filler. */
+const own = (x) => (x instanceof Map ? [...x.keys()] : x.map((l) => l.id)).filter((id) => !isFiller(id));
+/**
+ * What src/pages/social-catalogue.json.ts publishes: version 1, every built listing through publicListing(), at least
+ * MIN_LISTINGS of them (filler after the test's own).
+ */
 const catalogue = (listings) => ({
   version: 1, generatedAt: '2026-12-05T16:22:00.000Z', advertiser: { name: 'fixture' },
-  listings: listings.map((l) => ({ id: l.id, slug: l.slug, status: l.status, category: l.category, type: l.type, title: l.title, location: l.location, price: l.price, specs: l.specs, highlights: null, images: [], licence: null })),
+  listings: [...listings, ...filler(MIN_LISTINGS - listings.length)].map((l) => ({ id: l.id, slug: l.slug, status: l.status, category: l.category, type: l.type, title: l.title, location: l.location, price: l.price, specs: l.specs, highlights: null, images: [], licence: null })),
 });
+/** A cache as the feed writes it (id, status, category, type and price), padded like catalogue(). */
+const cacheOf = (listings, savedAt) => JSON.stringify({ version: 1, savedAt,
+  listings: [...listings, ...filler(MIN_LISTINGS - listings.length).map((l) => ({ id: l.id, status: l.status, category: l.category, type: l.type, price: l.price }))] });
 
 function fakeFetch(answers) {
   const calls = [];
@@ -55,7 +69,8 @@ test('catalogueUrl: the site origin (and path) + /social-catalogue.json; nothing
 
 test('parseCatalogue: id → the price and status the site shows', () => {
   const byId = parseCatalogue(catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-W014', { status: 'reserved', price: price(701_500, { from: true, subsidisedAmount: 650_000 }) })]));
-  assert.deepEqual([...byId.keys()], ['BONA-005', 'BONA-W014']);
+  assert.deepEqual(own(byId), ['BONA-005', 'BONA-W014']);
+  assert.equal(byId.size, MIN_LISTINGS, 'the filler too');
   assert.deepEqual(byId.get('BONA-005'), { status: 'available', category: 'buy', type: 'villa', price: price(7_150_000) });
   assert.deepEqual(byId.get('BONA-W014'), { status: 'reserved', category: 'buy', type: 'villa', price: price(701_500, { from: true, subsidisedAmount: 650_000 }) });
   const onRequest = parseCatalogue(catalogue([committed('BONA-007', { price: { amount: null, currency: 'SAR', from: false, period: null, onRequest: true } })]));
@@ -66,86 +81,99 @@ test('parseCatalogue: id → the price and status the site shows', () => {
 
 test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is used entire or not at all', () => {
   const good = catalogue([committed('BONA-001'), committed('BONA-002')]);
+  assert.equal(good.listings.length, MIN_LISTINGS);
+  /** `good` with its first listing replaced: as many listings, one changed. */
+  const first = (l) => ({ ...good, listings: [l, ...good.listings.slice(1)] });
   const bad = {
     'not an object': 'x',
     'another version': { ...good, version: 2 },
     'no listings': { ...good, listings: undefined },
     'an empty list': { ...good, listings: [] },
-    'an id that is not a listing id': { ...good, listings: [{ ...good.listings[0], id: 'TK-001' }] },
-    'a duplicate id': { ...good, listings: [good.listings[0], good.listings[0]] },
-    'an unknown status': { ...good, listings: [{ ...good.listings[0], status: 'unlisted' }] },
-    'a price that is not a number': { ...good, listings: [{ ...good.listings[0], price: price('7,150,000') }] },
-    'a zero price': { ...good, listings: [{ ...good.listings[0], price: price(0) }] },
-    'a price without a currency': { ...good, listings: [{ ...good.listings[0], price: { ...price(1), currency: undefined } }] },
-    'a period the site never prints': { ...good, listings: [{ ...good.listings[0], price: price(1, { period: 'week' }) }] },
-    'a price that is not an object': { ...good, listings: [{ ...good.listings[0], price: 7150000 }] },
+    'an id that is not a listing id': first({ ...good.listings[0], id: 'TK-001' }),
+    'a duplicate id': { ...good, listings: [good.listings[0], ...good.listings.slice(0, -1)] },
+    'an unknown status': first({ ...good.listings[0], status: 'unlisted' }),
+    'a price that is not a number': first({ ...good.listings[0], price: price('7,150,000') }),
+    'a zero price': first({ ...good.listings[0], price: price(0) }),
+    'a price without a currency': first({ ...good.listings[0], price: { ...price(1), currency: undefined } }),
+    'a period the site never prints': first({ ...good.listings[0], price: price(1, { period: 'week' }) }),
+    'a price that is not an object': first({ ...good.listings[0], price: 7150000 }),
     // Codex review of PR #108, fix round after f99b9b2 (finding 3): read as null ("on request") before.
-    'a listing without a price field': { ...good, listings: [(({ price: _, ...rest }) => rest)(good.listings[0]), good.listings[1]] },
+    'a listing without a price field': first((({ price: _, ...rest }) => rest)(good.listings[0])),
     // Codex review of PR #108, fix round after 500a6c0 (finding 3): read as "on request" before. validate.mjs lets the site
     // build neither: price.amount is a number or null, and a number > 0 unless the price is on request; price is an object.
-    'a price without an amount, not on request': { ...good, listings: [{ ...good.listings[0], price: (({ amount: _, ...rest }) => rest)(price(7_150_000)) }] },
-    'a price without an amount or an onRequest flag': { ...good, listings: [{ ...good.listings[0], price: { currency: 'SAR', from: false, period: null } }] },
-    'a price without an amount, on request': { ...good, listings: [{ ...good.listings[0], price: (({ amount: _, ...rest }) => rest)(price(null, { onRequest: true })) }] },
-    'an amount of null, not on request': { ...good, listings: [{ ...good.listings[0], price: price(null) }] },
-    'an amount of null, no onRequest flag': { ...good, listings: [{ ...good.listings[0], price: (({ onRequest: _, ...rest }) => rest)(price(null)) }] },
-    'a price of null': { ...good, listings: [{ ...good.listings[0], price: null }] },
+    'a price without an amount, not on request': first({ ...good.listings[0], price: (({ amount: _, ...rest }) => rest)(price(7_150_000)) }),
+    'a price without an amount or an onRequest flag': first({ ...good.listings[0], price: { currency: 'SAR', from: false, period: null } }),
+    'a price without an amount, on request': first({ ...good.listings[0], price: (({ amount: _, ...rest }) => rest)(price(null, { onRequest: true })) }),
+    'an amount of null, not on request': first({ ...good.listings[0], price: price(null) }),
+    'an amount of null, no onRequest flag': first({ ...good.listings[0], price: (({ onRequest: _, ...rest }) => rest)(price(null)) }),
+    'a price of null': first({ ...good.listings[0], price: null }),
     // Codex review of PR #108, fix round after ac562cc (finding 4): a price without `onRequest` was read as a quote, so a
     // stored amount the site hides ("Price on request") became "SAR 7,150,000". validate.mjs (price rules) needs
     // `onRequest` and `from` as Booleans and `period` as null, "year" or "month" on every listing, so the site builds
     // no such price (Claude review of ac562cc: `from` and `period` were optional here too).
-    'a price without an onRequest flag': { ...good, listings: [{ ...good.listings[0], price: (({ onRequest: _, ...rest }) => rest)(price(7_150_000)) }] },
-    'an onRequest flag of null': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { onRequest: null }) }] },
-    'an onRequest flag that is a string': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { onRequest: 'false' }) }] },
-    'an onRequest flag that is a number': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { onRequest: 0 }) }] },
-    'a price without a from flag': { ...good, listings: [{ ...good.listings[0], price: (({ from: _, ...rest }) => rest)(price(7_150_000)) }] },
-    'a from flag that is a string': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { from: 'false' }) }] },
-    'a price without a period': { ...good, listings: [{ ...good.listings[0], price: (({ period: _, ...rest }) => rest)(price(7_150_000)) }] },
+    'a price without an onRequest flag': first({ ...good.listings[0], price: (({ onRequest: _, ...rest }) => rest)(price(7_150_000)) }),
+    'an onRequest flag of null': first({ ...good.listings[0], price: price(7_150_000, { onRequest: null }) }),
+    'an onRequest flag that is a string': first({ ...good.listings[0], price: price(7_150_000, { onRequest: 'false' }) }),
+    'an onRequest flag that is a number': first({ ...good.listings[0], price: price(7_150_000, { onRequest: 0 }) }),
+    'a price without a from flag': first({ ...good.listings[0], price: (({ from: _, ...rest }) => rest)(price(7_150_000)) }),
+    'a from flag that is a string': first({ ...good.listings[0], price: price(7_150_000, { from: 'false' }) }),
+    'a price without a period': first({ ...good.listings[0], price: (({ period: _, ...rest }) => rest)(price(7_150_000)) }),
     // Codex review of PR #108, fix round after 90355da (finding 2), and the Claude review of 90355da (non-blocking B): the
     // price rules here were looser than validate.mjs's, so a catalogue the site cannot build was a good refresh and was
     // cached. validate.mjs (price rules): the currency one of SAR, AED, EUR, USD and OMR; a period on a rent and on nothing
     // else; a Sakani price (subsidisedAmount) a number > 0 under a published asking price, on a sale only.
-    'a currency the site does not build': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { currency: 'ZZZ' }) }] },
-    'a currency SAR_RATE knows but validate.mjs does not': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { currency: 'GBP' }) }] },
-    'a currency in lower case': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { currency: 'sar' }) }] },
-    'a period on a sale': { ...good, listings: [{ ...good.listings[0], price: price(9_000, { period: 'month' }) }] },
-    'a yearly period on a sale': { ...good, listings: [{ ...good.listings[0], price: price(90_000, { period: 'year' }) }] },
-    'a rent without a period': { ...good, listings: [{ ...good.listings[0], category: 'rent', price: price(90_000) }] },
-    'a Sakani price at the asking price': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: 7_150_000 }) }] },
-    'a Sakani price above the asking price': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: 9_000_000 }) }] },
-    'a Sakani price on request': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { onRequest: true, subsidisedAmount: 650_000 }) }] },
-    'a Sakani price with no asking price': { ...good, listings: [{ ...good.listings[0], price: price(null, { onRequest: true, subsidisedAmount: 650_000 }) }] },
-    'a Sakani price on a rent': { ...good, listings: [{ ...good.listings[0], category: 'rent', price: price(90_000, { period: 'year', subsidisedAmount: 50_000 }) }] },
-    'a Sakani price of null': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: null }) }] },
-    'a Sakani price of 0': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: 0 }) }] },
-    'a Sakani price that is a string': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: '650000' }) }] },
+    'a currency the site does not build': first({ ...good.listings[0], price: price(7_150_000, { currency: 'ZZZ' }) }),
+    'a currency SAR_RATE knows but validate.mjs does not': first({ ...good.listings[0], price: price(7_150_000, { currency: 'GBP' }) }),
+    'a currency in lower case': first({ ...good.listings[0], price: price(7_150_000, { currency: 'sar' }) }),
+    'a period on a sale': first({ ...good.listings[0], price: price(9_000, { period: 'month' }) }),
+    'a yearly period on a sale': first({ ...good.listings[0], price: price(90_000, { period: 'year' }) }),
+    'a rent without a period': first({ ...good.listings[0], category: 'rent', price: price(90_000) }),
+    'a Sakani price at the asking price': first({ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: 7_150_000 }) }),
+    'a Sakani price above the asking price': first({ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: 9_000_000 }) }),
+    'a Sakani price on request': first({ ...good.listings[0], price: price(7_150_000, { onRequest: true, subsidisedAmount: 650_000 }) }),
+    'a Sakani price with no asking price': first({ ...good.listings[0], price: price(null, { onRequest: true, subsidisedAmount: 650_000 }) }),
+    'a Sakani price on a rent': first({ ...good.listings[0], category: 'rent', price: price(90_000, { period: 'year', subsidisedAmount: 50_000 }) }),
+    'a Sakani price of null': first({ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: null }) }),
+    'a Sakani price of 0': first({ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: 0 }) }),
+    'a Sakani price that is a string': first({ ...good.listings[0], price: price(7_150_000, { subsidisedAmount: '650000' }) }),
     // The rules above need the listing's category, and the land cap its type: both are on every catalogue listing.
-    'a listing without a category': { ...good, listings: [(({ category: _, ...rest }) => rest)(good.listings[0])] },
-    'a category the site does not build': { ...good, listings: [{ ...good.listings[0], category: 'lease' }] },
-    'a listing without a type': { ...good, listings: [(({ type: _, ...rest }) => rest)(good.listings[0])] },
-    'a type that is not a string': { ...good, listings: [{ ...good.listings[0], type: ['land'] }] },
-    'an empty type': { ...good, listings: [{ ...good.listings[0], type: '' }] },
+    'a listing without a category': first((({ category: _, ...rest }) => rest)(good.listings[0])),
+    'a category the site does not build': first({ ...good.listings[0], category: 'lease' }),
+    'a listing without a type': first((({ type: _, ...rest }) => rest)(good.listings[0])),
+    'a type that is not a string': first({ ...good.listings[0], type: ['land'] }),
+    'an empty type': first({ ...good.listings[0], type: '' }),
     // Codex review of PR #108, fix round after 90355da (finding 3): validate.mjs refuses a plot at or above the SAR 50m land
     // cap, or with no published price (rules.mjs isLandPublic), so the site never builds one, and bona-api served it.
-    'a plot at EUR 13,000,000 (SAR 52,650,000 eq.)': { ...good, listings: [{ ...good.listings[0], type: 'land', price: price(13_000_000, { currency: 'EUR' }) }] },
-    'a plot at the cap itself': { ...good, listings: [{ ...good.listings[0], type: 'land', price: price(50_000_000) }] },
-    'a plot over the cap, its type in capitals': { ...good, listings: [{ ...good.listings[0], type: 'Land', price: price(60_000_000) }] },
-    'a plot of the type plot over the cap': { ...good, listings: [{ ...good.listings[0], type: 'plot', price: price(60_000_000) }] },
-    'a plot on request': { ...good, listings: [{ ...good.listings[0], type: 'land', price: price(null, { onRequest: true }) }] },
-    'a plot on request with an amount under the cap': { ...good, listings: [{ ...good.listings[0], type: 'land', price: price(9_000_000, { onRequest: true }) }] },
-    'a plot rented by the month over the cap in a year': { ...good, listings: [{ ...good.listings[0], category: 'rent', type: 'land', price: price(4_200_000, { period: 'month' }) }] },
-    'a listing of the kind land over the cap': { ...good, listings: [{ ...good.listings[0], kind: 'land', price: price(60_000_000) }] },
+    'a plot at EUR 13,000,000 (SAR 52,650,000 eq.)': first({ ...good.listings[0], type: 'land', price: price(13_000_000, { currency: 'EUR' }) }),
+    'a plot at the cap itself': first({ ...good.listings[0], type: 'land', price: price(50_000_000) }),
+    'a plot over the cap, its type in capitals': first({ ...good.listings[0], type: 'Land', price: price(60_000_000) }),
+    'a plot of the type plot over the cap': first({ ...good.listings[0], type: 'plot', price: price(60_000_000) }),
+    'a plot on request': first({ ...good.listings[0], type: 'land', price: price(null, { onRequest: true }) }),
+    'a plot on request with an amount under the cap': first({ ...good.listings[0], type: 'land', price: price(9_000_000, { onRequest: true }) }),
+    'a plot rented by the month over the cap in a year': first({ ...good.listings[0], category: 'rent', type: 'land', price: price(4_200_000, { period: 'month' }) }),
+    'a listing of the kind land over the cap': first({ ...good.listings[0], kind: 'land', price: price(60_000_000) }),
     // Codex review of PR #108, fix round after 4b72bf5 (finding 2): an id or a type validate.mjs refuses (its id rule is
     // rules.mjs LISTING_ID_RE, BONA-### or BONA-W###, and its TYPE list) passed, so a catalogue the site cannot build was
     // a good refresh: BONA-046-TYPO replaced the listing BONA-046, which was then not served, and the cache kept that.
-    'an id with a suffix': { ...good, listings: [{ ...good.listings[0], id: 'BONA-046-TYPO' }] },
-    'an id the site does not build': { ...good, listings: [{ ...good.listings[0], id: 'BONA-T1' }] },
-    'an id of four digits': { ...good, listings: [{ ...good.listings[0], id: 'BONA-0461' }] },
-    'an id in lower case': { ...good, listings: [{ ...good.listings[0], id: 'bona-046' }] },
-    'a type the site does not build': { ...good, listings: [{ ...good.listings[0], type: 'unlisted' }] },
-    'a type in capitals': { ...good, listings: [{ ...good.listings[0], type: 'Villa' }] },
-    'a type kind-map.json knows but validate.mjs does not': { ...good, listings: [{ ...good.listings[0], type: 'townhouse' }] },
+    'an id with a suffix': first({ ...good.listings[0], id: 'BONA-046-TYPO' }),
+    'an id the site does not build': first({ ...good.listings[0], id: 'BONA-T1' }),
+    'an id of four digits': first({ ...good.listings[0], id: 'BONA-0461' }),
+    'an id in lower case': first({ ...good.listings[0], id: 'bona-046' }),
+    'a type the site does not build': first({ ...good.listings[0], type: 'unlisted' }),
+    'a type in capitals': first({ ...good.listings[0], type: 'Villa' }),
+    'a type kind-map.json knows but validate.mjs does not': first({ ...good.listings[0], type: 'townhouse' }),
   };
-  for (const [why, value] of Object.entries(bad)) assert.throws(() => parseCatalogue(value), /catalogue/, why);
+  for (const [why, value] of Object.entries(bad)) {
+    if (Array.isArray(value.listings) && value.listings.length) assert.equal(value.listings.length, MIN_LISTINGS, `${why}: only the one change is under test`);
+    assert.throws(() => parseCatalogue(value), (e) => /^catalogue: /.test(e.message) && !/listings \(the site builds/.test(e.message), why);
+  }
+  // Fix round after 3c72509 (Codex finding 2, Claude must-fix 2): a catalogue of fewer listings than the site builds, or
+  // more (validate.mjs: 24 to 80), is refused; a catalogue of one listing made bona-api serve 1 of its 55.
+  for (const n of [1, MIN_LISTINGS - 1, MAX_LISTINGS + 1]) {
+    const listings = filler(n).map((l) => catalogue([l]).listings[0]);
+    assert.throws(() => parseCatalogue({ ...good, listings }), new RegExp(`^Error: catalogue: ${n} listings \\(the site builds 24 to 80\\)$`), String(n));
+  }
+  for (const n of [MIN_LISTINGS, 55, MAX_LISTINGS]) assert.equal(parseCatalogue({ ...good, listings: filler(n).map((l) => catalogue([l]).listings[0]) }).size, n);
   assert.throws(() => parseCatalogue(bad['a price without an onRequest flag']), /catalogue: BONA-001 price flags$/);
   assert.throws(() => parseCatalogue(bad['a price without a period']), /catalogue: BONA-001 price period$/);
   for (const [why, re] of [
@@ -267,7 +295,7 @@ test('the feed: GETs the catalogue in the background and serves the last good on
   assert.match(f.calls[0].init.headers['user-agent'], /bona-api/);
   assert.ok(f.calls[0].init.signal, 'bounded by a timeout');
   assert.deepEqual(logs.map((l) => l.evt), ['listings.published']);
-  assert.equal(logs[0].count, 1);
+  assert.equal(logs[0].count, MIN_LISTINGS);
 
   t += REFRESH_MS - 1;
   feed.current();
@@ -457,8 +485,10 @@ test('the feed keeps its last good catalogue on disk; after a restart it serves 
     assert.equal(await first.refresh(), true);
     const saved = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
     assert.equal(saved.version, 1);
-    assert.deepEqual(saved.listings, [{ id: 'BONA-005', status: 'available', category: 'buy', type: 'villa', price: price(7_150_000) }],
+    assert.deepEqual(saved.listings[0], { id: 'BONA-005', status: 'available', category: 'buy', type: 'villa', price: price(7_150_000) },
       'id, status, category, type and price only (the price rules need the category, the land cap the type)');
+    assert.deepEqual(own(saved.listings), ['BONA-005']);
+    assert.equal(saved.listings.length, MIN_LISTINGS);
     assert.deepEqual(fs.readdirSync(dir), ['published-listings.json'], 'no temp file left behind');
 
     // The restart: the site cannot be reached.
@@ -466,7 +496,7 @@ test('the feed keeps its last good catalogue on disk; after a restart it serves 
     const logs = [];
     const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: down.fetch, log: (o) => logs.push(o) });
     assert.equal(feed.version(), 1);
-    assert.deepEqual(logs, [{ level: 'info', evt: 'listings.published_cached', count: 1 }]);
+    assert.deepEqual(logs, [{ level: 'info', evt: 'listings.published_cached', count: MIN_LISTINGS }]);
     const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
     assert.equal(inv.exact('BONA-055'), null, 'the plot the site took off stays off, before any GET has answered');
     assert.equal(inv.exact('BONA-005').price.amount, 7_150_000);
@@ -509,10 +539,43 @@ test('a catalogue with an id or a type the site does not build is a failed refre
       assert.equal(logs.at(-1).reason, 'invalid');
       assert.deepEqual(inv.all().map((l) => [l.id, l.price.amount]), [['BONA-046', 9_000_000], ['BONA-005', 7_150_000]], 'the last good catalogue is served');
       const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('down')]).fetch });
-      assert.deepEqual([...restarted.current().keys()], ['BONA-046', 'BONA-005'], 'and the cache still holds it after a restart');
+      assert.deepEqual(own(restarted.current()), ['BONA-046', 'BONA-005'], 'and the cache still holds it after a restart');
       assert.equal(restarted.current().get('BONA-005').price.amount, 7_150_000);
     }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Fix round after 3c72509 (Codex finding 2, Claude must-fix 2), the reviewers' case: parseCatalogue took 1 to 5,000
+// listings, so a refresh whose catalogue listed one listing was a good one: bona-api served 1 of its 55 listings, and the
+// cache kept that through a restart. The site builds 24 to 80 listings (validate.mjs), and its catalogue lists every one,
+// so a catalogue of fewer or more is a failed refresh now: the last good one stays, in memory, on disk and after a restart.
+test('a catalogue of fewer listings than the site builds, or more, is a failed refresh: the last good one stays, on disk too', async () => {
+  const raw = Array.from({ length: 55 }, (_, i) => committed(`BONA-${String(i + 1).padStart(3, '0')}`, { price: price(1_000_000 + i) }));
+  const good = catalogue(raw);
+  assert.equal(good.listings.length, 55);
+  const extra = Array.from({ length: 26 }, (_, i) => committed(`BONA-${String(i + 101).padStart(3, '0')}`));
+  for (const [why, next] of [['one listing', catalogue([raw[4]]).listings.slice(0, 1)], ['23 listings', good.listings.slice(0, 23)],
+    ['81 listings', catalogue([...raw, ...extra]).listings]]) {
+    const dir = scratch();
+    try {
+      const cacheFile = path.join(dir, 'published-listings.json');
+      let t = 9_000_000;
+      const logs = [];
+      const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([good, { ...good, listings: next }]).fetch, now: () => t, log: (o) => logs.push(o) });
+      const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
+      assert.equal(await feed.refresh(), true, why);
+      assert.equal(inv.count(), 55, why);
+      t += REFRESH_MS;
+      assert.equal(await feed.refresh(), false, `${why}: not a good refresh`);
+      assert.deepEqual([logs.at(-1).evt, logs.at(-1).reason], ['listings.published_failed', 'invalid'], why);
+      assert.equal(feed.version(), 1, why);
+      assert.equal(inv.count(), 55, `${why}: bona-api still serves the 55 listings the site confirmed`);
+      assert.equal(inv.exact('BONA-005').price.amount, 1_000_004, why);
+      assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings.length, 55, `${why}: the cache too`);
+      const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('down')]).fetch, now: () => t });
+      assert.equal(createInventory({ file: '/virtual.json', read: () => raw, published: restarted }).count(), 55, `${why}: and after a restart`);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
 });
 
 test('a cache it cannot vouch for is ignored (the committed file until a GET succeeds); a cache that cannot be written is logged, never thrown', async () => {
@@ -522,9 +585,11 @@ test('a cache it cannot vouch for is ignored (the committed file until a GET suc
     const quiet = [];
     assert.equal(createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, log: (o) => quiet.push(o) }).current(), null);
     assert.deepEqual(quiet.filter((o) => o.evt !== 'listings.published_failed'), [], 'no cache yet is not worth a line');
-    for (const [body, reason] of [['not json', 'bad_json'], [JSON.stringify({ version: 2, listings: [] }), 'invalid'], [JSON.stringify({ version: 1, listings: [{ id: 'BONA-001', status: 'gone' }] }), 'invalid'],
+    for (const [body, reason] of [['not json', 'bad_json'], [JSON.stringify({ version: 2, listings: [] }), 'invalid'], [cacheOf([{ id: 'BONA-001', status: 'gone' }]), 'invalid'],
       // A cache written before the category and the type were kept: the price rules cannot be checked, so it is not read.
-      [JSON.stringify({ version: 1, savedAt: new Date().toISOString(), listings: [{ id: 'BONA-001', status: 'available', price: price(1_000_000) }] }), 'invalid']]) {
+      [cacheOf([{ id: 'BONA-001', status: 'available', price: price(1_000_000) }], new Date().toISOString()), 'invalid'],
+      // Fix round after 3c72509 (Codex finding 2): a cache of fewer listings than the site builds is not read back either.
+      [JSON.stringify({ version: 1, savedAt: new Date().toISOString(), listings: [{ id: 'BONA-001', status: 'available', category: 'buy', type: 'villa', price: price(1_000_000) }] }), 'invalid']]) {
       fs.writeFileSync(cacheFile, body);
       const logs = [];
       const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, log: (o) => logs.push(o) });
@@ -536,7 +601,7 @@ test('a cache it cannot vouch for is ignored (the committed file until a GET suc
     const unwritable = createPublishedListings({ siteUrl: SITE, cacheFile: path.join(dir, 'missing-dir', 'published-listings.json'),
       fetch: fakeFetch([catalogue([committed('BONA-005')])]).fetch, log: (o) => logs.push(o) });
     assert.equal(await unwritable.refresh(), true, 'the catalogue is still used');
-    assert.equal(unwritable.current().size, 1);
+    assert.equal(unwritable.current().size, MIN_LISTINGS);
     assert.deepEqual(logs.map((o) => [o.evt, o.reason]), [['listings.published', undefined], ['listings.published_cache_failed', 'write']]);
     assert.equal(createPublishedListings({ siteUrl: SITE }).cacheFile, null, 'no cache unless asked for');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -569,7 +634,7 @@ test('a catalogue listing without a price field is a failed refresh: the last go
     assert.equal(inv.exact('BONA-005').price.amount, 7_150_000, 'bona-api quotes the SAR 7,150,000 the site confirmed');
     assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings[0].price.amount, 7_150_000, 'the cache keeps it too');
     // A cache whose listing has no price field is not read back either.
-    fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt: new Date(t).toISOString(), listings: [{ id: 'BONA-005', status: 'available', category: 'buy', type: 'villa' }] }));
+    fs.writeFileSync(cacheFile, cacheOf([{ id: 'BONA-005', status: 'available', category: 'buy', type: 'villa' }], new Date(t).toISOString()));
     const restarted = [];
     const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t, log: (o) => restarted.push(o) });
     assert.equal(again.version(), 0);
@@ -603,7 +668,7 @@ test('a catalogue price with no amount that is not on request is a failed refres
     // After a restart the cache gives the same quote, and a cache holding the bad price is not read back.
     const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t });
     assert.deepEqual(restarted.current().get('BONA-005'), { status: 'available', category: 'buy', type: 'villa', price: price(7_150_000) }, 'the cache kept the confirmed quote');
-    fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt: new Date(t).toISOString(), listings: [{ id: 'BONA-005', status: 'available', category: 'buy', type: 'villa', price: noAmount.listings[0].price }] }));
+    fs.writeFileSync(cacheFile, cacheOf([{ id: 'BONA-005', status: 'available', category: 'buy', type: 'villa', price: noAmount.listings[0].price }], new Date(t).toISOString()));
     const logs2 = [];
     const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t, log: (o) => logs2.push(o) });
     assert.equal(again.version(), 0);
@@ -636,7 +701,7 @@ test('a catalogue price without its onRequest flag is a failed refresh: "on requ
     const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t });
     assert.equal(restarted.current().get('BONA-006').price.onRequest, true, 'after a restart too');
     // A cache holding the price without its flag is not read back.
-    fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt: new Date(t).toISOString(), listings: [{ id: 'BONA-006', status: 'available', category: 'buy', type: 'villa', price: noFlag.listings[0].price }] }));
+    fs.writeFileSync(cacheFile, cacheOf([{ id: 'BONA-006', status: 'available', category: 'buy', type: 'villa', price: noFlag.listings[0].price }], new Date(t).toISOString()));
     const logs2 = [];
     const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t, log: (o) => logs2.push(o) });
     assert.equal(again.version(), 0);
@@ -675,7 +740,7 @@ test('a catalogue the site cannot build is a failed refresh: the last good quote
       assert.deepEqual(inv.exact('BONA-005').price, price(7_150_000), `${why}: the confirmed quote stays`);
       assert.deepEqual(inv.exact('BONA-046').price, price(40_000_000), `${why}: the plot at the price the site confirmed`);
       const cached = JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings;
-      assert.deepEqual(cached.map((l) => [l.id, l.price.amount, l.price.currency]), [['BONA-005', 7_150_000, 'SAR'], ['BONA-046', 40_000_000, 'SAR']], `${why}: the cache too`);
+      assert.deepEqual(cached.filter((l) => !isFiller(l.id)).map((l) => [l.id, l.price.amount, l.price.currency]), [['BONA-005', 7_150_000, 'SAR'], ['BONA-046', 40_000_000, 'SAR']], `${why}: the cache too`);
       // A cache holding that catalogue is not read back after a restart.
       fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt: new Date(t).toISOString(),
         listings: next.listings.map((l) => ({ id: l.id, status: l.status, category: l.category, type: l.type, price: l.price })) }));
@@ -762,7 +827,7 @@ test('a cache older than MAX_AGE_MS after a restart serves its houses but holds 
     assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005', 'BONA-060'], 'a GET that answers lifts it');
 
     for (const savedAt of [undefined, 'yesterday', new Date(t0 + 60 * 60_000).toISOString()]) {
-      fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt, listings: [{ id: 'BONA-060', status: 'available', category: 'buy', type: 'land', price: price(2_150_000) }] }));
+      fs.writeFileSync(cacheFile, cacheOf([{ id: 'BONA-060', status: 'available', category: 'buy', type: 'land', price: price(2_150_000) }], savedAt));
       const feed = createPublishedListings({ siteUrl: SITE, cacheFile, now: () => t0, fetch: fakeFetch([new Error('down')]).fetch });
       assert.equal(feed.version(), 1, String(savedAt));
       assert.equal(feed.stale(), true, `a savedAt of ${savedAt} is not a confirmation time`);

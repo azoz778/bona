@@ -4,7 +4,8 @@
 // cannot import them. Codex review of PR #108, fix round after 90355da (findings 2 and 3): the copy was looser than
 // validate.mjs (any three capitals as a currency, a period on a sale, a Sakani price above the asking price, no land
 // cap), so a catalogue the site cannot build was a good refresh. This test holds each copy to its original, so a change
-// to the site's rules that bona-api does not follow fails here (npm test runs in the full checkout: CI, the PC).
+// to the site's rules that bona-api does not follow fails here (npm test runs in the full checkout: CI, the PC). Fix round
+// after 3c72509 (Codex finding 2, Claude must-fix 2): the listing count too (validate.mjs: 24 to 80).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -22,6 +23,19 @@ function validateSet(name) {
   return JSON.parse(m[1].replace(/'/g, '"'));
 }
 
+/** validate.mjs's listing count, as written there: [the fewest, the most]. */
+function validateCount() {
+  const m = VALIDATE.match(/^if \(data\.length < (\d+) \|\| data\.length > (\d+)\) err\('file', `expected \d+–\d+ listings, got \$\{data\.length\}`\);$/m);
+  assert.ok(m, 'validate.mjs checks the listing count with literals');
+  return [Number(m[1]), Number(m[2])];
+}
+/**
+ * The other listings of a catalogue that tests one listing: houses the site builds, BONA-W9####, so that the catalogue
+ * has as many listings as validate.mjs lets the site build and the one listing is the only thing under test.
+ */
+const others = (n = api.MIN_LISTINGS - 1) => Array.from({ length: n }, (_, i) => ({ id: `BONA-W9${String(i).padStart(4, '0')}`, status: 'available',
+  category: 'buy', type: 'villa', price: { amount: 1_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }));
+
 test('the copies in bona-api are the site\'s: currencies, categories, SAR rates, the land cap', () => {
   assert.deepEqual([...api.CURRENCIES].sort(), validateSet('CURRENCY').sort(), 'validate.mjs CURRENCY');
   assert.deepEqual([...api.CATEGORIES].sort(), validateSet('CATEGORY').sort(), 'validate.mjs CATEGORY');
@@ -33,6 +47,8 @@ test('the copies in bona-api are the site\'s: currencies, categories, SAR rates,
   assert.equal(api.LISTING_ID_RE.flags, rules.LISTING_ID_RE.flags);
   assert.deepEqual(api.SAR_RATE, rules.SAR_RATE, 'rules.mjs SAR_RATE');
   assert.equal(api.LAND_PRICE_CAP, rules.LAND_PRICE_CAP, 'rules.mjs LAND_PRICE_CAP');
+  // Fix round after 3c72509 (Codex finding 2, Claude must-fix 2): the listing count.
+  assert.deepEqual([api.MIN_LISTINGS, api.MAX_LISTINGS], validateCount(), 'validate.mjs: expected 24–80 listings');
   // The lines checkPrice mirrors, so a change to them is seen here too.
   for (const line of [
     "if (!LISTING_ID_RE.test(l.id ?? '')) err(id, 'id must match BONA-### (curated) or BONA-W### (WhatsApp intake)');",
@@ -81,7 +97,7 @@ test('parseCatalogue accepts a listing\'s type and price exactly when validate.m
       for (const p of prices) {
         const l = { id: 'BONA-001', slug: 'x', status: 'available', category, type, price: p };
         let ok = true;
-        try { api.parseCatalogue({ version: 1, listings: [l] }); } catch (e) { assert.match(e.message, /^catalogue: BONA-001 /); ok = false; }
+        try { api.parseCatalogue({ version: 1, listings: [l, ...others()] }); } catch (e) { assert.match(e.message, /^catalogue: BONA-001 /); ok = false; }
         assert.equal(ok, siteBuilds(l), `${category} ${type} ${JSON.stringify(p)}`);
         if (ok) accepted += 1; else refused += 1;
       }
@@ -94,9 +110,29 @@ test('parseCatalogue accepts an id exactly when validate.mjs (rules.mjs LISTING_
   for (const id of ['BONA-001', 'BONA-W014', 'BONA-W1234', 'BONA-W12345', 'BONA-W123456', 'BONA-W12', 'BONA-0461', 'BONA-01', 'BONA-046-TYPO',
     'BONA-T1', 'bona-046', 'BONA-046 ', 'BONA-W014X', 'XBONA-001', 'BONA-٠٠١']) {
     let ok = true;
-    try { api.parseCatalogue({ version: 1, listings: [{ id, status: 'available', category: 'buy', type: 'villa', price: price(1_000_000) }] }); } catch { ok = false; }
+    try { api.parseCatalogue({ version: 1, listings: [{ id, status: 'available', category: 'buy', type: 'villa', price: price(1_000_000) }, ...others()] }); } catch (e) {
+      assert.match(e.message, /^catalogue: a listing without a listing id$/, id);
+      ok = false;
+    }
     assert.equal(ok, rules.LISTING_ID_RE.test(id), id);
   }
+});
+
+// Fix round after 3c72509 (Codex finding 2, Claude must-fix 2): parseCatalogue took 1 to 5,000 listings, so a catalogue of
+// one listing was a good refresh: bona-api served 1 of its 55 listings, and the cache kept that through a restart. The
+// site's validator refuses a file of fewer than 24 or more than 80 listings, and the catalogue lists every listing of that
+// file (src/pages/social-catalogue.json.ts), so the site builds no such catalogue.
+test('parseCatalogue accepts a catalogue of as many listings as validate.mjs lets the site build, and no other', () => {
+  const [fewest, most] = validateCount();
+  for (const n of [1, 2, fewest - 1, fewest, fewest + 1, 55, most - 1, most, most + 1, 200, 5_000]) {
+    let ok = true;
+    try { api.parseCatalogue({ version: 1, listings: others(n) }); } catch (e) {
+      assert.equal(e.message, `catalogue: ${n} listings (the site builds ${fewest} to ${most})`, String(n));
+      ok = false;
+    }
+    assert.equal(ok, n >= fewest && n <= most, String(n));
+  }
+  assert.throws(() => api.parseCatalogue({ version: 1, listings: [] }), /^Error: catalogue: no listings$/);
 });
 
 test('isLandKind and landPricePublic are rules.mjs isLandKind and isLandPublic', () => {

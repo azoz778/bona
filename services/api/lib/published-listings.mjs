@@ -25,10 +25,11 @@
  *   - no catalogue yet and no cache (the first start, the site unreachable since): the committed file without its
  *     land plots (lib/inventory.mjs served(); Codex review of PR #108, round 2), since a plot is the one kind the
  *     deploy's sync takes off the site; the switch off: the committed file, as before;
- *   - a catalogue is used whole or not at all (parseCatalogue): one that does not parse, lists nothing or carries one
- *     value it cannot vouch for (a listing without a `price` field, an id, a type or a price the site's validator
- *     refuses, a plot at or above the land cap among them) is a failed refresh, and the last good one stays; a
- *     committed plot is served only at a price under the cap (applyPublished);
+ *   - a catalogue is used whole or not at all (parseCatalogue): one that does not parse, lists fewer listings than the
+ *     site builds or more (validate.mjs: 24 to 80; fix round after 3c72509) or carries one value it cannot vouch for
+ *     (a listing without a `price` field, an id, a type or a price the site's validator refuses, a plot at or above
+ *     the land cap among them) is a failed refresh, and the last good one stays; a committed plot is served only at a
+ *     price under the cap (applyPublished);
  *   - a last good catalogue no GET has confirmed for MAX_AGE_MS is stale (stale()): bona-api then serves it without its
  *     land plots, as with no catalogue, until the site answers again (Codex review of PR #108, round 3: a deploy that
  *     took a plot off while the GETs failed left bona-api quoting it, exact pin and all, for as long as they failed).
@@ -50,14 +51,21 @@ export const FETCH_TIMEOUT_MS = 8_000;
 export const MAX_AGE_MS = 30 * 60_000;
 /** The live catalogue is ~200 KB for 55 listings. */
 export const MAX_CATALOGUE_BYTES = 8 * 1024 * 1024;
-const MAX_LISTINGS = 5_000;
+/**
+ * validate.mjs's listing count ("expected 24–80 listings"): the site builds from 24 to 80 listings, and its catalogue
+ * lists every one (src/pages/social-catalogue.json.ts), so a catalogue of fewer or more is not one the site built. Fix
+ * round after 3c72509 (Codex finding 2, Claude must-fix 2): 1 to 5,000 passed, so a catalogue of one listing was a good
+ * refresh, bona-api served 1 of its 55 listings, and the cache kept that through a restart.
+ */
+export const MIN_LISTINGS = 24;
+export const MAX_LISTINGS = 80;
 const STATUSES = new Set(['available', 'reserved', 'sold']);
 const PERIODS = new Set(['month', 'year']);
 /*
  * The site's own rules, copied: the VPS runs bona-api from a sparse checkout (services + src/data, install-vps.sh) with
  * no scripts/, so it cannot import them. scripts/test/published-listings-parity.test.mjs holds each copy to its original
- * (validate.mjs CURRENCY, CATEGORY and TYPE; rules.mjs LISTING_ID_RE, SAR_RATE, LAND_PRICE_CAP, isLandKind, isLandPublic
- * and subsidisedPriceProblems).
+ * (validate.mjs CURRENCY, CATEGORY, TYPE and its listing count; rules.mjs LISTING_ID_RE, SAR_RATE, LAND_PRICE_CAP,
+ * isLandKind, isLandPublic and subsidisedPriceProblems).
  */
 /**
  * rules.mjs LISTING_ID_RE: the ids validate.mjs lets the site build (BONA-### curated, BONA-W### WhatsApp intake). Codex
@@ -143,9 +151,10 @@ function checkPrice(p, id, category) {
 
 /**
  * The catalogue (parsed JSON) → Map(id → { status, category, type, price }), in its order. Throws a CatalogueError
- * (reason 'invalid') for anything it cannot vouch for, so a catalogue is never used in part: anything validate.mjs's
- * id, status, category, type and price rules refuse (the id and type since the fix round after 4b72bf5, finding 2), and
- * a plot (isLandKind) whose price is not under the land cap (Codex review of PR #108, fix round after 90355da, finding 3:
+ * (reason 'invalid') for anything it cannot vouch for, so a catalogue is never used in part: a listing count validate.mjs
+ * refuses (outside MIN_LISTINGS to MAX_LISTINGS; fix round after 3c72509), anything validate.mjs's id, status,
+ * category, type and price rules refuse (the id and type since the fix round after 4b72bf5, finding 2), and a plot
+ * (isLandKind) whose price is not under the land cap (Codex review of PR #108, fix round after 90355da, finding 3:
  * a catalogue that priced a plot at EUR 13m, SAR 52.65m eq., was a good refresh, and bona-api served the plot with its
  * exact pin; validate.mjs refuses it, so the site builds no such catalogue).
  */
@@ -153,7 +162,10 @@ export function parseCatalogue(json) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) throw new CatalogueError('invalid', 'not an object');
   if (json.version !== 1) throw new CatalogueError('invalid', `version ${json.version}`);
   const list = json.listings;
-  if (!Array.isArray(list) || list.length === 0 || list.length > MAX_LISTINGS) throw new CatalogueError('invalid', 'no listings');
+  if (!Array.isArray(list) || list.length === 0) throw new CatalogueError('invalid', 'no listings');
+  if (list.length < MIN_LISTINGS || list.length > MAX_LISTINGS) {
+    throw new CatalogueError('invalid', `${list.length} listings (the site builds ${MIN_LISTINGS} to ${MAX_LISTINGS})`);
+  }
   const byId = new Map();
   for (const l of list) {
     const id = l?.id;

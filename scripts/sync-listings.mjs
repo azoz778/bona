@@ -305,6 +305,20 @@ const isTkPrice = (v) => v === null || typeof v === 'string' || typeof v === 'nu
 /** What TK sends as a row's id: a string (all 69 rows on 6 Dec 2026), a number at most. */
 const isTkId = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 /**
+ * An id (as the sync matches it, String(id)) with a letter or a digit, and no space or invisible character anywhere.
+ * TK's ids are references (all 69 live rows on 6 Dec 2026: LND-006, VIL-012A, letters, digits and a hyphen). Fix round
+ * after 3c72509 (Codex finding 1, Claude must-fix 1): only "" was refused, so a later page whose plot row had the id
+ * "   " (a tab, a no-break space and U+200B the same) matched no listing; the plot counted as "not in TK's list", kept
+ * its committed price although TK said SAR 55,000,000, and the run exited 0. A padded id (" LND-62") does the same.
+ */
+const ID_CHAR = /[\p{L}\p{N}]/u;
+const ID_BLANK = /[\s\p{Z}\p{C}]/u;
+/** An id for a reason line: JSON, its spaces and invisible characters as \u escapes, at most 40 characters. */
+const shownId = (id) => JSON.stringify(id.slice(0, 40)).replace(/[\s\p{Z}\p{C}]/gu, (c) => {
+  const hex = c.codePointAt(0).toString(16);
+  return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
+});
+/**
  * The other fields the sync reads, and what TK sends in them (tk src/public-properties.js): `status` (one of available,
  * sold, reserved) and `currency` (`row.currency || 'SAR'`: never null or empty) as strings, `virtual_tour_url` a string
  * or null.
@@ -335,7 +349,8 @@ const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'number' ? (
  * before any row is used. Nor is a row without a currency (fix round after 4b72bf5: TK sends `currency` on every row,
  * `row.currency || 'SAR'`; a later page with the currency null or left out read as "no currency named", and a plot priced
  * as a bare number came off the site with exit 0). `virtual_tour_url` may be left out (TK sends it on every row): a row
- * without it names no tour, which changes nothing (main() never clears a tour).
+ * without it names no tour, which changes nothing (main() never clears a tour). Nor is an id with no letter or digit, or
+ * with a space or an invisible character in it (fix round after 3c72509: ID_CHAR, ID_BLANK).
  */
 function pageRows(list, fail) {
   if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
@@ -344,6 +359,8 @@ function pageRows(list, fail) {
     if (r == null || typeof r !== 'object' || r.id == null || r.id === '') throw fail(`row ${i + 1} has no id`);
     if (!isTkId(r.id)) throw fail(`row ${i + 1} has an id that is ${kindOf(r.id)} (TK sends a string or a number)`);
     const id = String(r.id);
+    if (!ID_CHAR.test(id)) throw fail(`row ${i + 1} has no id (${shownId(id)}: no letter or digit)`);
+    if (ID_BLANK.test(id)) throw fail(`row ${i + 1} has the id ${shownId(id)}, with a space or an invisible character in it (TK's ids have neither)`);
     if (ids.has(id)) throw fail(`row ${id} twice on one page`);
     if (!Object.hasOwn(r, 'price')) throw fail(`row ${id} has no price field (TK sends \`price\` on every row, null for none)`);
     for (const k of ['price', 'price_text']) {
@@ -430,7 +447,8 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
  * deploy): a page that fails (fetchPage throws), an answer without TK's whole envelope (a bare list, or no integer
  * `limit`, `offset` or `count`), a row without an id or without a `price` field, an id that is not a string or a number,
  * a `price` or `price_text` that is not a number, a string or null, a `status`, `currency` or `virtual_tour_url` that is
- * not a string or null, a row without a status TK sends (available, sold or reserved) or without a currency, an id
+ * not a string or null, an id with no letter or digit or with a space or an invisible character in it, a row without a
+ * status TK sends (available, sold or reserved) or without a currency, an id
  * twice, an offset TK did not honour, a `limit` larger than the page size asked for, a `count` that is not the rows on
  * the page, more rows than `limit`, rows after a short page, rows on the page after `maxPages` pages (that page is always asked for, so a list
  * of exactly `maxPages` full pages ends on it; Codex review of PR #108, round 7), or a list with no row at all. Only a

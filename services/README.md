@@ -374,9 +374,10 @@ failure, the next request that comes 1 minute later or more tries again) and ser
 committed listing the site lists, with the site's price, status and category (the category
 travels with the price: the validator checks the two together, and it is the section the site
 lists the listing in); a listing the site does not list is not served (taken off by the sync,
-or committed after the last build). A catalogue is used whole or not at all: one with an id,
-a type or a price the site's validator refuses (a currency, period or Sakani price
-`validate.mjs` would not build) or a plot at or above the land cap is a failed refresh, and
+or committed after the last build). A catalogue is used whole or not at all: one with fewer
+than 24 or more than 80 listings (the validator's count), an id, a type or a price the site's
+validator refuses (a currency, period or Sakani price `validate.mjs` would not build) or a
+plot at or above the land cap is a failed refresh, and
 a committed plot is served only at a price under the cap (the rules are copied into `lib/published-listings.mjs`, since the VPS checkout has no
 `scripts/`; `scripts/test/published-listings-parity.test.mjs` holds them to the site's). The last
 good catalogue is kept in `$BONA_DATA/published-listings.json` (id, status, category, type

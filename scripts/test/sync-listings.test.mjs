@@ -242,6 +242,40 @@ test('fetchAllRows: a row whose id is not a string or a number fails the call, o
   assert.deepEqual((await fetchAllRows('https://tk.example.com/p', { fetchPage: ok })).map((r) => r.id), ['LND-006', 6], 'a string or a number is TK\'s id');
 });
 
+// Fix round after 3c72509 (Codex finding 1, Claude must-fix 1): pageRows refused an id of "" but took "   ", a tab, a
+// no-break space and U+200B. Such a row matches no listing, so a plot on it counted as "not in TK's list" and kept its
+// committed price (TK said SAR 55,000,000), another row's update was applied, and the run exited 0. TK's ids are
+// references (all 69 live rows on 6 Dec 2026: LND-006, VIL-012A, letters, digits and a hyphen): an id with no letter or
+// digit is no id, and one with a space or an invisible character (a control or format character) anywhere is not TK's.
+test('fetchAllRows: a row whose id has no letter or digit, or a space or an invisible character, fails the call, on any page', async () => {
+  const twoPages = (row) => async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? tkRows(2) : offset === 2 ? [row] : [];
+    return { data: rows, limit: 2, offset, count: rows.length };
+  };
+  const row = (id) => ({ id, status: 'available', price: 'SAR 55,000,000', currency: 'SAR' });
+  for (const id of ['   ', ' ', '\t', '\n', '\u00a0', '\u200b', '\u3000', '\ufeff', '\u200b\u200b', '-', '--_', '#', '\u0000']) {
+    const why = /^Error: TK page 2 \(offset 2\): row 1 has no id \(".*": no letter or digit\)$/;
+    await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row(id)) }), why, `a later page: ${JSON.stringify(id)}`);
+    await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row(id)] }) }), /row 1 has no id \(/, `a data: source: ${JSON.stringify(id)}`);
+  }
+  for (const id of [' LND-006', 'LND-006 ', 'LND-006\t', '\u00a0LND-006', 'LND-006\u200b', '\ufeffLND-006', 'LND-\u0000006', 'LND 006', 'LND-006\n']) {
+    const why = /^Error: TK page 2 \(offset 2\): row 1 has the id ".*", with a space or an invisible character in it \(TK's ids have neither\)$/;
+    await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row(id)) }), why, `a later page: ${JSON.stringify(id)}`);
+    await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row(id)] }) }), /row 1 has the id /, `a data: source: ${JSON.stringify(id)}`);
+  }
+  // The reason names what was sent, the invisible characters as escapes.
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row('\u200b')) }), /row 1 has no id \("\\u200b": no letter or digit\)$/);
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row('LND-006\u00a0')) }), /row 1 has the id "LND-006\\u00a0", /);
+  const ok = async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? ['LND-006', 'VIL-012A', 'ABCD-123', 'ح-١٢', 6, 0].map((id) => ({ id, status: 'available', price: null, currency: 'SAR' })) : [];
+    return { data: rows, limit: 200, offset, count: rows.length };
+  };
+  assert.deepEqual((await fetchAllRows('https://tk.example.com/p', { fetchPage: ok })).map((r) => r.id), ['LND-006', 'VIL-012A', 'ABCD-123', 'ح-١٢', 6, 0],
+    'TK\'s ids, and any other id with a letter or a digit and no space or invisible character');
+});
+
 // Codex review of PR #108, fix round after ac562cc (finding 3): pageRows checked the id, `price` and `price_text`, but the
 // sync reads `status` and `currency` through String(), so a later page with the status ["sold"] and the currency ["SAR"]
 // set a plot sold, applied its price and exited 0. TK sends `status` and `currency` as strings and `virtual_tour_url` as
@@ -826,6 +860,32 @@ test('a later page with a row whose id is an array stops the run: exit 1, listin
     assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
     assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Fix round after 3c72509 (Codex finding 1, Claude must-fix 1), through the real script: a later page whose plot row had
+// the id "   " and SAR 55,000,000 left the plot on the site at its committed price, applied the other page's update and
+// exited 0. It stops the run now: exit 1, listings.json byte for byte.
+test('a later page with a row whose id is blank, or has a space or an invisible character, stops the run: exit 1, listings.json byte for byte', async () => {
+  for (const [id, why] of [['   ', /row 1 has no id \("\\u0020\\u0020\\u0020": no letter or digit\)/], ['\t', /row 1 has no id \("\\t": no letter or digit\)/],
+    ['\u00a0', /row 1 has no id \("\\u00a0": no letter or digit\)/], ['\u200b', /row 1 has no id \("\\u200b": no letter or digit\)/],
+    [' LND-62', /row 1 has the id "\\u0020LND-62", with a space or an invisible character in it/],
+    ['LND-62\u200b', /row 1 has the id "LND-62\\u200b", with a space or an invisible character in it/]]) {
+    const dir = tree([
+      listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
+      listing('BONA-T62', 'LND-62', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    ]);
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+    try {
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1),
+        { id, status: 'available', price: 'SAR 55,000,000', currency: 'SAR' }], { max: 2 });
+      assert.equal(status, 1, `${JSON.stringify(id)}: ${stderr}${out}`);
+      assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page with the row');
+      assert.match(stderr, FAILED);
+      assert.match(stderr, new RegExp(`^sync FAILED: TK page 2 \\(offset 2\\): ${why.source}`), JSON.stringify(id));
+      assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
 });
 
 // Codex review of PR #108, fix round after ac562cc (finding 3), through the real script: a later page with the status
