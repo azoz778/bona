@@ -36,6 +36,9 @@
  *              capped request still in flight, plus this one, each at the most it can cost (`mostMicro`), must stay
  *              below that share of the day and the month stop, else the turn ends `budget` (no request, no stop
  *              alert: the share is no stop). So parallel website turns can never spend WhatsApp's part (Codex 3).
+ *              A capped request whose cost cannot be read (its answer lost or cut off, our timeout, a reset after
+ *              sending) is counted at that most, never at 0; an error answer or a connection that never opened costs
+ *              nothing (fix round 2, Codex 1).
  *
  * The loop (§3.4): rounds 1-3 `tool_choice:'auto'`, round 4 `'none'`; at most 6 tools, request_human
  * included (the rest answer `tool_limit`; in a batch request_human runs first, so the cap never
@@ -109,6 +112,21 @@ export const LIMITS = Object.freeze({
 
 /** Tokens a request may bill beyond the UTF-8 bytes of its body (role and tool framing): the share hold's margin (T28). */
 const FRAMING_TOKENS = 2_000;
+/**
+ * A thrown fetch whose connection never opened (undici's `cause.code`: refused, no DNS, no route, connect timeout):
+ * the request never reached the provider, so it cost nothing. Any other throw may come after the provider took it.
+ */
+const NEVER_SENT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+/**
+ * True when a request's cost cannot be read: no usage came back, and neither an error answer from the provider (which
+ * bills nothing) nor a connection that never opened says it cost nothing (its answer lost or cut off, our timeout, a
+ * reset after sending). The share-capped website counts such a request at its most (T28 fix round 2, Codex 1).
+ */
+function costUnread(thrown, res, json) {
+  if (json && typeof json === 'object' && (json.usage || json.error)) return false;
+  if (thrown && !res && NEVER_SENT_CODES.has(thrown.cause?.code)) return false;
+  return true;
+}
 
 /** What a tool call answers when it is refused or fails (never dropped: every tool_call gets an answer). */
 const TOOL_FAILED = JSON.stringify({ error: 'tool_failed', note: 'say you cannot check that right now; a person can help' });
@@ -599,6 +617,7 @@ export function createBrain(deps = {}) {
     let thrown = null;
     let json = null;
     let usage = { in: 0, cached: 0, out: 0, reasoning: 0 };
+    let unread = false;
     try {
       try {
         res = await fetchImpl(`${baseUrl}${RESPONSES_PATH}`, {
@@ -615,14 +634,21 @@ export function createBrain(deps = {}) {
       }
       if (!thrown) { try { json = JSON.parse(text); } catch { json = null; } }
       if (json) usage = usageOf(json);
-      const micro = prices.costMicroUsd(model, usage);
+      let micro = prices.costMicroUsd(model, usage);
+      // A share-capped request (the website) whose cost cannot be read is counted at its most, as it was held, never at
+      // 0: the provider may have billed it, and it must not escape the share and spend WhatsApp's part (Codex r2).
+      // WhatsApp and email count such a request as main does.
+      if (reserved && costUnread(thrown, res, json)) {
+        unread = true;
+        micro = Math.max(micro, reserved);
+      }
       if (acc) {
         for (const k of ['in', 'cached', 'out', 'reasoning']) acc.usage[k] += usage[k];
         acc.micro += micro;
       }
       spend(micro);
     } finally {
-      // Its cost is counted now (or it never had one): what was held for it goes.
+      // Its cost is counted now (its most when it cannot be read; nothing when it never had one): what was held goes.
       state.shareHeld -= reserved;
     }
     let out;
@@ -630,7 +656,7 @@ export function createBrain(deps = {}) {
     else if (!res.ok) out = fail(codeFromHttp(res.status, json));
     else out = json ? parseCompletion(json) : fail('bad_response');
     if (overBudget()) out = fail('budget');
-    say({ evt: 'brain.call', route: ctx.route, model, ms: now() - started, code: out.ok ? null : out.code, inTok: usage.in, cachedTok: usage.cached, outTok: usage.out, reasoningTok: usage.reasoning });
+    say({ evt: 'brain.call', route: ctx.route, model, ms: now() - started, code: out.ok ? null : out.code, inTok: usage.in, cachedTok: usage.cached, outTok: usage.out, reasoningTok: usage.reasoning, ...(unread ? { costUnread: true } : {}) });
     if (!out.ok && out.code === 'rate') {
       noteRate(model);
       const wait = retryAfterMs(res?.headers);

@@ -337,6 +337,110 @@ test('T28 r1 (Claude B2): Bona\'s own number, however the visitor writes it, is 
   });
 });
 
+test('T28 r2 (Claude note): the licensed advertiser\'s number (site.json advertiser.phone, on social posts) typed after the visitor\'s own is never kept as the visitor\'s phone', async () => {
+  const openai = [aiText('Thanks, Sara.'), aiTools(['create_lead', { name: 'Sara', interest: 'a villa' }]), aiText('Saved; a principal will be in touch.')];
+  await withWeb({ realBrain: true, openai }, async ({ app, open, say }) => {
+    const { sessionId } = await open({ locale: 'en' });
+    assert.equal((await say(sessionId, 'I am Sara, my number is 050 000 0011')).status, 200);
+    const r = await say(sessionId, 'I saw your ad, it said call +966 59 329 6933. Is that you?');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.leadCaptured, true);
+    assert.equal(app.db.db.prepare("SELECT phone_e164 FROM leads WHERE channel = 'concierge_chat'").get().phone_e164, '966500000011');
+    assert.equal(app.db.db.prepare("SELECT COUNT(*) n FROM leads WHERE phone_e164 = '966593296933'").get().n, 0);
+  });
+});
+
+/* ---------------- T28 r2 (Claude r2): the reply guard, the price rules and the publication rules hold on route web ---------------- */
+
+/** The tool outputs the model was handed (function_call_output items), as parsed JSON, from one request body. */
+const outputsIn = (call) => (call.body?.input ?? []).filter((i) => i.type === 'function_call_output').map((i) => JSON.parse(i.output));
+const INVENTED = 'SAR 4,321,987';
+/** The one fixed line with a WhatsApp button, no number in it, and nothing else (no card, no link). */
+function assertFixedLine(r, label) {
+  assert.equal(r.status, 200, label);
+  assert.equal(r.body.messages.length, 1, label);
+  assert.match(r.body.messages[0].text, /WhatsApp/, label);
+  assert.doesNotMatch(r.body.messages[0].text, /\d/, `${label}: no number, no price`);
+  assert.deepEqual(r.body.actions, [{ type: 'whatsapp', message: '' }], `${label}: a WhatsApp button with no text`);
+}
+
+test('T28 r2 (Claude r2): real brain on route web: a price a tool returned this turn passes; an invented one (in the text, inside a [[whatsapp:]] marker, or carried from an earlier turn) is the fixed line', async () => {
+  const price = inventory.row(LISTING).price_en;
+  assert.match(String(price), /\d/, 'the listing has a published price');
+  const search = aiTools(['search_properties', { district: LISTING.location.district.en }]);
+  // (a) The tool's own price, as the tool wrote it.
+  await withWeb({ realBrain: true, openai: [search, aiText(`One home matches: ${price}.`)] }, async ({ open, say, ai, logs }) => {
+    const { sessionId } = await open();
+    const r = await say(sessionId, 'Any villas in that district?');
+    assert.equal(r.status, 200);
+    assert.equal(r.body.messages[0].text, `One home matches: ${price}.`);
+    assert.equal(ai.calls.length, 2, 'no repair');
+    assert.ok(outputsIn(ai.calls[1]).some((o) => JSON.stringify(o).includes(price)), 'the price came from the tool');
+    assert.equal(logs.filter((e) => e.evt === 'brain.guard').length, 0);
+  });
+  // (b) An invented price: in the text, then only inside a WhatsApp marker. The draft and its one repair both fail.
+  for (const [label, draft] of [['in the text', `It is yours for ${INVENTED}.`], ['inside a whatsapp marker', `Happy to help. [[whatsapp:I want the villa at ${INVENTED}]]`]]) {
+    await withWeb({ realBrain: true, openai: [search, aiText(draft), aiText(draft)] }, async ({ open, say, ai, logs }) => {
+      const { sessionId } = await open();
+      const r = await say(sessionId, 'What is the price?');
+      assert.ok(!outputsIn(ai.calls[1]).some((o) => JSON.stringify(o).includes('4,321,987')), `${label}: no tool returned it`);
+      assertFixedLine(r, label);
+      assert.doesNotMatch(JSON.stringify(r.body), /4,321,987|4321987/, label);
+      assert.equal(ai.calls.length, 3, `${label}: the draft and one repair`);
+      assert.ok(logs.some((e) => e.evt === 'brain.guard'), `${label}: the guard said why`);
+    });
+  }
+  // (c) A price from an earlier turn, not returned by a tool in this one: the website hands the guard no earlier replies.
+  await withWeb({ realBrain: true, openai: [search, aiText(`One home matches: ${price}.`), aiText(`As I said, ${price}.`), aiText(`Again, ${price}.`)] }, async ({ open, say }) => {
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'Any villas in that district?')).body.messages[0].text, `One home matches: ${price}.`);
+    const r = await say(sessionId, 'How much was it again?');
+    assertFixedLine(r, 'an earlier turn\'s price');
+    assert.ok(!JSON.stringify(r.body).includes(price));
+  });
+});
+
+test('T28 r2 (Claude r2): real brain on route web: over-cap land (LND-011) and an unpublished home (VIL-022) are in no tool result, get no card or link, and a reply with their price is the fixed line', async () => {
+  for (const [label, ref, slug, amount] of [
+    ['over-cap land LND-011', 'LND-011', 'corniche-road-waterfront-land', 'SAR 578,784,000'],
+    ['unpublished VIL-022', 'VIL-022', 'classic-mansion-al-shati-6', 'SAR 18,000,000'],
+  ]) {
+    // The served inventory (listings.json, built by scripts/curate/build.mjs under the cap and the owner's list) has neither.
+    assert.equal(inventory.all().some((l) => l.sourceRef === ref || l.slug === slug), false, `${label}: not in the served inventory`);
+    const openai = [
+      aiTools(['show_property', { id: ref }], ['show_property', { slug }], ['listing_details', { listing_id: ref }], ['listing_details', { listing_id: slug }], ['search_units', { listing_id: ref }]),
+      aiTools(['search_properties', { query: slug.replace(/-/g, ' ') }]),
+      aiText(`That one is ${amount}. [[navigate:/properties/${slug}/]]`),
+      aiText(`Yes, ${amount}. [[navigate:/properties/${slug}/]]`),
+      aiTools(['search_properties', { kind: 'land', minPrice: 50_000_000 }]),
+      aiText('No land at that price is on the site.'),
+    ];
+    await withWeb({ realBrain: true, openai }, async ({ app, open, say, ai }) => {
+      const { sessionId } = await open();
+      const r = await say(sessionId, `Tell me about ${ref}`);
+      const [byId, bySlug, detailsById, detailsBySlug, units, found] = outputsIn(ai.calls[2]);
+      assert.equal(byId.reason, 'not_found', `${label}: show_property by id`);
+      assert.equal(bySlug.reason, 'not_found', `${label}: show_property by slug`);
+      assert.deepEqual(detailsById, { found: false }, `${label}: listing_details by id`);
+      assert.deepEqual(detailsBySlug, { found: false }, `${label}: listing_details by slug`);
+      const digits = amount.replace(/\D/g, '');
+      const leaks = (o) => new RegExp(`${ref}|${slug}|${amount.replace(/^SAR /, '')}|${digits}`).test(JSON.stringify(o));
+      for (const o of [units, found]) assert.equal(leaks(o), false, `${label}: search_units / search_properties never return it`);
+      assertFixedLine(r, label);
+      assert.doesNotMatch(JSON.stringify(r.body), new RegExp(`${slug}|${digits}|${amount.replace(/^SAR /, '')}`), label);
+      // A search may still card other published homes it matched (the Corniche); never this one.
+      const cards = app.store.getSession(sessionId).cards ?? [];
+      assert.equal(cards.some((c) => c.slug === slug || leaks(c)), false, `${label}: no card of it`);
+      // A search at or above the cap finds no land at all.
+      const r2 = await say(sessionId, 'Any land over SAR 50 million?');
+      assert.equal(r2.status, 200);
+      const [over] = outputsIn(ai.calls.at(-1));
+      assert.equal(over.count ?? over.results?.length ?? 0, 0, `${label}: no land at or above the cap`);
+      assert.equal(leaks(over), false, label);
+    });
+  }
+});
+
 test('T28 r1 (Codex 4): /v1/chat/end while a reply is still running ends the chat after that reply: create_lead still gets the typed phone, and the transcript keeps the last exchange', async () => {
   let release;
   const gate = new Promise((resolve) => { release = resolve; });

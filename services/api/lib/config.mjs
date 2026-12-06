@@ -63,14 +63,15 @@ export function siteDefaults(file = SITE_FILE) {
 export const OWN_NUMBER_FALLBACK = '966576267694';
 
 /**
- * Bona's own numbers (site.json `phone.e164`, `whatsapp.e164`, `whatsapp.wa`) as E.164 digits without the plus
- * (lib/phone.mjs). The website chat on the brain never keeps one as the visitor's phone (T28 fix round 1).
+ * Bona's own numbers (site.json `phone.e164`, `whatsapp.e164`, `whatsapp.wa`, and the licensed advertiser's
+ * `advertiser.phone`, on social posts) as E.164 digits without the plus (lib/phone.mjs). The website chat on the brain
+ * never keeps one as the visitor's phone (T28 fix rounds 1 and 2).
  * @returns {string[]}
  */
 export function siteNumbers(file = SITE_FILE) {
   try {
     const site = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const found = [site?.phone?.e164, site?.whatsapp?.e164, site?.whatsapp?.wa].filter((v) => typeof v === 'string').map(normalisePhone).filter(Boolean);
+    const found = [site?.phone?.e164, site?.whatsapp?.e164, site?.whatsapp?.wa, site?.advertiser?.phone].filter((v) => typeof v === 'string').map(normalisePhone).filter(Boolean);
     return found.length ? [...new Set(found)] : [OWN_NUMBER_FALLBACK];
   } catch {
     return [OWN_NUMBER_FALLBACK];

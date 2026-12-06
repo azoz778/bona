@@ -70,12 +70,16 @@ code merges inert; with the switch off the chat routes are the Retell path above
   or `/health`'s `dana.brainOk`, and as the breaker's half-open trial it only frees the trial. Quota and auth still
   hold for everyone, and a website turn on which both models fail counts as a WhatsApp one does.
 - **The visitor's phone**: the model never sees it (`minimise()` turns it into `[phone]`); `phonesIn()` keeps the
-  number the visitor typed on the session (the last one, never Bona's own number from `site.json`), and `create_lead`
+  number the visitor typed on the session (the last one, never one of Bona's own numbers from `site.json`: its phone,
+  its WhatsApp, the licensed advertiser's phone), and `create_lead`
   takes it from code (`extra.visitorPhone`) only.
 - **Money**: the website stops at half of the brain's day or month $ stop (`503 ai_unavailable`, one `chat.web_share`
   journal line a day), so WhatsApp keeps the other half. The brain checks that half before every paid request of a
   website turn (`spendShare`), with the website's requests still in flight counted at their most (every byte of the
-  request as an uncached token, plus its output cap), so parallel chats cannot pass it.
+  request as an uncached token, plus its output cap), so parallel chats cannot pass it. A website request whose cost
+  cannot be read (its answer lost or cut off, a timeout, a reset after sending) is counted at that most, never at 0
+  (`brain.call` journal line `costUnread: true`); an error answer from OpenAI or a connection that never opened costs
+  nothing. WhatsApp and email count such a request as before.
 - **Ending**: `/v1/chat/end` while a reply runs ends the chat right after that reply (its lead keeps the phone, its
   transcript the last exchange).
 - **No web call**: with the switch on, `/v1/call/token` answers `503 not_provisioned` (the site's Call tab is a

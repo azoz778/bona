@@ -17,6 +17,7 @@ import path from 'node:path';
 import { createBrain, LIMITS, historyFromInbox, inboxTurn, retellMessages, KEY_NAME } from '../lib/brain.mjs';
 import { createFakeBrain, brainReply, brainError } from '../lib/brain/fake.mjs';
 import { REPAIR_NOTE } from '../lib/reply-guard.mjs';
+import { costMicroUsd } from '../lib/brain/prices.mjs';
 import { openDb } from '../lib/db.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { loadConfig } from '../lib/config.mjs';
@@ -587,6 +588,59 @@ test('T28 r1 (Codex 3): a turn capped at a share of the $ stops (spendShare: the
   const plain = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: Array.from({ length: 5 }, () => reply('Fine.', COSTLY)) });
   const five = await Promise.all(Array.from({ length: 5 }, () => plain.brain.turn(turnArgs())));
   assert.equal(five.every((r) => r.ok), true);
+});
+
+/* T28 fix round 2 (Codex 1): a website request whose cost cannot be read is counted at its most, never at 0. */
+// The provider took the request, but its answer was cut off mid-body (no usage can be read).
+const LOST = { status: 200, json: '{"id":"resp_lost","object":"response","status":"completed","output":[' };
+// brain.mjs mostMicro(): every byte of the body as an uncached input token, plus FRAMING_TOKENS (2,000), plus the output cap.
+const mostOf = (req) => costMicroUsd(req.body.model, { in: Buffer.byteLength(req.raw, 'utf8') + 2_000, cached: 0, out: req.body.max_output_tokens });
+const microToday = (h) => Math.round(h.brain.ops().usdToday * 1e6);
+/** A connection the provider's host refused: the request never left (undici's 'fetch failed' with its cause). */
+const refusedConnect = () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), { code: 'ECONNREFUSED' }) }); };
+
+test('T28 r2 (Codex 1): a website request the provider took but whose cost cannot be read (its answer lost, our timeout, a reset) is counted at its most against the $ meter; an error answer or a refused connection costs nothing; WhatsApp counts as on main', async () => {
+  for (const [label, script, over] of [
+    ['answer lost', [LOST, LOST], {}],
+    ['our timeout', ['hang', 'hang'], { deadlineMs: 59 }],
+    ['reset after sending', ['network', 'network'], {}],
+  ]) {
+    const h = harness({ script });
+    const r = await h.brain.turn(webArgs({ spendShare: 0.5, ...over }));
+    assert.equal(r.ok, false, label);
+    assert.ok(h.calls.length >= 1, label);
+    const most = h.calls.reduce((sum, c) => sum + mostOf(c), 0);
+    assert.ok(most > 0, label);
+    assert.equal(microToday(h), most, `${label}: each request sent is counted at its most, never at 0`);
+  }
+  for (const [label, script] of [
+    ['provider error answer', [http(500, { error: { type: 'server_error', message: 'The server had an error' } }), http(500, { error: { type: 'server_error', message: 'The server had an error' } })]],
+    ['connection refused', [refusedConnect, refusedConnect]],
+  ]) {
+    const h = harness({ script });
+    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false, label);
+    assert.equal(microToday(h), 0, `${label}: nothing was billed, nothing is counted (as on main)`);
+  }
+  // WhatsApp (no share): an answer whose cost cannot be read counts 0, as on main (its bytes and its meter unchanged).
+  const wa = harness({ script: [LOST, LOST] });
+  assert.equal((await wa.brain.turn(turnArgs())).ok, false);
+  assert.equal(microToday(wa), 0);
+});
+
+test('T28 r2 (Codex 1): website requests whose answers are lost one after another reach the website\'s share and stop there (budget, no further request), and WhatsApp still answers', async () => {
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: Array.from({ length: 80 }, () => LOST) });
+  const codes = [];
+  for (let i = 0; i < 40; i += 1) codes.push((await h.brain.turn(webArgs({ leadId: `web-session-${i}`, spendShare: 0.5 }))).code);
+  assert.ok(codes.includes('budget'), `the share is reached (codes ${[...new Set(codes)].join(',')})`);
+  const sent = h.calls.length;
+  assert.ok(sent < 80, `refused turns send nothing (${sent} requests)`);
+  assert.ok(h.brain.ops().usdToday <= 0.5, `the website stays within its half of the $1 day stop (counted ${h.brain.ops().usdToday})`);
+  assert.equal(microToday(h), h.calls.reduce((sum, c) => sum + mostOf(c), 0));
+  assert.deepEqual(h.alerts.filter((a) => a.code === 'brain_spend'), [], 'the share is no stop: no stop alert');
+  h.queue.length = 0;
+  const wa = await h.brain.turn(turnArgs());
+  assert.equal(wa.ok, true, 'WhatsApp still answers');
+  assert.equal(h.calls.length, sent + 1);
 });
 
 /* ---------------- the Responses API transport (T25b; PLAN T00 step 7) ---------------- */
