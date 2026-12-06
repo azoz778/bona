@@ -94,7 +94,7 @@
     ]
   },
   "concierge": {
-    "enabled": true,
+    "enabled": false,
     "apiBase": "https://api.bona-real-estate.com",
     "name": {
       "en": "Dana",
