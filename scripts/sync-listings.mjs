@@ -402,8 +402,9 @@ function pageRows(list, fail) {
 }
 
 /**
- * One read of TK's paged list, page after page, to an empty page: { rows, pages } (`pages` = the pages that had rows).
- * Throws on the first page that does not add up.
+ * One read of TK's paged list, page after page, to an empty page: { rows, pages, full } (`pages` = the pages that had
+ * rows; `full` = some page had as many rows as the page size TK answered with). Throws on the first page that does not
+ * add up.
  */
 async function readPages(api, fetchPage, pageSize, maxPages) {
   const rows = [];
@@ -411,6 +412,7 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
   let offset = 0;
   /** The last page that came back short: { offset, rows, limit }. The page after it must be empty. */
   let short = null;
+  let full = false;
   for (let page = 1; ; page++) {
     const fail = (why) => new Error(`TK page ${page} (offset ${offset}): ${why}`);
     const u = new URL(api);
@@ -427,7 +429,7 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
     if (short && list.length) {
       throw fail(`${list.length} row(s) after a short page (offset ${short.offset} answered ${short.rows} of ${short.limit}): TK cut a page short, or its list changed while it was read`);
     }
-    if (!list.length) return { rows, pages: page - 1 };
+    if (!list.length) return { rows, pages: page - 1, full };
     // The page after the last one allowed is always asked for, so a list of exactly maxPages full pages ends on its
     // empty page (Codex review of PR #108, round 7: 8,000 rows failed before that page was read). Rows there fail.
     if (page > maxPages) throw fail(`TK's list has more than ${maxPages} pages (${list.length} row(s) after page ${maxPages})`);
@@ -443,6 +445,7 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
       short = { offset, rows: list.length, limit: json.limit };
       offset += list.length;
     } else {
+      full = true;
       offset += json.limit;
     }
   }
@@ -463,9 +466,12 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
  * two reads (an edit moves a row to the top, order=updated_at.desc, and the row pushed across the page boundary is read
  * twice while the edited one is read on neither page), so it fails the read (Codex review of PR #108, round 5). A row
  * that leaves the list between two pages leaves no such trace (the rows after it shift up one, and one is read on
- * neither page), so a list of more than one page is read twice, and both reads must list the same rows in the same
- * order; the second read's rows are used. One page of rows (69 of 200 on 6 Dec 2026) comes from one query: read once
- * (two requests: the page and the empty one after it).
+ * neither page), so a read with a full page is read twice, and both reads must list the same rows in the same order; the
+ * second read's rows are used. A full page counts even when the page after it is empty (Claude + Codex reviews of PR #108
+ * at bef3263: the second read was made only for rows on two pages or more, so with 201 rows at page size 200 a page-1
+ * row that left between the two requests moved row 201 into page 1's range, the page at offset 200 came back empty, and
+ * row 201, an over-cap plot say, was never read: exit 0). Only a list whose one page is short (69 of 200 on 6 Dec 2026)
+ * comes from one query and is read once (two requests: the page and the empty one after it).
  *
  * Anything else throws too, naming the page and its offset (owner decision 6 Dec 2026: any page that fails stops the
  * deploy): a page that fails (fetchPage throws), an answer without TK's whole envelope (a bare list, or no integer
@@ -493,11 +499,14 @@ export async function fetchAllRows(api, { fetchPage = fetchJson, pageSize = PAGE
   } else {
     const first = await readPages(api, fetchPage, pageSize, maxPages);
     rows = first.rows;
-    if (first.pages > 1) {
+    // Any full page: the list may go on past it (a row left before the next page was asked for), so read it again. A
+    // read of two pages or more always has one (rows after a short page fail the read).
+    if (first.full) {
       const again = await readPages(api, fetchPage, pageSize, maxPages);
       const ids = (list) => JSON.stringify(list.map((r) => String(r.id)));
       if (ids(again.rows) !== ids(first.rows)) {
-        throw new Error(`TK's list changed while it was read: a second read of its ${first.pages} pages listed other rows`);
+        const pages = `${first.pages} page${first.pages === 1 ? '' : 's'}`;
+        throw new Error(`TK's list changed while it was read: a second read of its ${pages} listed other rows`);
       }
       rows = again.rows;
     }

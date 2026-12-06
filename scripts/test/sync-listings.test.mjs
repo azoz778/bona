@@ -480,8 +480,9 @@ test('fetchAllRows over HTTP: a page without TK\'s envelope, or with a page size
 
 // A row TK takes off its public list while the list is read (a status set to Rented, an approval flag) leaves no trace on
 // the pages: the rows after it shift up one, and the row that crosses the page boundary is read on neither page. So a list
-// of more than one page is read a second time, and both reads must list the same rows in the same order; the rows used
-// are the second read's. One page (69 rows of 200 on 5 Dec) comes from one query and is read once.
+// with a full page (more than one page always has one) is read a second time, and both reads must list the same rows in
+// the same order; the rows used are the second read's. One short page (69 rows of 200 on 5 Dec) comes from one query and
+// is read once (the full-first-page case is the next test).
 test('fetchAllRows reads a list of more than one page twice; two reads that differ fail the call', async () => {
   const rows = tkRows(7);
   let calls = 0;
@@ -504,6 +505,42 @@ test('fetchAllRows reads a list of more than one page twice; two reads that diff
   };
   const got = await fetchAllRows('https://tk.example.com/p', { fetchPage: edits });
   assert.equal(got.find((r) => r.id === 'R-4').price, 'SAR 9,000,000', 'the second read is the one used');
+});
+
+// Claude + Codex reviews of PR #108 at bef3263 (both FIX, the same item): the second read was made only when the first
+// read had rows on more than one page. A full first page followed by an empty one is one page of rows, so it was read
+// once; if a row on page 1 left TK's list between the two requests, the row after the page boundary shifted into page 1's
+// range, which was already read, and the empty page ended the read. At TK's page size: 201 rows, a page-1 row leaves, and
+// row 201 (an over-cap plot, say) is read on neither page; the sync exited 0 and the plot kept its committed price. Now
+// a read with any full page (rows on a page = the page size TK answered) is read twice; only a list whose only page is
+// short (69 rows of 200 today) is read once.
+test('fetchAllRows: a full first page then an empty one is read twice; a page-1 row leaving between the requests fails the call', async () => {
+  const api = 'https://tk.example.com/api/public/properties';
+  const rows = tkRows(PAGE_SIZE + 1);
+  const leaves = tkPages(rows);
+  const fetchPage = async (url) => {
+    if (leaves.asked.length === 1) rows.splice(5, 1); // R-5 leaves once page 1 is read: R-200 shifts to offset 199
+    return leaves.fetchPage(url);
+  };
+  await assert.rejects(fetchAllRows(api, { fetchPage }),
+    /^Error: TK's list changed while it was read: a second read of its 1 page listed other rows$/);
+  assert.deepEqual(leaves.asked.map((a) => a.offset), [0, PAGE_SIZE, 0, PAGE_SIZE],
+    'the first read is one full page and the empty page after it; the second read finds R-200 on page 1');
+  // Controls. Nothing leaves: 201 rows (two pages of rows) and 200 rows (one full page) are each read twice and accepted.
+  const stable = tkPages(tkRows(PAGE_SIZE + 1));
+  assert.deepEqual((await fetchAllRows(api, { fetchPage: stable.fetchPage })).map((r) => r.id), tkRows(PAGE_SIZE + 1).map((r) => r.id));
+  assert.deepEqual(stable.asked.map((a) => a.offset), [0, PAGE_SIZE, PAGE_SIZE + 1, 0, PAGE_SIZE, PAGE_SIZE + 1]);
+  const full = tkPages(tkRows(PAGE_SIZE));
+  assert.equal((await fetchAllRows(api, { fetchPage: full.fetchPage })).length, PAGE_SIZE);
+  assert.deepEqual(full.asked.map((a) => a.offset), [0, PAGE_SIZE, 0, PAGE_SIZE], 'one full page of rows is read twice');
+  // A short single page is one query: read once, as before (two requests: the page and the empty one after it).
+  const short = tkPages(tkRows(69));
+  assert.equal((await fetchAllRows(api, { fetchPage: short.fetchPage })).length, 69);
+  assert.deepEqual(short.asked.map((a) => a.offset), [0, 69]);
+  // A full page that TK answered at a smaller page size than asked for counts as full too.
+  const small = tkPages(tkRows(3), { max: 3 });
+  assert.equal((await fetchAllRows(api, { fetchPage: small.fetchPage })).length, 3);
+  assert.deepEqual(small.asked.map((a) => a.offset), [0, 3, 0, 3], "full at TK's page size (3), not the one asked for");
 });
 
 test('fetchAllRows: a page that fails fails the call, naming the page and its offset', async () => {
@@ -723,6 +760,56 @@ test('the deploy sync updates a listing that sits on a later page of TK\'s list'
     assert.equal(after['BONA-T9'].status, 'reserved');
     assert.equal(after['BONA-T9'].price.amount, 1_100_000);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Claude + Codex reviews of PR #108 at bef3263, through the real script (fetchAllRows above has the unit case at TK's
+// page size). Page size 2; TK lists two houses, then plot BONA-046 at SAR 55,000,000. The first house leaves TK's list
+// once request 1 is answered, so the plot shifts to offset 1 and the page at offset 2 is empty: the first read is one
+// full page. It used to be read once (exit 0, the plot kept its committed SAR 3,816,000 and its place). The second read
+// lists other rows, so the run stops: exit 1, listings.json byte for byte.
+test('a row that leaves TK\'s list after a full first page stops the run: exit 1, listings.json byte for byte', async () => {
+  const listings = () => [
+    listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
+    listing('BONA-T61', 'VIL-61', { type: 'villa', kind: 'house' }),
+    listing('BONA-046', 'LND-006', { type: 'land', kind: 'land', price: { amount: 3_816_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+  ];
+  const tkList = () => [
+    { id: 'VIL-60', status: 'available', price: 'SAR 2,000,000', currency: 'SAR' },
+    { id: 'VIL-61', status: 'available', price: 'SAR 3,000,000', currency: 'SAR' },
+    { id: 'LND-006', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' },
+  ];
+  const dir = tree(listings());
+  const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
+  try {
+    const rows = tkList();
+    let requests = 0;
+    const leave = () => { if (++requests === 2) rows.splice(0, 1); return null; }; // VIL-60 leaves after request 1
+    const { status, out, stderr, asked } = await syncOverHttp(dir, rows, { max: 2, answer: leave });
+    assert.equal(status, 1, `exit 1, not 0 (stdout: ${out})`);
+    assert.deepEqual(asked.map((a) => a.offset), [0, 2, 0, 2], 'one full page and the empty one after it, read twice');
+    assert.match(stderr, FAILED);
+    assert.match(stderr, /^sync FAILED: TK's list changed while it was read: a second read of its 1 page listed other rows\./);
+    assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, nothing applied');
+    assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before, 'listings.json is exactly as committed');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  // Control: nothing leaves. Two pages of rows, read twice; the plot is read and comes off for the cap.
+  const ok = tree(listings());
+  try {
+    const { status, out, stderr, asked } = await syncOverHttp(ok, tkList(), { max: 2 });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(asked.map((a) => a.offset), [0, 2, 3, 0, 2, 3]);
+    assert.match(out, /sync: 3 API rows in 2 pages \(read twice\), 3 matched/);
+    assert.match(out, /BONA-046 REMOVED — land at\/above the SAR 50,000,000 cap \(55,000,000 SAR eq\.\)/);
+    assert.deepEqual(read(ok).map((l) => l.id), ['BONA-T60', 'BONA-T61']);
+  } finally { fs.rmSync(ok, { recursive: true, force: true }); }
+  // Control: TK lists the two houses only, one full page, nothing leaves: read twice, exit 0.
+  const one = tree(listings().slice(0, 2));
+  try {
+    const { status, out, stderr, asked } = await syncOverHttp(one, tkList().slice(0, 2), { max: 2 });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(asked.map((a) => a.offset), [0, 2, 0, 2]);
+    assert.match(out, /sync: 2 API rows in 1 page \(read twice\), 2 matched/);
+  } finally { fs.rmSync(one, { recursive: true, force: true }); }
 });
 
 // Owner decision 6 Dec 2026 on PR #108, "Stop the deploy": if any page of TK's list fails, the build fails and the live
