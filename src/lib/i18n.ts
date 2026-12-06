@@ -200,6 +200,10 @@ export const ui = {
   faqSectionTitle: s('Questions', 'أسئلة شائعة'),
   // Unit models from a development brochure (UnitModels.astro)
   residencesPrices: s('Residences & prices', 'النماذج والأسعار'),
+  // A listing priced by the developer's unit sheet (units.json): the models table carries no prices, and points to the sheet's table.
+  residences: s('Residences', 'النماذج'),
+  residencesTableLabel: s('Residences table', 'جدول النماذج'),
+  modelsSheetNote: s('Cash prices and availability by unit type are in {link} below.', 'أسعار الكاش والتوافر حسب نوع الوحدة في قسم {link} أدناه.'),
   layoutCol: s('Layout', 'النموذج'),
   bedroomsCol: s('Bedrooms', 'غرف النوم'),
   bathroomsCol: s('Bathrooms', 'دورات المياه'),
