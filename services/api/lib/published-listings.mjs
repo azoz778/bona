@@ -15,15 +15,17 @@
  *   - price and status come from the catalogue; every other field from the committed file (the catalogue carries no
  *     descriptions, brochure or map). A listing the catalogue does not list is not served: the site's sync took it
  *     off (the land cap), or it was committed after the last build and is not on the site yet;
- *   - the last good catalogue is kept on disk (`cacheFile`, BONA_DATA/published-listings.json: id, status and price
- *     only) and a restart starts from it, so a plot the site took off stays off while the site cannot be reached
- *     (Codex review of PR #108). A cache that does not parse is ignored, and one that cannot be written is logged;
+ *   - the last good catalogue is kept on disk (`cacheFile`, BONA_DATA/published-listings.json: id, status, category,
+ *     type and price only) and a restart starts from it, so a plot the site took off stays off while the site cannot
+ *     be reached (Codex review of PR #108). A cache that does not parse is ignored, and one that cannot be written is
+ *     logged;
  *   - no catalogue yet and no cache (the first start, the site unreachable since): the committed file without its
  *     land plots (lib/inventory.mjs served(); Codex review of PR #108, round 2), since a plot is the one kind the
  *     deploy's sync takes off the site; the switch off: the committed file, as before;
  *   - a catalogue is used whole or not at all (parseCatalogue): one that does not parse, lists nothing or carries one
- *     value it cannot vouch for (a listing without a `price` field among them) is a failed refresh, and the last good
- *     one stays;
+ *     value it cannot vouch for (a listing without a `price` field, a price the site's validator refuses, a plot at or
+ *     above the land cap among them) is a failed refresh, and the last good one stays; a committed plot is served only
+ *     at a price under the cap (applyPublished);
  *   - a last good catalogue no GET has confirmed for MAX_AGE_MS is stale (stale()): bona-api then serves it without its
  *     land plots, as with no catalogue, until the site answers again (Codex review of PR #108, round 3: a deploy that
  *     took a plot off while the GETs failed left bona-api quoting it, exact pin and all, for as long as they failed).
@@ -50,6 +52,34 @@ const MAX_LISTINGS = 5_000;
 const ID_RE = /^BONA-[A-Z0-9-]{1,20}$/;
 const STATUSES = new Set(['available', 'reserved', 'sold']);
 const PERIODS = new Set(['month', 'year']);
+/*
+ * The site's own rules, copied: the VPS runs bona-api from a sparse checkout (services + src/data, install-vps.sh) with
+ * no scripts/, so it cannot import them. scripts/test/published-listings-parity.test.mjs holds each copy to its original
+ * (validate.mjs CURRENCY and CATEGORY; rules.mjs SAR_RATE, LAND_PRICE_CAP, isLandKind, isLandPublic and
+ * subsidisedPriceProblems).
+ */
+/** validate.mjs CURRENCY: the currencies a listing on the site may carry. */
+export const CURRENCIES = Object.freeze(['SAR', 'AED', 'EUR', 'USD', 'OMR']);
+/** validate.mjs CATEGORY. */
+export const CATEGORIES = Object.freeze(['buy', 'rent', 'off-plan', 'international']);
+/** rules.mjs SAR_RATE (the land cap compares in SAR). */
+export const SAR_RATE = Object.freeze({ SAR: 1, AED: 1.02, USD: 3.75, EUR: 4.05, GBP: 4.75, OMR: 9.75 });
+/** rules.mjs LAND_PRICE_CAP (owner rule 2026-09-06): a plot at or above it is off the site. */
+export const LAND_PRICE_CAP = 50_000_000;
+/** rules.mjs isLandKind: a plot by its kind or by its type. */
+export const isLandKind = (l) => l?.kind === 'land' || ['land', 'plot'].includes(String(l?.type ?? '').toLowerCase());
+/**
+ * rules.mjs isLandPublic for a plot's price: a published price under the cap, in SAR (a monthly rent for 12 months). No
+ * price, an on-request one, or a currency with no rate (rules.mjs sarAmount throws: the site does not build) is not.
+ */
+export function landPricePublic(p) {
+  if (p?.onRequest) return false;
+  const amount = p?.amount;
+  if (typeof amount !== 'number' || !Number.isFinite(amount) || amount <= 0) return false;
+  const rate = typeof p.currency === 'string' && Object.hasOwn(SAR_RATE, p.currency) ? SAR_RATE[p.currency] : null;
+  if (!rate) return false;
+  return (p.period === 'month' ? amount * 12 : amount) * rate < LAND_PRICE_CAP;
+}
 /** The cache's name in BONA_DATA (createApp). */
 export const CACHE_FILE = 'published-listings.json';
 
@@ -79,22 +109,34 @@ const isAmount = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
  * null did the same. Fix round after ac562cc: a price with `onRequest` left out passed as a quote, so an on-request
  * listing whose amount the site hides was quoted at that amount (and `from` and `period` could be left out too, which
  * validate.mjs refuses). The site builds none of these.
+ * Fix round after 90355da (Codex finding 2, Claude non-blocking B): the rest of validate.mjs's price rules, which need
+ * the listing's `category`: the currency one of CURRENCIES (any three capitals passed, "ZZZ" among them), a period on a
+ * rent and on nothing else (a sale quoted "/ month" passed), and a Sakani price (`subsidisedAmount`) a number > 0 under
+ * a published asking price, on a sale only (rules.mjs subsidisedPriceProblems; one above the asking price, or null,
+ * passed).
  */
-function checkPrice(p, id) {
+function checkPrice(p, id, category) {
   if (typeof p !== 'object' || p === null || Array.isArray(p)) throw new CatalogueError('invalid', `${id} price is not an object`);
   if (typeof p.onRequest !== 'boolean' || typeof p.from !== 'boolean') throw new CatalogueError('invalid', `${id} price flags`);
   const amountOk = (p.amount === null || (typeof p.amount === 'number' && Number.isFinite(p.amount)))
     && (p.onRequest || isAmount(p.amount));
   if (!amountOk) throw new CatalogueError('invalid', `${id} price amount`);
-  if (!(typeof p.currency === 'string' && /^[A-Z]{3}$/.test(p.currency))) throw new CatalogueError('invalid', `${id} price currency`);
+  if (!(typeof p.currency === 'string' && CURRENCIES.includes(p.currency))) throw new CatalogueError('invalid', `${id} price currency`);
   if (!(p.period === null || PERIODS.has(p.period))) throw new CatalogueError('invalid', `${id} price period`);
-  if (!(p.subsidisedAmount === null || p.subsidisedAmount === undefined || isAmount(p.subsidisedAmount))) throw new CatalogueError('invalid', `${id} subsidised amount`);
+  if ((category === 'rent') !== (p.period !== null)) throw new CatalogueError('invalid', `${id} price period`);
+  const s = p.subsidisedAmount;
+  if (s !== undefined && (!isAmount(s) || p.onRequest || !isAmount(p.amount) || s >= p.amount || category === 'rent')) {
+    throw new CatalogueError('invalid', `${id} subsidised amount`);
+  }
   return { ...p };
 }
 
 /**
- * The catalogue (parsed JSON) → Map(id → { status, price }), in its order. Throws a CatalogueError (reason 'invalid')
- * for anything it cannot vouch for, so a catalogue is never used in part.
+ * The catalogue (parsed JSON) → Map(id → { status, category, type, price }), in its order. Throws a CatalogueError
+ * (reason 'invalid') for anything it cannot vouch for, so a catalogue is never used in part: anything validate.mjs's
+ * status and price rules refuse, and a plot (isLandKind) whose price is not under the land cap (Codex review of PR #108,
+ * fix round after 90355da, finding 3: a catalogue that priced a plot at EUR 13m, SAR 52.65m eq., was a good refresh,
+ * and bona-api served the plot with its exact pin; validate.mjs refuses it, so the site builds no such catalogue).
  */
 export function parseCatalogue(json) {
   if (!json || typeof json !== 'object' || Array.isArray(json)) throw new CatalogueError('invalid', 'not an object');
@@ -111,22 +153,31 @@ export function parseCatalogue(json) {
     // amount of null for none), and so does the cache. Codex review of PR #108, fix round after f99b9b2: a listing
     // without it was read as null, "on request", and replaced a confirmed quote while the refresh counted as good.
     if (!Object.hasOwn(l, 'price')) throw new CatalogueError('invalid', `${id} has no price field`);
-    byId.set(id, { status: l.status, price: checkPrice(l.price, id) });
+    // publicListing() writes both on every listing; validate.mjs needs a category it knows and a type.
+    if (!CATEGORIES.includes(l.category)) throw new CatalogueError('invalid', `${id} category`);
+    if (typeof l.type !== 'string' || !l.type) throw new CatalogueError('invalid', `${id} type`);
+    const price = checkPrice(l.price, id, l.category);
+    if (isLandKind(l) && !landPricePublic(price)) throw new CatalogueError('invalid', `${id} land price`);
+    byId.set(id, { status: l.status, category: l.category, type: l.type, price });
   }
   return byId;
 }
 
 /**
  * What bona-api serves: each committed listing the site lists, with the site's price and status; a listing the site
- * does not list is left out, and the catalogue never adds one. Neither input is mutated.
+ * does not list is left out, and the catalogue never adds one. A committed plot (isLandKind, by its kind or its type) is
+ * served only at a price under the land cap: a catalogue that gives the plot another type than the committed file does
+ * (a newer commit, or a catalogue the site did not build) passes parseCatalogue's land check, and the plot would be
+ * quoted, exact pin and all (fix round after 90355da, finding 3). Neither input is mutated.
  * @param {object[]} listings  the committed listings.json
- * @param {Map<string, { status: string, price: object }>} byId  parseCatalogue()
+ * @param {Map<string, { status: string, category: string, type: string, price: object }>} byId  parseCatalogue()
  */
 export function applyPublished(listings, byId) {
   const out = [];
   for (const l of Array.isArray(listings) ? listings : []) {
     const site = byId.get(l?.id);
     if (!site) continue;
+    if (isLandKind(l) && !landPricePublic(site.price)) continue;
     out.push({ ...l, status: site.status, price: { ...site.price } });
   }
   return out;
@@ -160,8 +211,12 @@ async function readCapped(res, maxBytes) {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-/** A catalogue as the cache keeps it: what parseCatalogue reads back, id, status and price only. */
-const cacheBody = (byId, savedAt) => JSON.stringify({ version: 1, savedAt, listings: [...byId].map(([id, v]) => ({ id, status: v.status, price: v.price })) });
+/**
+ * A catalogue as the cache keeps it: what parseCatalogue reads back, id, status, category, type and price only (the
+ * price rules need the category, the land cap the type).
+ */
+const cacheBody = (byId, savedAt) => JSON.stringify({ version: 1, savedAt,
+  listings: [...byId].map(([id, v]) => ({ id, status: v.status, category: v.category, type: v.type, price: v.price })) });
 
 /** A cache's savedAt as a time it may be counted from: a valid ISO time not after `at`, else null. */
 function savedAtOf(json, at) {

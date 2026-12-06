@@ -13,8 +13,8 @@ import path from 'node:path';
 import { createServer } from 'node:http';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { fetchAllRows, fetchJson, MAX_PAGES, PAGE_SIZE, parsePrice, readTkPrice } from '../sync-listings.mjs';
-import { modelsProblems, SAR_RATE, subsidisedPriceProblems } from '../curate/rules.mjs';
+import { fetchAllRows, fetchJson, landCurrencyHold, MAX_PAGES, PAGE_SIZE, parsePrice, readTkPrice } from '../sync-listings.mjs';
+import { LAND_PRICE_CAP, modelsProblems, SAR_RATE, subsidisedPriceProblems } from '../curate/rules.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 function tree(listings) {
@@ -214,7 +214,8 @@ test('fetchAllRows: a price or price_text that is not a number, a string or null
   }
   // What TK does send: a number, a string or null in `price`; `price_text` the same, or left out.
   const ok = [{ id: 'A', price: 3_552_000 }, { id: 'B', price: 'SAR 1,000,000' }, { id: 'C', price: null }, { id: 'D', price: null, price_text: null },
-    { id: 'E', price: ' ', price_text: 'SAR 2,000,000' }, { id: 'F', price: null, price_text: 2_000_000 }, { id: 'G', price: -100_000 }];
+    { id: 'E', price: ' ', price_text: 'SAR 2,000,000' }, { id: 'F', price: null, price_text: 2_000_000 }, { id: 'G', price: -100_000 }]
+    .map((r) => ({ ...r, status: 'available' }));
   assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: page(ok) })).length, ok.length);
 });
 
@@ -235,7 +236,7 @@ test('fetchAllRows: a row whose id is not a string or a number fails the call, o
   }
   const ok = async (u) => {
     const offset = Number(new URL(u).searchParams.get('offset'));
-    const rows = offset === 0 ? [{ id: 'LND-006', price: null }, { id: 6, price: null }] : [];
+    const rows = offset === 0 ? [{ id: 'LND-006', status: 'available', price: null }, { id: 6, status: 'sold', price: null }] : [];
     return { data: rows, limit: 200, offset, count: rows.length };
   };
   assert.deepEqual((await fetchAllRows('https://tk.example.com/p', { fetchPage: ok })).map((r) => r.id), ['LND-006', 6], 'a string or a number is TK\'s id');
@@ -263,16 +264,49 @@ test('fetchAllRows: a status, currency or virtual_tour_url that is not a string 
     await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row] }) }),
       new RegExp(`row LND-9 has a \`${field}\` that is ${kind}`), `a data: source: ${field} ${JSON.stringify(value)}`);
   }
-  // What TK sends: `status` and `currency` as strings, `virtual_tour_url` a string or null (a fixture may leave them out).
+  // What TK sends: `status` one of its three (below), `currency` a string, `virtual_tour_url` a string or null. A fixture
+  // may leave out `currency` and `virtual_tour_url` (read as none: no currency named, no tour), never `status`.
   const ok = [{ id: 'A', price: null, status: 'available', currency: 'SAR', virtual_tour_url: null },
     { id: 'B', price: null, status: 'sold', currency: 'GBP', virtual_tour_url: 'https://my.matterport.com/show/?m=abcd1234' },
-    { id: 'C', price: null }, { id: 'D', price: null, status: null, currency: null, virtual_tour_url: '' }];
+    { id: 'C', price: null, status: 'reserved' }, { id: 'D', price: null, status: 'Sold', currency: null, virtual_tour_url: '' }];
   const one = async (u) => {
     const offset = Number(new URL(u).searchParams.get('offset'));
     const rows = offset === 0 ? ok : [];
     return { data: rows, limit: 200, offset, count: rows.length };
   };
   assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: one })).length, ok.length);
+});
+
+// Codex review of PR #108, fix round after 90355da (finding 1), and the Claude review of 90355da (non-blocking A): a row
+// without `status`, or with a status TK never sends ("unlisted"), passed every page check, and the sync then left the
+// listing's status as committed: a plot TK no longer lists as available stayed available, with exit 0 and the updates
+// from both pages written. "constructor" and "__proto__" read Object.prototype through STATUS_MAP, and the listing was
+// written with no status or with {}. TK sends `status` on every row, one of available, sold and reserved (tk
+// src/public-properties.js normalizePublicStatus: a row with any other status is dropped before it is sent), so a row
+// without one of them is not TK's answer, and it fails the read like any other page that does not add up.
+test('fetchAllRows: a row without a status, or with one TK never sends, fails the call, on any page', async () => {
+  const twoPages = (row) => async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? tkRows(2) : offset === 2 ? [row] : [];
+    return { data: rows, limit: 2, offset, count: rows.length };
+  };
+  const omitted = { id: 'LND-9', price: 'SAR 9,000,000', currency: 'SAR' };
+  for (const [row, why] of [
+    [omitted, 'has no status (TK sends available, sold or reserved on every row)'],
+    [{ ...omitted, status: null }, 'has no status (TK sends available, sold or reserved on every row)'],
+    ...['', 'unlisted', 'rented', 'Unlisted', 'available ', 'constructor', '__proto__', 'toString', 'hasOwnProperty', 'valueOf']
+      .map((status) => [{ ...omitted, status }, `has the status ${JSON.stringify(status)} (TK sends available, sold or reserved)`]),
+  ]) {
+    const esc = why.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row) }),
+      new RegExp(`^Error: TK page 2 \\(offset 2\\): row LND-9 ${esc}$`), `a later page: ${JSON.stringify(row)}`);
+    await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row] }) }),
+      new RegExp(`row LND-9 ${esc}`), `a data: source: ${JSON.stringify(row)}`);
+  }
+  for (const status of ['available', 'sold', 'reserved', 'SOLD', 'Reserved']) {
+    const rows = await fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages({ ...omitted, status }) });
+    assert.equal(rows.length, 3, status);
+  }
 });
 
 test('fetchAllRows follows the page size TK answers with, and stops on an empty page after a full one', async () => {
@@ -790,6 +824,46 @@ test('a later page whose status, currency or tour is not a string or null stops 
   }
 });
 
+// Codex review of PR #108, fix round after 90355da (finding 1): Codex's case through the real script, a page-2 row for a
+// plot with its status left out or "unlisted": exit 0, the plot kept "available", and the updates from both pages were
+// written. The Claude review of 90355da (non-blocking A): "constructor" and "__proto__" exited 0 and wrote the listing
+// with no status, or with status {}. Each now stops the run before anything is applied.
+test('a later page with a row without a status, or with one TK never sends, stops the run: exit 1, listings.json byte for byte', async () => {
+  for (const [bad, why] of [
+    [{}, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has no status \(TK sends available, sold or reserved on every row\)/],
+    [{ status: 'unlisted' }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has the status "unlisted" \(TK sends available, sold or reserved\)/],
+    [{ status: 'constructor' }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has the status "constructor"/],
+    [{ status: '__proto__' }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has the status "__proto__"/],
+  ]) {
+    const dir = tree([
+      listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
+      listing('BONA-T62', 'LND-62', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    ]);
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+    try {
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(1),
+        { id: 'LND-62', price: 8_000_000, currency: 'SAR', ...bad }], { max: 2 });
+      assert.equal(status, 1, `${why}: ${stderr}${out}`);
+      assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page with the row');
+      assert.match(stderr, FAILED);
+      assert.match(stderr, why);
+      assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // A source that cannot page (a data: URL) is checked the same way.
+  const dir = tree([listing('BONA-T63', 'VIL-63', { type: 'villa', kind: 'house' })]);
+  const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+  try {
+    for (const status of ['constructor', '__proto__', 'unlisted']) {
+      const r = syncRun(dir, dataUrl([{ id: 'VIL-63', status, price: 'SAR 1,250,000' }]));
+      assert.equal(r.status, 1, `${status}: ${r.stderr}${r.stdout}`);
+      assert.match(r.stderr, new RegExp(`^sync FAILED: TK page 1 \\(offset 0\\): row VIL-63 has the status "${status}"`));
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), `${status}: listings.json byte for byte`);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a listing already on request stays as it is when TK still says so: no change, no rewrite', () => {
   const dir = tree([listing('BONA-T23', 'VIL-23', { type: 'villa', kind: 'house', price: { amount: null, currency: 'EUR', from: false, period: null, onRequest: true } })]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
@@ -838,7 +912,7 @@ test('when TK sends a price and a label, the label is read too: its currency cou
       { id: 'LND-72', status: 'available', price: 3_000_000, price_text: 'SAR 3,000,000', currency: 'SAR' },
       { id: 'LND-73', status: 'available', price: 3_000_000, price_text: 'SAR 30,000,000', currency: 'SAR' },
       { id: 'LND-74', status: 'available', price: 'SAR 3,000,000', price_text: 'GBP 3,000,000', currency: 'SAR' },
-      { id: 'LND-75', status: 'available', price: 3_000_000, price_text: 'SAR 3,000 per m²', currency: 'SAR' },
+      { id: 'LND-75', status: 'available', price: 3_000_000, price_text: 'SAR 3,000 per sqm', currency: 'SAR' },
       { id: 'LND-76', status: 'available', price: 3_000_000, price_text: 'Price on request', currency: 'SAR' },
       { id: 'VIL-77', status: 'available', price: 1_250_000, price_text: 'USD 1,250,000', currency: 'SAR' },
       { id: 'VIL-78', status: 'available', price: 1_250_000, price_text: 'SAR 1,250,000 (Starting per unit)', currency: 'SAR' },
@@ -850,7 +924,7 @@ test('when TK sends a price and a label, the label is read too: its currency cou
     assert.match(out, /BONA-T73 price "3000000" \(label "SAR 30,000,000"\) cannot be read in full \(TK's label "SAR 30,000,000" gives another figure: 30,000,000\)/);
     assert.match(out, /BONA-T73 REMOVED — land: TK's price "3000000" \(label "SAR 30,000,000"\) cannot be read in full/);
     assert.match(out, /BONA-T74 REMOVED — land: TK names more than one currency \(SAR, GBP\) in "SAR 3,000,000" \(label "GBP 3,000,000"\)/);
-    assert.match(out, /BONA-T75 REMOVED — land: TK's price "3000000" \(label "SAR 3,000 per m²"\) cannot be read in full \(TK's label "SAR 3,000 per m²" cannot be read in full: a word it does not read/);
+    assert.match(out, /BONA-T75 REMOVED — land: TK's price "3000000" \(label "SAR 3,000 per sqm"\) cannot be read in full \(TK's label "SAR 3,000 per sqm" cannot be read in full: a word it does not read/);
     assert.match(out, /BONA-T76 REMOVED — land: TK's price "3000000" \(label "Price on request"\) cannot be read in full \(TK's label "Price on request" gives no price\)/);
     assert.match(out, /BONA-T77 currency mismatch \(API USD vs local SAR\) — price left unchanged/);
     assert.doesNotMatch(out, /BONA-T7[2789] REMOVED/, out);
@@ -939,7 +1013,7 @@ test('a plot\'s price or label in brackets cannot be read; a label sent alone is
   // `price` null or blank: the label alone is the price, and a plot reads it with the plot's rules.
   for (const price of [null, '', '   ']) {
     for (const [text, why] of [
-      ['SAR 4,500 per m²', /^a word it does not read \(per, m\)$/], ['kwd 5,000,000', /^a word it does not read \(kwd\)$/],
+      ['SAR 4,500 per sqm', /^a word it does not read \(per, sqm\)$/], ['kwd 5,000,000', /^a word it does not read \(kwd\)$/],
       ['40,000,000 dollars', /^a word it does not read \(dollars\)$/], ['SR 4,000,000', /^a word it does not read \(SR\)$/],
       ['ＳＡＲ 4,000,000', /^a word it does not read \(ＳＡＲ\)$/], ['SAR 4,000,000‏', /^a sign it does not read \(U\+200F\)$/],
       ['(SAR 4,000,000)', /^a sign it does not read \(\( \)\)$/], ['SAR 4,000,000+', /^a sign it does not read \(\+\)$/],
@@ -967,7 +1041,7 @@ test('through the real script: a currency field that disagrees, a bracketed labe
       { id: 'LND-91', status: 'available', price: 'SAR 11,000,000', currency: 'GBP' },
       { id: 'LND-92', status: 'available', price: 11_000_000, price_text: '(SAR 11,000,000)', currency: 'SAR' },
       { id: 'LND-93', status: 'available', price: null, price_text: 'kwd 5,000,000', currency: 'SAR' },
-      { id: 'LND-94', status: 'available', price: '', price_text: 'SAR 4,500 per m²', currency: 'SAR' },
+      { id: 'LND-94', status: 'available', price: '', price_text: 'SAR 4,500 per sqm', currency: 'SAR' },
       { id: 'LND-95', status: 'available', price: 4_000_000, price_text: 'SAR 4,000,000', currency: 'SAR' },
       { id: 'LND-96', status: 'available', price: null, price_text: 'SAR 4,000,000', currency: 'SAR' },
       { id: 'VIL-97', status: 'available', price: 1_250_000, price_text: 'SAR 1,250,000', currency: 'GBP' },
@@ -978,7 +1052,7 @@ test('through the real script: a currency field that disagrees, a bracketed labe
     assert.match(out, /BONA-T91 REMOVED — land: TK's price "SAR 11,000,000" cannot be read in full \(TK's currency field GBP disagrees/);
     assert.match(out, /BONA-T92 REMOVED — land: TK's price "11000000" \(label "\(SAR 11,000,000\)"\) cannot be read in full \(TK's label "\(SAR 11,000,000\)" cannot be read in full: a sign it does not read \(\( \)\)\)/);
     assert.match(out, /BONA-T93 REMOVED — land: TK's price "kwd 5,000,000" cannot be read in full \(a word it does not read \(kwd\)\)/);
-    assert.match(out, /BONA-T94 REMOVED — land: TK's price "SAR 4,500 per m²" cannot be read in full \(a word it does not read \(per, m\)\)/);
+    assert.match(out, /BONA-T94 REMOVED — land: TK's price "SAR 4,500 per sqm" cannot be read in full \(a word it does not read \(per, sqm\)\)/);
     assert.match(out, /BONA-T97 currency mismatch \(API GBP vs local SAR\) — price left unchanged/);
     assert.match(out, /BONA-T98 currency mismatch \(API GBP vs local SAR\) — price left unchanged/);
     const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
@@ -988,6 +1062,75 @@ test('through the real script: a currency field that disagrees, a bracketed labe
     assert.equal(after['BONA-T97'].price.amount, 1_000_000, 'a house takes the field GBP: currency mismatch, price left unchanged');
     assert.equal(after['BONA-T98'].price.amount, 1_000_000);
     assert.equal(after['BONA-T99'].price.amount, 1_250_000, 'a house reads a bracketed label as before');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Claude review of 90355da (test gaps): these three mutations passed every test. A square, curly or angle bracket
+// allowed in a plot's price (LAND_SIGNS), the currency field read without trimming it, and the land cap in
+// landCurrencyHold moved from "at or above" to "above".
+test('a plot\'s price in any bracket cannot be read, the currency field is trimmed, and landCurrencyHold holds a plot at the cap itself', () => {
+  for (const text of ['[SAR 11,000,000]', 'SAR [11,000,000]', 'SAR 11,000,000]', '{SAR 11,000,000}', '<SAR 11,000,000>', '⟨SAR 11,000,000⟩',
+    '［SAR 11,000,000］', '﴾SAR 11,000,000﴿', '「SAR 11,000,000」', '【SAR 11,000,000】']) {
+    const p = parsePrice(text, { land: true });
+    assert.match(p?.unreadable ?? '', /^a sign it does not read \(\S( \S)?\)$/u, text);
+    assert.equal('amount' in p, false, `${text}: no amount to misuse`);
+    assert.equal(parsePrice(text)?.amount, 11_000_000, `${text}: a house reads it as before`);
+  }
+  assert.equal(parsePrice('[SAR 11,000,000]', { land: true }).unreadable, 'a sign it does not read ([ ])');
+  // TK's `currency` field, trimmed and in capitals: " SAR " is TK's SAR (the plot keeps its place at TK's figure).
+  for (const [currency, code] of [[' SAR ', 'SAR'], ['sar\t', 'SAR'], [' gbp ', 'GBP'], ['\nEUR', 'EUR']]) {
+    for (const land of [true, false]) {
+      const p = readTkPrice({ price: 3_000_000, price_text: null, currency }, { land }).parsed;
+      assert.deepEqual([p.amount, p.currency], [3_000_000, code], `${JSON.stringify(currency)} (land: ${land})`);
+    }
+  }
+  // The cap is "at or above": a plot TK prices at exactly SAR 50,000,000 eq. in another currency than the listing's is off.
+  assert.equal(landCurrencyHold(LAND_PRICE_CAP, 'SAR'), 'land: TK asks SAR 50,000,000 (50,000,000 SAR eq.), at/above the SAR 50,000,000 cap');
+  assert.equal(landCurrencyHold(LAND_PRICE_CAP - 1, 'SAR'), null);
+  assert.match(landCurrencyHold(4_166_667, 'SAR', 'month') ?? '', /^land: TK asks SAR 4,166,667 \(50,000,004 SAR eq\.\), at\/above/, 'a monthly rent counts for 12 months');
+  assert.equal(landCurrencyHold(4_166_666, 'SAR', 'month'), null);
+  const usdPlot = (id, ref) => listing(id, ref, { type: 'land', kind: 'land', price: { amount: 2_000_000, currency: 'USD', from: false, period: null, onRequest: false } });
+  const dir = tree([usdPlot('BONA-T70', 'LND-70'), usdPlot('BONA-T71', 'LND-71'), usdPlot('BONA-T72', 'LND-72')]);
+  try {
+    const out = sync(dir, [
+      { id: 'LND-70', status: 'available', price: 'SAR 50,000,000', currency: 'SAR' },
+      { id: 'LND-71', status: 'available', price: 'SAR 49,999,999', currency: 'SAR' },
+      { id: 'LND-72', status: 'available', price: 2_100_000, currency: ' USD ' },
+    ]);
+    assert.match(out, /BONA-T70 REMOVED — land: TK asks SAR 50,000,000 \(50,000,000 SAR eq\.\), at\/above the SAR 50,000,000 cap/);
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(after), ['BONA-T71', 'BONA-T72'], 'the plot at the cap itself is off; the one under it stays');
+    assert.equal(after['BONA-T71'].price.amount, 2_000_000, 'a currency change is not applied, as before');
+    assert.equal(after['BONA-T72'].price.amount, 2_100_000, 'the field " USD " is the listing\'s USD: the price is applied');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Claude review of 90355da (non-blocking D): OTHER_DIGIT saw only decimal digits (\p{Nd}), so superscript, circled or
+// other number signs (\p{No}, \p{Nl}: "SAR ¹,⁵⁰⁰,⁰⁰⁰") left no figure, the price read as "no price", and a house went on
+// request. Any number sign other than 0-9 now makes the price unreadable: a house keeps its price, a plot comes off.
+test('superscript, circled or other number signs than 0-9 make a price unreadable: a house keeps its price, a plot comes off', () => {
+  for (const text of ['SAR ¹,⁵⁰⁰,⁰⁰⁰', 'SAR ①,⑤⓪⓪,⓪⓪⓪', '¹¹,⁰⁰⁰,⁰⁰⁰', 'SAR 1,500,000²', 'SAR 450,000 per m²', 'SAR Ⅻ', 'SAR 5,000,000 ½', '₁,₅₀₀,₀₀₀']) {
+    for (const land of [true, false]) {
+      const p = parsePrice(text, { land });
+      assert.equal(p?.unreadable, 'digits other than 0-9', `${text} (land: ${land})`);
+      assert.equal('amount' in p, false, `${text}: no amount to misuse`);
+    }
+  }
+  const dir = tree([
+    listing('BONA-T73', 'VIL-73', { type: 'villa', kind: 'house', price: { amount: 7_150_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    listing('BONA-T74', 'LND-74', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+  ]);
+  try {
+    const out = sync(dir, [
+      { id: 'VIL-73', status: 'available', price: 'SAR ¹,⁵⁰⁰,⁰⁰⁰', currency: 'SAR' },
+      { id: 'LND-74', status: 'available', price: 'SAR ①⓪,⓪⓪⓪,⓪⓪⓪', currency: 'SAR' },
+    ]);
+    assert.match(out, /sync: BONA-T73 price "SAR ¹,⁵⁰⁰,⁰⁰⁰" cannot be read in full \(digits other than 0-9\) — price left unchanged/);
+    assert.match(out, /BONA-T74 REMOVED — land: TK's price "SAR ①⓪,⓪⓪⓪,⓪⓪⓪" cannot be read in full \(digits other than 0-9\)/);
+    assert.doesNotMatch(out, /on request/, 'no price is cleared');
+    const after = read(dir);
+    assert.deepEqual(after.map((l) => l.id), ['BONA-T73']);
+    assert.deepEqual(after[0].price, { amount: 7_150_000, currency: 'SAR', from: false, period: null, onRequest: false }, 'the house keeps its price');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -1180,7 +1323,7 @@ test('a plot TK prices in GBP, or in any currency SAR_RATE knows, is checked aga
 // Codex review of PR #108, round 6 (and the Claude review of e071b73, non-blocking 1): a plot priced "kwd 5,000,000" went
 // on the site at SAR 5m. A lowercase code that SAR_RATE has no rate for is not read as a currency (lowercase "all",
 // "top", "try", "mad" and "cup" are ISO codes too), so TK's `currency` field, always SAR, applied. The same for currency
-// words ("13,000,000 euros"), short forms ("KD", "RO") and a price per square metre ("SAR 4,500 per m²"). The owner's land
+// words ("13,000,000 euros"), short forms ("KD", "RO") and a price per square metre ("SAR 4,500 per sqm"; "m²" is a number sign since the Claude review of 90355da). The owner's land
 // rule (2026-09-06) wants a plot off the site unless its price is read for sure, so for a plot the parser now reads only
 // the figure, a currency (currenciesIn) and TK's own price words (PRICE_WORDS: "from", "starting", "net", ...); any other
 // word makes the price unreadable and the plot comes off. A house is read as before: it has no cap, and a word there
@@ -1188,7 +1331,7 @@ test('a plot TK prices in GBP, or in any currency SAR_RATE knows, is checked aga
 test('for a plot, the price parser reads no word it does not know', () => {
   for (const [text, words] of [
     ['kwd 5,000,000', 'kwd'], ['13,000,000 euros', 'euros'], ['11,000,000 pounds', 'pounds'], ['2,000,000 dollars', 'dollars'],
-    ['KD 1,500,000', 'KD'], ['RO 6,000,000', 'RO'], ['SAR 4,500 per m²', 'per, m'], ['SAR 4,500/sqm', 'sqm'],
+    ['KD 1,500,000', 'KD'], ['RO 6,000,000', 'RO'], ['SAR 4,500 per square metre', 'per, square, metre'], ['SAR 4,500/sqm', 'sqm'],
     ['SAR 5,000,000 all inclusive', 'all, inclusive'], ['5,000,000 ريال', 'ريال'], ['US$ 2,000,000', 'US'],
   ]) {
     const p = parsePrice(text, { land: true });
@@ -1275,7 +1418,7 @@ test('a currency sign the parser does not map, a minus before the currency, or d
     }
   }
   for (const [text, signs] of [['Price - SAR 2,000,000', '-'], ['Starting - SAR 1,000,000', '-'], ['SAR 5,000,000+', '+'], ['SAR 5,000,000 *', '*'],
-    ['EUR/SAR 2,000,000', '/'], ['# SAR 2,000,000', '#'], ['SAR\u200F 5,000,000', 'U+200F'], ['SAR 5,000,000 ½', 'U+00BD'], ['* SAR 5,000,000 +', '* +']]) {
+    ['EUR/SAR 2,000,000', '/'], ['# SAR 2,000,000', '#'], ['SAR\u200F 5,000,000', 'U+200F'], ['SAR 5,000,000\u200B', 'U+200B'], ['* SAR 5,000,000 +', '* +']]) {
     const p = parsePrice(text, { land: true });
     assert.equal(p?.unreadable, `a sign it does not read (${signs})`, text);
     assert.equal('amount' in p, false, `${text}: no amount to misuse`);

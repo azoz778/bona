@@ -18,6 +18,7 @@ test("bona-api accepts the built catalogue whole, and it serves every listing th
   const served = applyPublished(listings, byId);
   assert.equal(served.length, listings.length, 'bona-api drops none of them');
   for (const l of listings) {
-    assert.deepEqual(byId.get(l.id), { status: l.status, price: l.price ?? null }, `${l.id}: the catalogue's price and status are the built ones`);
+    assert.deepEqual(byId.get(l.id), { status: l.status, category: l.category, type: l.type, price: l.price ?? null },
+      `${l.id}: the catalogue's price, status, category and type are the built ones`);
   }
 });

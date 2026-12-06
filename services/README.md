@@ -372,9 +372,14 @@ the API reads the live site's `/social-catalogue.json` (every built listing) at 
 every 10 minutes (after a
 failure, the next request that comes 1 minute later or more tries again) and serves each
 committed listing the site lists, with the site's price and status; a listing the site does
-not list is not served (taken off by the sync, or committed after the last build). The last
-good catalogue is kept in `$BONA_DATA/published-listings.json` (id, status and price only),
-and a restart starts from it, so a plot the site took off stays off while the site cannot be
+not list is not served (taken off by the sync, or committed after the last build). A
+catalogue is used whole or not at all: one with a price the site's validator refuses (a
+currency, period or Sakani price `validate.mjs` would not build) or a plot at or above the
+land cap is a failed refresh, and a committed plot is served only at a price under the cap
+(the rules are copied into `lib/published-listings.mjs`, since the VPS checkout has no
+`scripts/`; `scripts/test/published-listings-parity.test.mjs` holds them to the site's). The last
+good catalogue is kept in `$BONA_DATA/published-listings.json` (id, status, category, type
+and price only), and a restart starts from it, so a plot the site took off stays off while the site cannot be
 reached. With no catalogue yet and no kept one (the first start) it serves the file without
 its land plots until the site answers: a plot is the one kind the sync takes off (the land
 cap, no published price), and only the site knows which plots it shows. A failed refresh
