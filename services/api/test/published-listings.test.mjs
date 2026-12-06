@@ -89,8 +89,25 @@ test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is
     'an amount of null, not on request': { ...good, listings: [{ ...good.listings[0], price: price(null) }] },
     'an amount of null, no onRequest flag': { ...good, listings: [{ ...good.listings[0], price: (({ onRequest: _, ...rest }) => rest)(price(null)) }] },
     'a price of null': { ...good, listings: [{ ...good.listings[0], price: null }] },
+    // Codex review of PR #108, fix round after ac562cc (finding 4): a price without `onRequest` was read as a quote, so a
+    // stored amount the site hides ("Price on request") became "SAR 7,150,000". validate.mjs (price rules) needs
+    // `onRequest` and `from` as Booleans and `period` as null, "year" or "month" on every listing, so the site builds
+    // no such price (Claude review of ac562cc: `from` and `period` were optional here too).
+    'a price without an onRequest flag': { ...good, listings: [{ ...good.listings[0], price: (({ onRequest: _, ...rest }) => rest)(price(7_150_000)) }] },
+    'an onRequest flag of null': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { onRequest: null }) }] },
+    'an onRequest flag that is a string': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { onRequest: 'false' }) }] },
+    'an onRequest flag that is a number': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { onRequest: 0 }) }] },
+    'a price without a from flag': { ...good, listings: [{ ...good.listings[0], price: (({ from: _, ...rest }) => rest)(price(7_150_000)) }] },
+    'a from flag that is a string': { ...good, listings: [{ ...good.listings[0], price: price(7_150_000, { from: 'false' }) }] },
+    'a price without a period': { ...good, listings: [{ ...good.listings[0], price: (({ period: _, ...rest }) => rest)(price(7_150_000)) }] },
   };
   for (const [why, value] of Object.entries(bad)) assert.throws(() => parseCatalogue(value), /catalogue/, why);
+  assert.throws(() => parseCatalogue(bad['a price without an onRequest flag']), /catalogue: BONA-001 price flags$/);
+  assert.throws(() => parseCatalogue(bad['a price without a period']), /catalogue: BONA-001 price period$/);
+  // What the site builds passes: every flag present, a rent's period, an on-request price with or without an amount.
+  for (const p of [price(7_150_000), price(90_000, { period: 'year' }), price(9_000, { period: 'month', from: true }), price(null, { onRequest: true }), price(7_150_000, { onRequest: true })]) {
+    assert.deepEqual(parseCatalogue(catalogue([committed('BONA-001', { price: p })])).get('BONA-001').price, p, JSON.stringify(p));
+  }
 });
 
 test('applyPublished: price and status from the site, everything else from listings.json; a listing the site does not list is not served', () => {
@@ -437,6 +454,39 @@ test('a catalogue price with no amount that is not on request is a failed refres
     const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t });
     assert.deepEqual(restarted.current().get('BONA-005'), { status: 'available', price: price(7_150_000) }, 'the cache kept the confirmed quote');
     fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt: new Date(t).toISOString(), listings: [{ id: 'BONA-005', status: 'available', price: noAmount.listings[0].price }] }));
+    const logs2 = [];
+    const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t, log: (o) => logs2.push(o) });
+    assert.equal(again.version(), 0);
+    assert.deepEqual(logs2[0], { level: 'warn', evt: 'listings.published_cache_failed', reason: 'invalid' });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108, fix round after ac562cc (finding 4): a refresh whose price had only `onRequest: true` removed,
+// with the amount the site hides still stored, turned bona-api's "Price on request" into "SAR 7,150,000", and the cache
+// kept it across a restart. validate.mjs needs the flag as a Boolean, so such a catalogue is a failed refresh now.
+test('a catalogue price without its onRequest flag is a failed refresh: "on request" stays, in memory, on disk and after a restart', async () => {
+  const dir = scratch();
+  try {
+    const cacheFile = path.join(dir, 'published-listings.json');
+    let t = 9_000_000;
+    const good = catalogue([committed('BONA-006', { price: price(7_150_000, { onRequest: true }) })]);
+    const noFlag = structuredClone(good);
+    delete noFlag.listings[0].price.onRequest;
+    assert.throws(() => parseCatalogue(noFlag), /catalogue: BONA-006 price flags$/);
+    const logs = [];
+    const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([good, noFlag]).fetch, now: () => t, log: (o) => logs.push(o) });
+    assert.equal(await feed.refresh(), true);
+    t += REFRESH_MS;
+    assert.equal(await feed.refresh(), false, 'not a good refresh');
+    assert.deepEqual([logs.at(-1).evt, logs.at(-1).reason], ['listings.published_failed', 'invalid']);
+    assert.equal(feed.current().get('BONA-006').price.onRequest, true, 'still on request');
+    const inv = createInventory({ file: '/virtual.json', read: () => [committed('BONA-006', { price: price(7_150_000, { onRequest: true }) })], published: feed });
+    assert.equal(inv.exact('BONA-006').price.onRequest, true, 'bona-api says "on request", as the site does');
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings[0].price.onRequest, true, 'the cache keeps it too');
+    const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t });
+    assert.equal(restarted.current().get('BONA-006').price.onRequest, true, 'after a restart too');
+    // A cache holding the price without its flag is not read back.
+    fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt: new Date(t).toISOString(), listings: [{ id: 'BONA-006', status: 'available', price: noFlag.listings[0].price }] }));
     const logs2 = [];
     const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t, log: (o) => logs2.push(o) });
     assert.equal(again.version(), 0);

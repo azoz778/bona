@@ -67,25 +67,27 @@ export function catalogueUrl(siteUrl) {
 }
 
 const isAmount = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
-const optionalBool = (v) => v === undefined || typeof v === 'boolean';
 
 /**
  * The price exactly as the site prints it (src/lib/i18n.ts formatPrice), or a CatalogueError. The bar is the site's own
- * validator (scripts/curate/validate.mjs), never stricter: a catalogue the site builds is one bona-api accepts (the dist
- * test test/published-listings-catalogue.test.mjs holds that). The price is an object (validate.mjs rejects null), its
- * amount a number or null, and a number > 0 unless the price is on request (an on-request price may carry any number:
- * the site prints none). Codex review of PR #108, fix round after 500a6c0: a price with its amount left out (or null)
- * and onRequest false passed, so a confirmed SAR 7,150,000 quote became "Price on request", and the refresh counted as a
- * good one; a price of null did the same. The site builds neither.
+ * validator (scripts/curate/validate.mjs, its price rules), never stricter: a catalogue the site builds is one bona-api
+ * accepts (the dist test test/published-listings-catalogue.test.mjs holds that). The price is an object (validate.mjs
+ * rejects null) with `onRequest` and `from` as Booleans, `period` null, "year" or "month", its amount a number or null,
+ * and a number > 0 unless the price is on request (an on-request price may carry any number: the site prints none).
+ * Codex review of PR #108, fix round after 500a6c0: a price with its amount left out (or null) and onRequest false
+ * passed, so a confirmed SAR 7,150,000 quote became "Price on request", and the refresh counted as a good one; a price of
+ * null did the same. Fix round after ac562cc: a price with `onRequest` left out passed as a quote, so an on-request
+ * listing whose amount the site hides was quoted at that amount (and `from` and `period` could be left out too, which
+ * validate.mjs refuses). The site builds none of these.
  */
 function checkPrice(p, id) {
   if (typeof p !== 'object' || p === null || Array.isArray(p)) throw new CatalogueError('invalid', `${id} price is not an object`);
+  if (typeof p.onRequest !== 'boolean' || typeof p.from !== 'boolean') throw new CatalogueError('invalid', `${id} price flags`);
   const amountOk = (p.amount === null || (typeof p.amount === 'number' && Number.isFinite(p.amount)))
-    && (p.onRequest === true || isAmount(p.amount));
+    && (p.onRequest || isAmount(p.amount));
   if (!amountOk) throw new CatalogueError('invalid', `${id} price amount`);
   if (!(typeof p.currency === 'string' && /^[A-Z]{3}$/.test(p.currency))) throw new CatalogueError('invalid', `${id} price currency`);
-  if (!optionalBool(p.from) || !optionalBool(p.onRequest)) throw new CatalogueError('invalid', `${id} price flags`);
-  if (!(p.period === null || p.period === undefined || PERIODS.has(p.period))) throw new CatalogueError('invalid', `${id} price period`);
+  if (!(p.period === null || PERIODS.has(p.period))) throw new CatalogueError('invalid', `${id} price period`);
   if (!(p.subsidisedAmount === null || p.subsidisedAmount === undefined || isAmount(p.subsidisedAmount))) throw new CatalogueError('invalid', `${id} subsidised amount`);
   return { ...p };
 }

@@ -3,8 +3,8 @@
 // Node 22+, ESM, no dependencies. The API is paged; the sync reads every page (fetchAllRows).
 // Any failure exits 1 and leaves listings.json as it was (owner decision 6 Dec 2026 on PR #108, "Stop the deploy"):
 // a page that fails (HTTP error, no answer in time, a body that is not JSON), a page sequence that does not add up, a row
-// that is not TK's (no id, no price field, a price that is not a number, a string or null) or a list that moved while it
-// was read (fetchAllRows), or a crash. deploy.yml
+// that is not TK's (no id, no price field, an id, price, status, currency or tour of a type TK never sends) or a list
+// that moved while it was read (fetchAllRows), or a crash. deploy.yml
 // runs this before it builds and does not catch the exit code, so the deploy stops and the live site, and the catalogue
 // bona-api reads from it, stay as they were until a run reads the whole list.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
@@ -63,8 +63,8 @@ export function currenciesIn(text) {
 export const MIN_PRICE = 1_000;
 /**
  * The words a plot's price may carry besides its figure and its currency (parsePrice, `land`): TK's own words around a
- * price ("starting from SAR 1,200,000", "SAR 6,200,000 net", "SAR 550,000 (Starting)"), none of which changes the figure
- * or the currency.
+ * price ("starting from SAR 1,200,000", "SAR 6,200,000 net", "Price: SAR 2,000,000 only"), none of which changes the
+ * figure or the currency. (A house may also carry them in brackets, "SAR 550,000 (Starting)"; a plot may not, LAND_SIGNS.)
  */
 export const PRICE_WORDS = new Set(['from', 'starting', 'starts', 'start', 'price', 'asking', 'total', 'net', 'only']);
 /** One whole figure: digits with commas in groups of three ("8,499,000") or without ("3552000"), and a decimal part. */
@@ -89,9 +89,11 @@ const CURRENCY_NEXT = String.raw`(?:(?<!\p{L})\p{L}{2,3}(?!\p{L})|\p{Sc})`;
 const MINUS_BEFORE = new RegExp(String.raw`${DASH}\s*$|${DASH}(?:${CURRENCY_NEXT}\s*)+$|(?:^|[^\p{L}\s])\s*${DASH}\s*(?:${CURRENCY_NEXT}\s*)+$`, 'u');
 /**
  * For a plot (parsePrice, `land`), every character other than letters (each word checked on its own), white space, the
- * figure's digits, "," and ".", brackets, a colon and €, £ and $: a dash, a plus, a slash, an invisible mark ...
+ * figure's digits, "," and ".", a colon and €, £ and $: a dash, a plus, a slash, an invisible mark, a bracket ...
+ * Codex review of PR #108, fix round after ac562cc: brackets were read, so the label "(SAR 11,000,000)", which an
+ * accountant reads as minus 11 million, confirmed the price 11000000. For a plot a bracket now makes the price unreadable.
  */
-const LAND_SIGNS = /[^\p{L}\s0-9.,():€£$]/gu;
+const LAND_SIGNS = /[^\p{L}\s0-9.,:€£$]/gu;
 /** A sign as a log line shows it: itself when it is visible punctuation or a symbol, else its code point ("U+200F"). */
 const shownSign = (c) => (/[\p{P}\p{S}]/u.test(c) ? c : `U+${c.codePointAt(0).toString(16).toUpperCase().padStart(4, '0')}`);
 
@@ -114,8 +116,8 @@ const shownSign = (c) => (/[\p{P}\p{S}]/u.test(c) ? c : `U+${c.codePointAt(0).to
  * SAR 100,000); round 7: "￡11,000,000" (GBP 11m, SAR 52.25m) went on as SAR 11m.
  *
  * `land` (a plot): any word other than a currency currenciesIn reads and PRICE_WORDS makes the price unreadable too, and
- * so does any sign other than the figure's own ("," and "."), brackets, a colon and €, £ and $ (LAND_SIGNS: a dash, a
- * plus, a slash, an invisible mark; round 7).
+ * so does any sign other than the figure's own ("," and "."), a colon and €, £ and $ (LAND_SIGNS: a dash, a plus, a
+ * slash, an invisible mark, round 7; a bracket, fix round after ac562cc).
  * Codex review of PR #108, round 6 (and the Claude review of e071b73): "kwd 5,000,000" read as SAR 5m (a lowercase code
  * with no rate in SAR_RATE is no currency: "all", "top", "try", "mad" and "cup" are ISO codes too), and so did currency
  * words ("13,000,000 euros"), short forms ("KD", "RO") and a price per square metre ("SAR 4,500 per m²"). The owner's land
@@ -164,10 +166,15 @@ export function parsePrice(text, { land = false } = {}) {
   return { amount, currency: currencies[0] ?? null, currencies };
 }
 
+/** TK's `currency` field on every row today: its table has no currency column, so tk src/public-properties.js sends
+ * `row.currency || 'SAR'`. */
+export const TK_DEFAULT_CURRENCY = 'SAR';
+
 /**
- * The price on a TK row: { parsed, shown } (`parsed` = parsePrice's answer, `shown` = the text a log line quotes).
- * `price` first, as before; an empty one falls back to `price_text`, TK's pre-formatted label (its table has neither
- * column today, so the label is always null: tk src/public-properties.js).
+ * The price on a TK row: { parsed, shown } (`parsed` = parsePrice's answer with `currency` settled against TK's
+ * `currency` field, `shown` = the text a log line quotes). `price` first, as before; an empty one falls back to
+ * `price_text`, TK's pre-formatted label (its table has neither column today, so the label is always null:
+ * tk src/public-properties.js).
  *
  * When TK sends both, the label is read too. Codex review of PR #108, fix round after 500a6c0: `price` 11000000 (a bare
  * number, no currency) with the label "GBP 11,000,000" put a plot on the site at SAR 11m, TK's default currency, and
@@ -175,8 +182,20 @@ export function parsePrice(text, { land = false } = {}) {
  * currency checks in main() then apply), and for a plot (`land`) the label must give the same figure, read for sure: a
  * label with another figure, with none, or with one the parser cannot read in full makes the price unreadable, and the
  * plot comes off (the owner's land rule). A house keeps the figure of `price` (no cap applies to it).
+ *
+ * The currency (withCurrencyField): the one the price or its label names, else TK's `currency` field, else none. A
+ * currency the text names overrides the field's default SAR (Codex round 4: TK sends SAR on every row, so a GBP price
+ * read as SAR). Codex review of PR #108, fix round after ac562cc: `price` 11000000, the label "SAR 11,000,000" and the
+ * field GBP put a plot on the site at SAR 11m (GBP 11m is SAR 52.25m). A field other than SAR that disagrees with a
+ * currency the text names is a conflict the sync cannot settle: a plot's price is unreadable (the plot comes off), and a
+ * house takes the field, as TK's own statement of its currency.
  */
 export function readTkPrice(api, { land = false } = {}) {
+  return withCurrencyField(readTkText(api, land), api.currency, land);
+}
+
+/** readTkPrice before the currency field: the price, its label, and for a plot the label's agreement. */
+function readTkText(api, land) {
   const blank = (v) => v == null || (typeof v === 'string' && !v.trim());
   const quote = (v) => JSON.stringify(String(v).trim());
   if (blank(api.price)) return { parsed: parsePrice(api.price_text, { land }), shown: quote(api.price_text) };
@@ -193,6 +212,23 @@ export function readTkPrice(api, { land = false } = {}) {
     return { parsed: { unreadable: `TK's label ${quote(api.price_text)} ${why}`, currency, currencies }, shown };
   }
   return { parsed: { ...parsed, currency, currencies }, shown };
+}
+
+/**
+ * A price read (readTkText) with its currency settled against TK's `currency` field (readTkPrice): `currencies` stays
+ * the ones the text names. No price, or one that cannot be read, is left as it is.
+ */
+function withCurrencyField({ parsed, shown }, value, land) {
+  if (!parsed || parsed.unreadable) return { parsed, shown };
+  const field = typeof value === 'string' && value.trim() ? value.trim().toUpperCase() : null;
+  const named = parsed.currencies;
+  if (field && field !== TK_DEFAULT_CURRENCY && named.some((c) => c !== field)) {
+    if (land) {
+      return { parsed: { unreadable: `TK's currency field ${field} disagrees with the currency its price names (${named.join(', ')})`, currency: null, currencies: named }, shown };
+    }
+    return { parsed: { ...parsed, currency: field }, shown };
+  }
+  return { parsed: { ...parsed, currency: parsed.currency ?? field }, shown };
 }
 
 /**
@@ -251,7 +287,14 @@ export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
 const isTkPrice = (v) => v === null || typeof v === 'string' || typeof v === 'number';
 /** What TK sends as a row's id: a string (all 69 rows on 6 Dec 2026), a number at most. */
 const isTkId = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
-const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'number' ? 'a number that is not finite' : typeof v === 'object' ? 'an object' : `a ${typeof v}`);
+/**
+ * The other fields the sync reads, and what TK sends in them (tk src/public-properties.js): `status` (one of available,
+ * sold, reserved) and `currency` (`row.currency || 'SAR'`) as strings, `virtual_tour_url` a string or null.
+ */
+const TK_TEXT_FIELDS = ['status', 'currency', 'virtual_tour_url'];
+const isTkText = (v) => v === null || typeof v === 'string';
+const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'number' ? (Number.isFinite(v) ? 'a number' : 'a number that is not finite')
+  : typeof v === 'object' ? 'an object' : `a ${typeof v}`);
 
 /**
  * A page's rows, checked: a data array, every row with an id and a `price` field, no id twice. Throws fail(why). TK sends
@@ -260,7 +303,10 @@ const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'number' ? '
  * `price` or `price_text` that is not a number, a string or null (Codex review of PR #108, fix round after f99b9b2: an
  * object for a villa's price and a Boolean for a plot's read as "no price": the villa went on request, the plot came off),
  * or an id that is not a string or a number (fix round after 500a6c0: String() turned the id ["LND-006"] into the real
- * plot's id, and a later page took the plot off with exit 0).
+ * plot's id, and a later page took the plot off with exit 0), or a `status`, `currency` or `virtual_tour_url` that is not
+ * a string or null (fix round after ac562cc: String() read the status ["sold"] and the currency ["SAR"], and a later page
+ * set a plot sold and applied its price with exit 0). Every field the sync reads is checked here, on every page, before
+ * any row is used.
  */
 function pageRows(list, fail) {
   if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
@@ -273,6 +319,9 @@ function pageRows(list, fail) {
     if (!Object.hasOwn(r, 'price')) throw fail(`row ${id} has no price field (TK sends \`price\` on every row, null for none)`);
     for (const k of ['price', 'price_text']) {
       if (Object.hasOwn(r, k) && !isTkPrice(r[k])) throw fail(`row ${id} has a \`${k}\` that is ${kindOf(r[k])} (TK sends a number, a string or null)`);
+    }
+    for (const k of TK_TEXT_FIELDS) {
+      if (Object.hasOwn(r, k) && !isTkText(r[k])) throw fail(`row ${id} has a \`${k}\` that is ${kindOf(r[k])} (TK sends a string or null)`);
     }
     ids.add(id);
   });
@@ -347,9 +396,9 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
  *
  * Anything else throws too, naming the page and its offset (owner decision 6 Dec 2026: any page that fails stops the
  * deploy): a page that fails (fetchPage throws), an answer without TK's whole envelope (a bare list, or no integer
- * `limit`, `offset` or `count`), a row without an id or without a `price` field, a `price` or `price_text` that is not
- * a number, a string or null, an id twice, an offset TK did not
- * honour, a `limit` larger than the page size asked for, a `count` that is not the rows on the page, more rows than
+ * `limit`, `offset` or `count`), a row without an id or without a `price` field, an id that is not a string or a number,
+ * a `price` or `price_text` that is not a number, a string or null, a `status`, `currency` or `virtual_tour_url` that is
+ * not a string or null, an id twice, an offset TK did not honour, a `limit` larger than the page size asked for, a `count` that is not the rows on the page, more rows than
  * `limit`, rows after a short page, rows on the page after `maxPages` pages (that page is always asked for, so a list
  * of exactly `maxPages` full pages ends on it; Codex review of PR #108, round 7), or a list with no row at all. Only a
  * source that cannot page (a data: URL in the tests) is the whole list in one request, a bare array or `{ data }` (its
@@ -443,7 +492,8 @@ async function main() {
     const priceBefore = structuredClone(l.price);
     const problemsBefore = priceProblems(l);
     const priceChanges = [];
-    const apiCurrency = (parsed && parsed.currency) || (api.currency ? String(api.currency).toUpperCase() : null);
+    // The currency the price or its label names, else TK's `currency` field (readTkPrice settles the two).
+    const apiCurrency = parsed ? parsed.currency : null;
     if (parsed && parsed.currencies.length > 1 && isLandKind(l)) {
       // "EUR 2,000,000 (SAR 8,100,000)", "EUR/SAR 2,000,000": the parser cannot tell which currency the figure is in,
       // so the cap cannot be checked. Fail closed for a plot; a house keeps the first currency (no cap applies).
