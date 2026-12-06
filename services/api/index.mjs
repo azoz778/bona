@@ -291,7 +291,8 @@ const isPlainTextContentType = (value) => /^text\/plain\s*(?:;|$)/i.test(String(
 export function createApp(options = {}) {
   const cfg = options.config ?? loadConfig();
   const log = options.log ?? ((obj) => jsonLog(obj.level ?? 'info', obj));
-  // The live site's price and status for each listing (lib/published-listings.mjs), when cfg.publishedListings is on.
+  // The live site's price and category for each listing, available only when the committed file agrees
+  // (lib/published-listings.mjs), when cfg.publishedListings is on.
   // The last good catalogue is kept in BONA_DATA, so a restart while the site is unreachable starts from it.
   const publishedListings = options.publishedListings ?? (cfg.publishedListings ? createPublishedListings({
     siteUrl: cfg.siteUrl, log, cacheFile: cfg.dataDir ? path.join(cfg.dataDir, PUBLISHED_CACHE_FILE) : null,
