@@ -2,9 +2,10 @@
 //
 // public/ is copied into dist/ whole, and two of its folders hold files keyed to one listing that stay there when the
 // listing is not on the site:
-//   - public/land/<PLOT>.jpg and <PLOT>-z15.jpg: a pin-centred satellite still pair for every curated plot, published
-//     or not (d39dc1a, 5 Sep 2026: land plots curated but not published, by owner decision; LND-011..014 are over the
-//     land cap). GitHub Pages served them to anyone with the URL (Codex review of PR #108);
+//   - public/land/<PLOT>.jpg and <PLOT>-z15.jpg: a pin-centred satellite still pair for every curated plot under the
+//     land cap, published or not (d39dc1a, 5 Sep 2026: land plots curated but not published, by owner decision; the
+//     stills of the plots over the cap left the repo in #110). GitHub Pages served them to anyone with the URL (Codex
+//     review of PR #108);
 //   - public/social/property/<BONA-ID>/: the cards the social publishers post, for a listing the deploy's TK sync can
 //     take off at build time (the land cap; a plot without a published price).
 // The astro:build:done hook in astro.config.mjs removes from dist/ every still that no listing in the listings.json

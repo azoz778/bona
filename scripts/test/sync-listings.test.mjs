@@ -192,6 +192,32 @@ test('fetchAllRows: a row without a price field fails the call', async () => {
     'a null price is a price field: TK saying it has none');
 });
 
+// Codex review of PR #108, fix round after f99b9b2 (finding 1): pageRows checked only that a row has a `price` key, so an
+// object or a Boolean there read as "no price". TK sends `price` and `price_text` as a number, a string or null (tk
+// src/public-properties.js: "numeric or string price", `row.price ?? null`); anything else is not TK's answer.
+test('fetchAllRows: a price or price_text that is not a number, a string or null fails the call', async () => {
+  const page = (data) => async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? data : [];
+    return { data: rows, limit: 200, offset, count: rows.length };
+  };
+  for (const [row, why] of [
+    [{ id: 'VIL-9', status: 'available', price: { amount: 7_150_000, currency: 'SAR' } }, /^Error: TK page 1 \(offset 0\): row VIL-9 has a `price` that is an object \(TK sends a number, a string or null\)$/],
+    [{ id: 'LND-9', status: 'available', price: true }, /row LND-9 has a `price` that is a boolean/],
+    [{ id: 'LND-9', status: 'available', price: false }, /row LND-9 has a `price` that is a boolean/],
+    [{ id: 'LND-9', status: 'available', price: ['SAR 9,000,000'] }, /row LND-9 has a `price` that is an array/],
+    [{ id: 'LND-9', status: 'available', price: null, price_text: { en: 'SAR 9,000,000' } }, /row LND-9 has a `price_text` that is an object/],
+    [{ id: 'LND-9', status: 'available', price: ' ', price_text: false }, /row LND-9 has a `price_text` that is a boolean/],
+  ]) {
+    await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: page([...tkRows(2), row]) }), why, JSON.stringify(row));
+    await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row] }) }), why, `a data: source too: ${JSON.stringify(row)}`);
+  }
+  // What TK does send: a number, a string or null in `price`; `price_text` the same, or left out.
+  const ok = [{ id: 'A', price: 3_552_000 }, { id: 'B', price: 'SAR 1,000,000' }, { id: 'C', price: null }, { id: 'D', price: null, price_text: null },
+    { id: 'E', price: ' ', price_text: 'SAR 2,000,000' }, { id: 'F', price: null, price_text: 2_000_000 }, { id: 'G', price: -100_000 }];
+  assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: page(ok) })).length, ok.length);
+});
+
 test('fetchAllRows follows the page size TK answers with, and stops on an empty page after a full one', async () => {
   const tk = tkPages(tkRows(6), { max: 3 });
   const rows = await fetchAllRows('https://tk.example.com/api/public/properties', { fetchPage: tk.fetchPage });
@@ -628,6 +654,37 @@ test('a row without a price field stops the run (a data: source too): exit 1, li
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Codex review of PR #108, fix round after f99b9b2 (finding 1): on a later page, an object for a villa's price and a
+// Boolean for a plot's exited 0: the villa went "on request" and the plot came off, from an answer TK never sends. Such a
+// row stops the run, as a row without a price field does: exit 1, listings.json byte for byte.
+test('a row whose price or price_text is not a number, a string or null stops the run (a later page): exit 1, listings.json byte for byte', async () => {
+  const good = { 'VIL-61': { id: 'VIL-61', status: 'available', price: 'SAR 7,150,000' }, 'LND-62': { id: 'LND-62', status: 'available', price: 'SAR 9,500,000' } };
+  for (const [bad, why] of [
+    [{ 'VIL-61': { id: 'VIL-61', status: 'available', price: { amount: 7_000_000, currency: 'SAR' } } }, /^sync FAILED: TK page 2 \(offset 2\): row VIL-61 has a `price` that is an object/],
+    [{ 'LND-62': { id: 'LND-62', status: 'available', price: true } }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has a `price` that is a boolean/],
+    [{ 'VIL-61': { id: 'VIL-61', status: 'available', price: { amount: 7_000_000 } }, 'LND-62': { id: 'LND-62', status: 'available', price: true } },
+      /^sync FAILED: TK page 2 \(offset 2\): row VIL-61 has a `price` that is an object/],
+    [{ 'LND-62': { id: 'LND-62', status: 'available', price: null, price_text: { en: 'SAR 9,500,000' } } }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has a `price_text` that is an object/],
+  ]) {
+    const dir = tree([
+      listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
+      listing('BONA-T61', 'VIL-61', { type: 'villa', kind: 'house', price: { amount: 7_150_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+      listing('BONA-T62', 'LND-62', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    ]);
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+    try {
+      const page2 = { ...good, ...bad };
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(1), page2['VIL-61'], page2['LND-62']], { max: 2 });
+      assert.equal(status, 1, `${why}: ${stderr}${out}`);
+      assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page with the row');
+      assert.match(stderr, FAILED);
+      assert.match(stderr, why);
+      assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
 test('a listing already on request stays as it is when TK still says so: no change, no rewrite', () => {
   const dir = tree([listing('BONA-T23', 'VIL-23', { type: 'villa', kind: 'house', price: { amount: null, currency: 'EUR', from: false, period: null, onRequest: true } })]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
@@ -743,6 +800,15 @@ test('the price parser reads one whole figure, or says why it cannot', () => {
     ['SAR - 100,000', 'a minus sign before the figure'], ['SAR –  100,000', 'a minus sign before the figure'], ['- 100,000', 'a minus sign before the figure'],
     ['٥٥٬٠٠٠٬٠٠٠ ريال', 'Arabic-Indic digits'], ['SAR ٥٥ مليون', 'Arabic-Indic digits'],
     ['SAR 55', 'a figure under 1,000'], ['EUR 13.000', 'a figure under 1,000'], ['SAR 7.5', 'a figure under 1,000'], [55, 'a figure under 1,000'],
+    // Claude review of f99b9b2 (non-blocking 1): three digits after the point may be a thousands group ("60,000.000" for
+    // 60 million), so the figure cannot be read for sure. Two (fils) or four are no such group.
+    ['SAR 60,000.000', 'three digits after the decimal point'], ['SAR 60000.000', 'three digits after the decimal point'],
+    ['60,000.000', 'three digits after the decimal point'], ['GBP 2,000,000.000', 'three digits after the decimal point'],
+    ['SAR 9,500,000.500 (Starting)', 'three digits after the decimal point'],
+    // Codex review of PR #108, fix round after f99b9b2 (finding 2): a negative number was "no price", so a house went
+    // "on request" on it while the text "SAR -100,000" kept its price. Both are unreadable now.
+    [-100_000, 'a negative number'], [-7_150_000, 'a negative number'], [-1, 'a negative number'], [-0.5, 'a negative number'],
+    [Number.NaN, 'a number that is not finite'], [Number.POSITIVE_INFINITY, 'a number that is not finite'], [Number.NEGATIVE_INFINITY, 'a number that is not finite'],
   ]) {
     const p = parsePrice(text);
     assert.equal(p?.unreadable, why, JSON.stringify(text));
@@ -753,11 +819,15 @@ test('the price parser reads one whole figure, or says why it cannot', () => {
   for (const [text, amount, currency] of [
     ['11,000,000 GBP', 11_000_000, 'GBP'], ['1,000,000 BHD', 1_000_000, 'BHD'], ['1,000,000 MAD', 1_000_000, 'MAD'], ['1,000,000 KWD', 1_000_000, 'KWD'],
     ['SAR 90,000/year', 90_000, 'SAR'], ['SAR 14,300,000 (Starting - Rayana)', 14_300_000, 'SAR'], ['Villa - SAR 2,000,000', 2_000_000, 'SAR'],
-    ['SAR 1,450,000.50', 1_450_000.5, 'SAR'], ['SAR 1,000', 1_000, 'SAR'],
+    ['SAR 1,450,000.50', 1_450_000.5, 'SAR'], ['SAR 1,000', 1_000, 'SAR'], ['SAR 1,450,000.5', 1_450_000.5, 'SAR'], ['SAR 1,450,000.0000', 1_450_000, 'SAR'],
   ]) {
     assert.deepEqual(parsePrice(text), { amount, currency, currencies: [currency] }, text);
   }
-  for (const text of ['SAR 0', '0', 0, -100_000]) assert.equal(parsePrice(text), null, `${JSON.stringify(text)}: no price, as before`);
+  for (const text of ['SAR 0', '0', 0, -0]) assert.equal(parsePrice(text), null, `${JSON.stringify(text)}: no price, as before`);
+  for (const land of [true, false]) {
+    assert.deepEqual(parsePrice(-100_000, { land }), { unreadable: 'a negative number', currency: null, currencies: [] }, `land: ${land}`);
+    assert.deepEqual(parsePrice('SAR 60,000.000', { land }), { unreadable: 'three digits after the decimal point', currency: 'SAR', currencies: ['SAR'] }, `land: ${land}`);
+  }
 });
 
 test('a plot whose TK price cannot be read in full comes off the site; a house keeps its price', () => {
@@ -986,6 +1056,42 @@ test('a plot TK prices with a minus before the currency, or with a currency sign
     assert.deepEqual([after['BONA-T79'].price.amount, after['BONA-T79'].status], [1_000_000, 'reserved'], 'a house keeps its price; its status still comes from TK');
     assert.equal(after['BONA-T80'].price.amount, 1_000_000, 'a house never takes a negative price as a price');
     assert.equal(after['BONA-T81'].price.amount, 2_000_000, 'a dash between a word and the price is no minus sign');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108, fix round after f99b9b2 (finding 2): TK's numeric price -100000 cleared a priced house to
+// "on request" (a negative number read as "no price"), while the text "SAR -100,000" kept the house's price. Both forms
+// are unreadable now: a house keeps its price, a plot comes off (its cap cannot be checked). Claude review of f99b9b2
+// (non-blocking 1): "SAR 60,000.000" read as SAR 60,000, which may be 60 million; it is unreadable too.
+test('a negative TK price, as a number or as text, or a figure with three digits after the point: a house keeps its price, a plot comes off', () => {
+  const plot = (id, ref) => listing(id, ref, { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } });
+  const house = (id, ref) => listing(id, ref, { type: 'villa', kind: 'house', price: { amount: 7_150_000, currency: 'SAR', from: false, period: null, onRequest: false } });
+  const dir = tree([house('BONA-T82', 'VIL-82'), house('BONA-T83', 'VIL-83'), house('BONA-T84', 'VIL-84'),
+    plot('BONA-T85', 'LND-85'), plot('BONA-T86', 'LND-86'), plot('BONA-T87', 'LND-87'), plot('BONA-T88', 'LND-88')]);
+  try {
+    const out = sync(dir, [
+      { id: 'VIL-82', status: 'reserved', price: -100_000, currency: 'SAR' },
+      { id: 'VIL-83', status: 'available', price: 'SAR -100,000', currency: 'SAR' },
+      { id: 'VIL-84', status: 'available', price: 'SAR 7,000,000.000', currency: 'SAR' },
+      { id: 'LND-85', status: 'available', price: -100_000, currency: 'SAR' },
+      { id: 'LND-86', status: 'available', price: 'SAR -100,000', currency: 'SAR' },
+      { id: 'LND-87', status: 'available', price: 'SAR 60,000.000', currency: 'SAR' },
+      { id: 'LND-88', status: 'available', price: 9_500_000, currency: 'SAR' },
+    ]);
+    assert.match(out, /sync: BONA-T82 price "-100000" cannot be read in full \(a negative number\) — price left unchanged/);
+    assert.match(out, /sync: BONA-T83 price "SAR -100,000" cannot be read in full \(a minus sign before the figure\) — price left unchanged/);
+    assert.match(out, /sync: BONA-T84 price "SAR 7,000,000\.000" cannot be read in full \(three digits after the decimal point\) — price left unchanged/);
+    assert.match(out, /BONA-T85 REMOVED — land: TK's price "-100000" cannot be read in full \(a negative number\), so the cap cannot be checked/);
+    assert.match(out, /BONA-T86 REMOVED — land: TK's price "SAR -100,000" cannot be read in full \(a minus sign before the figure\)/);
+    assert.match(out, /BONA-T87 REMOVED — land: TK's price "SAR 60,000\.000" cannot be read in full \(three digits after the decimal point\)/);
+    assert.doesNotMatch(out, /on request/, 'no price is cleared');
+    const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
+    assert.deepEqual(Object.keys(after), ['BONA-T82', 'BONA-T83', 'BONA-T84', 'BONA-T88']);
+    for (const id of ['BONA-T82', 'BONA-T83', 'BONA-T84']) {
+      assert.deepEqual(after[id].price, { amount: 7_150_000, currency: 'SAR', from: false, period: null, onRequest: false }, `${id} keeps its price`);
+    }
+    assert.equal(after['BONA-T82'].status, 'reserved', 'its status still comes from TK');
+    assert.equal(after['BONA-T88'].price.amount, 9_500_000, 'a plain number is still a price');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -79,6 +79,8 @@ test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is
     'a price without a currency': { ...good, listings: [{ ...good.listings[0], price: { ...price(1), currency: undefined } }] },
     'a period the site never prints': { ...good, listings: [{ ...good.listings[0], price: price(1, { period: 'week' }) }] },
     'a price that is not an object': { ...good, listings: [{ ...good.listings[0], price: 7150000 }] },
+    // Codex review of PR #108, fix round after f99b9b2 (finding 3): read as null ("on request") before.
+    'a listing without a price field': { ...good, listings: [(({ price: _, ...rest }) => rest)(good.listings[0]), good.listings[1]] },
   };
   for (const [why, value] of Object.entries(bad)) assert.throws(() => parseCatalogue(value), /catalogue/, why);
 });
@@ -362,6 +364,40 @@ test('a cache it cannot vouch for is ignored (the committed file until a GET suc
     assert.equal(unwritable.current().size, 1);
     assert.deepEqual(logs.map((o) => [o.evt, o.reason]), [['listings.published', undefined], ['listings.published_cache_failed', 'write']]);
     assert.equal(createPublishedListings({ siteUrl: SITE }).cacheFile, null, 'no cache unless asked for');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108, fix round after f99b9b2 (finding 3): a catalogue listing without a `price` key was read as null
+// (l.price ?? null), so it replaced a confirmed SAR 7,150,000 quote with "Price on request", and the refresh counted as a
+// good one. The site always writes the key (publicListing(): `p.price ?? null`, null for none), and so does the cache, so
+// a listing without it is a catalogue bona-api cannot vouch for: a failed refresh, and the last good quote stays.
+test('a catalogue listing without a price field is a failed refresh: the last good quote stays, in memory and on disk', async () => {
+  const dir = scratch();
+  try {
+    const cacheFile = path.join(dir, 'published-listings.json');
+    let t = 9_000_000;
+    const good = catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-006', { price: null })]);
+    const noPrice = structuredClone(good);
+    delete noPrice.listings[0].price;
+    assert.throws(() => parseCatalogue(noPrice), /catalogue: BONA-005 has no price field$/);
+    assert.equal(parseCatalogue(good).get('BONA-006').price, null, 'a price field that is null is the site saying "on request"');
+    const logs = [];
+    const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([good, noPrice]).fetch, now: () => t, log: (o) => logs.push(o) });
+    assert.equal(await feed.refresh(), true);
+    t += REFRESH_MS;
+    assert.equal(await feed.refresh(), false, 'not a good refresh');
+    assert.deepEqual([logs.at(-1).evt, logs.at(-1).reason], ['listings.published_failed', 'invalid']);
+    assert.deepEqual(feed.current().get('BONA-005'), { status: 'available', price: price(7_150_000) }, 'the confirmed quote stays');
+    assert.equal(feed.version(), 1);
+    const inv = createInventory({ file: '/virtual.json', read: () => [committed('BONA-005', { price: price(6_700_000) })], published: feed });
+    assert.equal(inv.exact('BONA-005').price.amount, 7_150_000, 'bona-api quotes the SAR 7,150,000 the site confirmed');
+    assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings[0].price.amount, 7_150_000, 'the cache keeps it too');
+    // A cache whose listing has no price field is not read back either.
+    fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt: new Date(t).toISOString(), listings: [{ id: 'BONA-005', status: 'available' }] }));
+    const restarted = [];
+    const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t, log: (o) => restarted.push(o) });
+    assert.equal(again.version(), 0);
+    assert.deepEqual(restarted[0], { level: 'warn', evt: 'listings.published_cache_failed', reason: 'invalid' });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

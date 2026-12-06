@@ -3,7 +3,8 @@
 // Node 22+, ESM, no dependencies. The API is paged; the sync reads every page (fetchAllRows).
 // Any failure exits 1 and leaves listings.json as it was (owner decision 6 Dec 2026 on PR #108, "Stop the deploy"):
 // a page that fails (HTTP error, no answer in time, a body that is not JSON), a page sequence that does not add up, a row
-// that is not TK's (no id, no price field) or a list that moved while it was read (fetchAllRows), or a crash. deploy.yml
+// that is not TK's (no id, no price field, a price that is not a number, a string or null) or a list that moved while it
+// was read (fetchAllRows), or a crash. deploy.yml
 // runs this before it builds and does not catch the exit code, so the deploy stops and the live site, and the catalogue
 // bona-api reads from it, stay as they were until a run reads the whole list.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
@@ -98,14 +99,16 @@ const shownSign = (c) => (/[\p{P}\p{S}]/u.test(c) ? c : `U+${c.codePointAt(0).to
  * "SAR 8,499,000", "starting from SAR 1,200,000", "1,450,000", "GBP 11,000,000", "£11,000,000", 3552000 ->
  * { amount, currency, currencies } (`currency` = the first named, null for none: TK's currency then; `currencies` = all of
  * them, see currenciesIn); null for no price: TK's own words for that ("Upon Request", "Price on request"), null, empty,
- * no figure, or a figure of 0 or less.
+ * no figure, or a figure of 0.
  *
  * A figure the parser cannot read in full is { unreadable: why, currency, currencies }, with no amount: a second figure
  * ("GBP 11 000 000", "EUR 13.000.000", "55٬000٬000", a range), a scale word after it ("SAR 55m", "7.5 million"), a minus
  * sign before it (MINUS_BEFORE: a space between them too, "SAR - 100,000", Codex review of PR #108, round 6; or the
  * currency, "-SAR 100,000", round 7), Arabic-Indic digits or any other digits than 0-9 (full-width "１１,０００,０００"), a
  * currency sign other than €, £ and $ ("￡11,000,000", "＄14,000,000", "₤", "¥": the parser cannot tell the currency, and
- * never reads it as SAR; Codex review of PR #108, round 7, and the Claude review of 4248deb), or a figure under MIN_PRICE.
+ * never reads it as SAR; Codex review of PR #108, round 7, and the Claude review of 4248deb), a figure under MIN_PRICE,
+ * three digits after its decimal point ("SAR 60,000.000": maybe 60 million; Claude review of f99b9b2), or a negative
+ * number (-100000, as "SAR -100,000"; Codex review of PR #108, fix round after f99b9b2).
  * Codex review of PR #108, round 5 (and the Claude review of 356ca67): the parser took the first run of digits, so a plot
  * over the cap in one of these shapes went on the site at the small figure ("GBP 11 000 000" as GBP 11, "SAR -100,000" as
  * SAR 100,000); round 7: "￡11,000,000" (GBP 11m, SAR 52.25m) went on as SAR 11m.
@@ -122,8 +125,13 @@ const shownSign = (c) => (/[\p{P}\p{S}]/u.test(c) ? c : `U+${c.codePointAt(0).to
 export function parsePrice(text, { land = false } = {}) {
   // tk src/public-properties.js documents `price` as "numeric or string": a bare number is a price in TK's currency.
   if (typeof text === 'number') {
-    if (!Number.isFinite(text) || text <= 0) return null;
-    if (text < MIN_PRICE) return { unreadable: `a figure under ${MIN_PRICE.toLocaleString('en-US')}`, currency: null, currencies: [] };
+    const cannotNumber = (why) => ({ unreadable: why, currency: null, currencies: [] });
+    // Codex review of PR #108, fix round after f99b9b2: a negative number was "no price", so a house went on request
+    // while the text "SAR -100,000" kept its price. Both are unreadable; 0 is no price, as "SAR 0" is.
+    if (!Number.isFinite(text)) return cannotNumber('a number that is not finite');
+    if (text < 0) return cannotNumber('a negative number');
+    if (text === 0) return null;
+    if (text < MIN_PRICE) return cannotNumber(`a figure under ${MIN_PRICE.toLocaleString('en-US')}`);
     return { amount: text, currency: null, currencies: [] };
   }
   if (typeof text !== 'string') return null;
@@ -151,6 +159,8 @@ export function parsePrice(text, { land = false } = {}) {
   const amount = Number(m[0].replace(/,/g, ''));
   if (!Number.isFinite(amount) || amount <= 0) return null;
   if (amount < MIN_PRICE) return cannot(`a figure under ${MIN_PRICE.toLocaleString('en-US')}`);
+  // "SAR 60,000.000" may be 60 million written with a point between the thousands (Claude review of f99b9b2).
+  if (/\.\d{3}$/.test(m[0])) return cannot('three digits after the decimal point');
   return { amount, currency: currencies[0] ?? null, currencies };
 }
 
@@ -206,10 +216,16 @@ export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   }
 }
 
+/** What TK sends in `price` and `price_text` (tk src/public-properties.js: "numeric or string price", `?? null`). */
+const isTkPrice = (v) => v === null || typeof v === 'string' || typeof v === 'number';
+const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'object' ? 'an object' : `a ${typeof v}`);
+
 /**
  * A page's rows, checked: a data array, every row with an id and a `price` field, no id twice. Throws fail(why). TK sends
  * `price` on every row (tk src/public-properties.js: `price: row.price ?? null`), null for none; a row without it is not
- * TK's answer (Codex review of PR #108, round 6: a plot on such a row kept its committed price and its place).
+ * TK's answer (Codex review of PR #108, round 6: a plot on such a row kept its committed price and its place). Nor is a
+ * `price` or `price_text` that is not a number, a string or null (Codex review of PR #108, fix round after f99b9b2: an
+ * object for a villa's price and a Boolean for a plot's read as "no price": the villa went on request, the plot came off).
  */
 function pageRows(list, fail) {
   if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
@@ -219,6 +235,9 @@ function pageRows(list, fail) {
     const id = String(r.id);
     if (ids.has(id)) throw fail(`row ${id} twice on one page`);
     if (!Object.hasOwn(r, 'price')) throw fail(`row ${id} has no price field (TK sends \`price\` on every row, null for none)`);
+    for (const k of ['price', 'price_text']) {
+      if (Object.hasOwn(r, k) && !isTkPrice(r[k])) throw fail(`row ${id} has a \`${k}\` that is ${kindOf(r[k])} (TK sends a number, a string or null)`);
+    }
     ids.add(id);
   });
   return list;
@@ -292,7 +311,8 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
  *
  * Anything else throws too, naming the page and its offset (owner decision 6 Dec 2026: any page that fails stops the
  * deploy): a page that fails (fetchPage throws), an answer without TK's whole envelope (a bare list, or no integer
- * `limit`, `offset` or `count`), a row without an id or without a `price` field, an id twice, an offset TK did not
+ * `limit`, `offset` or `count`), a row without an id or without a `price` field, a `price` or `price_text` that is not
+ * a number, a string or null, an id twice, an offset TK did not
  * honour, a `limit` larger than the page size asked for, a `count` that is not the rows on the page, more rows than
  * `limit`, rows after a short page, rows on the page after `maxPages` pages (that page is always asked for, so a list
  * of exactly `maxPages` full pages ends on it; Codex review of PR #108, round 7), or a list with no row at all. Only a

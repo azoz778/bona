@@ -22,7 +22,8 @@
  *     land plots (lib/inventory.mjs served(); Codex review of PR #108, round 2), since a plot is the one kind the
  *     deploy's sync takes off the site; the switch off: the committed file, as before;
  *   - a catalogue is used whole or not at all (parseCatalogue): one that does not parse, lists nothing or carries one
- *     value it cannot vouch for is a failed refresh, and the last good one stays;
+ *     value it cannot vouch for (a listing without a `price` field among them) is a failed refresh, and the last good
+ *     one stays;
  *   - a last good catalogue no GET has confirmed for MAX_AGE_MS is stale (stale()): bona-api then serves it without its
  *     land plots, as with no catalogue, until the site answers again (Codex review of PR #108, round 3: a deploy that
  *     took a plot off while the GETs failed left bona-api quoting it, exact pin and all, for as long as they failed).
@@ -102,7 +103,11 @@ export function parseCatalogue(json) {
     if (typeof id !== 'string' || !ID_RE.test(id)) throw new CatalogueError('invalid', 'a listing without a listing id');
     if (byId.has(id)) throw new CatalogueError('invalid', `${id} twice`);
     if (!STATUSES.has(l.status)) throw new CatalogueError('invalid', `${id} status`);
-    byId.set(id, { status: l.status, price: checkPrice(l.price ?? null, id) });
+    // The site writes `price` on every listing (publicListing(): null for none), and so does the cache. Codex review of
+    // PR #108, fix round after f99b9b2: a listing without it was read as null, "on request", and replaced a confirmed
+    // quote while the refresh counted as good.
+    if (!Object.hasOwn(l, 'price')) throw new CatalogueError('invalid', `${id} has no price field`);
+    byId.set(id, { status: l.status, price: checkPrice(l.price, id) });
   }
   return byId;
 }
