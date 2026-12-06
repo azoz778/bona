@@ -77,14 +77,24 @@ code merges inert; with the switch off the chat routes are the Retell path above
   journal line a day), so WhatsApp keeps the other half. The brain checks that half before every paid request of a
   website turn (`spendShare`), with the website's requests still in flight counted at their most (every byte of the
   request as an uncached token, plus its output cap), so parallel chats cannot pass it. A website request counts its
-  usage only when that usage can be read (both token counts as whole numbers, its details as counts; checked before it
-  is priced) and stays within that most. Otherwise it is counted at that most, never at 0 or a part (`brain.call`
-  journal line `costUnread: true`): its answer lost or cut off, a timeout, a reset after sending, any 5xx or 408 (a
-  gateway may lose a reply the model completed; the status cannot tell), a usage that cannot be read. Only a refusal
-  (a 4xx other than 408), a response that failed on OpenAI's side with no usage, or a connection that never opened
-  costs nothing. So a long run of 5xx answers can close the website for the rest of the day (at the default $20 day
-  stop, after about 45 failed website turns; the breaker holds requests back in a dense outage), while WhatsApp keeps
-  its half. WhatsApp and email count such a request as before.
+  usage only from a completed answer (a 2xx with status `completed` and no error field; the status is checked first)
+  and only when that usage can be read (both token counts as whole numbers, its details as counts, cached within the
+  input, reasoning within the output, the output within the request's `max_output_tokens`; checked before it is
+  priced) and stays within that most. Otherwise it is counted at that most, never at 0 or a part, whatever usage it
+  carries (`brain.call` journal line `costUnread: true`): its answer lost or cut off, an error field, any status but
+  `completed`, a timeout, a reset after sending, any 5xx or 408 (a gateway may lose a reply the model completed; the
+  status cannot tell), any other error status that carries a usage, a usage that cannot be read. Only a refusal with
+  no usage (a 4xx other than 408), a response that failed on OpenAI's side with no usage, or a connection that never
+  opened costs nothing. So a long run of 5xx answers can close the website for the rest of the day (at the default $20
+  day stop, after about 45 failed website turns; the breaker holds requests back in a dense outage), while WhatsApp
+  keeps its half. WhatsApp and email count such a request as before.
+- **Restart**: the website's requests in flight are saved at their most in the `brain_share_held` setting
+  (`YYYY-MM-DD:<micro-USD>`) as each is sent and counted; a request whose hold cannot be saved is not sent. The
+  shutdown still exits after 5 s, so a restart can cut requests OpenAI may still bill: the next process counts what
+  the marker holds at its most, as it counts a reset after sending, before its first paid request (journal
+  `brain.held_restored`), in the day and month the marker names (an earlier day of the month in the month only, an
+  earlier month not at all), once. Until that marker can be read, the brain sends nothing (as for the spend
+  counters).
 - **Ending**: `/v1/chat/end` while a reply runs ends the chat right after that reply (its lead keeps the phone, its
   transcript the last exchange).
 - **No web call**: with the switch on, `/v1/call/token` answers `503 not_provisioned` (the site's Call tab is a

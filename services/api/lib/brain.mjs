@@ -36,13 +36,21 @@
  *              capped request still in flight, plus this one, each at the most it can cost (`mostMicro`), must stay
  *              below that share of the day and the month stop, else the turn ends `budget` (no request, no stop
  *              alert: the share is no stop). So parallel website turns can never spend WhatsApp's part (Codex 3).
- *              A capped request counts its usage only when that usage can be read (both token counts as whole
- *              numbers, some input, its details as counts; checked before it is priced) and stays within that most.
- *              Otherwise it is counted at that most, never at 0 or a part: its answer lost or cut off, an error field
- *              alone, our timeout, a reset after sending, any 5xx or 408 (a gateway may lose a reply the model
- *              completed), a usage that cannot be read or reads above the most. Only a refusal (a 4xx other than
- *              408), a response that failed on the provider's side with no usage, or a connection that never opened
- *              costs nothing (fix rounds 2-4: Codex r2 1, r3 1, r4 1 and 2: `shareCost`).
+ *              A capped request counts its usage only from a completed answer (a 2xx, status 'completed', no error
+ *              field; the status is checked first), and only when that usage can be read (both token counts as whole
+ *              numbers, some input, its details as counts, cached within the input, reasoning within the output, the
+ *              output within the request's max_output_tokens; checked before it is priced) and stays within that most.
+ *              Otherwise it is counted at that most, never at 0 or a part, whatever usage it carries: its answer lost
+ *              or cut off, an error field, any status but 'completed', our timeout, a reset after sending, any 5xx or
+ *              408 (a gateway may lose a reply the model completed), any other non-2xx with a usage, a usage that
+ *              cannot be read or reads above the most. Only a refusal with no usage (a 4xx other than 408), a
+ *              response that failed on the provider's side with no usage, or a connection that never opened costs
+ *              nothing (fix rounds 2-5: Codex r2 1, r3 1, r4 1 and 2, r5 1 and 2: `shareCost`).
+ *              The holds in flight are saved as they are taken and released (`brain_share_held`,
+ *              `YYYY-MM-DD:<micro-USD>`); a hold that cannot be saved is never sent (`budget`). The next process counts
+ *              the holds its predecessor left in flight (a restart, a crash) at their most, as a reset after sending,
+ *              before its first paid request: in the day and month the marker names (an earlier day of this month in
+ *              the month only; an earlier month not at all), once (fix round 5, Codex r5 3: `restoreHeld`).
  *
  * The loop (§3.4): rounds 1-3 `tool_choice:'auto'`, round 4 `'none'`; at most 6 tools, request_human
  * included (the rest answer `tool_limit`; in a batch request_human runs first, so the cap never
@@ -88,7 +96,8 @@
  * meta holds codes and levels only. The journal has no text and no digits from a client:
  * brain.call {route, model, ms, code, inTok, cachedTok, outTok, reasoningTok},
  * brain.turn {leadId, model, backup, rounds, tools, ms, usd, code}, brain.guard {leadId, kind},
- * brain.bad_tool {name}, brain.probe {ok, code}. `turn()` and `classify()` never reject.
+ * brain.bad_tool {name}, brain.probe {ok, code}, brain.held_restored {usd} (website holds a stopped process
+ * left in flight, counted at their most). `turn()` and `classify()` never reject.
  */
 import path from 'node:path';
 import { loadEnvFile } from './env.mjs';
@@ -129,20 +138,33 @@ const NEVER_SENT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHO
  */
 const refusedBeforeRun = (status) => status >= 400 && status < 500 && status !== 408;
 const optionalCount = (v) => v === undefined || v === null || (Number.isSafeInteger(v) && v >= 0);
+/** The output cap a request was sent with (its `max_output_tokens`): the most output its usage may say. */
+const outCapOf = (body) => (Number.isSafeInteger(body?.max_output_tokens) && body.max_output_tokens > 0 ? body.max_output_tokens : MAX_OUTPUT_TOKENS);
 /**
- * A usage whose cost can be read (fix rounds 3 and 4): both token counts as whole numbers, some input (every request
- * sends some), and its details, when given, as counts (the cached count never above the input). It is checked before
- * it is priced, and reading one that passes never throws (Codex r4 2).
+ * A usage whose cost can be read (fix rounds 3-5): both token counts as whole numbers, some input (every request sends
+ * some), the output within the request's cap (`maxOut`), and its details, when given, as counts within their totals
+ * (the cached count never above the input, the reasoning count never above the output, which includes it). One that
+ * contradicts itself or the request says nothing it can be priced by (Codex r5 2). It is checked before it is priced,
+ * and reading one that passes never throws (Codex r4 2).
  */
-function usageRead(u) {
+function usageRead(u, maxOut) {
   if (!u || typeof u !== 'object' || Array.isArray(u)) return false;
-  if (!Number.isSafeInteger(u.input_tokens) || u.input_tokens <= 0 || !Number.isSafeInteger(u.output_tokens) || u.output_tokens < 0) return false;
+  if (!Number.isSafeInteger(u.input_tokens) || u.input_tokens <= 0) return false;
+  if (!Number.isSafeInteger(u.output_tokens) || u.output_tokens < 0 || u.output_tokens > maxOut) return false;
   const inD = u.input_tokens_details;
   const outD = u.output_tokens_details;
   if (inD != null && (typeof inD !== 'object' || Array.isArray(inD) || !optionalCount(inD.cached_tokens) || (inD.cached_tokens ?? 0) > u.input_tokens)) return false;
-  if (outD != null && (typeof outD !== 'object' || Array.isArray(outD) || !optionalCount(outD.reasoning_tokens))) return false;
+  if (outD != null && (typeof outD !== 'object' || Array.isArray(outD) || !optionalCount(outD.reasoning_tokens) || (outD.reasoning_tokens ?? 0) > u.output_tokens)) return false;
   return true;
 }
+/**
+ * An answer whose usage may be read (T28 fix round 5, Codex r5 1): a 2xx that parsed to a response with status
+ * 'completed' and no error field. Any other answer (a non-2xx, an error field, any other status, a reset after the
+ * headers) did not end as its usage says, so a usage it carries is never what it counts.
+ */
+const completedAnswer = (thrown, res, body) => !thrown && Boolean(res?.ok) && body?.status === 'completed' && body.error == null;
+/** The marker of the website's holds in flight (T28 fix round 5, Codex r5 3): `YYYY-MM-DD:<micro-USD>`, Riyadh day. */
+const HELD_KEY = 'brain_share_held';
 /**
  * A request with no usage that can be read is known to have cost nothing only when it carries no usage at all and it
  * was refused before it ran (`refusedBeforeRun`), it failed on the provider's side (`status:'failed'` with its error),
@@ -354,6 +376,10 @@ export function createBrain(deps = {}) {
     attempts: {},
     /** The most the share-capped requests in flight can cost (micro-USD, `mostMicro`), held against their share. */
     shareHeld: 0,
+    /** The holds an earlier process left in flight have been read (`restoreHeld`, once). */
+    heldRestored: false,
+    /** Those holds, counted and not saved into the totals yet: kept in the marker until they are. */
+    heldLeft: 0,
     turns: [],
   };
 
@@ -456,6 +482,13 @@ export function createBrain(deps = {}) {
       const u0 = unsavedFor(p);
       return { ...p, dayMicro: u0.day, monthMicro: u0.month, readable: false };
     }
+    // The holds a stopped process left in flight join the unsaved spend before the first total is read (Codex r5 3).
+    if (!restoreHeld(p)) {
+      if (!state.meterUnreadable) say({ level: 'error', evt: 'brain.meter_failed', kind: 'read' });
+      state.meterUnreadable = true;
+      const u1 = unsavedFor(p);
+      return { ...p, dayMicro: u1.day, monthMicro: u1.month, readable: false };
+    }
     const u = unsavedFor(p);
     const rd = readMarker('brain_usd_day');
     const rm = readMarker('brain_usd_month');
@@ -502,7 +535,39 @@ export function createBrain(deps = {}) {
     }
     if (!ok && !state.meterBroken) say({ level: 'error', evt: 'brain.meter_failed', kind: 'write' });
     state.meterBroken = !ok;
+    // The holds an earlier process left in flight are in the totals now: they leave the marker. A refused write keeps
+    // them there, so a later restart counts them again (more, never less).
+    if (ok && state.heldLeft) { state.heldLeft = 0; saveHeld(); }
     return { ...cur, saved: ok };
+  }
+  /**
+   * The website's holds in flight, saved (`brain_share_held`, T28 fix round 5, Codex r5 3) as each is taken and
+   * released, with the holds an earlier process left that are not in the totals yet. True when saved (or no store).
+   */
+  function saveHeld() {
+    return store(HELD_KEY, `${riyadhDay(now())}:${state.shareHeld + state.heldLeft}`);
+  }
+  /**
+   * Once a process, before its first total is read: the holds the process before it left in flight (a restart while
+   * website requests were out, a crash) are counted at their most, as a reset after sending is (the provider may
+   * have run them; nothing will ever say what they cost). They join the unsaved spend of the day and the month the
+   * marker names (an earlier day of this month counts in the month only, an earlier month not at all) and are saved
+   * with it, once. False while the marker cannot be read: nothing is sent until it can (fail closed, as the meter).
+   */
+  function restoreHeld(p) {
+    if (state.heldRestored) return true;
+    const v = readMarker(HELD_KEY);
+    if (v === null) return false;
+    state.heldRestored = true;
+    const m = /^(\d{4}-\d{2})-\d{2}:(\d{1,15})$/.exec(v);
+    const micro = m ? Number(m[2]) : 0;
+    if (!micro || m[1] !== p.month) return true;
+    const day = v.slice(0, 10);
+    if (day === p.day) state.unsaved = { ...state.unsaved, day, dayMicro: (state.unsaved.day === day ? state.unsaved.dayMicro : 0) + micro };
+    state.unsaved = { ...state.unsaved, month: p.month, monthMicro: (state.unsaved.month === p.month ? state.unsaved.monthMicro : 0) + micro };
+    state.heldLeft = micro;
+    say({ level: 'warn', evt: 'brain.held_restored', usd: micro / 1e6 });
+    return true;
   }
   function spend(micro) {
     if (!(micro > 0)) return;
@@ -592,19 +657,20 @@ export function createBrain(deps = {}) {
    * byte), plus FRAMING_TOKENS for the message framing, and its whole output cap. It leans high, as prices.mjs does.
    */
   function mostMicro(model, payload, body) {
-    const out = Number.isSafeInteger(body?.max_output_tokens) && body.max_output_tokens > 0 ? body.max_output_tokens : MAX_OUTPUT_TOKENS;
-    return prices.costMicroUsd(model, { in: Buffer.byteLength(payload, 'utf8') + FRAMING_TOKENS, cached: 0, out });
+    return prices.costMicroUsd(model, { in: Buffer.byteLength(payload, 'utf8') + FRAMING_TOKENS, cached: 0, out: outCapOf(body) });
   }
   /**
-   * What a share-capped request (the website, T28) counts, from its answer: a usage that can be read (`usageRead`,
-   * checked before it is priced) counts its own cost, but never more than `reserved`, the request's most (a usage
-   * above it contradicts the request); a request known to have cost nothing (`knownFree`) counts 0; anything else
-   * counts `reserved`, never 0 or a part (fix rounds 2-4: Codex r2 1, r3 1, r4 1 and 2). `unread` marks a count at the
-   * most (the `costUnread` journal field).
+   * What a share-capped request (the website, T28) counts, from its answer and the request it answers (`sent`, its
+   * body). The status first: only a completed answer (`completedAnswer`: a 2xx, status 'completed', no error field)
+   * has its usage read, and only one that can be read (`usageRead`, checked before it is priced) counts its own cost,
+   * but never more than `reserved`, the request's most (a usage above it contradicts the request). A request known to
+   * have cost nothing (`knownFree`) counts 0; anything else counts `reserved` whatever usage it carries, never 0 or a
+   * part (fix rounds 2-5: Codex r2 1, r3 1, r4 1 and 2, r5 1 and 2). `unread` marks a count at the most (the
+   * `costUnread` journal field).
    */
-  function shareCost(model, reserved, thrown, res, json) {
+  function shareCost(model, reserved, sent, thrown, res, json) {
     const body = json && typeof json === 'object' ? json : null;
-    if (usageRead(body?.usage)) {
+    if (completedAnswer(thrown, res, body) && usageRead(body.usage, outCapOf(sent))) {
       const usage = usageOf(body);
       const micro = prices.costMicroUsd(model, usage);
       return micro <= reserved ? { usage, micro, unread: false } : { usage, micro: reserved, unread: true };
@@ -653,6 +719,8 @@ export function createBrain(deps = {}) {
       if (shareGate(ctx.share, most)) return fail('budget');
       reserved = most;
       state.shareHeld += reserved;
+      // Saved before it is sent, so a restart while it is out still counts it (Codex r5 3); unsaved, it is not sent.
+      if (!saveHeld()) { state.shareHeld -= reserved; return fail('budget'); }
     }
     const started = now();
     const controller = new AbortController();
@@ -680,10 +748,10 @@ export function createBrain(deps = {}) {
       if (!thrown) { try { json = JSON.parse(text); } catch { json = null; } }
       let micro;
       if (reserved) {
-        // A share-capped request (the website): its usage is checked before it is priced, and a cost that cannot be read
-        // is counted at its most, as it was held, never at 0 or a part: the provider may have billed it, and it must not
-        // escape the share and spend WhatsApp's part (shareCost; Codex r2 1, r4 1 and 2).
-        const cost = shareCost(model, reserved, thrown, res, json);
+        // A share-capped request (the website): its status first, then its usage, checked before it is priced; a cost
+        // that cannot be read is counted at its most, as it was held, never at 0 or a part: the provider may have billed
+        // it, and it must not escape the share and spend WhatsApp's part (shareCost; Codex r2 1, r4 1 and 2, r5 1 and 2).
+        const cost = shareCost(model, reserved, body, thrown, res, json);
         if (cost.usage) usage = cost.usage;
         micro = cost.micro;
         unread = cost.unread;
@@ -699,7 +767,9 @@ export function createBrain(deps = {}) {
       spend(micro);
     } finally {
       // Its cost is counted now (its most when it cannot be read; nothing when it never had one): what was held goes.
+      // A release that cannot be saved leaves the marker higher: a restart counts more, never less.
       state.shareHeld -= reserved;
+      if (reserved) saveHeld();
     }
     let out;
     if (thrown) out = fail(codeFromThrown(thrown));
