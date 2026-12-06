@@ -535,17 +535,6 @@ test('the instant markers (brain_out, mail_since, mail_from_ok) ship empty and t
   s.close();
 });
 
-test('brain_share_held (T28: the website\'s requests in flight at their most) ships empty and takes only \'\' or <day>:<micro-USD>', () => {
-  const { s, team } = teamHarness();
-  assert.equal(SETTINGS_DEFAULTS.brain_share_held, '');
-  assert.equal(team.getSetting('brain_share_held'), '');
-  for (const ok of ['2026-11-26:0', '2026-11-26:427000', '']) assert.equal(team.setSetting('brain_share_held', ok), ok);
-  for (const bad of ['427000', '2026-11:1', '2026-11-26:-1', '2026-11-26:01', '2026-11-26:1.5', '2026-11-26:1234567890123456', ' 2026-11-26:1']) {
-    assert.equal(codeOf(() => team.setSetting('brain_share_held', bad)), 'bad_setting_value', bad);
-  }
-  s.close();
-});
-
 test('brainOutSince reads the brain_out marker as a ms instant, or null while the AI service is fine', () => {
   const { s, team } = teamHarness();
   assert.equal(team.brainOutSince(), null);
