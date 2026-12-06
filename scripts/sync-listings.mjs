@@ -314,8 +314,12 @@ export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   }
 }
 
-/** What TK sends in `price` and `price_text` (tk src/public-properties.js: "numeric or string price", `?? null`). */
-const isTkPrice = (v) => v === null || typeof v === 'string' || typeof v === 'number';
+/**
+ * What TK sends in `price` and `price_text` (tk src/public-properties.js: "numeric or string price", `?? null`): a finite
+ * number, as isTkId takes one. Fix round after 44a1881 (Codex finding 1, Claude should-fix): any number passed, so 1e400
+ * in the JSON (JSON.parse reads it as Infinity) on a later page took a plot off, or kept a house's committed price, exit 0.
+ */
+const isTkPrice = (v) => v === null || typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 /** What TK sends as a row's id: a string (all 69 rows on 6 Dec 2026), a number at most. */
 const isTkId = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 /**
@@ -358,6 +362,7 @@ const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'number' ? (
  * TK's answer (Codex review of PR #108, round 6: a plot on such a row kept its committed price and its place). Nor is a
  * `price` or `price_text` that is not a number, a string or null (Codex review of PR #108, fix round after f99b9b2: an
  * object for a villa's price and a Boolean for a plot's read as "no price": the villa went on request, the plot came off),
+ * or that is a number that is not finite (fix round after 44a1881: isTkPrice),
  * or an id that is not a string or a number (fix round after 500a6c0: String() turned the id ["LND-006"] into the real
  * plot's id, and a later page took the plot off with exit 0), or a `status`, `currency` or `virtual_tour_url` that is not
  * a string or null (fix round after ac562cc: String() read the status ["sold"] and the currency ["SAR"], and a later page

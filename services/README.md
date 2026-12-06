@@ -377,7 +377,9 @@ travels with the price: the validator checks the two together, and it is the sec
 lists the listing in). Its status is `available` only when the site and the committed file
 both say so: a listing committed as sold or reserved keeps that status while the site has not
 rebuilt yet (a delayed or failed deploy), so it is not quoted and gets no viewing slot, and one
-the site has off sale takes the site's status. (So a listing committed as sold that TK puts
+committed as available that the site has off sale takes the site's status. Off sale on both
+sides, the committed status is kept (committed reserved, site sold: reserved; neither is
+quoted or booked). (So a listing committed as sold that TK puts
 back on sale stays off sale in the API until `listings.json` says available again.) A listing
 the site does not list is not served (taken off by the sync, or committed after the last build). A catalogue is used whole or not at all: one with fewer
 than 24 or more than 80 listings (the validator's count), an id, a type or a price the site's
@@ -391,7 +393,8 @@ reached. With no catalogue yet and no kept one (the first start) it serves the f
 its land plots until the site answers: a plot is the one kind the sync takes off (the land
 cap, no published price), and only the site knows which plots it shows. A failed refresh
 keeps the last good catalogue, but once no GET has confirmed it for 30 minutes (a kept one
-counts from its `savedAt`, which every good GET rewrites) its plots are held back the same way until the site answers again;
+counts from its `savedAt`, which every good GET rewrites) its plots are held back the same way until the site answers again
+(a plot by the catalogue's type or the file's: either one calling it land is enough);
 houses and apartments keep the last price the site showed (journal: `listings.published`,
 `listings.published_cached`, `listings.published_failed` with `serving` =
 `last_catalogue`, `last_catalogue_without_land` or `committed_file_without_land`,

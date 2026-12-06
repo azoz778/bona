@@ -219,6 +219,35 @@ test('fetchAllRows: a price or price_text that is not a number, a string or null
   assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: page(ok) })).length, ok.length);
 });
 
+// Fix round after 44a1881 (Codex finding 1, Claude should-fix): the page check took any number, so a `price` or
+// `price_text` of 1e400 in TK's JSON (JSON.parse reads it as Infinity) passed every page, and the sync read it as an
+// unreadable price only after the whole list was in: a plot came off and a house kept its committed price, exit 0. TK
+// sends a number from its price column, never one that is not finite; like an id (isTkId), it is not TK's answer.
+test('fetchAllRows: a price or price_text that is a number that is not finite fails the call, on any page', async () => {
+  const twoPages = (row) => async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? tkRows(2) : offset === 2 ? [row] : [];
+    return { data: rows, limit: 2, offset, count: rows.length };
+  };
+  for (const [k, v] of [['price', Number.POSITIVE_INFINITY], ['price', Number.NEGATIVE_INFINITY], ['price', Number.NaN],
+    ['price_text', Number.POSITIVE_INFINITY], ['price_text', Number.NEGATIVE_INFINITY]]) {
+    const row = { id: 'LND-62', status: 'available', price: null, currency: 'SAR', [k]: v };
+    const why = new RegExp(`^Error: TK page 2 \\(offset 2\\): row LND-62 has a \`${k}\` that is a number that is not finite \\(TK sends a number, a string or null\\)$`);
+    await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row) }), why, `a later page: ${k} ${v}`);
+    await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row] }) }),
+      new RegExp(`row LND-62 has a \`${k}\` that is a number that is not finite`), `a data: source: ${k} ${v}`);
+  }
+  // A finite number stays TK's answer, however large or small (the price rules read it).
+  const ok = [{ id: 'A', price: Number.MAX_VALUE }, { id: 'B', price: -Number.MAX_VALUE }, { id: 'C', price: null, price_text: 1e300 }, { id: 'D', price: 5e-324 }]
+    .map((r) => ({ ...r, status: 'available', currency: 'SAR' }));
+  const onePage = async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? ok : [];
+    return { data: rows, limit: 200, offset, count: rows.length };
+  };
+  assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: onePage })).length, ok.length);
+});
+
 // Codex review of PR #108, fix round after 500a6c0 (finding 2): a row whose id was an array (["LND-006"]) passed, and
 // String() turned it into the real plot's id, so a later page could take the plot off with exit 0. TK sends its ids as
 // strings (all 69 rows on 6 Dec 2026; tk src/public-properties.js passes the column through), a number at most.
@@ -627,6 +656,10 @@ test('fetchJson: a body that is not UTF-8 fails, saying so; UTF-8 with Arabic te
   assert.equal(body[0], 0x7b, 'no BOM: the body starts with "{"');
   const ok = await serve((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(body));
   try { assert.deepEqual(await fetchJson(ok.url), arabic); } finally { await ok.close(); }
+  // A UTF-8 byte order mark before the JSON is skipped, as res.text() skipped it (Claude review of 44a1881, non-blocking:
+  // no test held the decoder to that).
+  const bom = await serve((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(Buffer.concat([Buffer.from([0xef, 0xbb, 0xbf]), body])));
+  try { assert.deepEqual(await fetchJson(bom.url), arabic); } finally { await bom.close(); }
 });
 
 test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in one request, a bare array or { data }', async () => {
@@ -931,6 +964,40 @@ test('a row whose price or price_text is not a number, a string or null stops th
       assert.match(stderr, why);
       assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
       assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+// Fix round after 44a1881 (Codex finding 1, Claude should-fix), through the real script: a later page whose JSON had
+// 1e400 (or -1e400) as a plot's price, or as its price_text, exited 0 and took the plot off; 1e400 as a house's price
+// exited 0 and kept its committed price. JSON.parse reads it as Infinity, a number TK never sends. Such a row stops the
+// run now (owner decision 6 Dec 2026, "Stop the deploy"): exit 1, listings.json byte for byte.
+test('a later page with a price or price_text that is not a finite number (1e400 in the JSON) stops the run: exit 1, listings.json byte for byte', async () => {
+  const villa = { id: 'VIL-61', status: 'available', price: 'SAR 7,150,000', currency: 'SAR' };
+  const plot = { id: 'LND-62', status: 'available', price: 'SAR 9,500,000', currency: 'SAR' };
+  for (const [what, rows, number, why] of [
+    ['a plot priced 1e400', [villa, { ...plot, price: '@N@' }], '1e400', /row LND-62 has a `price` that is a number that is not finite/],
+    ['a plot priced -1e400', [villa, { ...plot, price: '@N@' }], '-1e400', /row LND-62 has a `price` that is a number that is not finite/],
+    ['a plot with the price_text 1e400', [villa, { ...plot, price: null, price_text: '@N@' }], '1e400', /row LND-62 has a `price_text` that is a number that is not finite/],
+    ['a house priced 1e400', [{ ...villa, price: '@N@' }, plot], '1e400', /row VIL-61 has a `price` that is a number that is not finite/],
+  ]) {
+    const dir = tree([
+      listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
+      listing('BONA-T61', 'VIL-61', { type: 'villa', kind: 'house', price: { amount: 7_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+      listing('BONA-T62', 'LND-62', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    ]);
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+    try {
+      const body = JSON.stringify({ data: rows, limit: 2, offset: 2, count: 2 }).replace('"@N@"', number);
+      assert.ok(body.includes(`:${number},`) || body.includes(`:${number}}`), `${what}: the bare number is in the JSON`);
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1), villa, plot],
+        { max: 2, answer: (offset) => (offset === 2 ? body : null) });
+      assert.equal(status, 1, `${what}: ${stderr}${out}`);
+      assert.deepEqual(asked.map((a) => a.offset), [0, 2], `${what}: stops at the page with the row`);
+      assert.match(stderr, FAILED);
+      assert.match(stderr, new RegExp(`^sync FAILED: TK page 2 \\(offset 2\\): ${why.source}`), what);
+      assert.doesNotMatch(out, /^sync[ :(]/m, `${what}: no "sync:" summary, no partial apply`);
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), `${what}: listings.json byte for byte as committed`);
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   }
 });

@@ -833,6 +833,63 @@ test('a catalogue no GET has confirmed for MAX_AGE_MS: its plots are held back u
   assert.equal(MAX_AGE_MS, 30 * 60_000);
 });
 
+// Fix round after 44a1881 (Codex finding 2, Claude must-fix): the stale view held a plot back by the committed type
+// only. A listing the catalogue lists as land (SAR 49,000,000, under the cap) and the committed file as a villa (a newer
+// commit, or a type change the site has not been rebuilt from) was still served at 49m, in search and by its id, after
+// the catalogue went stale; the site may have taken that plot off since. The stale view is "that catalogue without its
+// land plots", so a listing either side calls land is held back, by the committed type or the catalogue's.
+test('a stale catalogue holds back a listing that the committed file OR the catalogue calls land, in memory and after a restart', async () => {
+  let t = 10_000_000;
+  let down = false;
+  const site = catalogue([
+    committed('BONA-001', { kind: 'land', type: 'land', price: price(49_000_000) }),
+    committed('BONA-002', { price: price(3_000_000) }),
+    committed('BONA-005', { price: price(7_150_000) }),
+  ]);
+  const raw = [
+    committed('BONA-001', { price: price(6_000_000) }),
+    committed('BONA-002', { kind: 'land', type: 'land', price: price(3_000_000) }),
+    committed('BONA-005', { price: price(6_700_000) }),
+  ];
+  const fetch = async () => { if (down) throw new Error('ECONNREFUSED'); return new Response(JSON.stringify(site), { status: 200 }); };
+  const feed = createPublishedListings({ siteUrl: SITE, fetch, now: () => t });
+  const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
+  assert.equal(await feed.refresh(), true);
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-001', 'BONA-002', 'BONA-005'], 'fresh: what the site lists');
+  assert.equal(inv.exact('BONA-001').price.amount, 49_000_000, 'fresh: the price the site shows');
+
+  down = true;
+  t += MAX_AGE_MS;
+  assert.equal(feed.stale(), true);
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'stale: land by either type is held back');
+  assert.equal(inv.exact('BONA-001'), null, 'the catalogue calls it land: not served at 49m by its id');
+  assert.equal(inv.find('BONA-001'), null);
+  assert.equal(inv.exact('BONA-002'), null, 'the committed file calls it land (as before)');
+  assert.deepEqual(inv.search({}).map((l) => l.id), ['BONA-005'], 'nor listed by a search');
+  assert.deepEqual(inv.search({ kind: 'house' }).map((l) => l.id), ['BONA-005']);
+  assert.equal(inv.exact('BONA-005').price.amount, 7_150_000, 'a house both call a house keeps the last price the site showed');
+
+  down = false;
+  t += RETRY_MS;
+  assert.equal(await feed.refresh(), true);
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-001', 'BONA-002', 'BONA-005'], 'the site answered: both are back');
+
+  // The same after a restart from a cache no GET has confirmed for MAX_AGE_MS.
+  const dir = scratch();
+  const cacheFile = path.join(dir, 'published-listings.json');
+  try {
+    const t0 = Date.parse('2026-12-05T12:00:00Z');
+    fs.writeFileSync(cacheFile, cacheOf(site.listings.filter((l) => !isFiller(l.id))
+      .map((l) => ({ id: l.id, status: l.status, category: l.category, type: l.type, price: l.price })), new Date(t0).toISOString()));
+    const old = createPublishedListings({ siteUrl: SITE, cacheFile, now: () => t0 + MAX_AGE_MS, fetch: fakeFetch([new Error('down')]).fetch });
+    assert.equal(old.version(), 1);
+    assert.equal(old.stale(), true);
+    const restarted = createInventory({ file: '/virtual.json', read: () => raw, published: old });
+    assert.deepEqual(restarted.all().map((l) => l.id), ['BONA-005']);
+    assert.equal(restarted.exact('BONA-001'), null);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a cache older than MAX_AGE_MS after a restart serves its houses but holds back its plots until a GET answers', async () => {
   const dir = scratch();
   const cacheFile = path.join(dir, 'published-listings.json');

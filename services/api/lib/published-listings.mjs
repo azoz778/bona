@@ -23,7 +23,9 @@
  *     status can only take a listing off sale, never put one back, as in tools.mjs search_units (PR #86, round 6). A
  *     listing committed as sold or reserved while the site has not rebuilt yet (a delayed or failed Pages deploy) keeps
  *     its committed status (fix round after a43b7c5, Codex finding 1 and Claude must-fix 1: the catalogue's "available"
- *     won, and search_units quoted it and viewing_slots offered viewings); one the site has off sale takes the site's.
+ *     won, and search_units quoted it and viewing_slots offered viewings); one committed as available that the site
+ *     has off sale takes the site's. Off sale on both sides, the committed status is kept (committed reserved, site
+ *     sold: reserved; neither is quoted or booked).
  *     So a listing committed as sold that TK puts back on sale stays off sale here until listings.json says available;
  *   - the last good catalogue is kept on disk (`cacheFile`, BONA_DATA/published-listings.json: id, status, category,
  *     type and price only) and a restart starts from it, so a plot the site took off stays off while the site cannot
@@ -39,7 +41,9 @@
  *     price under the cap (applyPublished);
  *   - a last good catalogue no GET has confirmed for MAX_AGE_MS is stale (stale()): bona-api then serves it without its
  *     land plots, as with no catalogue, until the site answers again (Codex review of PR #108, round 3: a deploy that
- *     took a plot off while the GETs failed left bona-api quoting it, exact pin and all, for as long as they failed).
+ *     took a plot off while the GETs failed left bona-api quoting it, exact pin and all, for as long as they failed); a
+ *     plot here is a listing the catalogue or the committed file calls land (fix round after 44a1881: by the committed
+ *     type alone, one the catalogue lists as land at SAR 49,000,000 and the file as a villa was still served).
  *     Every GET that answers with a good catalogue rewrites the cache, the same content or not, so its savedAt is the last
  *     confirmation, and a cache read back after a restart counts from it (Codex review of PR #108, round 5: it counted
  *     from when the content was first seen); a cache without a usable savedAt is stale until the first GET answers;

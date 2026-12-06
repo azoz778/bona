@@ -530,7 +530,7 @@ export function readInventoryFile(file) {
  * reserved stays so until the site has rebuilt). Until the first
  * catalogue arrives (and with no cache from before a restart), the file without its land
  * plots; while the catalogue is stale (no GET has confirmed it lately), that catalogue
- * without its land plots. `ok()` still speaks for the file.
+ * without its land plots (a listing the catalogue or the file calls land). `ok()` still speaks for the file.
  */
 export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reloadMs = RELOAD_MS, statMs = STAT_MS, now = () => Date.now(), read = readInventoryFile, published = null } = {}) {
   let listings = [];
@@ -582,12 +582,15 @@ export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reload
     // Codex review of PR #108, round 2: serving the whole file then quoted a plot the deploy's sync had taken off the
     // site for crossing the land cap. A plot is the one kind a TK change takes off; only the site knows which it shows.
     // Round 3: the same for a catalogue no GET has confirmed for MAX_AGE_MS (stale()): the site may have taken a plot
-    // off since, so the plots are held back; houses and apartments keep the last price the site showed.
+    // off since, so the plots are held back; houses and apartments keep the last price the site showed. A plot by the
+    // committed type or the catalogue's (fix round after 44a1881, Codex finding 2, Claude must-fix: the committed type
+    // alone served a listing the catalogue lists as land at SAR 49,000,000 and the file as a villa, by its id and in search).
     const stale = byId !== null && published.stale?.() === true;
     const key = byId ? `${published.version()}${stale ? ':stale' : ''}` : NO_CATALOGUE;
     if (view === null || viewOf !== raw || viewVersion !== key) {
       const shown = byId ? applyPublished(raw, byId) : raw;
-      view = byId && !stale ? shown : shown.filter((l) => !isPlot(l));
+      const landOnSite = (l) => byId !== null && byId.has(l.id) && isPlot(byId.get(l.id));
+      view = byId && !stale ? shown : shown.filter((l) => !isPlot(l) && !landOnSite(l));
       viewOf = raw;
       viewVersion = key;
     }
