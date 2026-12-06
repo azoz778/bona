@@ -72,14 +72,16 @@ const optionalBool = (v) => v === undefined || typeof v === 'boolean';
 /**
  * The price exactly as the site prints it (src/lib/i18n.ts formatPrice), or a CatalogueError. The bar is the site's own
  * validator (scripts/curate/validate.mjs), never stricter: a catalogue the site builds is one bona-api accepts (the dist
- * test test/published-listings-catalogue.test.mjs holds that). An amount is a number > 0, or null; an on-request price
- * may carry any number (the site prints none).
+ * test test/published-listings-catalogue.test.mjs holds that). The price is an object (validate.mjs rejects null), its
+ * amount a number or null, and a number > 0 unless the price is on request (an on-request price may carry any number:
+ * the site prints none). Codex review of PR #108, fix round after 500a6c0: a price with its amount left out (or null)
+ * and onRequest false passed, so a confirmed SAR 7,150,000 quote became "Price on request", and the refresh counted as a
+ * good one; a price of null did the same. The site builds neither.
  */
 function checkPrice(p, id) {
-  if (p === null) return null;
-  if (typeof p !== 'object' || Array.isArray(p)) throw new CatalogueError('invalid', `${id} price is not an object`);
-  const amountOk = p.amount === null || p.amount === undefined || isAmount(p.amount)
-    || (p.onRequest === true && typeof p.amount === 'number' && Number.isFinite(p.amount));
+  if (typeof p !== 'object' || p === null || Array.isArray(p)) throw new CatalogueError('invalid', `${id} price is not an object`);
+  const amountOk = (p.amount === null || (typeof p.amount === 'number' && Number.isFinite(p.amount)))
+    && (p.onRequest === true || isAmount(p.amount));
   if (!amountOk) throw new CatalogueError('invalid', `${id} price amount`);
   if (!(typeof p.currency === 'string' && /^[A-Z]{3}$/.test(p.currency))) throw new CatalogueError('invalid', `${id} price currency`);
   if (!optionalBool(p.from) || !optionalBool(p.onRequest)) throw new CatalogueError('invalid', `${id} price flags`);
@@ -103,9 +105,9 @@ export function parseCatalogue(json) {
     if (typeof id !== 'string' || !ID_RE.test(id)) throw new CatalogueError('invalid', 'a listing without a listing id');
     if (byId.has(id)) throw new CatalogueError('invalid', `${id} twice`);
     if (!STATUSES.has(l.status)) throw new CatalogueError('invalid', `${id} status`);
-    // The site writes `price` on every listing (publicListing(): null for none), and so does the cache. Codex review of
-    // PR #108, fix round after f99b9b2: a listing without it was read as null, "on request", and replaced a confirmed
-    // quote while the refresh counted as good.
+    // The site writes `price` on every listing (publicListing(); validate.mjs needs a price object, `onRequest` and an
+    // amount of null for none), and so does the cache. Codex review of PR #108, fix round after f99b9b2: a listing
+    // without it was read as null, "on request", and replaced a confirmed quote while the refresh counted as good.
     if (!Object.hasOwn(l, 'price')) throw new CatalogueError('invalid', `${id} has no price field`);
     byId.set(id, { status: l.status, price: checkPrice(l.price, id) });
   }
@@ -116,14 +118,14 @@ export function parseCatalogue(json) {
  * What bona-api serves: each committed listing the site lists, with the site's price and status; a listing the site
  * does not list is left out, and the catalogue never adds one. Neither input is mutated.
  * @param {object[]} listings  the committed listings.json
- * @param {Map<string, { status: string, price: object|null }>} byId  parseCatalogue()
+ * @param {Map<string, { status: string, price: object }>} byId  parseCatalogue()
  */
 export function applyPublished(listings, byId) {
   const out = [];
   for (const l of Array.isArray(listings) ? listings : []) {
     const site = byId.get(l?.id);
     if (!site) continue;
-    out.push({ ...l, status: site.status, price: site.price === null ? null : { ...site.price } });
+    out.push({ ...l, status: site.status, price: { ...site.price } });
   }
   return out;
 }

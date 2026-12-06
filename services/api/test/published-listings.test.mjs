@@ -81,6 +81,14 @@ test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is
     'a price that is not an object': { ...good, listings: [{ ...good.listings[0], price: 7150000 }] },
     // Codex review of PR #108, fix round after f99b9b2 (finding 3): read as null ("on request") before.
     'a listing without a price field': { ...good, listings: [(({ price: _, ...rest }) => rest)(good.listings[0]), good.listings[1]] },
+    // Codex review of PR #108, fix round after 500a6c0 (finding 3): read as "on request" before. validate.mjs lets the site
+    // build neither: price.amount is a number or null, and a number > 0 unless the price is on request; price is an object.
+    'a price without an amount, not on request': { ...good, listings: [{ ...good.listings[0], price: (({ amount: _, ...rest }) => rest)(price(7_150_000)) }] },
+    'a price without an amount or an onRequest flag': { ...good, listings: [{ ...good.listings[0], price: { currency: 'SAR', from: false, period: null } }] },
+    'a price without an amount, on request': { ...good, listings: [{ ...good.listings[0], price: (({ amount: _, ...rest }) => rest)(price(null, { onRequest: true })) }] },
+    'an amount of null, not on request': { ...good, listings: [{ ...good.listings[0], price: price(null) }] },
+    'an amount of null, no onRequest flag': { ...good, listings: [{ ...good.listings[0], price: (({ onRequest: _, ...rest }) => rest)(price(null)) }] },
+    'a price of null': { ...good, listings: [{ ...good.listings[0], price: null }] },
   };
   for (const [why, value] of Object.entries(bad)) assert.throws(() => parseCatalogue(value), /catalogue/, why);
 });
@@ -369,18 +377,19 @@ test('a cache it cannot vouch for is ignored (the committed file until a GET suc
 
 // Codex review of PR #108, fix round after f99b9b2 (finding 3): a catalogue listing without a `price` key was read as null
 // (l.price ?? null), so it replaced a confirmed SAR 7,150,000 quote with "Price on request", and the refresh counted as a
-// good one. The site always writes the key (publicListing(): `p.price ?? null`, null for none), and so does the cache, so
-// a listing without it is a catalogue bona-api cannot vouch for: a failed refresh, and the last good quote stays.
+// good one. The site always writes the key (publicListing(): `p.price ?? null`; validate.mjs needs a price object), and so
+// does the cache, so a listing without it is a catalogue bona-api cannot vouch for: a failed refresh, and the last good
+// quote stays.
 test('a catalogue listing without a price field is a failed refresh: the last good quote stays, in memory and on disk', async () => {
   const dir = scratch();
   try {
     const cacheFile = path.join(dir, 'published-listings.json');
     let t = 9_000_000;
-    const good = catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-006', { price: null })]);
+    const good = catalogue([committed('BONA-005', { price: price(7_150_000) }), committed('BONA-006', { price: price(null, { onRequest: true }) })]);
     const noPrice = structuredClone(good);
     delete noPrice.listings[0].price;
     assert.throws(() => parseCatalogue(noPrice), /catalogue: BONA-005 has no price field$/);
-    assert.equal(parseCatalogue(good).get('BONA-006').price, null, 'a price field that is null is the site saying "on request"');
+    assert.equal(parseCatalogue(good).get('BONA-006').price.onRequest, true, 'the site says "on request" with the flag, amount null');
     const logs = [];
     const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([good, noPrice]).fetch, now: () => t, log: (o) => logs.push(o) });
     assert.equal(await feed.refresh(), true);
@@ -398,6 +407,40 @@ test('a catalogue listing without a price field is a failed refresh: the last go
     const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t, log: (o) => restarted.push(o) });
     assert.equal(again.version(), 0);
     assert.deepEqual(restarted[0], { level: 'warn', evt: 'listings.published_cache_failed', reason: 'invalid' });
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108, fix round after 500a6c0 (finding 3): a catalogue price with its `amount` deleted and
+// onRequest:false passed checkPrice (a missing amount counted as null), so a confirmed SAR 7,150,000 quote became
+// "Price on request", the refresh counted as good, and the disk cache kept it after a restart. The bar is the site's own
+// validator: an amount is a number or null, and a number > 0 unless the price is on request.
+test('a catalogue price with no amount that is not on request is a failed refresh: the last good quote stays, and a restart keeps it', async () => {
+  const dir = scratch();
+  try {
+    const cacheFile = path.join(dir, 'published-listings.json');
+    let t = 9_000_000;
+    const good = catalogue([committed('BONA-005', { price: price(7_150_000) })]);
+    const noAmount = structuredClone(good);
+    delete noAmount.listings[0].price.amount;
+    assert.equal(noAmount.listings[0].price.onRequest, false);
+    assert.throws(() => parseCatalogue(noAmount), /catalogue: BONA-005 price amount$/);
+    const logs = [];
+    const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([good, noAmount]).fetch, now: () => t, log: (o) => logs.push(o) });
+    assert.equal(await feed.refresh(), true);
+    t += REFRESH_MS;
+    assert.equal(await feed.refresh(), false, 'not a good refresh');
+    assert.deepEqual([logs.at(-1).evt, logs.at(-1).reason], ['listings.published_failed', 'invalid']);
+    assert.deepEqual(feed.current().get('BONA-005'), { status: 'available', price: price(7_150_000) }, 'the confirmed quote stays');
+    const raw = [committed('BONA-005', { price: price(6_700_000) })];
+    assert.equal(createInventory({ file: '/virtual.json', read: () => raw, published: feed }).exact('BONA-005').price.amount, 7_150_000);
+    // After a restart the cache gives the same quote, and a cache holding the bad price is not read back.
+    const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t });
+    assert.deepEqual(restarted.current().get('BONA-005'), { status: 'available', price: price(7_150_000) }, 'the cache kept the confirmed quote');
+    fs.writeFileSync(cacheFile, JSON.stringify({ version: 1, savedAt: new Date(t).toISOString(), listings: [{ id: 'BONA-005', status: 'available', price: noAmount.listings[0].price }] }));
+    const logs2 = [];
+    const again = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('x')]).fetch, now: () => t, log: (o) => logs2.push(o) });
+    assert.equal(again.version(), 0);
+    assert.deepEqual(logs2[0], { level: 'warn', evt: 'listings.published_cache_failed', reason: 'invalid' });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

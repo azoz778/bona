@@ -165,6 +165,37 @@ export function parsePrice(text, { land = false } = {}) {
 }
 
 /**
+ * The price on a TK row: { parsed, shown } (`parsed` = parsePrice's answer, `shown` = the text a log line quotes).
+ * `price` first, as before; an empty one falls back to `price_text`, TK's pre-formatted label (its table has neither
+ * column today, so the label is always null: tk src/public-properties.js).
+ *
+ * When TK sends both, the label is read too. Codex review of PR #108, fix round after 500a6c0: `price` 11000000 (a bare
+ * number, no currency) with the label "GBP 11,000,000" put a plot on the site at SAR 11m, TK's default currency, and
+ * GBP 11m is SAR 52.25m, over the cap. So a currency the label names counts as one the price names, for every kind (the
+ * currency checks in main() then apply), and for a plot (`land`) the label must give the same figure, read for sure: a
+ * label with another figure, with none, or with one the parser cannot read in full makes the price unreadable, and the
+ * plot comes off (the owner's land rule). A house keeps the figure of `price` (no cap applies to it).
+ */
+export function readTkPrice(api, { land = false } = {}) {
+  const blank = (v) => v == null || (typeof v === 'string' && !v.trim());
+  const quote = (v) => JSON.stringify(String(v).trim());
+  if (blank(api.price)) return { parsed: parsePrice(api.price_text, { land }), shown: quote(api.price_text) };
+  const parsed = parsePrice(api.price, { land });
+  if (blank(api.price_text) || !parsed || parsed.unreadable) return { parsed, shown: quote(api.price) };
+  const shown = `${quote(api.price)} (label ${quote(api.price_text)})`;
+  const label = parsePrice(api.price_text, { land });
+  const currencies = [...new Set([...parsed.currencies, ...currenciesIn(String(api.price_text))])];
+  const currency = currencies[0] ?? null;
+  if (land && (!label || label.unreadable || label.amount !== parsed.amount)) {
+    const why = !label ? 'gives no price'
+      : label.unreadable ? `cannot be read in full: ${label.unreadable}`
+        : `gives another figure: ${label.amount.toLocaleString('en-US')}`;
+    return { parsed: { unreadable: `TK's label ${quote(api.price_text)} ${why}`, currency, currencies }, shown };
+  }
+  return { parsed: { ...parsed, currency, currencies }, shown };
+}
+
+/**
  * Why a plot must come off when TK prices it in a currency other than the listing's, or null when it may stay. The
  * listing keeps its own price then (a currency change is not applied), so its own price says nothing about the cap:
  * TK's figure does. At or above the cap, or in a currency the cap cannot compare (no rate in sarAmount, or none named),
@@ -218,20 +249,25 @@ export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
 
 /** What TK sends in `price` and `price_text` (tk src/public-properties.js: "numeric or string price", `?? null`). */
 const isTkPrice = (v) => v === null || typeof v === 'string' || typeof v === 'number';
-const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'object' ? 'an object' : `a ${typeof v}`);
+/** What TK sends as a row's id: a string (all 69 rows on 6 Dec 2026), a number at most. */
+const isTkId = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
+const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'number' ? 'a number that is not finite' : typeof v === 'object' ? 'an object' : `a ${typeof v}`);
 
 /**
  * A page's rows, checked: a data array, every row with an id and a `price` field, no id twice. Throws fail(why). TK sends
  * `price` on every row (tk src/public-properties.js: `price: row.price ?? null`), null for none; a row without it is not
  * TK's answer (Codex review of PR #108, round 6: a plot on such a row kept its committed price and its place). Nor is a
  * `price` or `price_text` that is not a number, a string or null (Codex review of PR #108, fix round after f99b9b2: an
- * object for a villa's price and a Boolean for a plot's read as "no price": the villa went on request, the plot came off).
+ * object for a villa's price and a Boolean for a plot's read as "no price": the villa went on request, the plot came off),
+ * or an id that is not a string or a number (fix round after 500a6c0: String() turned the id ["LND-006"] into the real
+ * plot's id, and a later page took the plot off with exit 0).
  */
 function pageRows(list, fail) {
   if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
   const ids = new Set();
   list.forEach((r, i) => {
-    if (r == null || typeof r !== 'object' || r.id == null || String(r.id) === '') throw fail(`row ${i + 1} has no id`);
+    if (r == null || typeof r !== 'object' || r.id == null || r.id === '') throw fail(`row ${i + 1} has no id`);
+    if (!isTkId(r.id)) throw fail(`row ${i + 1} has an id that is ${kindOf(r.id)} (TK sends a string or a number)`);
     const id = String(r.id);
     if (ids.has(id)) throw fail(`row ${id} twice on one page`);
     if (!Object.hasOwn(r, 'price')) throw fail(`row ${id} has no price field (TK sends \`price\` on every row, null for none)`);
@@ -401,9 +437,9 @@ async function main() {
       l.status = status;
     }
 
-    // `price` first, as before; an empty one falls back to `price_text` (TK's pre-formatted label, null today).
-    const priceText = api.price == null || (typeof api.price === 'string' && !api.price.trim()) ? api.price_text : api.price;
-    const parsed = parsePrice(priceText, { land: isLandKind(l) });
+    // `price` first, as before; an empty one falls back to `price_text` (TK's pre-formatted label, null today), and a
+    // label sent beside a price is read too (readTkPrice).
+    const { parsed, shown } = readTkPrice(api, { land: isLandKind(l) });
     const priceBefore = structuredClone(l.price);
     const problemsBefore = priceProblems(l);
     const priceChanges = [];
@@ -411,13 +447,13 @@ async function main() {
     if (parsed && parsed.currencies.length > 1 && isLandKind(l)) {
       // "EUR 2,000,000 (SAR 8,100,000)", "EUR/SAR 2,000,000": the parser cannot tell which currency the figure is in,
       // so the cap cannot be checked. Fail closed for a plot; a house keeps the first currency (no cap applies).
-      heldOff.set(l.id, `land: TK names more than one currency (${parsed.currencies.join(', ')}) in "${String(priceText).trim()}", so the cap cannot be checked`);
+      heldOff.set(l.id, `land: TK names more than one currency (${parsed.currencies.join(', ')}) in ${shown}, so the cap cannot be checked`);
     }
     if (parsed?.unreadable) {
-      // A figure the parser cannot read in full (parsePrice: "GBP 11 000 000", "SAR 55m", "SAR -100,000"). Codex review of
-      // PR #108, round 5: it used to read the first digits, and a plot over the cap went on at that small figure. Nothing
-      // is written; a plot comes off the site (the cap cannot be checked), a house keeps its price, as for a currency change.
-      const shown = JSON.stringify(String(priceText).trim());
+      // A figure the parser cannot read in full (parsePrice: "GBP 11 000 000", "SAR 55m", "SAR -100,000"), or a plot's
+      // label that does not give the same figure (readTkPrice). Codex review of PR #108, round 5: it used to read the
+      // first digits, and a plot over the cap went on at that small figure. Nothing is written; a plot comes off the site
+      // (the cap cannot be checked), a house keeps its price, as for a currency change.
       console.log(`sync: ${l.id} price ${shown} cannot be read in full (${parsed.unreadable}) — price left unchanged`);
       if (isLandKind(l) && !heldOff.has(l.id)) heldOff.set(l.id, `land: TK's price ${shown} cannot be read in full (${parsed.unreadable}), so the cap cannot be checked`);
     } else if (!parsed && l.price && !l.price.onRequest) {
