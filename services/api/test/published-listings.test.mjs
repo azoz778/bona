@@ -134,6 +134,16 @@ test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is
     'a plot on request with an amount under the cap': { ...good, listings: [{ ...good.listings[0], type: 'land', price: price(9_000_000, { onRequest: true }) }] },
     'a plot rented by the month over the cap in a year': { ...good, listings: [{ ...good.listings[0], category: 'rent', type: 'land', price: price(4_200_000, { period: 'month' }) }] },
     'a listing of the kind land over the cap': { ...good, listings: [{ ...good.listings[0], kind: 'land', price: price(60_000_000) }] },
+    // Codex review of PR #108, fix round after 4b72bf5 (finding 2): an id or a type validate.mjs refuses (its id rule is
+    // rules.mjs LISTING_ID_RE, BONA-### or BONA-W###, and its TYPE list) passed, so a catalogue the site cannot build was
+    // a good refresh: BONA-046-TYPO replaced the listing BONA-046, which was then not served, and the cache kept that.
+    'an id with a suffix': { ...good, listings: [{ ...good.listings[0], id: 'BONA-046-TYPO' }] },
+    'an id the site does not build': { ...good, listings: [{ ...good.listings[0], id: 'BONA-T1' }] },
+    'an id of four digits': { ...good, listings: [{ ...good.listings[0], id: 'BONA-0461' }] },
+    'an id in lower case': { ...good, listings: [{ ...good.listings[0], id: 'bona-046' }] },
+    'a type the site does not build': { ...good, listings: [{ ...good.listings[0], type: 'unlisted' }] },
+    'a type in capitals': { ...good, listings: [{ ...good.listings[0], type: 'Villa' }] },
+    'a type kind-map.json knows but validate.mjs does not': { ...good, listings: [{ ...good.listings[0], type: 'townhouse' }] },
   };
   for (const [why, value] of Object.entries(bad)) assert.throws(() => parseCatalogue(value), /catalogue/, why);
   assert.throws(() => parseCatalogue(bad['a price without an onRequest flag']), /catalogue: BONA-001 price flags$/);
@@ -144,7 +154,14 @@ test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is
     ['a Sakani price on a rent', /catalogue: BONA-001 subsidised amount$/], ['a listing without a category', /catalogue: BONA-001 category$/],
     ['a listing without a type', /catalogue: BONA-001 type$/], ['a plot at EUR 13,000,000 (SAR 52,650,000 eq.)', /catalogue: BONA-001 land price$/],
     ['a plot on request', /catalogue: BONA-001 land price$/],
+    ['an id with a suffix', /catalogue: a listing without a listing id$/], ['an id the site does not build', /catalogue: a listing without a listing id$/],
+    ['a type the site does not build', /catalogue: BONA-001 type$/], ['a type in capitals', /catalogue: BONA-001 type$/],
   ]) assert.throws(() => parseCatalogue(bad[why]), re, why);
+  // Every id shape and type the site builds passes (validate.mjs: rules.mjs LISTING_ID_RE, its TYPE list).
+  for (const id of ['BONA-001', 'BONA-999', 'BONA-W014', 'BONA-W1234', 'BONA-W12345']) assert.ok(parseCatalogue(catalogue([committed(id)])).has(id), id);
+  for (const type of ['villa', 'apartment', 'penthouse', 'mansion', 'land', 'building', 'duplex']) {
+    assert.equal(parseCatalogue(catalogue([committed('BONA-001', { type, price: price(2_000_000) })])).get('BONA-001').type, type);
+  }
   // What the site builds passes: every flag present, a rent's period, an on-request price with or without an amount, each
   // currency validate.mjs knows, a Sakani price under the asking price, every category, a plot under the cap.
   for (const [p, extra] of [
@@ -162,7 +179,7 @@ test('parseCatalogue refuses anything it cannot vouch for, whole: a catalogue is
   }
 });
 
-test('applyPublished: price and status from the site, everything else from listings.json; a listing the site does not list is not served', () => {
+test('applyPublished: price, status and category from the site, everything else from listings.json; a listing the site does not list is not served', () => {
   const plot = committed('BONA-055', { kind: 'land', type: 'land', price: price(48_000_000) });
   const raw = [committed('BONA-005', { price: price(6_700_000) }), plot, committed('BONA-010')];
   const site = parseCatalogue(catalogue([
@@ -174,11 +191,36 @@ test('applyPublished: price and status from the site, everything else from listi
   assert.deepEqual(served.map((l) => l.id), ['BONA-005', 'BONA-010'], "the site's TK sync took BONA-055 off (land cap): so does bona-api");
   assert.equal(served[0].price.amount, 7_150_000);
   assert.equal(served[1].status, 'sold');
+  assert.equal(served[0].category, 'buy');
   assert.deepEqual(served[0].description, raw[0].description, 'descriptions, images, map … stay the committed ones');
   assert.equal(served[0].sourceRef, 'VIL-005');
   assert.equal(raw[0].price.amount, 6_700_000, 'the loaded copy is not mutated');
   served[0].price.amount = 1;
   assert.equal(site.get('BONA-005').price.amount, 7_150_000, 'nor the catalogue');
+});
+
+// Codex review of PR #108, fix round after 4b72bf5 (finding 3), and the Claude review of 4b72bf5 (non-blocking 2):
+// parseCatalogue checks a price against the catalogue's category, but applyPublished put it on the committed category.
+// A site built from a newer commit that moved a listing to rent, with the VPS checkout still saying "buy", served a sale
+// at "SAR 23,000 / month" (a sale search found it), and the other way round a rent with no period. The price, status
+// and category now all come from the site: the pair the site's validator checked, the section the site lists it in.
+test('applyPublished: the category comes from the site with its price, so a category change between the two revisions never mixes them', () => {
+  const raw = [committed('BONA-020', { price: price(2_300_000) }), committed('BONA-021', { category: 'rent', price: price(23_000, { period: 'month' }) })];
+  const site = parseCatalogue(catalogue([
+    committed('BONA-020', { category: 'rent', price: price(23_000, { period: 'month' }) }),
+    committed('BONA-021', { price: price(2_300_000) }),
+  ]));
+  const served = applyPublished(raw, site);
+  assert.deepEqual(served.map((l) => [l.id, l.category, l.price.amount, l.price.period]), [['BONA-020', 'rent', 23_000, 'month'], ['BONA-021', 'buy', 2_300_000, null]]);
+  assert.equal(raw[0].category, 'buy', 'the loaded copy is not mutated');
+  const inv = createInventory({ file: '/virtual.json', read: () => raw, published: liveFeed(catalogue([
+    committed('BONA-020', { category: 'rent', price: price(23_000, { period: 'month' }) }),
+    committed('BONA-021', { price: price(2_300_000) }),
+  ])) });
+  assert.deepEqual(inv.search({ category: 'buy' }).map((l) => l.id), ['BONA-021'], 'a sale search finds no rent');
+  assert.deepEqual(inv.search({ category: 'rent' }).map((l) => l.id), ['BONA-020']);
+  assert.equal(inv.row(inv.exact('BONA-020')).category, 'rent', 'the tool row says rent');
+  assert.match(inv.row(inv.exact('BONA-020')).price_en, /23,000/);
 });
 
 // Codex review of PR #108, fix round after 90355da (finding 3): a catalogue that priced a plot at EUR 13m (SAR 52.65m eq.)
@@ -443,6 +485,33 @@ test('the feed keeps its last good catalogue on disk; after a restart it serves 
     assert.ok(fs.statSync(cacheFile).mtimeMs > 0, 'the same content, confirmed again: written again with the new time');
     assert.equal(JSON.parse(fs.readFileSync(cacheFile, 'utf8')).listings[0].price.amount, 7_200_000);
     assert.deepEqual(fs.readdirSync(dir), ['published-listings.json'], 'no temp file left behind');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108, fix round after 4b72bf5 (finding 2), Codex's case: a refresh whose catalogue lists the plot as
+// BONA-046-TYPO (or gives a listing the type "unlisted") was a good one, so bona-api stopped serving BONA-046, its
+// confirmed quote replaced, and the cache kept it through a restart. Such a catalogue is now a failed refresh.
+test('a catalogue with an id or a type the site does not build is a failed refresh: the last good one stays, on disk too', async () => {
+  const dir = scratch();
+  const cacheFile = path.join(dir, 'published-listings.json');
+  try {
+    const plot = (id) => committed(id, { kind: 'land', type: 'land', price: price(9_000_000), map: { lat: 21.5, lng: 39.1 }, mapPrecision: 'exact' });
+    const raw = [plot('BONA-046'), committed('BONA-005', { price: price(6_700_000) })];
+    const good = catalogue([plot('BONA-046'), committed('BONA-005', { price: price(7_150_000) })]);
+    for (const bad of [catalogue([plot('BONA-046-TYPO'), committed('BONA-005', { price: price(7_150_000) })]),
+      catalogue([plot('BONA-046'), committed('BONA-005', { type: 'unlisted', price: price(1_000_000) })])]) {
+      fs.rmSync(cacheFile, { force: true });
+      const logs = [];
+      const feed = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([good, bad]).fetch, log: (o) => logs.push(o) });
+      const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
+      assert.equal(await feed.refresh(), true);
+      assert.equal(await feed.refresh(), false, 'the second catalogue is refused whole');
+      assert.equal(logs.at(-1).reason, 'invalid');
+      assert.deepEqual(inv.all().map((l) => [l.id, l.price.amount]), [['BONA-046', 9_000_000], ['BONA-005', 7_150_000]], 'the last good catalogue is served');
+      const restarted = createPublishedListings({ siteUrl: SITE, cacheFile, fetch: fakeFetch([new Error('down')]).fetch });
+      assert.deepEqual([...restarted.current().keys()], ['BONA-046', 'BONA-005'], 'and the cache still holds it after a restart');
+      assert.equal(restarted.current().get('BONA-005').price.amount, 7_150_000);
+    }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

@@ -524,8 +524,8 @@ export function readInventoryFile(file) {
  * is worse than saying the service is degraded.
  *
  * `published` (lib/published-listings.mjs, BONA_PUBLISHED_LISTINGS): what is served is
- * then what the live site shows: each listing the site lists, with the site's price and
- * status (the deploy's TK sync never writes them back to the file). Until the first
+ * then what the live site shows: each listing the site lists, with the site's price, status
+ * and category (the deploy's TK sync never writes them back to the file). Until the first
  * catalogue arrives (and with no cache from before a restart), the file without its land
  * plots; while the catalogue is stale (no GET has confirmed it lately), that catalogue
  * without its land plots. `ok()` still speaks for the file.

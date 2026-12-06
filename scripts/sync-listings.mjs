@@ -2,11 +2,11 @@
 // Refreshes status + price.amount + virtualTourUrl in src/data/listings.json from the TK public API.
 // Node 22+, ESM, no dependencies. The API is paged; the sync reads every page (fetchAllRows).
 // Any failure exits 1 and leaves listings.json as it was (owner decision 6 Dec 2026 on PR #108, "Stop the deploy"):
-// a page that fails (HTTP error, no answer in time, a body that is not JSON), a page sequence that does not add up, a row
-// that is not TK's (no id, no price field, no status TK sends, an id, price, status, currency or tour of a type TK never
-// sends) or a list that moved while it was read (fetchAllRows), or a crash. deploy.yml runs this before it builds and
-// does not catch the exit code, so the deploy stops and the live site, and the catalogue bona-api reads from it, stay as
-// they were until a run reads the whole list.
+// a page that fails (an HTTP status other than 200, no answer in time, a body that is not JSON), a page sequence that does
+// not add up, a row that is not TK's (no id, no price field, no status TK sends, no currency, an id, price, status,
+// currency or tour of a type TK never sends) or a list that moved while it was read (fetchAllRows), or a crash.
+// deploy.yml runs this before it builds and does not catch the exit code, so the deploy stops and the live site, and the
+// catalogue bona-api reads from it, stay as they were until a run reads the whole list.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
 // `price.onRequest` (a row TK sends without a price) and `virtualTourUrl` are ever written, and listings the
 // publication rules keep off the site are dropped; the file is rewritten only if something changed. A price is written
@@ -122,7 +122,8 @@ const shownSign = (c) => (/[\p{P}\p{S}]/u.test(c) ? c : `U+${c.codePointAt(0).to
  *
  * `land` (a plot): any word other than a currency currenciesIn reads and PRICE_WORDS makes the price unreadable too, and
  * so does any sign other than the figure's own ("," and "."), a colon and €, £ and $ (LAND_SIGNS: a dash, a plus, a
- * slash, an invisible mark, round 7; a bracket, fix round after ac562cc).
+ * slash, an invisible mark, round 7; a bracket, fix round after ac562cc), and a "," or "." before the figure ("SAR
+ * ,500,000": digits are missing; Claude review of 4b72bf5).
  * Codex review of PR #108, round 6 (and the Claude review of e071b73): "kwd 5,000,000" read as SAR 5m (a lowercase code
  * with no rate in SAR_RATE is no currency: "all", "top", "try", "mad" and "cup" are ISO codes too), and so did currency
  * words ("13,000,000 euros"), short forms ("KD", "RO") and a price per square metre ("SAR 4,500 per sqm"). The owner's land
@@ -157,6 +158,9 @@ export function parsePrice(text, { land = false } = {}) {
   if (/\d/.test(after)) return cannot('more than one figure');
   if (SCALE.test(after)) return cannot('a scale word after the figure');
   if (land) {
+    // Claude review of 4b72bf5 (non-blocking 1): "SAR ,500,000" and "SAR .500,000" read as SAR 500,000, and the plot stayed
+    // on; a separator before the figure means digits are missing (SAR 1,500,000? 2,500,000?).
+    if (/[,.]\s*$/.test(t.slice(0, m.index))) return cannot('a "," or "." before the figure');
     const words = [...t.matchAll(/\p{L}+/gu)].map((w) => w[0])
       .filter((w) => !PRICE_WORDS.has(w.toLowerCase()) && !(w.length === 3 && currenciesIn(w).length));
     if (words.length) return cannot(`a word it does not read (${words.join(', ')})`);
@@ -269,13 +273,21 @@ export function parseTourUrl(value) {
   return v.startsWith('https://') && matterportIdOf(v) ? v : null;
 }
 
-/** One GET of a page of TK's list, parsed. Throws, saying which: `HTTP <status>`, no answer in time, a body that is not JSON. */
+/**
+ * One GET of a page of TK's list, parsed. Throws, saying which: `HTTP <status>`, no answer in time, a body that is not JSON.
+ * TK's handler answers 200 (tk src/public-properties.js: res.json(), 400 or 500 for an error), so any other status is not
+ * its answer, a 2xx one too. Codex review of PR #108, fix round after 4b72bf5: `res.ok` took any 2xx, and a later page
+ * answered 206 Partial Content with an empty envelope ended the read, so the rows after it were never read (exit 0).
+ */
 export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
     const res = await fetch(url, { signal: ac.signal, headers: { accept: 'application/json', 'user-agent': 'bona-sync/1.0' } });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (res.status !== 200) {
+      res.body?.cancel?.().catch(() => {});
+      throw new Error(`HTTP ${res.status}`);
+    }
     const body = await res.text();
     try { return JSON.parse(body); } catch { throw new Error(`a body that is not JSON (${body.length} bytes)`); }
   } catch (e) {
@@ -294,7 +306,8 @@ const isTkPrice = (v) => v === null || typeof v === 'string' || typeof v === 'nu
 const isTkId = (v) => typeof v === 'string' || (typeof v === 'number' && Number.isFinite(v));
 /**
  * The other fields the sync reads, and what TK sends in them (tk src/public-properties.js): `status` (one of available,
- * sold, reserved) and `currency` (`row.currency || 'SAR'`) as strings, `virtual_tour_url` a string or null.
+ * sold, reserved) and `currency` (`row.currency || 'SAR'`: never null or empty) as strings, `virtual_tour_url` a string
+ * or null.
  */
 const TK_TEXT_FIELDS = ['status', 'currency', 'virtual_tour_url'];
 const isTkText = (v) => v === null || typeof v === 'string';
@@ -319,8 +332,10 @@ const kindOf = (v) => (Array.isArray(v) ? 'an array' : typeof v === 'number' ? (
  * sends `status` on every row, available, sold or reserved, and drops a row with any other status before it is sent;
  * a later page with the status left out or "unlisted" kept a plot available with exit 0, and "constructor" or
  * "__proto__" read Object.prototype through STATUS_MAP). Every field the sync reads is checked here, on every page,
- * before any row is used. `currency` and `virtual_tour_url` may be left out (TK sends both on every row): a row without
- * them names no currency (a plot then comes off, a house keeps its price: main()) and no tour.
+ * before any row is used. Nor is a row without a currency (fix round after 4b72bf5: TK sends `currency` on every row,
+ * `row.currency || 'SAR'`; a later page with the currency null or left out read as "no currency named", and a plot priced
+ * as a bare number came off the site with exit 0). `virtual_tour_url` may be left out (TK sends it on every row): a row
+ * without it names no tour, which changes nothing (main() never clears a tour).
  */
 function pageRows(list, fail) {
   if (!Array.isArray(list)) throw fail('unexpected payload shape (no data array)');
@@ -339,6 +354,7 @@ function pageRows(list, fail) {
     }
     if (r.status == null) throw fail(`row ${id} has no status (TK sends available, sold or reserved on every row)`);
     if (!tkStatus(r.status)) throw fail(`row ${id} has the status ${JSON.stringify(r.status.slice(0, 40))} (TK sends available, sold or reserved)`);
+    if (typeof r.currency !== 'string' || !r.currency.trim()) throw fail(`row ${id} has no currency (TK sends one on every row, SAR when the row names none)`);
     ids.add(id);
   });
   return list;
@@ -414,9 +430,9 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
  * deploy): a page that fails (fetchPage throws), an answer without TK's whole envelope (a bare list, or no integer
  * `limit`, `offset` or `count`), a row without an id or without a `price` field, an id that is not a string or a number,
  * a `price` or `price_text` that is not a number, a string or null, a `status`, `currency` or `virtual_tour_url` that is
- * not a string or null, a row without a status TK sends (available, sold or reserved), an id twice, an offset TK did
- * not honour, a `limit` larger than the page size asked for, a `count` that is not the rows on the page, more rows than
- * `limit`, rows after a short page, rows on the page after `maxPages` pages (that page is always asked for, so a list
+ * not a string or null, a row without a status TK sends (available, sold or reserved) or without a currency, an id
+ * twice, an offset TK did not honour, a `limit` larger than the page size asked for, a `count` that is not the rows on
+ * the page, more rows than `limit`, rows after a short page, rows on the page after `maxPages` pages (that page is always asked for, so a list
  * of exactly `maxPages` full pages ends on it; Codex review of PR #108, round 7), or a list with no row at all. Only a
  * source that cannot page (a data: URL in the tests) is the whole list in one request, a bare array or `{ data }` (its
  * rows checked the same).

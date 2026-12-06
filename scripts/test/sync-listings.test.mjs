@@ -49,8 +49,8 @@ test('a plot whose TK price crosses the land cap is removed, and the other updat
   ]);
   try {
     const out = sync(dir, [
-      { id: 'LND-1', status: 'available', price: 'SAR 55,000,000' },
-      { id: 'APT-2', status: 'sold', price: 'SAR 1,000,000' },
+      { id: 'LND-1', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' },
+      { id: 'APT-2', status: 'sold', price: 'SAR 1,000,000', currency: 'SAR' },
     ]);
     assert.doesNotMatch(out, /sync skipped/, out);
     assert.match(out, /BONA-T1 REMOVED — land at\/above the SAR 50,000,000 cap/);
@@ -63,7 +63,7 @@ test('a plot whose TK price crosses the land cap is removed, and the other updat
 test('an ordinary run updates status and price in place and removes nothing', () => {
   const dir = tree([listing('BONA-T3', 'VIL-3', { type: 'villa', kind: 'house' })]);
   try {
-    const out = sync(dir, [{ id: 'VIL-3', status: 'reserved', price: 'SAR 1,250,000' }]);
+    const out = sync(dir, [{ id: 'VIL-3', status: 'reserved', price: 'SAR 1,250,000', currency: 'SAR' }]);
     assert.doesNotMatch(out, /sync skipped|REMOVED/, out);
     const [l] = read(dir);
     assert.equal(l.status, 'reserved');
@@ -74,7 +74,7 @@ test('an ordinary run updates status and price in place and removes nothing', ()
 test('a withheld listing is removed and the file rewritten even when TK changed nothing else', () => {
   const dir = tree([listing('BONA-002', 'VIL-2', { type: 'villa', kind: 'house' }), listing('BONA-T4', 'APT-4', { type: 'apartment', kind: 'apartment' })]);
   try {
-    const out = sync(dir, [{ id: 'VIL-2', status: 'available', price: 'SAR 1,000,000' }, { id: 'APT-4', status: 'available', price: 'SAR 1,000,000' }]);
+    const out = sync(dir, [{ id: 'VIL-2', status: 'available', price: 'SAR 1,000,000', currency: 'SAR' }, { id: 'APT-4', status: 'available', price: 'SAR 1,000,000', currency: 'SAR' }]);
     assert.doesNotMatch(out, /sync skipped/, out);
     assert.match(out, /BONA-002 REMOVED — withheld from the public site by owner decision/);
     assert.deepEqual(read(dir).map((l) => l.id), ['BONA-T4'], 'the only change is the removal, and it is written');
@@ -90,7 +90,7 @@ test('a withdrawn listing (BONA-W009) is removed by the deploy sync', () => {
     listing('BONA-T5', 'APT-5', { type: 'apartment', kind: 'apartment' }),
   ]);
   try {
-    const out = sync(dir, [{ id: 'APT-5', status: 'available', price: 'SAR 1,000,000' }]);
+    const out = sync(dir, [{ id: 'APT-5', status: 'available', price: 'SAR 1,000,000', currency: 'SAR' }]);
     assert.doesNotMatch(out, /sync skipped/, out);
     assert.match(out, /BONA-W009 REMOVED — advertising permission withdrawn/);
     assert.deepEqual(read(dir).map((l) => l.id), ['BONA-T5']);
@@ -105,7 +105,7 @@ test('a listing whose review-register entry carries the withdrawnAdvertising fla
       'BONA-T6': { status: 'withdrawn', reviewedAt: '2026-11-10T09:00:00Z', reviewer: 'test',
         withdrawnAdvertising: { at: '2026-11-10T09:00:00Z', requestedBy: 'test', reason: 'fixture', channels: ['website'] } },
     }));
-    const out = sync(dir, [{ id: 'VIL-6', status: 'available', price: 'SAR 1,000,000' }, { id: 'APT-7', status: 'available', price: 'SAR 1,000,000' }]);
+    const out = sync(dir, [{ id: 'VIL-6', status: 'available', price: 'SAR 1,000,000', currency: 'SAR' }, { id: 'APT-7', status: 'available', price: 'SAR 1,000,000', currency: 'SAR' }]);
     assert.doesNotMatch(out, /sync skipped/, out);
     assert.match(out, /BONA-T6 REMOVED — advertising permission withdrawn/);
     assert.deepEqual(read(dir).map((l) => l.id), ['BONA-T7']);
@@ -131,7 +131,7 @@ function tkPages(rows, { max = 200, fail = () => false } = {}) {
   };
   return { fetchPage, asked };
 }
-const tkRows = (n, from = 0) => Array.from({ length: n }, (_, i) => ({ id: `R-${from + i}`, status: 'available', price: `SAR ${(1_000_000 + from + i).toLocaleString('en-US')}` }));
+const tkRows = (n, from = 0) => Array.from({ length: n }, (_, i) => ({ id: `R-${from + i}`, status: 'available', price: `SAR ${(1_000_000 + from + i).toLocaleString('en-US')}`, currency: 'SAR' }));
 
 test('fetchAllRows reads every page until a short one, asking TK for its largest page', async () => {
   const tk = tkPages(tkRows(450));
@@ -184,11 +184,11 @@ test('fetchAllRows: a row without a price field fails the call', async () => {
     const rows = offset === 0 ? data : [];
     return { data: rows, limit: 200, offset, count: rows.length };
   };
-  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: page([...tkRows(2), { id: 'LND-9', status: 'available', price_text: null }]) }),
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: page([...tkRows(2), { id: 'LND-9', status: 'available', price_text: null, currency: 'SAR' }]) }),
     /^Error: TK page 1 \(offset 0\): row LND-9 has no price field \(TK sends `price` on every row, null for none\)$/);
-  await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [{ id: 'VIL-9', status: 'sold' }] }) }),
+  await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [{ id: 'VIL-9', status: 'sold', currency: 'SAR' }] }) }),
     /row VIL-9 has no price field/, 'a data: source too');
-  assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: page([{ id: 'LND-9', status: 'available', price: null, price_text: null }]) })).length, 1,
+  assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: page([{ id: 'LND-9', status: 'available', price: null, price_text: null, currency: 'SAR' }]) })).length, 1,
     'a null price is a price field: TK saying it has none');
 });
 
@@ -202,12 +202,12 @@ test('fetchAllRows: a price or price_text that is not a number, a string or null
     return { data: rows, limit: 200, offset, count: rows.length };
   };
   for (const [row, why] of [
-    [{ id: 'VIL-9', status: 'available', price: { amount: 7_150_000, currency: 'SAR' } }, /^Error: TK page 1 \(offset 0\): row VIL-9 has a `price` that is an object \(TK sends a number, a string or null\)$/],
-    [{ id: 'LND-9', status: 'available', price: true }, /row LND-9 has a `price` that is a boolean/],
-    [{ id: 'LND-9', status: 'available', price: false }, /row LND-9 has a `price` that is a boolean/],
-    [{ id: 'LND-9', status: 'available', price: ['SAR 9,000,000'] }, /row LND-9 has a `price` that is an array/],
-    [{ id: 'LND-9', status: 'available', price: null, price_text: { en: 'SAR 9,000,000' } }, /row LND-9 has a `price_text` that is an object/],
-    [{ id: 'LND-9', status: 'available', price: ' ', price_text: false }, /row LND-9 has a `price_text` that is a boolean/],
+    [{ id: 'VIL-9', status: 'available', price: { amount: 7_150_000, currency: 'SAR' }, currency: 'SAR' }, /^Error: TK page 1 \(offset 0\): row VIL-9 has a `price` that is an object \(TK sends a number, a string or null\)$/],
+    [{ id: 'LND-9', status: 'available', price: true, currency: 'SAR' }, /row LND-9 has a `price` that is a boolean/],
+    [{ id: 'LND-9', status: 'available', price: false, currency: 'SAR' }, /row LND-9 has a `price` that is a boolean/],
+    [{ id: 'LND-9', status: 'available', price: ['SAR 9,000,000'], currency: 'SAR' }, /row LND-9 has a `price` that is an array/],
+    [{ id: 'LND-9', status: 'available', price: null, price_text: { en: 'SAR 9,000,000' }, currency: 'SAR' }, /row LND-9 has a `price_text` that is an object/],
+    [{ id: 'LND-9', status: 'available', price: ' ', price_text: false, currency: 'SAR' }, /row LND-9 has a `price_text` that is a boolean/],
   ]) {
     await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: page([...tkRows(2), row]) }), why, JSON.stringify(row));
     await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row] }) }), why, `a data: source too: ${JSON.stringify(row)}`);
@@ -215,7 +215,7 @@ test('fetchAllRows: a price or price_text that is not a number, a string or null
   // What TK does send: a number, a string or null in `price`; `price_text` the same, or left out.
   const ok = [{ id: 'A', price: 3_552_000 }, { id: 'B', price: 'SAR 1,000,000' }, { id: 'C', price: null }, { id: 'D', price: null, price_text: null },
     { id: 'E', price: ' ', price_text: 'SAR 2,000,000' }, { id: 'F', price: null, price_text: 2_000_000 }, { id: 'G', price: -100_000 }]
-    .map((r) => ({ ...r, status: 'available' }));
+    .map((r) => ({ ...r, status: 'available', currency: 'SAR' }));
   assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: page(ok) })).length, ok.length);
 });
 
@@ -236,7 +236,7 @@ test('fetchAllRows: a row whose id is not a string or a number fails the call, o
   }
   const ok = async (u) => {
     const offset = Number(new URL(u).searchParams.get('offset'));
-    const rows = offset === 0 ? [{ id: 'LND-006', status: 'available', price: null }, { id: 6, status: 'sold', price: null }] : [];
+    const rows = offset === 0 ? [{ id: 'LND-006', status: 'available', price: null, currency: 'SAR' }, { id: 6, status: 'sold', price: null, currency: 'SAR' }] : [];
     return { data: rows, limit: 200, offset, count: rows.length };
   };
   assert.deepEqual((await fetchAllRows('https://tk.example.com/p', { fetchPage: ok })).map((r) => r.id), ['LND-006', 6], 'a string or a number is TK\'s id');
@@ -264,17 +264,37 @@ test('fetchAllRows: a status, currency or virtual_tour_url that is not a string 
     await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row] }) }),
       new RegExp(`row LND-9 has a \`${field}\` that is ${kind}`), `a data: source: ${field} ${JSON.stringify(value)}`);
   }
-  // What TK sends: `status` one of its three (below), `currency` a string, `virtual_tour_url` a string or null. A fixture
-  // may leave out `currency` and `virtual_tour_url` (read as none: no currency named, no tour), never `status`.
+  // What TK sends: `status` one of its three (below), `currency` a string (below), `virtual_tour_url` a string or null. A
+  // fixture may leave out `virtual_tour_url` (read as no tour), never `status` or `currency`.
   const ok = [{ id: 'A', price: null, status: 'available', currency: 'SAR', virtual_tour_url: null },
     { id: 'B', price: null, status: 'sold', currency: 'GBP', virtual_tour_url: 'https://my.matterport.com/show/?m=abcd1234' },
-    { id: 'C', price: null, status: 'reserved' }, { id: 'D', price: null, status: 'Sold', currency: null, virtual_tour_url: '' }];
+    { id: 'C', price: null, status: 'reserved', currency: 'SAR' }, { id: 'D', price: null, status: 'Sold', currency: 'sar', virtual_tour_url: '' }];
   const one = async (u) => {
     const offset = Number(new URL(u).searchParams.get('offset'));
     const rows = offset === 0 ? ok : [];
     return { data: rows, limit: 200, offset, count: rows.length };
   };
   assert.equal((await fetchAllRows('https://tk.example.com/p', { fetchPage: one })).length, ok.length);
+});
+
+// Codex review of PR #108, fix round after 4b72bf5 (finding 1): pageRows let a row through with `currency` null (or left
+// out), read as "no currency named": a plot priced with a bare number then came off the site (its cap could not be
+// checked), and the run exited 0 with the updates from every page written. TK sends `currency` on every row, a string
+// (tk src/public-properties.js: `row.currency || 'SAR'`; its table has no currency column), so a row without one is not
+// TK's answer, and it fails the read like any other page that does not add up.
+test('fetchAllRows: a row without a currency fails the call, on any page', async () => {
+  const twoPages = (row) => async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? tkRows(2) : offset === 2 ? [row] : [];
+    return { data: rows, limit: 2, offset, count: rows.length };
+  };
+  const omitted = { id: 'LND-9', status: 'available', price: 9_000_000 };
+  for (const row of [omitted, { ...omitted, currency: null }, { ...omitted, currency: '' }, { ...omitted, currency: '  ' }]) {
+    await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row) }),
+      /^Error: TK page 2 \(offset 2\): row LND-9 has no currency \(TK sends one on every row, SAR when the row names none\)$/, `a later page: ${JSON.stringify(row)}`);
+    await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row] }) }),
+      /^Error: TK page 1 \(offset 0\): row LND-9 has no currency/, `a data: source: ${JSON.stringify(row)}`);
+  }
 });
 
 // Codex review of PR #108, fix round after 90355da (finding 1), and the Claude review of 90355da (non-blocking A): a row
@@ -475,6 +495,16 @@ test('fetchJson: an HTTP error, a body that is not JSON, no answer in time and a
   try { assert.deepEqual(await fetchJson(ok.url), { data: [{ id: 'A' }] }); } finally { await ok.close(); }
 });
 
+// Codex review of PR #108, fix round after 4b72bf5 (finding 1): fetchJson took any 2xx answer (res.ok), so a page answered
+// 206 Partial Content with an empty envelope of TK's shape read as the end of the list. TK's handler answers 200 (tk
+// src/public-properties.js: res.json(), and 400 or 500 for an error); any other status, a 2xx one too, is not its answer.
+test('fetchJson: any status other than 200 fails, a 2xx one too', async () => {
+  for (const code of [201, 202, 203, 204, 205, 206, 226]) {
+    const s = await serve((req, res) => res.writeHead(code, { 'content-type': 'application/json' }).end('{"data":[],"limit":200,"offset":69,"count":0}'));
+    try { await assert.rejects(fetchJson(s.url), new RegExp(`^Error: HTTP ${code}$`), String(code)); } finally { await s.close(); }
+  }
+});
+
 test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in one request, a bare array or { data }', async () => {
   let calls = 0;
   const bare = await fetchAllRows('data:application/json,[]', { fetchPage: async () => { calls++; return tkRows(250); } });
@@ -490,21 +520,23 @@ test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in
 
 /**
  * The real script against a local fake of TK that pages by `max` (as TK would with a smaller MAX_LIMIT). `answer(offset)`
- * may replace a page's reply: a string is sent as a 200 body as it is, an object as JSON. Resolves to the exit status,
- * stdout (`out`), stderr and the offsets asked for.
+ * may replace a page's reply: a string is sent as a body as it is, an object as JSON. `code(offset)` is the HTTP status
+ * of a page's reply (200, TK's, unless the test says otherwise). Resolves to the exit status, stdout (`out`), stderr and
+ * the offsets asked for.
  */
-async function syncOverHttp(dir, rows, { answer = () => null, ...opts } = {}) {
+async function syncOverHttp(dir, rows, { answer = () => null, code = () => 200, ...opts } = {}) {
   const tk = tkPages(rows, opts);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
-    const special = answer(Number(url.searchParams.get('offset') ?? 0));
+    const offset = Number(url.searchParams.get('offset') ?? 0);
+    const special = answer(offset);
     if (special != null) {
-      tk.asked.push({ limit: Number(url.searchParams.get('limit')), offset: Number(url.searchParams.get('offset') ?? 0) });
-      return res.writeHead(200, { 'content-type': 'application/json' }).end(typeof special === 'string' ? special : JSON.stringify(special));
+      tk.asked.push({ limit: Number(url.searchParams.get('limit')), offset });
+      return res.writeHead(code(offset), { 'content-type': 'application/json' }).end(typeof special === 'string' ? special : JSON.stringify(special));
     }
     try {
       const body = await tk.fetchPage(url.href);
-      res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      res.writeHead(code(offset), { 'content-type': 'application/json' }).end(JSON.stringify(body));
     } catch { res.writeHead(502).end('bad gateway'); }
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -520,7 +552,7 @@ async function syncOverHttp(dir, rows, { answer = () => null, ...opts } = {}) {
 test('the deploy sync updates a listing that sits on a later page of TK\'s list', async () => {
   const dir = tree([listing('BONA-T8', 'VIL-8', { type: 'villa', kind: 'house' }), listing('BONA-T9', 'APT-9', { type: 'apartment', kind: 'apartment' })]);
   try {
-    const rows = [...tkRows(4), { id: 'APT-9', status: 'reserved', price: 'SAR 1,100,000' }, { id: 'VIL-8', status: 'available', price: 'SAR 7,150,000' }];
+    const rows = [...tkRows(4), { id: 'APT-9', status: 'reserved', price: 'SAR 1,100,000', currency: 'SAR' }, { id: 'VIL-8', status: 'available', price: 'SAR 7,150,000', currency: 'SAR' }];
     const { status, out, stderr, asked } = await syncOverHttp(dir, rows, { max: 2 });
     assert.equal(status, 0, stderr);
     assert.equal(stderr, '');
@@ -546,8 +578,8 @@ test('a later page that fails stops the run: exit 1, the reason, and listings.js
   ]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
   try {
-    const rows = [{ id: 'VIL-10', status: 'sold', price: 'SAR 2,000,000' }, { id: 'LND-11', status: 'available', price: 'SAR 55,000,000' },
-      ...tkRows(2), { id: 'VIL-12', status: 'reserved', price: 'SAR 3,000,000' }];
+    const rows = [{ id: 'VIL-10', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, { id: 'LND-11', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' },
+      ...tkRows(2), { id: 'VIL-12', status: 'reserved', price: 'SAR 3,000,000', currency: 'SAR' }];
     const { status, out, stderr, asked } = await syncOverHttp(dir, rows, { max: 2, fail: (offset) => offset === 2 });
     assert.equal(status, 1, 'a non-zero exit fails the deploy step');
     assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page that failed');
@@ -562,7 +594,7 @@ test('a first page that fails stops the run: exit 1, listings.json untouched', a
   const dir = tree([listing('BONA-T13', 'VIL-13', { type: 'villa', kind: 'house' })]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
   try {
-    const { status, stderr } = await syncOverHttp(dir, [{ id: 'VIL-13', status: 'sold', price: 'SAR 2,000,000' }], { max: 2, fail: () => true });
+    const { status, stderr } = await syncOverHttp(dir, [{ id: 'VIL-13', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }], { max: 2, fail: () => true });
     assert.equal(status, 1);
     assert.match(stderr, FAILED);
     assert.match(stderr, /TK page 1 \(offset 0\): HTTP 502/);
@@ -571,7 +603,7 @@ test('a first page that fails stops the run: exit 1, listings.json untouched', a
 });
 
 test('a page that is not JSON, or whose count does not add up, stops the run the same way', async () => {
-  const rows = [{ id: 'VIL-14', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(3)];
+  const rows = [{ id: 'VIL-14', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(3)];
   for (const [answer, why] of [
     [(offset) => (offset === 2 ? '<html>502 Bad Gateway</html>' : null), /TK page 2 \(offset 2\): a body that is not JSON/],
     [(offset) => (offset === 0 ? { data: rows.slice(0, 2), limit: 2, offset: 0, count: 5 } : null), /TK page 1 \(offset 0\): count 5 but 2 row\(s\)/],
@@ -593,8 +625,8 @@ test('a page that is not JSON, or whose count does not add up, stops the run the
 // or an answer without TK's paging fields, used to end the read with exit 0. The page-one changes were written, and the
 // plot whose over-cap TK price was on the row never read (LND-42 here) kept its committed SAR 40m and its place.
 test('a short last page of a row already read, or an answer without TK\'s envelope, stops the run: exit 1, listings.json byte for byte', async () => {
-  const rows = [{ id: 'VIL-40', status: 'sold', price: 'SAR 2,000,000' }, { id: 'APT-41', status: 'reserved', price: 'SAR 1,100,000' },
-    { id: 'LND-42', status: 'available', price: 'SAR 55,000,000' }];
+  const rows = [{ id: 'VIL-40', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, { id: 'APT-41', status: 'reserved', price: 'SAR 1,100,000', currency: 'SAR' },
+    { id: 'LND-42', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' }];
   for (const [answer, why] of [
     [(offset) => (offset === 2 ? { data: [rows[1]], limit: 2, offset: 2, count: 1 } : null), /^sync FAILED: TK page 2 \(offset 2\): row APT-41 was on an earlier page/],
     [(offset) => (offset === 0 ? { data: rows } : null), /^sync FAILED: TK page 1 \(offset 0\): limit undefined \(asked for 200\)/],
@@ -622,8 +654,8 @@ test('a short last page of a row already read, or an answer without TK\'s envelo
 // one row of 2, count 1; the over-cap plot LND-73 sits at offset 3), and a row without a `price` field (the plot kept its
 // committed SAR 40m). Both used to end with exit 0 and the plot on the site.
 test('a page TK cuts short, or a row without a price field, stops the run: exit 1, listings.json byte for byte', async () => {
-  const rows = [{ id: 'VIL-70', status: 'sold', price: 'SAR 2,000,000' }, { id: 'APT-71', status: 'reserved', price: 'SAR 1,100,000' },
-    { id: 'VIL-72', status: 'available', price: 'SAR 3,000,000' }, { id: 'LND-73', status: 'available', price: 'SAR 55,000,000' }];
+  const rows = [{ id: 'VIL-70', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, { id: 'APT-71', status: 'reserved', price: 'SAR 1,100,000', currency: 'SAR' },
+    { id: 'VIL-72', status: 'available', price: 'SAR 3,000,000', currency: 'SAR' }, { id: 'LND-73', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' }];
   for (const [list, answer, why] of [
     [rows, (offset) => (offset === 2 ? { data: [rows[2]], limit: 2, offset: 2, count: 1 } : null),
       /^sync FAILED: TK page 3 \(offset 3\): 1 row\(s\) after a short page \(offset 2 answered 1 of 2\)/],
@@ -652,7 +684,7 @@ test('a crash stops the run too (it used to print "sync skipped" and exit 0)', (
   const dir = tree([]);
   try {
     fs.writeFileSync(path.join(dir, 'src/data/listings.json'), '{ not json');
-    const r = syncRun(dir, dataUrl([{ id: 'VIL-1', status: 'available', price: 'SAR 1,000,000' }]));
+    const r = syncRun(dir, dataUrl([{ id: 'VIL-1', status: 'available', price: 'SAR 1,000,000', currency: 'SAR' }]));
     assert.equal(r.status, 1, r.stderr);
     assert.match(r.stderr, /^sync FAILED: .*JSON/);
     assert.match(r.stderr, /the deploy stops/);
@@ -707,14 +739,14 @@ test('a matched row TK sends without a price: a plot comes off the site, a house
   ]);
   try {
     const out = sync(dir, [
-      { id: 'LND-14', status: 'available', price: 'Upon Request' },
-      { id: 'LND-15', status: 'available', price: null, price_text: 'Price on request' },
-      { id: 'LND-17', status: 'available', price: null, price_text: null },
-      { id: 'LND-18', status: 'available', price: '   ' },
-      { id: 'LND-19', status: 'available', price: 'Call the office' },
-      { id: 'VIL-16', status: 'available', price: 'Upon Request' },
-      { id: 'APT-20', status: 'available', price: null, price_text: null },
-      { id: 'VIL-21', status: 'reserved', price: 'SAR 1,000,000' },
+      { id: 'LND-14', status: 'available', price: 'Upon Request', currency: 'SAR' },
+      { id: 'LND-15', status: 'available', price: null, price_text: 'Price on request', currency: 'SAR' },
+      { id: 'LND-17', status: 'available', price: null, price_text: null, currency: 'SAR' },
+      { id: 'LND-18', status: 'available', price: '   ', currency: 'SAR' },
+      { id: 'LND-19', status: 'available', price: 'Call the office', currency: 'SAR' },
+      { id: 'VIL-16', status: 'available', price: 'Upon Request', currency: 'SAR' },
+      { id: 'APT-20', status: 'available', price: null, price_text: null, currency: 'SAR' },
+      { id: 'VIL-21', status: 'reserved', price: 'SAR 1,000,000', currency: 'SAR' },
     ]);
     assert.doesNotMatch(out, /sync skipped/, out);
     assert.match(out, /BONA-T14 price 9000000 -> on request/);
@@ -737,7 +769,7 @@ test('a row without a price field stops the run (a data: source too): exit 1, li
     listing('BONA-T22', 'LND-22', { type: 'land', kind: 'land', price: { amount: 4_000_000, currency: 'SAR', from: false, period: null, onRequest: false } })]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
   try {
-    const r = syncRun(dir, dataUrl([{ id: 'VIL-21', status: 'reserved', price: 'SAR 1,000,000' }, { id: 'LND-22', status: 'available' }]));
+    const r = syncRun(dir, dataUrl([{ id: 'VIL-21', status: 'reserved', price: 'SAR 1,000,000', currency: 'SAR' }, { id: 'LND-22', status: 'available', currency: 'SAR' }]));
     assert.equal(r.status, 1, r.stdout + r.stderr);
     assert.match(r.stderr, FAILED);
     assert.match(r.stderr, /^sync FAILED: TK page 1 \(offset 0\): row LND-22 has no price field/);
@@ -749,13 +781,13 @@ test('a row without a price field stops the run (a data: source too): exit 1, li
 // Boolean for a plot's exited 0: the villa went "on request" and the plot came off, from an answer TK never sends. Such a
 // row stops the run, as a row without a price field does: exit 1, listings.json byte for byte.
 test('a row whose price or price_text is not a number, a string or null stops the run (a later page): exit 1, listings.json byte for byte', async () => {
-  const good = { 'VIL-61': { id: 'VIL-61', status: 'available', price: 'SAR 7,150,000' }, 'LND-62': { id: 'LND-62', status: 'available', price: 'SAR 9,500,000' } };
+  const good = { 'VIL-61': { id: 'VIL-61', status: 'available', price: 'SAR 7,150,000', currency: 'SAR' }, 'LND-62': { id: 'LND-62', status: 'available', price: 'SAR 9,500,000', currency: 'SAR' } };
   for (const [bad, why] of [
-    [{ 'VIL-61': { id: 'VIL-61', status: 'available', price: { amount: 7_000_000, currency: 'SAR' } } }, /^sync FAILED: TK page 2 \(offset 2\): row VIL-61 has a `price` that is an object/],
-    [{ 'LND-62': { id: 'LND-62', status: 'available', price: true } }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has a `price` that is a boolean/],
-    [{ 'VIL-61': { id: 'VIL-61', status: 'available', price: { amount: 7_000_000 } }, 'LND-62': { id: 'LND-62', status: 'available', price: true } },
+    [{ 'VIL-61': { id: 'VIL-61', status: 'available', price: { amount: 7_000_000, currency: 'SAR' }, currency: 'SAR' } }, /^sync FAILED: TK page 2 \(offset 2\): row VIL-61 has a `price` that is an object/],
+    [{ 'LND-62': { id: 'LND-62', status: 'available', price: true, currency: 'SAR' } }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has a `price` that is a boolean/],
+    [{ 'VIL-61': { id: 'VIL-61', status: 'available', price: { amount: 7_000_000 }, currency: 'SAR' }, 'LND-62': { id: 'LND-62', status: 'available', price: true, currency: 'SAR' } },
       /^sync FAILED: TK page 2 \(offset 2\): row VIL-61 has a `price` that is an object/],
-    [{ 'LND-62': { id: 'LND-62', status: 'available', price: null, price_text: { en: 'SAR 9,500,000' } } }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has a `price_text` that is an object/],
+    [{ 'LND-62': { id: 'LND-62', status: 'available', price: null, price_text: { en: 'SAR 9,500,000' }, currency: 'SAR' } }, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has a `price_text` that is an object/],
   ]) {
     const dir = tree([
       listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
@@ -765,7 +797,7 @@ test('a row whose price or price_text is not a number, a string or null stops th
     const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
     try {
       const page2 = { ...good, ...bad };
-      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(1), page2['VIL-61'], page2['LND-62']], { max: 2 });
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1), page2['VIL-61'], page2['LND-62']], { max: 2 });
       assert.equal(status, 1, `${why}: ${stderr}${out}`);
       assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page with the row');
       assert.match(stderr, FAILED);
@@ -785,8 +817,8 @@ test('a later page with a row whose id is an array stops the run: exit 1, listin
   ]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
   try {
-    const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(1),
-      { id: ['LND-62'], status: 'available', price: null }], { max: 2 });
+    const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1),
+      { id: ['LND-62'], status: 'available', price: null, currency: 'SAR' }], { max: 2 });
     assert.equal(status, 1, stderr + out);
     assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page with the row');
     assert.match(stderr, FAILED);
@@ -812,7 +844,7 @@ test('a later page whose status, currency or tour is not a string or null stops 
     ]);
     const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
     try {
-      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(1),
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1),
         { id: 'LND-62', status: 'available', price: 8_000_000, currency: 'SAR', ...bad }], { max: 2 });
       assert.equal(status, 1, `${why}: ${stderr}${out}`);
       assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page with the row');
@@ -841,7 +873,7 @@ test('a later page with a row without a status, or with one TK never sends, stop
     ]);
     const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
     try {
-      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000' }, ...tkRows(1),
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1),
         { id: 'LND-62', price: 8_000_000, currency: 'SAR', ...bad }], { max: 2 });
       assert.equal(status, 1, `${why}: ${stderr}${out}`);
       assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at the page with the row');
@@ -856,7 +888,7 @@ test('a later page with a row without a status, or with one TK never sends, stop
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
   try {
     for (const status of ['constructor', '__proto__', 'unlisted']) {
-      const r = syncRun(dir, dataUrl([{ id: 'VIL-63', status, price: 'SAR 1,250,000' }]));
+      const r = syncRun(dir, dataUrl([{ id: 'VIL-63', status, price: 'SAR 1,250,000', currency: 'SAR' }]));
       assert.equal(r.status, 1, `${status}: ${r.stderr}${r.stdout}`);
       assert.match(r.stderr, new RegExp(`^sync FAILED: TK page 1 \\(offset 0\\): row VIL-63 has the status "${status}"`));
       assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), `${status}: listings.json byte for byte`);
@@ -864,11 +896,68 @@ test('a later page with a row without a status, or with one TK never sends, stop
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+// Codex review of PR #108, fix round after 4b72bf5 (finding 1), through the real script: a later page answered 206 Partial
+// Content with an empty envelope ended the read, so the plot at offset 2 (SAR 55m on TK, over the cap) was never read,
+// and the run exited 0 with the page-1 update written; a later-page row with the currency null or left out took a plot
+// priced as a bare number off the site with exit 0. Each now stops the run before anything is applied.
+test('a later page answered with another status than 200, or with a row without a currency, stops the run: exit 1, listings.json byte for byte', async () => {
+  const plot = { id: 'LND-62', status: 'available', price: 8_000_000, currency: 'SAR' };
+  for (const [rows, opts, why] of [
+    [[{ ...plot, price: 'SAR 55,000,000' }], { answer: (offset) => (offset === 2 ? { data: [], limit: 2, offset: 2, count: 0 } : null), code: (offset) => (offset === 2 ? 206 : 200) },
+      /^sync FAILED: TK page 2 \(offset 2\): HTTP 206\./],
+    [[plot], { code: (offset) => (offset === 2 ? 203 : 200) }, /^sync FAILED: TK page 2 \(offset 2\): HTTP 203\./],
+    [[{ ...plot, currency: null }], {}, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has no currency/],
+    [[(({ currency: _, ...rest }) => rest)(plot)], {}, /^sync FAILED: TK page 2 \(offset 2\): row LND-62 has no currency/],
+  ]) {
+    const dir = tree([
+      listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
+      listing('BONA-T62', 'LND-62', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    ]);
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+    try {
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1), ...rows], { max: 2, ...opts });
+      assert.equal(status, 1, `${why}: ${stderr}${out}`);
+      assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at that page');
+      assert.match(stderr, FAILED);
+      assert.match(stderr, why);
+      assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+// Claude review of 4b72bf5 (non-blocking 1): a "," or "." between the currency and a plot's figure was dropped, so
+// "SAR ,500,000" and "SAR .500,000" read as SAR 500,000 and the plot stayed on the site; a separator there means digits
+// are missing (SAR 1,500,000? 2,500,000?). For a plot it now makes the price unreadable, and the plot comes off.
+test('a "," or "." before a plot\'s figure makes its price unreadable: the plot comes off', () => {
+  for (const text of ['SAR ,500,000', 'SAR .500,000', 'SAR,500,000', 'SAR, 500,000', 'SAR .9,000,000', ',500,000', '.500000', 'Price: SAR ,500,000',
+    'from SAR ,1,000,000', '£,11,000,000', '€ .500,000', 'SAR ,500,000.50', 'SAR\u00a0,500,000']) {
+    assert.deepEqual(parsePrice(text, { land: true }), { unreadable: 'a "," or "." before the figure', currency: parsePrice(text).currency, currencies: parsePrice(text).currencies }, text);
+    assert.equal(readTkPrice({ price: 500_000, price_text: text, currency: 'SAR' }, { land: true }).parsed.unreadable?.includes('a "," or "." before the figure'), true, `label ${text}`);
+  }
+  // A plot's price without one reads as before; after the figure, a "," or "." is no missing digit.
+  for (const [text, amount] of [['SAR 500,000', 500_000], ['Price: SAR 2,000,000', 2_000_000], ['SAR 6,200,000 net.', 6_200_000], ['SAR 1,200,000.', 1_200_000],
+    ['SAR 9,000,000, net', 9_000_000], ['9,000,000', 9_000_000]]) {
+    assert.equal(parsePrice(text, { land: true })?.amount, amount, text);
+  }
+  const dir = tree([
+    listing('BONA-T64', 'LND-64', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    listing('BONA-T65', 'LND-65', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+  ]);
+  try {
+    const out = sync(dir, [{ id: 'LND-64', status: 'available', price: 'SAR ,500,000', currency: 'SAR' }, { id: 'LND-65', status: 'available', price: 'SAR 1,500,000', currency: 'SAR' }]);
+    assert.match(out, /BONA-T64 REMOVED — land: TK's price "SAR ,500,000" cannot be read in full \(a "," or "\." before the figure\)/);
+    const after = read(dir);
+    assert.deepEqual(after.map((l) => l.id), ['BONA-T65']);
+    assert.equal(after[0].price.amount, 1_500_000);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a listing already on request stays as it is when TK still says so: no change, no rewrite', () => {
   const dir = tree([listing('BONA-T23', 'VIL-23', { type: 'villa', kind: 'house', price: { amount: null, currency: 'EUR', from: false, period: null, onRequest: true } })]);
   const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
   try {
-    const out = sync(dir, [{ id: 'VIL-23', status: 'available', price: 'Upon Request' }]);
+    const out = sync(dir, [{ id: 'VIL-23', status: 'available', price: 'Upon Request', currency: 'SAR' }]);
     assert.match(out, /1 matched, 0 change\(s\)/, out);
     assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -1139,13 +1228,14 @@ test('superscript, circled or other number signs than 0-9 make a price unreadabl
 // (about SAR 52.6m, over the land cap) stayed on the site at its old SAR 9m. The price is still left unchanged, but a
 // plot is now checked against the cap at TK's figure too: at or above it, or in a currency the cap cannot compare
 // (sarAmount knows no rate, or TK named none), the plot comes off. Houses have no cap (WITHHELD_LISTINGS names them).
+// (TK names a currency on every row: a row without one stops the run, pageRows; landCurrencyHold still holds a plot off
+// for a figure in no named currency, checked below.)
 test('a plot whose TK price comes in another currency is checked against the land cap at TK\'s figure', () => {
   const plot = (id, ref) => listing(id, ref, { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } });
   const dir = tree([
     plot('BONA-T27', 'LND-27'),
     plot('BONA-T28', 'LND-28'),
     plot('BONA-T29', 'LND-29'),
-    plot('BONA-T30', 'LND-30'),
     listing('BONA-T31', 'VIL-31', { type: 'villa', kind: 'house' }),
   ]);
   try {
@@ -1153,14 +1243,13 @@ test('a plot whose TK price comes in another currency is checked against the lan
       { id: 'LND-27', status: 'available', price: 'EUR 13,000,000', currency: 'SAR' },
       { id: 'LND-28', status: 'available', price: 'EUR 2,000,000', currency: 'SAR' },
       { id: 'LND-29', status: 'available', price: 'KWD 1,000,000', currency: 'KWD' },
-      { id: 'LND-30', status: 'available', price: 3_000_000 },
       { id: 'VIL-31', status: 'available', price: 'EUR 20,000,000', currency: 'SAR' },
     ]);
     assert.doesNotMatch(out, /sync skipped/, out);
     assert.match(out, /BONA-T27 currency mismatch \(API EUR vs local SAR\) — price left unchanged/);
     assert.match(out, /BONA-T27 REMOVED — land: TK asks EUR 13,000,000 \(52,650,000 SAR eq\.\), at\/above the SAR 50,000,000 cap/);
     assert.match(out, /BONA-T29 REMOVED — land: TK asks KWD 1,000,000 \(no SAR rate for it\)/);
-    assert.match(out, /BONA-T30 REMOVED — land: TK asks 3,000,000 in no named currency/);
+    assert.equal(landCurrencyHold(3_000_000, null), 'land: TK asks 3,000,000 in no named currency');
     assert.doesNotMatch(out, /BONA-T28 REMOVED|BONA-T31 REMOVED/, out);
     const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
     assert.deepEqual(Object.keys(after), ['BONA-T28', 'BONA-T31'], 'the plots TK prices over the cap, or in a currency the cap cannot compare, are off');
@@ -1538,8 +1627,8 @@ test('a TK price the validator would reject for that listing is not applied, and
       listing('BONA-T92', 'LND-92', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false, subsidisedAmount: 8_000_000 } }),
       listing('BONA-T93', 'VIL-93', { type: 'villa', kind: 'house' })]);
     try {
-      const r = syncRun(dir, dataUrl([{ id: 'APT-90', status: 'available', price }, { id: 'VIL-91', status: 'available', price },
-        { id: 'LND-92', status: 'available', price }, { id: 'VIL-93', status: 'available', price: 'SAR 1,250,000' }]));
+      const r = syncRun(dir, dataUrl([{ id: 'APT-90', status: 'available', price, currency: 'SAR' }, { id: 'VIL-91', status: 'available', price, currency: 'SAR' },
+        { id: 'LND-92', status: 'available', price, currency: 'SAR' }, { id: 'VIL-93', status: 'available', price: 'SAR 1,250,000', currency: 'SAR' }]));
       assert.equal(r.status, 0, r.stderr);
       const after = Object.fromEntries(read(dir).map((l) => [l.id, l]));
       assert.deepEqual(after[dev.id].price, dev.price, `${price}: ${dev.id}'s price is left as committed`);
@@ -1553,7 +1642,7 @@ test('a TK price the validator would reject for that listing is not applied, and
   }
   const dir = tree([structuredClone(sakaniHouse)]);
   try {
-    const out = sync(dir, [{ id: 'VIL-91', status: 'available', price: 'SAR 1,100,000' }]);
+    const out = sync(dir, [{ id: 'VIL-91', status: 'available', price: 'SAR 1,100,000', currency: 'SAR' }]);
     assert.match(out, /BONA-T91 price 1000000 -> 1100000/, 'a price the rules accept is applied');
     assert.equal(read(dir)[0].price.amount, 1_100_000);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

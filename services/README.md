@@ -164,7 +164,7 @@ Returned inside `actions[].listing` and in the call context.
 ```
 
 Prices come from `listings.json` through the same formatter as `src/lib/i18n.ts`, with
-each listing's price and status as the live site shows them (`BONA_PUBLISHED_LISTINGS`,
+each listing's price, status and category as the live site shows them (`BONA_PUBLISHED_LISTINGS`,
 below). A listing with no printed price formats as "Price on request" /
 "السعر عند الطلب" — the API never estimates one (TAQEEM).
 
@@ -320,7 +320,7 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_DB_FILE` | `$BONA_DATA/bona.db` | the SQLite store (WAL; created 0600) |
 | `BONA_REPO` | `~/bona-bot` | checkout whose `src/data/listings.json` is served |
 | `BONA_INVENTORY_FILE` | — | overrides the two rules above outright |
-| `BONA_PUBLISHED_LISTINGS` | `1` when `NODE_ENV=production` (the VPS unit), else `0` | serve each listing's price and status from the live site's `/social-catalogue.json` on `BONA_SITE` (lib/published-listings.mjs); `0` is the kill switch |
+| `BONA_PUBLISHED_LISTINGS` | `1` when `NODE_ENV=production` (the VPS unit), else `0` | serve each listing's price, status and category from the live site's `/social-catalogue.json` on `BONA_SITE` (lib/published-listings.mjs); `0` is the kill switch |
 | `BONA_CORS_ORIGINS` | site, Pages, localhost:4321 | comma separated |
 | `BONA_LEGACY_HOSTS` | `bona.azoz.uk` | comma separated; each is 301'd to `BONA_SITE`, path and query kept. Anything listed must also be routed to the tunnel via `BONA_EXTRA_HOSTNAMES` |
 | `BONA_RETELL_VOICE_AGENT_ID` / `_CHAT_AGENT_ID` | from `ids.json` | env wins |
@@ -371,12 +371,13 @@ decision, 6 Dec 2026). So with `BONA_PUBLISHED_LISTINGS` on,
 the API reads the live site's `/social-catalogue.json` (every built listing) at start and
 every 10 minutes (after a
 failure, the next request that comes 1 minute later or more tries again) and serves each
-committed listing the site lists, with the site's price and status; a listing the site does
-not list is not served (taken off by the sync, or committed after the last build). A
-catalogue is used whole or not at all: one with a price the site's validator refuses (a
-currency, period or Sakani price `validate.mjs` would not build) or a plot at or above the
-land cap is a failed refresh, and a committed plot is served only at a price under the cap
-(the rules are copied into `lib/published-listings.mjs`, since the VPS checkout has no
+committed listing the site lists, with the site's price, status and category (the category
+travels with the price: the validator checks the two together, and it is the section the site
+lists the listing in); a listing the site does not list is not served (taken off by the sync,
+or committed after the last build). A catalogue is used whole or not at all: one with an id,
+a type or a price the site's validator refuses (a currency, period or Sakani price
+`validate.mjs` would not build) or a plot at or above the land cap is a failed refresh, and
+a committed plot is served only at a price under the cap (the rules are copied into `lib/published-listings.mjs`, since the VPS checkout has no
 `scripts/`; `scripts/test/published-listings-parity.test.mjs` holds them to the site's). The last
 good catalogue is kept in `$BONA_DATA/published-listings.json` (id, status, category, type
 and price only), and a restart starts from it, so a plot the site took off stays off while the site cannot be
