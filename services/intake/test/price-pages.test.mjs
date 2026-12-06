@@ -4490,6 +4490,32 @@ describe('processPdf --enrich: unit models + brochure on a published listing, no
     } finally { r.cleanup(); }
   });
 
+  it('(d2) a listing priced by the developer\'s unit sheet (src/data/units.json): its price stays; the models go up without prices, never checked', async () => {
+    // Darco (BONA-W014): the curated "Units and prices" sheet prices the listing. An enrichment adds the layouts,
+    // plans and fact lists, and never a brochure figure beside the sheet's — whatever the reading priced.
+    for (const price of [{ amount: 708164, currency: 'SAR', from: true, period: null, onRequest: false }, { ...ON_REQUEST }]) {
+      const r = await rig({ listing: reading() });
+      try {
+        fs.mkdirSync(path.join(r.repo, 'src', 'data'), { recursive: true });
+        fs.writeFileSync(path.join(r.repo, 'src', 'data', 'units.json'), `${JSON.stringify({ listingId: 'BONA-W023', updated: '2026-09-02', units: [] })}\n`);
+        const before = seed(r, { price });
+        const report = await enrich(r);
+        assert.equal(report.enrich.headline, 'units-sheet');
+        assert.equal(report.enrich.priceChanged, false);
+        const after = saved(r);
+        assert.deepEqual(after.price, price, 'the listing\'s price is untouched (not adopted from the models, not refused)');
+        assert.deepEqual(after.models.map((m) => [m.name.en, m.price, m.subsidisedPrice]), [['Nawras', null, null], ['Lulu', null, null]]);
+        assert.equal(after.models[0].floorPlan?.src, `/listings/${SLUG}/plan-01.jpg`, 'the plans still go up');
+        assert.deepEqual(after.amenities, { en: ['Health club'], ar: ['نادٍ صحي'] });
+        assert.equal(r.calls().filter((c) => c.tool === 'claude-model-confirm').length, 0, 'no figure is checked that will not be published');
+        assert.equal(r.calls().find((c) => c.tool === 'brochure').listing.models.every((m) => m.price === null && m.subsidisedPrice === null), true, 'nor printed in the brochure');
+        assert.ok(r.calls().find((c) => c.tool === 'brochure').args.includes('--units-sheet'), 'the brochure is drawn with --units-sheet: no "On request" per model either');
+        assert.equal(JSON.stringify(without(after, ENRICHED)), JSON.stringify(without(before, ENRICHED)), 'every other key unchanged');
+        assert.deepEqual(checkListing(after), []);
+      } finally { r.cleanup(); }
+    }
+  });
+
   it('(d) the owner\'s own price stays; the models are published without prices and never checked', async () => {
     const r = await rig({ listing: reading() });
     try {

@@ -5,7 +5,7 @@ Run through uv so nothing has to be installed on the box (WeasyPrint is PINNED, 
 
     uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf python -I \\
         services/intake/brochure_pdf.py <listing.json> <files-dir> <site.json> <out.pdf> \\
-        [--max-mb 25] [--work <dir>]
+        [--max-mb 25] [--work <dir>] [--units-sheet]
 
   <listing.json>  the final site listing (src/data/LISTING-SCHEMA.md). `_intake` and `hidden` are
                   never read, so nothing the intake keeps for itself can reach the page.
@@ -17,6 +17,9 @@ Run through uv so nothing has to be installed on the box (WeasyPrint is PINNED, 
   --work          keep the prepared images, logos and QR there (default: a temporary folder under
                   ~/.cache that is removed afterwards). Prepared images are named after their
                   source's path, size and mtime, so a reused --work never serves a stale image.
+  --units-sheet   a developer unit sheet prices the listing (src/data/units.json, "Units and prices" on
+                  its page; lib/brochure.mjs passes it): the models print no price, "On request" or
+                  Sakani figure, and the residences pages are headed "Residences" (Darco, BONA-W014).
 
 ONE bilingual A4 PDF, English left and Arabic right on every page, in the TK system (black and
 white, Cormorant Garamond / Montserrat / Amiri / Tajawal, 0.4pt hairlines, 20mm margins), branded
@@ -527,7 +530,7 @@ class Model:
 
 
 class Listing:
-    def __init__(self, raw, site):
+    def __init__(self, raw, site, units_sheet=False):
         if not isinstance(raw, dict):
             raise BrochureError("the listing is not a JSON object")
         if not isinstance(site, dict):
@@ -586,6 +589,13 @@ class Listing:
             raise BrochureError("listing.models is not a list")
         self.models = [Model(m, i) if isinstance(m, dict) else self._bad_model(i)
                        for i, m in enumerate(models or [])]
+        # --units-sheet: the developer's unit sheet prices this listing (src/data/units.json, "Units and prices" on its
+        # page; lib/brochure.mjs decides). The sheet is its price list, so no model prints a price, "On request" or a
+        # Sakani figure here, as on the page (UnitModels.astro); the listing's own price stays (Darco, BONA-W014).
+        self.units_sheet = bool(units_sheet)
+        if self.units_sheet:
+            for m in self.models:
+                m.price = m.sakani = None
         self.amenities = self._pairs(raw.get("amenities"), "amenities")
         self.nearby = self._pairs(raw.get("nearby"), "nearby")
         self.warranties = self._pairs(raw.get("warranties"), "warranties")
@@ -1045,10 +1055,16 @@ class Brochure:
     def sakani_col(self) -> bool:
         return any(m.sakani is not None for m in self.L.models)
 
+    def model_prices(self) -> bool:
+        """A price per model ("On request" when it has none) — unless a developer unit sheet prices the listing."""
+        return not self.L.units_sheet
+
     def units_table(self, models, keyed=False) -> str:
-        cur, per, sak = self.L.currency, self.L.period, self.sakani_col()
-        widths = [34, 8, 8, 14, 18, 18] if sak else [40, 9, 9, 16, 26]
-        heads = [("Layout", "النموذج"), ("Bed", "نوم"), ("Bath", "مياه"), ("Area", "المساحة"), ("Price", "السعر")]
+        cur, per, sak, priced = self.L.currency, self.L.period, self.sakani_col(), self.model_prices()
+        widths = [34, 8, 8, 14, 18, 18] if sak else [40, 9, 9, 16, 26] if priced else [52, 12, 12, 24]
+        heads = [("Layout", "النموذج"), ("Bed", "نوم"), ("Bath", "مياه"), ("Area", "المساحة")]
+        if priced:
+            heads.append(("Price", "السعر"))
         if sak:
             heads.append(("Sakani", "مستفيدي الدعم"))
         colgroup = "<colgroup>" + "".join(f'<col style="width:{w}%">' for w in widths) + "</colgroup>"
@@ -1062,8 +1078,9 @@ class Brochure:
                    f'<span class="nm-ar">{esc(keep_digits(m.name_ar))}</span></td>',
                    f"<td>{fmt_plain(m.beds) if m.beds is not None else dash}</td>",
                    f"<td>{fmt_plain(m.baths) if m.baths is not None else dash}</td>",
-                   f"<td>{fmt_area(m.area) + ' m²' if m.area is not None else dash}</td>",
-                   f"<td>{esc(money_en(m.price, cur, per)) if m.price is not None else 'On request'}</td>"]
+                   f"<td>{fmt_area(m.area) + ' m²' if m.area is not None else dash}</td>"]
+            if priced:
+                tds.append(f"<td>{esc(money_en(m.price, cur, per)) if m.price is not None else 'On request'}</td>")
             if sak:
                 tds.append(f"<td>{esc(money_en(m.sakani, cur)) if m.sakani is not None else dash}</td>")
             rows.append(f"<tr{k}>" + "".join(tds) + "</tr>")
@@ -1088,7 +1105,9 @@ class Brochure:
             table = self.units_table(models)
             if not first:
                 table = table.replace('<table class="units">', '<table class="units" style="margin-top:0">', 1)
-            return (f'<section class="page">{self.runhead("Residences & Prices", "النماذج والأسعار")}'
+            runhead = self.runhead("Residences & Prices", "النماذج والأسعار") if self.model_prices() \
+                else self.runhead("Residences", "النماذج")
+            return (f'<section class="page">{runhead}'
                     f'<div class="lead" data-m="content">{head if first else ""}{table}{note if last else ""}</div>'
                     f'{self.footer(n)}</section>')
         return Section("residences", fn)
@@ -1105,8 +1124,10 @@ class Brochure:
         if m.baths is not None:
             cells.append((fmt_count(m.baths), "Bathrooms", "دورات المياه", ""))
         per = self.L.period
-        terms = [self.term("Price", money_en(m.price, cur, per) if m.price is not None else "On request",
-                           self.price_ar("السعر", m.price, per))]
+        terms = []
+        if self.model_prices():
+            terms.append(self.term("Price", money_en(m.price, cur, per) if m.price is not None else "On request",
+                                   self.price_ar("السعر", m.price, per)))
         if m.sakani is not None:
             terms.append(self.term("Sakani beneficiaries", money_en(m.sakani, cur), "لمستفيدي الدعم"))
         if m.avail_en or m.avail_ar:
@@ -1114,8 +1135,9 @@ class Brochure:
                          f'<div class="floors-ar">{esc(m.avail_ar)}</div></div>')
         small = " small" if any(len(c[0]) > 6 for c in cells) else ""
         row = ('<div class="ledger-row" style="border-top:.4pt solid #000">' + "".join(self.cell(*c) for c in cells) + "</div>") if cells else ""
-        ledger = (f'<div class="ledger{small}" data-m="floor">{row}<div class="terms" style="margin-top:{8 if row else 0}mm">'
-                  f'{"".join(terms)}</div></div>')
+        terms_html = (f'<div class="terms" style="margin-top:{8 if row else 0}mm">{"".join(terms)}</div>'
+                      if terms else "")
+        ledger = f'<div class="ledger{small}" data-m="floor">{row}{terms_html}</div>'
         name_en = m.name_en or m.name_ar
 
         def fn(n):
@@ -1546,10 +1568,11 @@ def build(argv):
     ap.add_argument("out")
     ap.add_argument("--max-mb", type=float, default=DEFAULT_MAX_MB)
     ap.add_argument("--work", default=None)
+    ap.add_argument("--units-sheet", action="store_true")    # a developer unit sheet prices it: no model prices
     a = ap.parse_args(argv)
     if not (a.max_mb > 0):
         raise BrochureError("--max-mb must be positive")
-    L = Listing(load_json(a.listing, "listing"), load_json(a.site, "site.json"))
+    L = Listing(load_json(a.listing, "listing"), load_json(a.site, "site.json"), units_sheet=a.units_sheet)
     files_dir = pathlib.Path(a.files_dir)
     if not files_dir.is_dir():
         raise BrochureError(f"files-dir not found: {files_dir}")
