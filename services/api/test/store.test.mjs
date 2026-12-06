@@ -122,3 +122,78 @@ test('a session evicted by the cap does not leave its chat_id behind', () => {
   assert.ok(stats.sessions <= 3, `sessions: ${stats.sessions}`);
   assert.ok(stats.external <= 6, `external: ${stats.external}`);
 });
+
+/* ---------------- T28: the website chat's turn history on the session ---------------- */
+
+test('T28: a session holds its history, the typed phone, its metadata and an in-flight flag', () => {
+  const store = createStore();
+  const s = store.createSession({ chatId: null, locale: 'en' });
+  assert.deepEqual(s.history, []);
+  assert.equal(s.contactPhone, null);
+  assert.equal(s.meta, null);
+  assert.equal(s.inFlight, false);
+  store.addHistory(s.sessionId, 'user', 'Do you have villas?');
+  store.addHistory(s.sessionId, 'assistant', 'Yes. Which district?');
+  assert.deepEqual(store.getSession(s.sessionId).history, [{ role: 'user', content: 'Do you have villas?' }, { role: 'assistant', content: 'Yes. Which district?' }]);
+  assert.equal(store.addHistory('nope', 'user', 'x'), null, 'no session, nothing kept');
+});
+
+test('T28: the history keeps at most 2 x maxTurns rows, the newest', () => {
+  const store = createStore({ maxTurns: 3 });
+  const s = store.createSession({ chatId: null });
+  for (let i = 1; i <= 10; i += 1) store.addHistory(s.sessionId, i % 2 ? 'user' : 'assistant', `m${i}`);
+  assert.deepEqual(store.getSession(s.sessionId).history.map((h) => h.content), ['m5', 'm6', 'm7', 'm8', 'm9', 'm10']);
+  const dflt = createStore();
+  const d = dflt.createSession({ chatId: null });
+  for (let i = 0; i < 200; i += 1) dflt.addHistory(d.sessionId, 'user', `x${i}`);
+  assert.equal(dflt.getSession(d.sessionId).history.length, 80, '40 turns by default (MAX_TURNS_PER_SESSION)');
+});
+
+test('T28: onDrop fires once when a session ends, expires or is trimmed, never twice, never for a call', () => {
+  let t = 0;
+  const dropped = [];
+  const store = createStore({ now: () => t, maxEntries: 2, onDrop: (entry, why) => dropped.push([entry.sessionId, why]) });
+  const a = store.createSession({ chatId: 'web:a' });
+  store.endSession(a.sessionId);
+  store.endSession(a.sessionId);
+  assert.deepEqual(dropped, [[a.sessionId, 'end']]);
+  const b = store.createSession({ chatId: null });
+  t = TTL_MS + 1;
+  assert.equal(store.getSession(b.sessionId), null);
+  store.sweep();
+  assert.deepEqual(dropped.slice(1), [[b.sessionId, 'expired']]);
+  const c = store.createSession({ chatId: null });
+  t += 1;
+  const d = store.createSession({ chatId: null });
+  t += 1;
+  const e = store.createSession({ chatId: null }); // the cap is 2: c goes
+  assert.deepEqual(dropped.slice(2), [[c.sessionId, 'trim']]);
+  t = 10 * TTL_MS;
+  store.sweep();
+  assert.deepEqual(dropped.slice(3).map(([, why]) => why), ['expired', 'expired'], 'the sweep drops the expired ones');
+  assert.deepEqual(new Set(dropped.slice(3).map(([id]) => id)), new Set([d.sessionId, e.sessionId]));
+  store.createCall({ callId: 'call_1' });
+  t = 20 * TTL_MS;
+  store.sweep();
+  assert.equal(dropped.length, 5, 'a call context is no chat');
+  const boom = createStore({ onDrop: () => { throw new Error('disk full'); } });
+  const f = boom.createSession({ chatId: null });
+  assert.equal(boom.endSession(f.sessionId), true, 'a failing hook never breaks the drop');
+  assert.equal(boom.getSession(f.sessionId), null);
+});
+
+test('T28: link("web:<sid>") lets the brain\'s tools put cards and a lead on the session', () => {
+  const store = createStore();
+  const s = store.createSession({ chatId: null });
+  const chatId = `web:${s.sessionId}`;
+  s.chatId = chatId;
+  store.link(chatId, s.sessionId);
+  store.addCard(chatId, card('A'));
+  store.markLead(chatId);
+  const found = store.getSession(s.sessionId);
+  assert.equal(found.cards[0].id, 'A');
+  assert.equal(found.leadCaptured, true);
+  assert.equal(store.getCall(chatId), null, 'no stray call context');
+  store.endSession(s.sessionId);
+  assert.equal(store.stats().external, 0, 'the link goes with the session');
+});

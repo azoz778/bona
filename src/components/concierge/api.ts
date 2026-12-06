@@ -34,10 +34,6 @@ export interface ChatMessageResponse {
   actions?: ChatAction[];
   leadCaptured?: boolean;
 }
-/** `transport`/`url`/`iceServers` come from Retell's v3 create-web-call and go to the SDK's startCall() unchanged. */
-export interface CallTokenResponse { accessToken: string; callId: string; transport?: 'livekit' | 'gateway'; url?: string; iceServers?: RTCIceServer[] }
-/** `ended`: Retell's call_ended webhook reached the API — on the gateway transport the browser has no other way to know. */
-export interface CallContextResponse { listings?: Card[]; updatedAt?: string; ended?: boolean }
 
 export const API_KEY = 'bona.concierge.api';
 
@@ -108,10 +104,6 @@ export function postJson<T>(base: string, path: string, body: unknown, timeoutMs
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   }, timeoutMs);
-}
-
-export function getJson<T>(base: string, path: string, timeoutMs = 6000): Promise<T> {
-  return request<T>(`${base}${path}`, { method: 'GET', headers: { accept: 'application/json' } }, timeoutMs);
 }
 
 /** Fire-and-forget (used to close a chat session on "new conversation"). */

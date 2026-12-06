@@ -5,9 +5,18 @@
  * collect the Cards that `show_property` / `search_properties` produced during a
  * voice call so the widget can render "mentioned properties" live.
  *
+ * On the brain (T28, BONA_WEB_CHAT_BRAIN) a session is the conversation itself: its turn
+ * `history` (at most 2 x maxTurns rows), the phone the visitor typed (`contactPhone`, kept
+ * by code because the model only ever sees [phone]), the Retell-style `meta` its tools
+ * read, and `inFlight` (one message at a time). `onDrop(entry, why)` fires once when a
+ * session ends ('end'), expires ('expired') or is trimmed by the cap ('trim'), so index.mjs
+ * can write the finished chat's transcript (Retell's webhook did that before).
+ *
  * Deliberately not persisted: transcripts and leads are the durable artefacts
  * (`~/bona-data/*.jsonl`); a restart simply starts fresh conversations.
  */
+
+import { MAX_TURNS_PER_SESSION } from './budget.mjs';
 
 export const TTL_MS = 2 * 60 * 60 * 1000;
 const MAX_CARDS = 12;
@@ -18,7 +27,8 @@ export function randomId(bytes = 16) {
     .join('');
 }
 
-export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries = 5000 } = {}) {
+export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries = 5000, maxTurns = MAX_TURNS_PER_SESSION, onDrop = null } = {}) {
+  const maxHistory = 2 * (Number.isSafeInteger(maxTurns) && maxTurns > 0 ? maxTurns : MAX_TURNS_PER_SESSION);
   /** @type {Map<string, any>} */
   const sessions = new Map();
   /** @type {Map<string, any>} */
@@ -29,10 +39,15 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
   function expired(entry, t) { return t - entry.touchedAt > ttlMs; }
 
   /* Every removal goes through these two, so no external key is ever orphaned. */
-  function dropSession(sessionId, entry = sessions.get(sessionId)) {
+  function dropSession(sessionId, entry = sessions.get(sessionId), why = 'end') {
     sessions.delete(sessionId);
     if (entry?.chatId) byExternal.delete(entry.chatId);
     byExternal.delete(sessionId);
+    if (entry && !entry.dropped) {
+      entry.dropped = true;
+      // The hook writes a transcript line: a failure there never keeps a session alive or breaks a request.
+      if (typeof onDrop === 'function') { try { onDrop(entry, why); } catch { /* best effort */ } }
+    }
   }
 
   function dropCall(callId) {
@@ -49,9 +64,9 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
 
   function sweep() {
     const t = now();
-    for (const [k, v] of sessions) if (expired(v, t)) dropSession(k, v);
+    for (const [k, v] of sessions) if (expired(v, t)) dropSession(k, v, 'expired');
     for (const [k, v] of calls) if (expired(v, t)) dropCall(k, v);
-    trim(sessions, dropSession);
+    trim(sessions, (k, v) => dropSession(k, v, 'trim'));
     trim(calls, dropCall);
     // Belt and braces: a `link()` for a conversation that never opened would otherwise
     // sit here for ever. Anything pointing at nothing goes.
@@ -66,7 +81,10 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
   function createSession({ chatId, locale = 'en', page = null, greeting = null }) {
     const t = now();
     const sessionId = randomId();
-    const entry = { sessionId, chatId, locale, page, greeting, createdAt: t, touchedAt: t, cards: [], leadCaptured: false, turns: 0 };
+    const entry = {
+      sessionId, chatId, locale, page, greeting, createdAt: t, touchedAt: t, cards: [], leadCaptured: false, turns: 0,
+      history: [], contactPhone: null, meta: null, inFlight: false,
+    };
     sessions.set(sessionId, entry);
     if (chatId) byExternal.set(chatId, sessionId);
     sweep(); // after the insert, so the cap is a cap and not a cap-plus-one
@@ -76,15 +94,24 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
   function getSession(sessionId) {
     const entry = sessions.get(sessionId);
     if (!entry) return null;
-    if (expired(entry, now())) { dropSession(sessionId, entry); return null; }
+    if (expired(entry, now())) { dropSession(sessionId, entry, 'expired'); return null; }
     entry.touchedAt = now();
+    return entry;
+  }
+
+  /** One turn row of a session's history ({ role, content }), the newest 2 x maxTurns kept. Null when there is no session. */
+  function addHistory(sessionId, role, content) {
+    const entry = sessions.get(sessionId);
+    if (!entry) return null;
+    entry.history.push({ role, content: String(content ?? '') });
+    if (entry.history.length > maxHistory) entry.history.splice(0, entry.history.length - maxHistory);
     return entry;
   }
 
   function endSession(sessionId) {
     const entry = sessions.get(sessionId);
     if (!entry) return false;
-    dropSession(sessionId, entry);
+    dropSession(sessionId, entry, 'end');
     return true;
   }
 
@@ -141,7 +168,7 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
   }
 
   return {
-    createSession, getSession, endSession,
+    createSession, getSession, endSession, addHistory,
     createCall, getCall, endCall, addCard, markLead, sweep,
     link: (externalId, sessionId) => byExternal.set(externalId, sessionId),
     stats: () => ({ sessions: sessions.size, calls: calls.size, external: byExternal.size }),

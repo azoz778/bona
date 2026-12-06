@@ -12,6 +12,7 @@ import { resolveLegacyHosts } from './legacy.mjs';
 import { resolveInventoryFile } from './inventory.mjs';
 import { parseTrustedProxies } from './ratelimit.mjs';
 import { MAX_CALLS_PER_DAY, MAX_CHATS_PER_DAY, MAX_TURNS_PER_SESSION } from './budget.mjs';
+import { normalisePhone } from './phone.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const IDS_FILE = path.resolve(HERE, '../retell/ids.json');
@@ -55,6 +56,25 @@ export function siteDefaults(file = SITE_FILE) {
     return { siteUrl: url(site?.url), publicApi: url(site?.concierge?.apiBase) };
   } catch {
     return { siteUrl: null, publicApi: null };
+  }
+}
+
+/** Bona's own number, the last resort for a service running without the repo (as siteDefaults' literals). */
+export const OWN_NUMBER_FALLBACK = '966576267694';
+
+/**
+ * Bona's own numbers (site.json `phone.e164`, `whatsapp.e164`, `whatsapp.wa`, and the licensed advertiser's
+ * `advertiser.phone`, on social posts) as E.164 digits without the plus (lib/phone.mjs). The website chat on the brain
+ * never keeps one as the visitor's phone (T28 fix rounds 1 and 2).
+ * @returns {string[]}
+ */
+export function siteNumbers(file = SITE_FILE) {
+  try {
+    const site = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const found = [site?.phone?.e164, site?.whatsapp?.e164, site?.whatsapp?.wa, site?.advertiser?.phone].filter((v) => typeof v === 'string').map(normalisePhone).filter(Boolean);
+    return found.length ? [...new Set(found)] : [OWN_NUMBER_FALLBACK];
+  } catch {
+    return [OWN_NUMBER_FALLBACK];
   }
 }
 
@@ -234,6 +254,10 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     brainMonthAlertUsd: positiveAmount(env.BONA_BRAIN_MONTH_ALERT_USD, BRAIN_DEFAULTS.monthAlertUsd),
     brainDayStopUsd: positiveAmount(env.BONA_BRAIN_DAY_STOP_USD, BRAIN_DEFAULTS.dayStopUsd),
     brainMonthStopUsd: positiveAmount(env.BONA_BRAIN_MONTH_STOP_USD, BRAIN_DEFAULTS.monthStopUsd),
+    // T28: the website chat answers through the brain (route `web`) only while this is exactly '1' (bona-vps.env).
+    // Unset, or anything else, keeps today's Retell chat path byte for byte, so PR-W merges inert (PLAN §0) and the
+    // rollback is one line out of bona-vps.env plus a restart.
+    webChatBrain: env.BONA_WEB_CHAT_BRAIN === '1',
     env: withoutAiKeys(env),
     ids,
     version: version(),
@@ -268,6 +292,6 @@ export function redacted(cfg) {
     hasKumaWaLinkPush: Boolean(cfg.kumaWaLinkPush),
     brainModel: cfg.brainModel, brainBackupModel: cfg.brainBackupModel, brainClassifyModel: cfg.brainClassifyModel,
     brainBackupMode: cfg.brainBackupMode, brainMonthAlertUsd: cfg.brainMonthAlertUsd, brainDayStopUsd: cfg.brainDayStopUsd,
-    brainMonthStopUsd: cfg.brainMonthStopUsd,
+    brainMonthStopUsd: cfg.brainMonthStopUsd, webChatBrain: cfg.webChatBrain === true,
   };
 }

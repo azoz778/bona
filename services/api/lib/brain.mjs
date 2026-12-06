@@ -17,13 +17,51 @@
  * the VPS as the key's owner before every restart, so a test must never pick the key up.
  *
  *   turn({ route:'wa'|'mail'|'web', leadId, language:'ar'|'en', autoMode, history, batchText, leadFacts,
- *          turnContext:{ firstReply }, toolNames, earlierReplies, deadlineMs = 40 000 })
+ *          turnContext:{ firstReply }, toolNames, earlierReplies, deadlineMs = 40 000, spendShare? })
  *     → { ok:true, model, backup, rounds, ms, usd, usage:{in, cached, out, reasoning},
  *         toolCalls:[{id, name, args, result, ok}], messages:[Retell-shaped], guard:{ repaired } }
  *     | { ok:false, code }  (lib/brain/errors.mjs)
  *   history:   [{ role:'user'|'assistant'|'team', content }] (historyFromInbox builds it from the inbox)
  *   earlierReplies: the texts of this lead's earlier replies the guard passed (wa_outbox dana rows with
  *              guarded=1; T12); their amounts are allowed again. Email and web hand in none.
+ *   route 'web' (T28): the website chat, from index.mjs while BONA_WEB_CHAT_BRAIN=1. leadId is the chat session id
+ *              (no LEAD- id, so never journalled), toolNames the five website tools, leadFacts { page } only,
+ *              deadlineMs 25 000, spendShare 0.5; its tools reach index.mjs's runTool wrapper (the session's
+ *              metadata, the typed phone).
+ *   deadlineMs below LIMITS.turnMs (the website's): the caller gave the turn less time than the brain's own, so a
+ *              failure that time decided says nothing of the provider WhatsApp meets. A timeout, or a failure before
+ *              every model was tried (the backup had no time), never counts toward the shared breaker or /health's
+ *              10 minutes, and as the half-open trial it only frees the trial (T28 fix round 1, Claude B1).
+ *   spendShare (0 < share < 1; the website's 0.5): before each paid request of the turn the totals, plus every
+ *              capped request still in flight, plus this one, each at the most it can cost (`mostMicro`), must stay
+ *              below that share of the day and the month stop, else the turn ends `budget` (no request, no stop
+ *              alert: the share is no stop). So parallel website turns can never spend WhatsApp's part (Codex 3).
+ *              The rule (fix round 7): a capped request counts its hold's most unless its answer is positively
+ *              known to be cheaper. It counts its own usage only from a completed answer (a 2xx with status
+ *              'completed' that the completion parser takes as an answer: an output list of objects, no error field,
+ *              its tool calls whole) whose usage can be read (both token counts as whole numbers, the input at least
+ *              one token for each 8 bytes of the request and at most its bytes plus framing, the output within its
+ *              max_output_tokens, a total equal to their sum, its details as counts, cached within the input,
+ *              reasoning within the output, and beside the reasoning at least one output token for each 8
+ *              characters of each text, refusal or tool call the answer shows; checked before it is priced) and stays
+ *              within that most. It costs nothing only when its answer proves the model never ran (an allowlist): a
+ *              connection that never opened, or a 400, 401, 403, 404, 413, 415, 422 or 429 whose whole answer, read
+ *              as JSON, is one error object and nothing else. Anything else counts that most, never 0 or a part,
+ *              whatever usage it carries (journal `costUnread`): an answer lost, cut off or not JSON, an error field,
+ *              a 2xx failed or any status but 'completed', a malformed output item, our timeout, a reset after
+ *              sending, a 402, 408, 499 or any 5xx, a usage below a floor, above the most or that cannot be read
+ *              (fix rounds 2-7: Codex r2 1, r3 1, r4 1 and 2, r5 1 and 2, m1 2 and 3, m2 2 and 3: `shareCost`).
+ *              Each such request is in the restart-safe day and month counters at its most from before it is sent
+ *              (a hold that a counter did not save is never sent: `budget`, and it is taken back from a counter that
+ *              took it) until its cost is counted; then the part it did not spend goes back, to the day and the month
+ *              it was sent in while they are still the current ones, with ONE write per counter, never retried or
+ *              read back, so it never goes back twice; a give-back not saved leaves the hold at its most (`takeHold`,
+ *              `takeBack`, `settleHold`; Codex m2 1). The month alert reads the totals after a give-back, so a hold
+ *              given back never triggers or uses up an alert (Codex m2 4). This process's own holds in flight are no
+ *              spend: its stops, month alerts and ops() leave them out. A process that stops with requests in flight
+ *              (a restart, a crash) leaves them in the counters at their most, as a reset after sending is counted,
+ *              in their own day and month, once: there is no other record to read or to clear (fix rounds 5-7:
+ *              Codex r5 3, m1 1, 4 and 5, m2 1 and 4).
  *
  * The loop (§3.4): rounds 1-3 `tool_choice:'auto'`, round 4 `'none'`; at most 6 tools, request_human
  * included (the rest answer `tool_limit`; in a batch request_human runs first, so the cap never
@@ -67,7 +105,8 @@
  *
  * Alerts go to the injected `alert(code, meta)` (T14 wires it to the owner notes and web push);
  * meta holds codes and levels only. The journal has no text and no digits from a client:
- * brain.call {route, model, ms, code, inTok, cachedTok, outTok, reasoningTok},
+ * brain.call {route, model, ms, code, inTok, cachedTok, outTok, reasoningTok, costUnread?} (`costUnread: true`: a
+ * website request counted at its most), brain.meter_failed {kind: 'read'|'write'},
  * brain.turn {leadId, model, backup, rounds, tools, ms, usd, code}, brain.guard {leadId, kind},
  * brain.bad_tool {name}, brain.probe {ok, code}. `turn()` and `classify()` never reject.
  */
@@ -80,7 +119,7 @@ import { checkReply, REPAIR_NOTE } from './reply-guard.mjs';
 import { identity as personaIdentity } from './persona.mjs';
 import { DEFAULT_BASE_URL, providerFor } from './brain/providers.mjs';
 import { codeFromHttp, codeFromThrown, BACKUP_CODES, OUT_CODES, CODES } from './brain/errors.mjs';
-import { requestBody, parseCompletion, assistantMessage, safetyIdentifier, cacheKey, retryAfterMs, usageOf, RESPONSES_PATH, MODELS_PATH } from './brain/openai.mjs';
+import { requestBody, parseCompletion, assistantMessage, safetyIdentifier, cacheKey, retryAfterMs, usageOf, RESPONSES_PATH, MODELS_PATH, MAX_OUTPUT_TOKENS } from './brain/openai.mjs';
 import { toolsFor, routeToolNames, schemaArgNames } from './brain/tool-schemas.mjs';
 import { loadPrompts, systemPrompt, contextNote, clientTurn, PROMPT_DIR, CHANNEL_SECTIONS } from './brain/prompt.mjs';
 import { minimise as defaultMinimise, minimiseParts } from './brain/minimise.mjs';
@@ -94,6 +133,105 @@ export const LIMITS = Object.freeze({
   historyChars: 3_000, batchChars: 4_000, outMs: 10 * 60_000, rateCooldownMs: 60_000, rateWindowMs: 5 * 60_000, rateCount: 3, rateRetryMaxMs: 3_000,
   breakerCount: 3, breakerWindowMs: 10 * 60_000, breakerOpenMs: 5 * 60_000, bugCount: 3, bugWindowMs: 60 * 60_000, failedWindowMs: 10 * 60_000,
 });
+
+/** Tokens a request may bill beyond the UTF-8 bytes of its body (role and tool framing): the share hold's margin (T28). */
+const FRAMING_TOKENS = 2_000;
+/**
+ * The most bytes one token is taken to cover when a usage is checked against what was sent and shown (T28 fix round 7,
+ * Codex m2 2): a request bills at least one input token for each 8 bytes of its body, and an answer at least one output
+ * token (beside its reasoning) for each 8 characters it shows. Text runs 2-6 bytes a token, so a true usage is above
+ * these floors; one below them under-reports and is never what a request counts.
+ */
+const BYTES_PER_TOKEN_MAX = 8;
+/**
+ * A thrown fetch whose connection never opened (undici's `cause.code`: refused, no DNS, no route, connect timeout):
+ * the request never reached the provider, so it cost nothing. Any other throw may come after the provider took it.
+ */
+const NEVER_SENT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
+/**
+ * The HTTP statuses of a refusal before the model ran (T28 fix round 7, Codex m2 3: an allowlist): a bad request, auth,
+ * a forbidden or unknown model, a body too large or of the wrong type, an unprocessable request, a rate limit. Any
+ * other status (a 408 or 499 after which the provider may still have run it, a 402, any 5xx) proves nothing.
+ */
+const REFUSED_STATUSES = new Set([400, 401, 403, 404, 413, 415, 422, 429]);
+const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+const optionalCount = (v) => v === undefined || v === null || (Number.isSafeInteger(v) && v >= 0);
+/**
+ * What one request can bill (T28): at most every UTF-8 byte of its body as an input token (a token is at least one
+ * byte) plus FRAMING_TOKENS for the role and tool framing, and the output cap it was sent with (`max_output_tokens`);
+ * at least one input token for each BYTES_PER_TOKEN_MAX bytes of its body (`inMin`, fix round 7).
+ */
+function boundsOf(payload, body) {
+  const bytes = Buffer.byteLength(payload, 'utf8');
+  const out = Number.isSafeInteger(body?.max_output_tokens) && body.max_output_tokens > 0 ? body.max_output_tokens : MAX_OUTPUT_TOKENS;
+  return { in: bytes + FRAMING_TOKENS, inMin: Math.max(1, Math.floor(bytes / BYTES_PER_TOKEN_MAX)), out };
+}
+/**
+ * The fewest output tokens beside the reasoning that a completed answer's visible output takes (fix rounds 6-7, Codex
+ * m1 3, m2 2): for each text or refusal part and each function call (its name and arguments), one token for each
+ * BYTES_PER_TOKEN_MAX characters, and at least one for a call. A malformed message or call (content that is not a
+ * list, a part that is not an object, a text, refusal or arguments that is not a string) is more than any usage can
+ * pay for (Infinity): its answer counts its most.
+ */
+function shownTokens(output) {
+  const tokens = (s) => Math.ceil(s.length / BYTES_PER_TOKEN_MAX);
+  let n = 0;
+  for (const item of output) {
+    if (item.type === 'function_call') {
+      if (typeof item.arguments !== 'string') return Infinity;
+      n += Math.max(1, tokens(`${item.name}${item.arguments}`));
+    } else if (item.type === 'message') {
+      if (!Array.isArray(item.content)) return Infinity;
+      for (const p of item.content) {
+        if (!isObject(p)) return Infinity;
+        const s = p.type === 'output_text' ? p.text : p.type === 'refusal' ? p.refusal : '';
+        if (typeof s !== 'string') return Infinity;
+        n += tokens(s);
+      }
+    }
+  }
+  return n;
+}
+/**
+ * A usage whose cost can be read (fix rounds 3-7): both token counts as whole numbers within the request's bounds
+ * (`boundsOf`: the input at least `inMin`, at most `in`; the output at most `out`), a total, when given, equal to input
+ * plus output, its details, when given, as counts within their totals (the cached count never above the input, the
+ * reasoning count never above the output, which includes it), and beside the reasoning enough output for what the
+ * answer shows (`shown`, `shownTokens`). One that contradicts itself, the request or the answer says nothing it can be
+ * priced by (Codex r5 2, m1 3, m2 2). It is checked before it is priced, and reading one that passes never throws.
+ */
+function usageRead(u, bounds, shown) {
+  if (!isObject(u)) return false;
+  if (!Number.isSafeInteger(u.input_tokens) || u.input_tokens < bounds.inMin || u.input_tokens > bounds.in) return false;
+  if (!Number.isSafeInteger(u.output_tokens) || u.output_tokens < 0 || u.output_tokens > bounds.out) return false;
+  if (u.total_tokens != null && u.total_tokens !== u.input_tokens + u.output_tokens) return false;
+  const inD = u.input_tokens_details;
+  const outD = u.output_tokens_details;
+  if (inD != null && (!isObject(inD) || !optionalCount(inD.cached_tokens) || (inD.cached_tokens ?? 0) > u.input_tokens)) return false;
+  if (outD != null && (!isObject(outD) || !optionalCount(outD.reasoning_tokens) || (outD.reasoning_tokens ?? 0) > u.output_tokens)) return false;
+  return u.output_tokens - (outD?.reasoning_tokens ?? 0) >= shown;
+}
+/**
+ * An answer whose usage may be read (fix rounds 5-7, Codex r5 1, m1 3, m2 2): a 2xx with status 'completed' that the
+ * completion parser takes as an answer (an output list of objects, no error field, its tool calls whole). Any other
+ * answer (a non-2xx, an error field, any other status, a malformed output item, a reset after the headers) did not
+ * end as its usage says, so a usage it carries is never what it counts.
+ */
+function completedAnswer(thrown, res, body) {
+  if (thrown || !res?.ok || body?.status !== 'completed') return false;
+  try { return parseCompletion(body).ok === true; } catch { return false; }
+}
+/**
+ * A request with no usage that can be read is known to have cost nothing only when it proves the model never ran
+ * (T28 fix round 7, Codex m2 3: an allowlist): its connection never opened, or its whole answer was read as JSON and
+ * is one error object and nothing else, with a refusal status (`REFUSED_STATUSES`). Anything else may have been
+ * billed: a body lost or cut after the headers, one that is not JSON, any other status, a 2xx failed or with an
+ * error field, an answer beside the error, a usage that is there but cannot be read.
+ */
+function knownFree(thrown, res, body) {
+  if (thrown) return !res && NEVER_SENT_CODES.has(thrown.cause?.code);
+  return REFUSED_STATUSES.has(res.status) && isObject(body) && Object.keys(body).length === 1 && isObject(body.error);
+}
 
 /** What a tool call answers when it is refused or fails (never dropped: every tool_call gets an answer). */
 const TOOL_FAILED = JSON.stringify({ error: 'tool_failed', note: 'say you cannot check that right now; a person can help' });
@@ -291,6 +429,11 @@ export function createBrain(deps = {}) {
     unsaved: { day: '', dayMicro: 0, month: '', monthMicro: 0 },
     /** Marker writes whose commit is unknown (refused, and the read-back failed): settled by the next read. */
     attempts: {},
+    /**
+     * This process's share-capped requests in flight (`takeHold`): each { micro, day, month }, the most it can cost
+     * (`mostMicro`), already in the totals of the day and the month it was sent in.
+     */
+    holds: [],
     turns: [],
   };
 
@@ -379,11 +522,18 @@ export function createBrain(deps = {}) {
     day: state.unsaved.day === day ? state.unsaved.dayMicro : 0,
     month: state.unsaved.month === month ? state.unsaved.monthMicro : 0,
   });
-  /** The totals now, from ONE read of the markers: { day, month, dayMicro, monthMicro, readable }. */
+  /** This process's holds in flight (`state.holds`) in the day or the month `period` (`which`: 'day' | 'month'). */
+  const heldIn = (which, period) => state.holds.reduce((n, h) => n + (h[which] === period ? h.micro : 0), 0);
+  /**
+   * The totals now, from ONE read of the markers: { day, month, dayMicro, monthMicro, readable }; when readable, also
+   * what the markers themselves hold for this day and month (`savedDay`, `savedMonth`; T28: the website's holds).
+   */
   function readSpend(t) {
     const p = periodsOf(t);
     if (!team) {
-      return { ...p, dayMicro: state.spend.day === p.day ? state.spend.dayMicro : 0, monthMicro: state.spend.month === p.month ? state.spend.monthMicro : 0, readable: true };
+      const dayMicro = state.spend.day === p.day ? state.spend.dayMicro : 0;
+      const monthMicro = state.spend.month === p.month ? state.spend.monthMicro : 0;
+      return { ...p, dayMicro, monthMicro, readable: true, savedDay: dayMicro, savedMonth: monthMicro };
     }
     // Every read settles a write of unknown outcome first, so a charge its marker already holds is never added again
     // (the post-response stop check included, Codex r19).
@@ -404,11 +554,15 @@ export function createBrain(deps = {}) {
     state.meterUnreadable = false;
     const d = /^(\d{4}-\d{2}-\d{2}):(\d{1,15})$/.exec(rd);
     const m = /^(\d{4}-\d{2}):(\d{1,15})$/.exec(rm);
+    const savedDay = d && d[1] === p.day ? Number(d[2]) : 0;
+    const savedMonth = m && m[1] === p.month ? Number(m[2]) : 0;
     return {
       ...p,
-      dayMicro: Math.min((d && d[1] === p.day ? Number(d[2]) : 0) + u.day, CAP_MICRO),
-      monthMicro: Math.min((m && m[1] === p.month ? Number(m[2]) : 0) + u.month, CAP_MICRO),
+      dayMicro: Math.min(savedDay + u.day, CAP_MICRO),
+      monthMicro: Math.min(savedMonth + u.month, CAP_MICRO),
       readable: true,
+      savedDay,
+      savedMonth,
     };
   }
   /**
@@ -461,6 +615,77 @@ export function createBrain(deps = {}) {
     monthAlert(cur);
   }
   /**
+   * A share-capped request about to be sent (the website, T28 fix rounds 6-7, Codex m1 1, 4, 5): its most (`micro`) is
+   * written into the day counter, then the month counter, on top of what they hold (spendGate() has just saved this
+   * process's spend: no await between them), BEFORE it is sent. So a process that stops while it is out (a restart, a
+   * crash) leaves it counted at its most, in the day and month it was sent in, once, with no other record to read or
+   * clear. Until `settleHold` it is this process's hold, no spend (`state.holds`: the stops, the month alert and ops()
+   * leave it out). The hold, or null when a counter did not save it: then it is never sent, and it is taken back from
+   * each counter that took it, once (`takeBack`); from a counter whose write may have committed (the read-back threw)
+   * when the next read shows it did (`state.attempts`, `held`; settleAttempts()). A counter that took it unseen (a
+   * stale read-back) keeps it: more, never less.
+   */
+  function takeHold(micro) {
+    const t = now();
+    const cur = readSpend(t);
+    if (!cur.readable) return null;
+    const h = { micro, day: cur.day, month: cur.month };
+    if (!team) {
+      state.spend = { ...state.spend, day: cur.day, dayMicro: cur.savedDay + micro, month: cur.month, monthMicro: cur.savedMonth + micro };
+      state.holds.push(h);
+      return h;
+    }
+    const write = (k, v) => {
+      if (store(k, v)) return 'saved';
+      const back = readMarker(k);
+      if (back === v) return 'saved';
+      if (back === null) state.attempts[k] = { value: v, part: 0, held: micro };
+      return 'not';
+    };
+    const day = write('brain_usd_day', `${cur.day}:${Math.min(cur.savedDay + micro, CAP_MICRO)}`);
+    if (day !== 'saved') return null;
+    if (write('brain_usd_month', `${cur.month}:${Math.min(cur.savedMonth + micro, CAP_MICRO)}`) === 'saved') {
+      state.holds.push(h);
+      return h;
+    }
+    takeBack(h, micro, { ...cur, savedDay: cur.savedDay + micro }, ['day']);
+    return null;
+  }
+  /**
+   * Gives `back` micro-USD of the hold `h` back to the `counters` that took it, those of the day and the month it was
+   * taken in, while they are the current ones and still hold it (`cur`: one read, with what the markers hold): ONE
+   * write each, never retried and never read back, so no retry, failed ack or stale read can give it back twice (T28
+   * fix round 7, Codex m2 1). A write that fails leaves the hold counted at its most there (more, never less). The
+   * totals `cur` without the part given back, whatever the write did: what the alerts read, so a hold given back never
+   * triggers or uses up an alert (Codex m2 4).
+   */
+  function takeBack(h, back, cur, counters = ['day', 'month']) {
+    const after = { ...cur };
+    if (!(back > 0)) return after;
+    for (const which of counters) {
+      const saved = which === 'day' ? cur.savedDay : cur.savedMonth;
+      if (h[which] !== cur[which] || saved < back) continue;
+      if (!team) state.spend = { ...state.spend, [`${which}Micro`]: saved - back };
+      else store(`brain_usd_${which}`, `${cur[which]}:${saved - back}`);
+      after[`${which}Micro`] -= back;
+    }
+    return after;
+  }
+  /**
+   * The hold `h` ends with what its request counts (`micro`, at most the hold): the rest goes back to the day and the
+   * month it was taken in, while they are current, once (`takeBack`; a day that has ended keeps the hold at its most,
+   * more, never less). While the counters cannot be read the hold stays at its most. What it spent is spend now: the
+   * month alert is checked on the totals after the give-back.
+   */
+  function settleHold(h, micro) {
+    const i = state.holds.indexOf(h);
+    if (i < 0) return;
+    state.holds.splice(i, 1);
+    const cur = readSpend(now());
+    if (!cur.readable) return;
+    monthAlert(takeBack(h, h.micro - Math.min(Math.max(0, micro), h.micro), cur));
+  }
+  /**
    * A write whose commit is unknown (state.attempts): a marker that holds the value tried committed it, and its part
    * of the unsaved spend is saved; any other value did not. False while a marker still cannot be read.
    */
@@ -468,26 +693,37 @@ export function createBrain(deps = {}) {
     for (const [k, a] of Object.entries(state.attempts)) {
       const back = readMarker(k);
       if (back === null) return false;
+      let settled = Number(a.value.split(':')[1]);
       if (back === a.value) {
         // Its part is saved; a charge added after the attempt stays unsaved (never 'all of it', Codex r19), and only
         // while the unsaved amount is still for the attempt's own day or month (an attempt from 23:59, Claude r21).
         const period = a.value.split(':')[0];
         if (k === 'brain_usd_day') { if (state.unsaved.day === period) state.unsaved.dayMicro = Math.max(0, state.unsaved.dayMicro - a.part); }
         else if (state.unsaved.month === period) state.unsaved.monthMicro = Math.max(0, state.unsaved.monthMicro - a.part);
+        // A website hold whose request was never sent (takeHold, T28): taken back once, never retried or read back
+        // (as takeBack), while its day or month is current, before the month alert reads the total (Codex m2 4).
+        if (a.held && period === periodsOf(now())[k === 'brain_usd_day' ? 'day' : 'month'] && settled >= a.held) {
+          store(k, `${period}:${settled - a.held}`);
+          settled -= a.held;
+        }
       }
       delete state.attempts[k];
       // A month charge confirmed here is checked against the alert as a save would be (Codex r19); only for the
       // current month, so a November write settled on 1 December alerts nothing (Claude r22).
       if (back === a.value && k === 'brain_usd_month') {
-        const [month, micro] = a.value.split(':');
-        if (month === periodsOf(now()).month) monthAlert({ month, monthMicro: Number(micro) });
+        const [month] = a.value.split(':');
+        if (month === periodsOf(now()).month) monthAlert({ month, monthMicro: settled });
       }
     }
     return true;
   }
-  /** The 80% and 100% month alerts (BONA_BRAIN_MONTH_ALERT_USD), once each a month, from the totals `cur`. */
+  /**
+   * The 80% and 100% month alerts (BONA_BRAIN_MONTH_ALERT_USD), once each a month, from the totals `cur`, less this
+   * process's own holds in flight (`heldIn`: no spend yet).
+   */
   function monthAlert(cur) {
-    const level = cur.monthMicro >= usd.alert * 1e6 ? 100 : cur.monthMicro >= usd.alert * 0.8 * 1e6 ? 80 : 0;
+    const spent = cur.monthMicro - heldIn('month', cur.month);
+    const level = spent >= usd.alert * 1e6 ? 100 : spent >= usd.alert * 0.8 * 1e6 ? 80 : 0;
     if (!level) return;
     // The level already sent: the marker's, or this process's own when that marker cannot be read (never sent twice, Claude r20).
     const levelOf = (v) => { const m = /^(\d{4}-\d{2}):(80|100)$/.exec(String(v ?? '')); return m && m[1] === cur.month ? Number(m[2]) : 0; };
@@ -499,10 +735,21 @@ export function createBrain(deps = {}) {
       tell('brain_spend', { level });
     }
   }
-  /** 'day' | 'month' when a runaway stop is reached by the totals `cur` (one read), else null. No alert (health() reads it too). */
+  /**
+   * 'day' | 'month' when a runaway stop is reached by the totals `cur` (one read), less this process's own holds in
+   * flight (`spentOf`), else null. No alert (health() reads it too).
+   */
   function stopReached(cur = readSpend(now())) {
-    const which = cur.dayMicro >= usd.dayStop * 1e6 ? 'day' : cur.monthMicro >= usd.monthStop * 1e6 ? 'month' : null;
+    const s = spentOf(cur);
+    const which = s.dayMicro >= usd.dayStop * 1e6 ? 'day' : s.monthMicro >= usd.monthStop * 1e6 ? 'month' : null;
     return which ? { which, period: which === 'day' ? cur.day : cur.month } : null;
+  }
+  /**
+   * The totals `cur` as spend: less this process's own holds in flight (they are in the totals from before they are
+   * sent, `takeHold`, but are no spend until their cost is counted). WhatsApp's stops read what they read before T28.
+   */
+  function spentOf(cur) {
+    return { ...cur, dayMicro: Math.max(0, cur.dayMicro - heldIn('day', cur.day)), monthMicro: Math.max(0, cur.monthMicro - heldIn('month', cur.month)) };
   }
   /** 'day' | 'month' when a runaway stop is reached (one alert per day or month), else null. */
   function overBudget(cur = readSpend(now())) {
@@ -523,6 +770,44 @@ export function createBrain(deps = {}) {
     const cur = flushSpend();
     if (!cur.readable || !cur.saved) return 'budget';
     return overBudget(cur) ? 'budget' : null;
+  }
+  /**
+   * The most one request can cost: its bounds (`boundsOf`: every UTF-8 byte of its body as an uncached input token,
+   * plus FRAMING_TOKENS for the message framing, and its whole output cap). It leans high, as prices.mjs does.
+   */
+  function mostMicro(model, bounds) {
+    return prices.costMicroUsd(model, { in: bounds.in, cached: 0, out: bounds.out });
+  }
+  /**
+   * What a share-capped request (the website, T28) counts, from its answer and the request's bounds (`boundsOf`):
+   * `reserved`, the request's most, unless its answer is positively known to be cheaper (fix round 7). Only a completed
+   * answer (`completedAnswer`: a 2xx, status 'completed', parsed as an answer) has its usage read, and only one that can
+   * be read (`usageRead`: within its bounds and above its floors, checked before it is priced) counts its own cost, but
+   * never more than `reserved` (a usage above it contradicts the request). A request whose answer proves the model
+   * never ran (`knownFree`: an allowlist) counts 0; anything else counts `reserved` whatever usage it carries, never 0
+   * or a part (fix rounds 2-7: Codex r2 1, r3 1, r4 1 and 2, r5 1 and 2, m1 2 and 3, m2 2 and 3). `unread` marks a
+   * count at the most (the `costUnread` journal field).
+   */
+  function shareCost(model, reserved, bounds, thrown, res, json) {
+    const body = json && typeof json === 'object' ? json : null;
+    if (completedAnswer(thrown, res, body) && usageRead(body.usage, bounds, shownTokens(body.output))) {
+      const usage = usageOf(body);
+      const micro = prices.costMicroUsd(model, usage);
+      return micro <= reserved ? { usage, micro, unread: false } : { usage, micro: reserved, unread: true };
+    }
+    if (knownFree(thrown, res, body)) return { usage: null, micro: 0, unread: false };
+    return { usage: null, micro: reserved, unread: true };
+  }
+  /**
+   * A turn capped at a share of the runaway stops (`spendShare`; T28, the website's half): 'budget' when the totals
+   * (which hold every capped request in flight at its most, `takeHold`) plus this one at its most (`micro`) reach that
+   * share of the day or the month stop, else null. No alert: the share is no stop (index.mjs journals it once a day).
+   */
+  function shareGate(share, micro) {
+    const cur = readSpend(now());
+    if (!cur.readable) return 'budget';
+    const reaches = (spent, stop) => spent + micro >= stop * 1e6 * share;
+    return reaches(cur.dayMicro, usd.dayStop) || reaches(cur.monthMicro, usd.monthStop) ? 'budget' : null;
   }
 
   /* ---------------- one model call ---------------- */
@@ -546,40 +831,72 @@ export function createBrain(deps = {}) {
     if (left <= 0) return fail('timeout');
     if (slot) ctx.allow[slot] -= 1;
     const body = requestBody({ model, messages, tools: ctx.tools, toolChoice, cacheKey: ctx.cacheKey, safetyId: ctx.safetyId, responseFormat: ctx.responseFormat });
+    const payload = JSON.stringify(body);
+    // A share-capped turn (the website, T28): this request at its most, held against the share until its cost is counted,
+    // in the saved day and month counters before it is sent (takeHold; Codex r5 3, m1 1, 4, 5); unsaved, it is not sent.
+    let hold = null;
+    const bounds = ctx.share ? boundsOf(payload, body) : null;
+    if (ctx.share) {
+      const most = mostMicro(model, bounds);
+      if (shareGate(ctx.share, most)) return fail('budget');
+      hold = takeHold(most);
+      if (!hold) return fail('budget');
+    }
     const started = now();
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(limits.callMs, left)));
     let res = null;
     let text = '';
     let thrown = null;
-    try {
-      res = await fetchImpl(`${baseUrl}${RESPONSES_PATH}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: controller.signal,
-      });
-      text = await res.text();
-    } catch (err) {
-      thrown = err;
-    } finally {
-      clearTimeout(timer);
-    }
     let json = null;
-    if (!thrown) { try { json = JSON.parse(text); } catch { json = null; } }
-    const usage = json ? usageOf(json) : { in: 0, cached: 0, out: 0, reasoning: 0 };
-    const micro = prices.costMicroUsd(model, usage);
-    if (acc) {
-      for (const k of ['in', 'cached', 'out', 'reasoning']) acc.usage[k] += usage[k];
-      acc.micro += micro;
+    let usage = { in: 0, cached: 0, out: 0, reasoning: 0 };
+    let unread = false;
+    try {
+      try {
+        res = await fetchImpl(`${baseUrl}${RESPONSES_PATH}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: payload,
+          signal: controller.signal,
+        });
+        text = await res.text();
+      } catch (err) {
+        thrown = err;
+      } finally {
+        clearTimeout(timer);
+      }
+      if (!thrown) { try { json = JSON.parse(text); } catch { json = null; } }
+      let micro;
+      if (hold) {
+        // A share-capped request (the website): its most, as it was held, unless its answer is positively known to be
+        // cheaper (a completed answer with a usage that reads, or an answer that proves the model never ran): the provider
+        // may have billed it, and it must not escape the share and spend WhatsApp's part (shareCost; fix rounds 2-7).
+        const cost = shareCost(model, hold.micro, bounds, thrown, res, json);
+        if (cost.usage) usage = cost.usage;
+        micro = cost.micro;
+        unread = cost.unread;
+      } else {
+        // WhatsApp and email count as main does.
+        if (json) usage = usageOf(json);
+        micro = prices.costMicroUsd(model, usage);
+      }
+      if (acc) {
+        for (const k of ['in', 'cached', 'out', 'reasoning']) acc.usage[k] += usage[k];
+        acc.micro += micro;
+      }
+      // Its cost is counted now (its most unless known to be cheaper): the rest of the hold goes back, once (settleHold).
+      // WhatsApp and email add their cost as on main.
+      if (hold) { const h = hold; hold = null; settleHold(h, micro); } else spend(micro);
+    } finally {
+      // A throw before its cost was counted: the hold stays in the totals at its most (more, never less).
+      if (hold) settleHold(hold, hold.micro);
     }
-    spend(micro);
     let out;
     if (thrown) out = fail(codeFromThrown(thrown));
     else if (!res.ok) out = fail(codeFromHttp(res.status, json));
     else out = json ? parseCompletion(json) : fail('bad_response');
     if (overBudget()) out = fail('budget');
-    say({ evt: 'brain.call', route: ctx.route, model, ms: now() - started, code: out.ok ? null : out.code, inTok: usage.in, cachedTok: usage.cached, outTok: usage.out, reasoningTok: usage.reasoning });
+    say({ evt: 'brain.call', route: ctx.route, model, ms: now() - started, code: out.ok ? null : out.code, inTok: usage.in, cachedTok: usage.cached, outTok: usage.out, reasoningTok: usage.reasoning, ...(unread ? { costUnread: true } : {}) });
     if (!out.ok && out.code === 'rate') {
       noteRate(model);
       const wait = retryAfterMs(res?.headers);
@@ -725,8 +1042,13 @@ export function createBrain(deps = {}) {
     if (code === 'down' || code === 'timeout') b.openUntil = now() + limits.breakerOpenMs;
     else { b.open = false; b.fails = []; }
   }
-  /** After a turn that called a model: the out state (cleared only by the out trial, `outTrial`), the breaker, the bug count. */
-  function settle(code, wasTrial, outTrial) {
+  /**
+   * After a turn that called a model: the out state (cleared only by the out trial, `outTrial`), the breaker, the bug count.
+   * `own` (T28 fix round 1): the failure is the caller's own, not the provider's (a turn given less time than the brain's
+   * own that timed out, or ended before it could try every model): it never counts toward the breaker or /health's 10
+   * minutes, and as the half-open trial a down or timeout of its own only frees the trial (nothing learnt).
+   */
+  function settle(code, wasTrial, outTrial, own = false) {
     const t = now();
     const b = state.breaker;
     if (code === null) {
@@ -738,13 +1060,15 @@ export function createBrain(deps = {}) {
       return;
     }
     if (OUT_CODES.has(code)) enterOut(code);
-    if (BACKUP_CODES.has(code) || OUT_CODES.has(code)) state.lastFailedAllAt = t;
+    // quota and auth hold for the whole key, whoever met them.
+    const counts = !own || OUT_CODES.has(code);
+    if (counts && (BACKUP_CODES.has(code) || OUT_CODES.has(code))) state.lastFailedAllAt = t;
     if (code === 'bad_response') noteBug();
     if (wasTrial) {
-      endTrial(code);
+      endTrial(!counts && (code === 'down' || code === 'timeout') ? undefined : code);
       return;
     }
-    if (code === 'down' || code === 'timeout') {
+    if (counts && (code === 'down' || code === 'timeout')) {
       b.fails = [...b.fails.filter((x) => t - x < limits.breakerWindowMs), t];
       if (!b.open && b.fails.length >= limits.breakerCount) {
         b.open = true;
@@ -841,10 +1165,13 @@ export function createBrain(deps = {}) {
     if (startOnBackup && !answerBackup) return end(fail('rate'));
 
     const turnMs = Number.isFinite(input.deadlineMs) && input.deadlineMs > 0 ? Math.min(input.deadlineMs, limits.turnMs) : limits.turnMs;
+    // The caller gave the turn less time than the brain's own (the website's 25 s, T28): see settle()'s `own`.
+    const shortened = turnMs < limits.turnMs;
+    const share = typeof input.spendShare === 'number' && input.spendShare > 0 && input.spendShare < 1 ? input.spendShare : null;
     const offeredTools = toolsFor(route, Array.isArray(input.toolNames) ? input.toolNames : undefined);
     const client = clientRows(input.history, Array.isArray(input.batchParts) ? input.batchParts : [String(input.batchText ?? '')]);
     const ctx = {
-      route, language, leadId, logLead, outTrial, trial,
+      route, language, leadId, logLead, outTrial, trial, share,
       // request_human calls that ran in any attempt of this turn (attempt()): the result always carries them.
       handover: [],
       deadline: started + turnMs,
@@ -879,7 +1206,9 @@ export function createBrain(deps = {}) {
     if (!res.ok) {
       // Stopped by the out gate (another caller opened the outage): no request was sent, so the out state, the
       // breaker and the bug count stay as they are (runTurn's finally frees a breaker trial).
-      if (!res.gated) settle(res.code, wasTrial, outTrial);
+      // A shortened turn's timeout, or its failure before every model was tried (the backup had no time), is its own.
+      const own = shortened && (res.code === 'timeout' || (BACKUP_CODES.has(res.code) && !backup && answerBackup));
+      if (!res.gated) settle(res.code, wasTrial, outTrial, own);
       return end(fail(res.code));
     }
     settle(null, wasTrial, outTrial);
@@ -993,7 +1322,7 @@ export function createBrain(deps = {}) {
     const errors = {};
     for (const x of day) if (!x.ok && CODES.includes(x.code)) errors[x.code] = (errors[x.code] ?? 0) + 1;
     const tokens = good.reduce((a, x) => ({ in: a.in + x.in, cached: a.cached + x.cached }), { in: 0, cached: 0 });
-    const spent = readSpend(t);
+    const spent = spentOf(readSpend(t)); // this process's own website holds in flight are no spend yet
     return {
       turnsByModel,
       backupTurns: good.filter((x) => x.backup).length,

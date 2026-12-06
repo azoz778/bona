@@ -1,16 +1,15 @@
-/* Concierge panel controller.
+/* Concierge panel controller: the chat with Bona's AI assistant.
 
    Lifecycle: the module runs once. The controller lives in module scope and re-binds to the DOM on every
-   `astro:page-load`, releasing it on `astro:before-swap` — so a conversation (and a running voice call) survive
-   in-site navigation, while the per-page WhatsApp deep link is re-rendered normally.
+   `astro:page-load`, releasing it on `astro:before-swap` — so a conversation survives in-site navigation, while the
+   per-page WhatsApp deep link is re-rendered normally.
    Chat state is mirrored into sessionStorage so a hard reload restores it too — versioned, validated on the way
    back in, and dropped after two hours (see STATE_VERSION below and docs/qa/concierge/README.md).
-   A voice call survives an in-site swap; closing the panel or leaving the page ends it. */
+   The browser voice call (the old Call tab) is gone (PLAN T28): the panel head links to Bona's phone line instead. */
 
 import { navigate } from 'astro:transitions/client';
 import { postBeacon, postJson, resolveApiBase, statusOf, type Card, type ChatAction, type ChatMessageResponse, type ChatSessionResponse } from './api';
 import { bubble, el, listingCard, note, type ConciergeConfig } from './render';
-import { browserSupportsCall, CallSession } from './call';
 import { visitorAttr } from './attr';
 import { createConciergeLifecycle } from './lifecycle.mjs';
 
@@ -70,22 +69,15 @@ class Concierge {
   private q = <T extends HTMLElement = HTMLElement>(sel: string) => this.root?.querySelector<T>(sel) ?? null;
 
   private chat: ChatState = { sessionId: null, items: [], greeted: false, quickUsed: false };
-  private call = new CallSession();
 
   private open = false;
-  private tab: 'chat' | 'call' = 'chat';
   private busy = false;
   private typing = false;
   private offline = false;
   private lastSent = '';
   private modal = false;
-  private timer = 0;
   private navTimer = 0;
   private off: (() => void)[] = [];
-
-  constructor() {
-    this.call.onChange = () => this.renderCall();
-  }
 
   /* ---------------------------------------------------------------- binding */
 
@@ -104,15 +96,10 @@ class Concierge {
     on(this.q('[data-cg-open]'), 'click', () => this.setOpen(true));
     on(this.q('[data-cg-close]'), 'click', () => this.setOpen(false));
     on(this.q('[data-cg-scrim]'), 'click', () => this.setOpen(false));
-    this.root.querySelectorAll<HTMLButtonElement>('[data-cg-tab]').forEach(btn =>
-      on(btn, 'click', () => this.setTab((btn.dataset.cgTab as 'chat' | 'call') || 'chat')));
     this.root.querySelectorAll<HTMLButtonElement>('[data-cg-quick-btn]').forEach(btn =>
       on(btn, 'click', () => { this.hideQuick(); void this.send(btn.dataset.text || btn.textContent || ''); }));
     on(this.q('[data-cg-new]'), 'click', () => void this.reset());
     on(this.q('[data-cg-retry]'), 'click', () => void this.retry());
-    on(this.q('[data-cg-call-start]'), 'click', () => void this.startCall());
-    on(this.q('[data-cg-end]'), 'click', () => this.call.end());
-    on(this.q('[data-cg-mute]'), 'click', () => this.call.toggleMute());
 
     const form = this.q<HTMLFormElement>('[data-cg-form]');
     const input = this.q<HTMLTextAreaElement>('[data-cg-input]');
@@ -127,7 +114,6 @@ class Concierge {
       // Only the mobile sheet is modal. The desktop drawer sits beside the page, so Tab is free to leave it.
       else if (e.key === 'Tab' && this.modal) this.trap(e);
     });
-    on(this.q('[data-cg-tablist]'), 'keydown', e => this.tabKeys(e));
 
     // Modality follows the viewport: keep it right if the panel is open while the window is resized or rotated.
     const mq = window.matchMedia('(max-width: 639px)');
@@ -135,18 +121,18 @@ class Concierge {
     mq.addEventListener('change', onViewport);
     this.off.push(() => mq.removeEventListener('change', onViewport));
 
-    // Page-level triggers ("Ask Dana" links). Re-queried per page.
+    // Page-level triggers ("Ask the AI assistant" links). Re-queried per page. A `data-concierge-tab` an old page may
+    // still carry is ignored: there is only the chat.
     document.querySelectorAll<HTMLElement>('[data-concierge-trigger]').forEach(trigger =>
       on(trigger, 'click', e => {
         e.preventDefault();
-        this.setOpen(true, (trigger.dataset.conciergeTab as 'chat' | 'call') || 'chat', trigger.dataset.conciergeMessage);
+        this.setOpen(true, trigger.dataset.conciergeMessage);
       }));
 
     this.restore();
   }
 
   unbind() {
-    this.stopTicker();
     if (this.navTimer) { window.clearTimeout(this.navTimer); this.navTimer = 0; }
     this.releaseModal();
     for (const fn of this.off) fn();
@@ -154,19 +140,13 @@ class Concierge {
     this.root = null;
   }
 
-  /* ------------------------------------------------------------ open / tabs */
+  /* ------------------------------------------------------------------ open */
 
   private restore() {
-    const ui = read(UI_KEY) as { open?: boolean; tab?: string } | null;
+    const ui = read(UI_KEY) as { open?: boolean } | null;
     this.loadChat();
-    // A fresh page always starts on Chat; only a call still running pulls the panel back to the Call tab.
-    this.tab = this.call.active ? 'call' : 'chat';
     this.renderChat();
-    this.renderCall();
-    this.applyTab();
-    // A call that survived an in-site navigation must come back with its End/Mute controls in view.
-    if (ui?.open || this.call.active) this.setOpen(true, this.tab, undefined, false);
-    this.q('[data-cg-open]')?.classList.toggle('is-live', this.call.active);
+    if (ui?.open) this.setOpen(true, undefined, false);
   }
 
   /** sessionStorage is not trusted: another version, older than two hours, or a malformed item and it is dropped. */
@@ -185,14 +165,14 @@ class Concierge {
     };
   }
 
-  private persistUi() { write(UI_KEY, { open: this.open, tab: this.tab }); }
+  private persistUi() { write(UI_KEY, { open: this.open }); }
   private persistChat() {
     if (this.chat.items.length > MAX_ITEMS) this.chat.items = this.chat.items.slice(-MAX_ITEMS);
     const payload: StoredChat = { v: STATE_VERSION, savedAt: Date.now(), ...this.chat };
     write(chatKey(this.cfg!.locale), payload);
   }
 
-  setOpen(open: boolean, tab?: 'chat' | 'call', prefill?: string, focus = true) {
+  setOpen(open: boolean, prefill?: string, focus = true) {
     if (!this.cfg?.enabled || !this.root) return;
     const panel = this.q('[data-cg-panel]');
     const scrim = this.q('[data-cg-scrim]');
@@ -200,7 +180,6 @@ class Concierge {
     if (!panel || !opener) return;
 
     this.open = open;
-    if (tab) this.tab = tab;
     this.root.classList.toggle('is-open', open);
     if (!focus) panel.classList.add('cg-no-anim');
     panel.classList.toggle('is-open', open);
@@ -212,15 +191,14 @@ class Concierge {
 
     if (open) {
       // A visitor opening the panel is a journey event; a panel restored after a page swap (focus=false) is not.
-      if (focus) { try { (window as { bonaTrack?: (e: string, p?: Record<string, unknown>) => unknown }).bonaTrack?.('concierge_open', { tab: this.tab }); } catch { /* ignore */ } }
-      this.applyTab();
+      if (focus) { try { (window as { bonaTrack?: (e: string, p?: Record<string, unknown>) => unknown }).bonaTrack?.('concierge_open', { tab: 'chat' }); } catch { /* ignore */ } }
       if (isSheet()) this.takeModal(); else this.releaseModal();
       if (prefill) {
         const input = this.q<HTMLTextAreaElement>('[data-cg-input]');
         if (input) { input.value = prefill; this.grow(input); }
       }
       if (focus) {
-        const target = this.tab === 'chat' ? this.q<HTMLElement>('[data-cg-input]') : this.q<HTMLElement>('[data-cg-call-start]');
+        const target = this.q<HTMLElement>('[data-cg-input]');
         window.setTimeout(() => (target ?? panel).focus({ preventScroll: true }), reduced() ? 0 : 220);
       } else {
         panel.focus({ preventScroll: true });
@@ -228,51 +206,10 @@ class Concierge {
       void this.ensureSession();
       this.scrollLog(false);
     } else {
-      // Once the panel is shut there is no visible way to stop a call, so closing is what stops it.
-      if (this.call.active) this.call.end();
       this.releaseModal();
       if (focus) opener.focus({ preventScroll: true });
     }
     this.persistUi();
-  }
-
-  private setTab(tab: 'chat' | 'call', focus: 'tab' | 'pane' = 'pane') {
-    this.tab = tab;
-    this.applyTab();
-    this.persistUi();
-    const target = focus === 'tab'
-      ? this.q<HTMLElement>(`[data-cg-tab="${tab}"]`)
-      : (tab === 'chat' ? this.q<HTMLElement>('[data-cg-input]') : this.q<HTMLElement>('[data-cg-call-start]'));
-    target?.focus({ preventScroll: true });
-    if (tab === 'chat') this.scrollLog(false);
-  }
-
-  /** Roving tablist: Arrow Left/Right (mirrored in RTL), Home, End — focus stays on the tab itself. */
-  private tabKeys(e: KeyboardEvent) {
-    const order: ('chat' | 'call')[] = ['chat', 'call'];
-    const rtl = document.documentElement.dir === 'rtl';
-    // Move relative to the tab the key was pressed on, falling back to the selected one.
-    const from = (e.target as HTMLElement | null)?.closest<HTMLElement>('[data-cg-tab]')?.dataset.cgTab as 'chat' | 'call' | undefined;
-    const at = Math.max(0, order.indexOf(from ?? this.tab));
-    let next: number;
-    if (e.key === 'ArrowRight') next = at + (rtl ? -1 : 1);
-    else if (e.key === 'ArrowLeft') next = at + (rtl ? 1 : -1);
-    else if (e.key === 'Home') next = 0;
-    else if (e.key === 'End') next = order.length - 1;
-    else return;
-    e.preventDefault();
-    this.setTab(order[(next + order.length) % order.length], 'tab');
-  }
-
-  private applyTab() {
-    this.root?.querySelectorAll<HTMLButtonElement>('[data-cg-tab]').forEach(btn => {
-      const on = btn.dataset.cgTab === this.tab;
-      btn.setAttribute('aria-selected', String(on));
-      btn.tabIndex = on ? 0 : -1;
-    });
-    this.root?.querySelectorAll<HTMLElement>('[data-cg-pane]').forEach(pane => {
-      pane.hidden = pane.dataset.cgPane !== this.tab;
-    });
   }
 
   /* --------------------------------------------------------- modal plumbing */
@@ -463,7 +400,7 @@ class Concierge {
     if (on) this.scrollLog(true);
   }
 
-  /** The composer is dead while Dana is typing, and while the API is unreachable. */
+  /** The composer is dead while the assistant is typing, and while the API is unreachable. */
   private updateComposer() {
     const send = this.q<HTMLButtonElement>('[data-cg-send]');
     const input = this.q<HTMLTextAreaElement>('[data-cg-input]');
@@ -485,106 +422,9 @@ class Concierge {
     input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
   }
 
-  /* -------------------------------------------------------------------- call */
-
-  private async startCall() {
-    if (!this.cfg) return;
-    await this.call.start(this.cfg.apiBase, this.cfg.locale, window.location.pathname);
-  }
-
-  private renderCall() {
-    if (!this.root || !this.cfg) return;
-    const s = this.call.state;
-    const pane = this.q('[data-cg-pane="call"]');
-    const status = this.q('[data-cg-call-status]');
-    const orb = this.q<HTMLButtonElement>('[data-cg-call-start]');
-    const actions = this.q('[data-cg-call-actions]');
-    const errorEl = this.q('[data-cg-call-error]');
-    const fallback = this.q('[data-cg-call-fallback]');
-    const timer = this.q('[data-cg-timer]');
-    const intro = this.q('[data-cg-call-intro]');
-    const captions = this.q('[data-cg-captions]');
-    const mute = this.q<HTMLButtonElement>('[data-cg-mute]');
-
-    pane?.setAttribute('data-state', s.status);
-    this.q('[data-cg-open]')?.classList.toggle('is-live', this.call.active);
-
-    if (status) status.textContent = status.dataset[s.status] || '';
-    if (orb) {
-      orb.disabled = this.call.active;
-      orb.classList.toggle('is-speaking', s.status === 'speaking');
-      orb.classList.toggle('is-live', s.status === 'live' || s.status === 'speaking');
-    }
-    if (actions) actions.hidden = !this.call.active;
-    if (mute) {
-      mute.textContent = (s.muted ? mute.dataset.unmute : mute.dataset.mute) || '';
-      mute.setAttribute('aria-pressed', String(s.muted));
-    }
-    if (intro) intro.hidden = s.status !== 'idle';
-
-    const err = s.status === 'error'
-      ? (s.errorKind === 'mic' ? this.cfg.strings.micDenied : s.errorKind === 'unsupported' ? this.cfg.strings.callUnsupported : this.cfg.strings.callFailed)
-      : '';
-    if (errorEl) { errorEl.textContent = err; errorEl.hidden = !err; }
-    if (fallback) fallback.hidden = !err;
-
-    if (timer) {
-      timer.hidden = !(s.startedAt && (this.call.active || s.status === 'ended'));
-      if (!timer.hidden) this.paintTimer();
-    }
-    if (this.call.active && s.startedAt) this.startTicker(); else this.stopTicker();
-
-    if (captions) {
-      const lines = s.transcript.slice(-2).map(x => x.content).filter(Boolean);
-      captions.textContent = lines.join('  ·  ');
-      captions.hidden = !lines.length || !this.call.active;
-    }
-
-    const list = this.q('[data-cg-mentioned-list]');
-    const section = this.q('[data-cg-mentioned]');
-    if (list && section) {
-      // Re-render on the set of ids, not the count: two different homes are both "one card".
-      const sig = s.cards.map(c => c.id).join('|');
-      if (list.dataset.sig !== sig) {
-        list.dataset.sig = sig;
-        list.textContent = '';
-        for (const card of s.cards) list.append(listingCard(card, this.cfg));
-      }
-      section.hidden = s.cards.length === 0;
-    }
-    if (!browserSupportsCall() && orb) orb.disabled = false; // let the tap surface the explanation
-  }
-
-  /** Only the value changes — the visually hidden "Call duration:" label in the markup has to survive every tick. */
-  private paintTimer() {
-    const value = this.q('[data-cg-timer-value]');
-    if (value) value.textContent = this.elapsed();
-  }
-
-  private elapsed(): string {
-    const s = this.call.state;
-    if (!s.startedAt) return '0:00';
-    const end = this.call.active ? Date.now() : (s.endedAt ?? Date.now());
-    const total = Math.max(0, Math.floor((end - s.startedAt) / 1000));
-    return `${Math.floor(total / 60)}:${String(total % 60).padStart(2, '0')}`;
-  }
-
-  private startTicker() {
-    if (this.timer) return;
-    this.timer = window.setInterval(() => {
-      const timer = this.q('[data-cg-timer]');
-      if (timer && !timer.hidden) this.paintTimer();
-    }, 1000);
-  }
-
-  private stopTicker() {
-    if (this.timer) { window.clearInterval(this.timer); this.timer = 0; }
-  }
-
   /** The page itself is going away (close, reload, real navigation): leave nothing running. */
   dispose() {
-    this.stopTicker();
-    this.call.dispose();
+    if (this.navTimer) { window.clearTimeout(this.navTimer); this.navTimer = 0; }
   }
 }
 
@@ -601,6 +441,6 @@ const lifecycle = createConciergeLifecycle<HTMLElement>({
 });
 
 document.addEventListener('astro:page-load', lifecycle.pageLoad);
-/* An in-site swap keeps the call alive (the panel re-opens on the Call tab); leaving the page for good does not. */
+/* An in-site swap keeps the conversation: the controller re-binds on the next page and re-opens the panel if it was open. */
 document.addEventListener('astro:before-swap', lifecycle.beforeSwap);
 window.addEventListener('pagehide', lifecycle.pageHide);

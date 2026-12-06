@@ -6,7 +6,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { minimise, minimiseParts, readable } from '../lib/brain/minimise.mjs';
+import { minimise, minimiseParts, readable, phonesIn } from '../lib/brain/minimise.mjs';
 
 test('phone shapes are masked after Arabic-Indic digits and the separators inside digit groups are normalised', () => {
   for (const [input, want] of [
@@ -539,5 +539,63 @@ test('property: hundreds of formats of real-shaped synthetic phones (random grou
     'budget 950.000 - 1.200.000 riyals', '2.950.000  -  3.100.000', 'sizes 300 - 450 - 600 sqm', '(2) - (3) - (4) bedrooms', 'plot 1,200 sqm (30 x 40)',
     'BONA-W012', 'B08 - 19', 'floor 3 / 12', '12,500 m²']) {
     assert.equal(minimise(s), s, s);
+  }
+});
+
+/* ---------------- T28: the website chat keeps the number the model only sees as [phone] ---------------- */
+
+const phoneCount = (x) => (minimiseParts(Array.isArray(x) ? x : [x]).join('').match(/\[phone\]/g) ?? []).length;
+
+test('T28 phonesIn: every span minimise masks as [phone] is captured, as its digits, in order, by the same pass', () => {
+  for (const [input, want] of [
+    ['٠٥٠ ٠٠٠ ٠٠٠٠', ['0500000000']],
+    ['+966 50 000 0000', ['966500000000']],
+    ['050-000-0000', ['0500000000']],
+    ['00966500000000', ['00966500000000']],
+    ['966500000000', ['966500000000']],
+    ['50 000 0000', ['500000000']],
+    ['(050) 000.0000', ['0500000000']],
+    ['+44 20 0000 0000', ['442000000000']],
+    ['my number is 050 000 0000, call me', ['0500000000']],
+    ['رقمي ٠٥٠٠٠٠٠٠٠٠ اتصل علي', ['0500000000']],
+    ['budget 2,950,000 and 0500000000', ['0500000000']],
+    ['055/123/4567', ['0551234567']],
+    ['wa.me/966500000001', ['966500000001']],
+    ['https://api.whatsapp.com/send?phone=%2B1%20(202)%20555-0123', ['12025550123']],
+    ['call 0500000000 or +966 50 000 0002 please', ['0500000000', '966500000002']],
+  ]) {
+    assert.deepEqual(phonesIn(input), want, input);
+    assert.equal(phonesIn(input).length, phoneCount(input), `${input}: one capture per [phone]`);
+  }
+});
+
+test('T28 phonesIn: no IBAN, ID, account number, email, amount, area, listing id, date or year is ever a phone', () => {
+  for (const s of [
+    'IBAN SA00 0000 0000 0000 0000 0000 please', `SA${'0'.repeat(22)}`, 'هويتي 1000000001', 'iqama 2 000 000 001', 'account 1234567890123',
+    'card 1111 2222 3333 4444', 'write to name@example.com', 'SAR 2,950,000', 'budget 2950000-3100000', '2.950.000 - 3.100.000',
+    '3.5 مليون', '12,500 m²', 'BONA-W012', 'B08-19', '2026-11-29 10:30', '29/11/2026', '2026', 'room 3', '',
+  ]) assert.deepEqual(phonesIn(s), [], s);
+  assert.deepEqual(phonesIn(null), []);
+  assert.deepEqual(phonesIn(undefined), []);
+});
+
+test('T28 phonesIn: a number split across two of the visitor\'s messages is one phone, as minimiseParts masks it', () => {
+  assert.deepEqual(phonesIn(['my number is 050', '000 0000']), ['0500000000']);
+  assert.equal(phoneCount(['my number is 050', '000 0000']) >= 1, true);
+  assert.deepEqual(phonesIn(['hi', 'my number is +966 50 000 0003']), ['966500000003']);
+});
+
+test('T28 phonesIn property: a synthetic phone in any separator style is captured whole whenever it is masked', () => {
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const seps = [' ', '-', '.', ' - ', '  ', '/', ''];
+  for (let k = 0; k < 300; k += 1) {
+    const local = `05${rnd(10)}${String(rnd(10_000_000)).padStart(7, '0')}`;
+    const groups = [local.slice(0, 3), local.slice(3, 6), local.slice(6)];
+    const sep = seps[rnd(seps.length)];
+    const text = `${['my number', 'رقمي', 'call me on'][rnd(3)]} ${groups.join(sep)} ${['thanks', 'شكراً', ''][rnd(3)]}`;
+    const got = phonesIn(text);
+    assert.equal(got.length, phoneCount(text), text);
+    assert.deepEqual(got, [local], text);
   }
 });
