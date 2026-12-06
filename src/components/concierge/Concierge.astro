@@ -122,7 +122,9 @@ const quick = [
   </aside>
 )}
 
-<script>
-  /* Hoisted once per page. The controller no-ops when the widget is switched off (no [data-concierge] in the DOM). */
-  import './client';
-</script>
+{enabled && (
+  <script>
+    /* Bundled once and loaded only while the chat is on: with it switched off no page downloads the controller. */
+    import './client';
+  </script>
+)}

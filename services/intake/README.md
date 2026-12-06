@@ -285,7 +285,10 @@ Anything else in the group is ignored, silently.
   and its own folder. Every other key of the inbox JSON — title, copy, photos, location, licence,
   videos, `photoNote`, `faq`, `seoTitle`, `featured`, `_intake` — stays byte for byte, so it works on
   a listing corrected by hand (no history rule). The headline is decided from the listing: the
-  owner's own price (`_intake.edits` has `price`) stays and the models publish without prices; model
+  owner's own price (`_intake.edits` has `price`) stays and the models publish without prices; a listing
+  priced by a developer unit sheet (`src/data/units.json`, today Darco BONA-W014; the page's "Units and
+  prices") keeps its price and its models publish without prices, none checked (`units-sheet`; every brochure
+  drawn for it, by any command, prints its models without a price or "On request": `--units-sheet`); model
   prices in another currency than the listing's — or in none the reading established (see Currency
   above) — are not published or checked and the headline stays (`currency-mismatch`); one
   specific `unit` keeps its price, and so does a listing that is not a whole development
