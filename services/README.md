@@ -78,9 +78,9 @@ code merges inert; with the switch off the chat routes are the Retell path above
   website turn (`spendShare`), with the website's requests still in flight counted at their most (every byte of the
   request as an uncached token, plus its output cap), so parallel chats cannot pass it. A website request counts its
   usage only from a completed answer (a 2xx with status `completed` and no error field; the status is checked first)
-  and only when that usage can be read (both token counts as whole numbers, its details as counts, cached within the
-  input, reasoning within the output, the output within the request's `max_output_tokens`; checked before it is
-  priced) and stays within that most. Otherwise it is counted at that most, never at 0 or a part, whatever usage it
+  and only when that usage can be read (both token counts as whole numbers, the input within the request's bytes plus
+  framing, the output within its `max_output_tokens`, a total equal to their sum, its details as counts, cached within
+  the input, reasoning within the output; checked before it is priced) and stays within that most. Otherwise it is counted at that most, never at 0 or a part, whatever usage it
   carries (`brain.call` journal line `costUnread: true`): its answer lost or cut off, an error field, any status but
   `completed`, a timeout, a reset after sending, any 5xx or 408 (a gateway may lose a reply the model completed; the
   status cannot tell), any other error status that carries a usage, a usage that cannot be read. Only a refusal with

@@ -38,8 +38,9 @@
  *              alert: the share is no stop). So parallel website turns can never spend WhatsApp's part (Codex 3).
  *              A capped request counts its usage only from a completed answer (a 2xx, status 'completed', no error
  *              field; the status is checked first), and only when that usage can be read (both token counts as whole
- *              numbers, some input, its details as counts, cached within the input, reasoning within the output, the
- *              output within the request's max_output_tokens; checked before it is priced) and stays within that most.
+ *              numbers, some input, the input within the request's bytes plus framing, the output within its
+ *              max_output_tokens, a total equal to their sum, its details as counts, cached within the input, reasoning
+ *              within the output; checked before it is priced) and stays within that most.
  *              Otherwise it is counted at that most, never at 0 or a part, whatever usage it carries: its answer lost
  *              or cut off, an error field, any status but 'completed', our timeout, a reset after sending, any 5xx or
  *              408 (a gateway may lose a reply the model completed), any other non-2xx with a usage, a usage that
@@ -138,19 +139,26 @@ const NEVER_SENT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHO
  */
 const refusedBeforeRun = (status) => status >= 400 && status < 500 && status !== 408;
 const optionalCount = (v) => v === undefined || v === null || (Number.isSafeInteger(v) && v >= 0);
-/** The output cap a request was sent with (its `max_output_tokens`): the most output its usage may say. */
-const outCapOf = (body) => (Number.isSafeInteger(body?.max_output_tokens) && body.max_output_tokens > 0 ? body.max_output_tokens : MAX_OUTPUT_TOKENS);
 /**
- * A usage whose cost can be read (fix rounds 3-5): both token counts as whole numbers, some input (every request sends
- * some), the output within the request's cap (`maxOut`), and its details, when given, as counts within their totals
- * (the cached count never above the input, the reasoning count never above the output, which includes it). One that
- * contradicts itself or the request says nothing it can be priced by (Codex r5 2). It is checked before it is priced,
- * and reading one that passes never throws (Codex r4 2).
+ * The most tokens one request can bill (T28): every UTF-8 byte of its body as an input token (a token is at least one
+ * byte), plus FRAMING_TOKENS for the role and tool framing, and the output cap it was sent with (`max_output_tokens`).
  */
-function usageRead(u, maxOut) {
+function boundsOf(payload, body) {
+  const out = Number.isSafeInteger(body?.max_output_tokens) && body.max_output_tokens > 0 ? body.max_output_tokens : MAX_OUTPUT_TOKENS;
+  return { in: Buffer.byteLength(payload, 'utf8') + FRAMING_TOKENS, out };
+}
+/**
+ * A usage whose cost can be read (fix rounds 3-5): both token counts as whole numbers within the request's bounds
+ * (`boundsOf`), some input (every request sends some), a total, when given, equal to input plus output, and its
+ * details, when given, as counts within their totals (the cached count never above the input, the reasoning count
+ * never above the output, which includes it). One that contradicts itself or the request says nothing it can be priced
+ * by (Codex r5 2). It is checked before it is priced, and reading one that passes never throws (Codex r4 2).
+ */
+function usageRead(u, bounds) {
   if (!u || typeof u !== 'object' || Array.isArray(u)) return false;
-  if (!Number.isSafeInteger(u.input_tokens) || u.input_tokens <= 0) return false;
-  if (!Number.isSafeInteger(u.output_tokens) || u.output_tokens < 0 || u.output_tokens > maxOut) return false;
+  if (!Number.isSafeInteger(u.input_tokens) || u.input_tokens <= 0 || u.input_tokens > bounds.in) return false;
+  if (!Number.isSafeInteger(u.output_tokens) || u.output_tokens < 0 || u.output_tokens > bounds.out) return false;
+  if (u.total_tokens != null && u.total_tokens !== u.input_tokens + u.output_tokens) return false;
   const inD = u.input_tokens_details;
   const outD = u.output_tokens_details;
   if (inD != null && (typeof inD !== 'object' || Array.isArray(inD) || !optionalCount(inD.cached_tokens) || (inD.cached_tokens ?? 0) > u.input_tokens)) return false;
@@ -653,24 +661,24 @@ export function createBrain(deps = {}) {
     return overBudget(cur) ? 'budget' : null;
   }
   /**
-   * The most one request can cost: every UTF-8 byte of its body as an uncached input token (a token is at least one
-   * byte), plus FRAMING_TOKENS for the message framing, and its whole output cap. It leans high, as prices.mjs does.
+   * The most one request can cost: its bounds (`boundsOf`: every UTF-8 byte of its body as an uncached input token,
+   * plus FRAMING_TOKENS for the message framing, and its whole output cap). It leans high, as prices.mjs does.
    */
-  function mostMicro(model, payload, body) {
-    return prices.costMicroUsd(model, { in: Buffer.byteLength(payload, 'utf8') + FRAMING_TOKENS, cached: 0, out: outCapOf(body) });
+  function mostMicro(model, bounds) {
+    return prices.costMicroUsd(model, { in: bounds.in, cached: 0, out: bounds.out });
   }
   /**
-   * What a share-capped request (the website, T28) counts, from its answer and the request it answers (`sent`, its
-   * body). The status first: only a completed answer (`completedAnswer`: a 2xx, status 'completed', no error field)
+   * What a share-capped request (the website, T28) counts, from its answer and the request's bounds (`boundsOf`). The
+   * status first: only a completed answer (`completedAnswer`: a 2xx, status 'completed', no error field)
    * has its usage read, and only one that can be read (`usageRead`, checked before it is priced) counts its own cost,
    * but never more than `reserved`, the request's most (a usage above it contradicts the request). A request known to
    * have cost nothing (`knownFree`) counts 0; anything else counts `reserved` whatever usage it carries, never 0 or a
    * part (fix rounds 2-5: Codex r2 1, r3 1, r4 1 and 2, r5 1 and 2). `unread` marks a count at the most (the
    * `costUnread` journal field).
    */
-  function shareCost(model, reserved, sent, thrown, res, json) {
+  function shareCost(model, reserved, bounds, thrown, res, json) {
     const body = json && typeof json === 'object' ? json : null;
-    if (completedAnswer(thrown, res, body) && usageRead(body.usage, outCapOf(sent))) {
+    if (completedAnswer(thrown, res, body) && usageRead(body.usage, bounds)) {
       const usage = usageOf(body);
       const micro = prices.costMicroUsd(model, usage);
       return micro <= reserved ? { usage, micro, unread: false } : { usage, micro: reserved, unread: true };
@@ -714,8 +722,9 @@ export function createBrain(deps = {}) {
     const payload = JSON.stringify(body);
     // A share-capped turn (the website, T28): this request at its most, held against the share until its cost is counted.
     let reserved = 0;
+    const bounds = ctx.share ? boundsOf(payload, body) : null;
     if (ctx.share) {
-      const most = mostMicro(model, payload, body);
+      const most = mostMicro(model, bounds);
       if (shareGate(ctx.share, most)) return fail('budget');
       reserved = most;
       state.shareHeld += reserved;
@@ -751,7 +760,7 @@ export function createBrain(deps = {}) {
         // A share-capped request (the website): its status first, then its usage, checked before it is priced; a cost
         // that cannot be read is counted at its most, as it was held, never at 0 or a part: the provider may have billed
         // it, and it must not escape the share and spend WhatsApp's part (shareCost; Codex r2 1, r4 1 and 2, r5 1 and 2).
-        const cost = shareCost(model, reserved, body, thrown, res, json);
+        const cost = shareCost(model, reserved, bounds, thrown, res, json);
         if (cost.usage) usage = cost.usage;
         micro = cost.micro;
         unread = cost.unread;

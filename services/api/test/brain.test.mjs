@@ -865,14 +865,20 @@ test('T28 r5 (Codex r5 1): a gateway that loses every reply the model completed 
   assert.equal(h.calls.length, sent + 1);
 });
 
-test('T28 r5 (Codex r5 2): a website usage that contradicts itself or the request (reasoning above the output, output above the request\'s max_output_tokens, a negative detail, a count past a safe integer) counts its most; reasoning equal to the output, output at the cap and cached equal to the input are read as they are', async () => {
+test('T28 r5 (Codex r5 2): a website usage that contradicts itself or the request (reasoning above the output, output above the request\'s max_output_tokens, input above the request\'s bytes plus framing, a total that is not input plus output, a negative detail, a count past a safe integer) counts its most; reasoning equal to the output, output at the cap, input at the bound, cached equal to the input and a matching total are read as they are', async () => {
   const capPlus = (n) => (req) => reply('Here is one home.', { input_tokens: 2_000, output_tokens: req.body.max_output_tokens + n });
+  // The most input a request can bill (brain.mjs mostMicro): every byte of its body, plus FRAMING_TOKENS (2,000).
+  const inBound = (req) => Buffer.byteLength(req.raw, 'utf8') + 2_000;
+  const inPlus = (n) => (req) => reply('Here is one home.', { input_tokens: inBound(req) + n, input_tokens_details: { cached_tokens: inBound(req) + n }, output_tokens: 1 });
   for (const [label, one] of [
     ['reasoning above the output', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 1, output_tokens_details: { reasoning_tokens: 1_000 } })],
     ['output above the request\'s cap', capPlus(1)],
     ['reasoning negative', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, output_tokens_details: { reasoning_tokens: -1 } })],
     ['cached negative', reply('Here is one home.', { input_tokens: 2_000, input_tokens_details: { cached_tokens: -1 }, output_tokens: 300 })],
     ['output past a safe integer', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 2 ** 53 })],
+    ['input above the request\'s bound, all cached', inPlus(1)],
+    ['a total that is not input plus output', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 1, total_tokens: 6_000 })],
+    ['a total that is not a count', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, total_tokens: '2300' })],
   ]) {
     const h = harness({ script: [one, reply('WhatsApp answers.')] });
     const r = await h.brain.turn(webArgs({ spendShare: 0.5 }));
@@ -885,6 +891,8 @@ test('T28 r5 (Codex r5 2): a website usage that contradicts itself or the reques
     ['reasoning equal to the output', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, output_tokens_details: { reasoning_tokens: 300 } }), () => ({ in: 2_000, cached: 0, out: 300 })],
     ['output at the request\'s cap', capPlus(0), (req) => ({ in: 2_000, cached: 0, out: req.body.max_output_tokens })],
     ['cached equal to the input', reply('Here is one home.', { input_tokens: 2_000, input_tokens_details: { cached_tokens: 2_000 }, output_tokens: 300 }), () => ({ in: 2_000, cached: 2_000, out: 300 })],
+    ['input at the request\'s bound, all cached', inPlus(0), (req) => ({ in: inBound(req), cached: inBound(req), out: 1 })],
+    ['a total equal to input plus output', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, total_tokens: 2_300 }), () => ({ in: 2_000, cached: 0, out: 300 })],
   ]) {
     const h = harness({ script: [one] });
     assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true, label);
