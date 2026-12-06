@@ -276,6 +276,46 @@ test('fetchAllRows: a row whose id has no letter or digit, or a space or an invi
     'TK\'s ids, and any other id with a letter or a digit and no space or invisible character');
 });
 
+// Fix round after ac3371e (Codex finding 1, Claude must-fix 2): ID_BLANK (spaces, controls and format characters) let
+// through combining marks (U+034F combining grapheme joiner, U+FE0F variation selector, U+0301 acute accent), Hangul
+// fillers (U+3164, U+FFA0, U+115F, U+1160: letters to Unicode, drawn as nothing) and U+2800 (braille blank). "LND-006"
+// with one of them after it matched no listing, so the plot on that row (SAR 55m) kept its committed price and the run
+// exited 0, as with U+200B before 3c72509 was fixed. Marks, default-ignorable characters and U+2800 now count as
+// invisible too, and an id that is nothing else has no id.
+test('fetchAllRows: an id with a combining mark, a Hangul filler or another character drawn as nothing fails the call, on any page', async () => {
+  const twoPages = (row) => async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? tkRows(2) : offset === 2 ? [row] : [];
+    return { data: rows, limit: 2, offset, count: rows.length };
+  };
+  const row = (id) => ({ id, status: 'available', price: 'SAR 55,000,000', currency: 'SAR' });
+  const invisible = ['\u034f', '\ufe0f', '\ufe00', '\u0301', '\u0300', '\u064b', '\u20dd', '\u3164', '\uffa0', '\u115f', '\u1160', '\u2800', '\u17b4', '\u180b',
+    '\u{e0100}', '\u{e0041}', '\u{1d173}'];
+  for (const c of invisible) {
+    for (const id of [`LND-006${c}`, `${c}LND-006`, `LND-${c}006`]) {
+      const why = /^Error: TK page 2 \(offset 2\): row 1 has the id ".*", with a space or an invisible character in it \(TK's ids have neither\)$/;
+      await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row(id)) }), why, `a later page: ${JSON.stringify(id)}`);
+      await assert.rejects(fetchAllRows('data:application/json,{}', { fetchPage: async () => ({ data: [row(id)] }) }), /row 1 has the id /, `a data: source: ${JSON.stringify(id)}`);
+    }
+    for (const id of [c, `${c}${c}`, `${c} `]) {
+      const why = /^Error: TK page 2 \(offset 2\): row 1 has no id \(".*": no letter or digit\)$/;
+      await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row(id)) }), why, `a later page: ${JSON.stringify(id)}`);
+    }
+  }
+  // The reason names what was sent, the invisible characters as escapes.
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row('LND-006\u034f')) }), /row 1 has the id "LND-006\\u034f", /);
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row('LND-006\u0301')) }), /row 1 has the id "LND-006\\u0301", /);
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row('\u3164')) }), /row 1 has no id \("\\u3164": no letter or digit\)$/);
+  await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage: twoPages(row('LND-006\u{e0100}')) }), /row 1 has the id "LND-006\\u\{e0100\}", /);
+  const ok = async (u) => {
+    const offset = Number(new URL(u).searchParams.get('offset'));
+    const rows = offset === 0 ? ['LND-006', 'VIL-012A', 'ABCD-123', 'ح-١٢', 'R_7.2/B', 6, 0].map((id) => ({ id, status: 'available', price: null, currency: 'SAR' })) : [];
+    return { data: rows, limit: 200, offset, count: rows.length };
+  };
+  assert.deepEqual((await fetchAllRows('https://tk.example.com/p', { fetchPage: ok })).map((r) => r.id), ['LND-006', 'VIL-012A', 'ABCD-123', 'ح-١٢', 'R_7.2/B', 6, 0],
+    'TK\'s ids still pass');
+});
+
 // Codex review of PR #108, fix round after ac562cc (finding 3): pageRows checked the id, `price` and `price_text`, but the
 // sync reads `status` and `currency` through String(), so a later page with the status ["sold"] and the currency ["SAR"]
 // set a plot sold, applied its price and exited 0. TK sends `status` and `currency` as strings and `virtual_tour_url` as
@@ -539,6 +579,25 @@ test('fetchJson: any status other than 200 fails, a 2xx one too', async () => {
   }
 });
 
+// Fix round after ac3371e (Codex finding 2, Claude must-fix 1): fetchJson left fetch's default, redirect: 'follow', and
+// checked only the last status. A later page answered 302 (or 301) to a URL that answered 200 with an empty envelope at
+// the asked offset, and that read as the end of TK's list: the plot on that page (SAR 55m) kept its committed price and
+// the run exited 0. TK's handler answers 200 itself (tk src/public-properties.js); a redirect is not its answer, so a
+// 3xx now fails like any other status, and the URL it points to is never asked.
+test('fetchJson: a redirect fails, saying its status, and its target is never asked', async () => {
+  for (const code of [301, 302, 303, 307, 308]) {
+    let moved = 0;
+    const s = await serve((req, res) => {
+      if (req.url.startsWith('/moved')) { moved++; return res.writeHead(200, { 'content-type': 'application/json' }).end('{"data":[],"limit":200,"offset":69,"count":0}'); }
+      res.writeHead(code, { location: '/moved?limit=200&offset=69' }).end();
+    });
+    try {
+      await assert.rejects(fetchJson(`${s.url}?limit=200&offset=69`), new RegExp(`^Error: HTTP ${code}$`), String(code));
+      assert.equal(moved, 0, `${code}: the redirect is not followed`);
+    } finally { await s.close(); }
+  }
+});
+
 test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in one request, a bare array or { data }', async () => {
   let calls = 0;
   const bare = await fetchAllRows('data:application/json,[]', { fetchPage: async () => { calls++; return tkRows(250); } });
@@ -555,22 +614,24 @@ test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in
 /**
  * The real script against a local fake of TK that pages by `max` (as TK would with a smaller MAX_LIMIT). `answer(offset)`
  * may replace a page's reply: a string is sent as a body as it is, an object as JSON. `code(offset)` is the HTTP status
- * of a page's reply (200, TK's, unless the test says otherwise). Resolves to the exit status, stdout (`out`), stderr and
- * the offsets asked for.
+ * of a page's reply (200, TK's, unless the test says otherwise), and `headers(offset)` any other headers it carries (a
+ * `location`, say). Each of the three also gets the request's URL. Resolves to the exit status, stdout (`out`), stderr
+ * and the offsets asked for.
  */
-async function syncOverHttp(dir, rows, { answer = () => null, code = () => 200, ...opts } = {}) {
+async function syncOverHttp(dir, rows, { answer = () => null, code = () => 200, headers = () => ({}), ...opts } = {}) {
   const tk = tkPages(rows, opts);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
     const offset = Number(url.searchParams.get('offset') ?? 0);
-    const special = answer(offset);
+    const special = answer(offset, url);
+    const head = { 'content-type': 'application/json', ...headers(offset, url) };
     if (special != null) {
       tk.asked.push({ limit: Number(url.searchParams.get('limit')), offset });
-      return res.writeHead(code(offset), { 'content-type': 'application/json' }).end(typeof special === 'string' ? special : JSON.stringify(special));
+      return res.writeHead(code(offset, url), head).end(typeof special === 'string' ? special : JSON.stringify(special));
     }
     try {
       const body = await tk.fetchPage(url.href);
-      res.writeHead(code(offset), { 'content-type': 'application/json' }).end(JSON.stringify(body));
+      res.writeHead(code(offset, url), head).end(JSON.stringify(body));
     } catch { res.writeHead(502).end('bad gateway'); }
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -869,7 +930,14 @@ test('a later page with a row whose id is blank, or has a space or an invisible 
   for (const [id, why] of [['   ', /row 1 has no id \("\\u0020\\u0020\\u0020": no letter or digit\)/], ['\t', /row 1 has no id \("\\t": no letter or digit\)/],
     ['\u00a0', /row 1 has no id \("\\u00a0": no letter or digit\)/], ['\u200b', /row 1 has no id \("\\u200b": no letter or digit\)/],
     [' LND-62', /row 1 has the id "\\u0020LND-62", with a space or an invisible character in it/],
-    ['LND-62\u200b', /row 1 has the id "LND-62\\u200b", with a space or an invisible character in it/]]) {
+    ['LND-62\u200b', /row 1 has the id "LND-62\\u200b", with a space or an invisible character in it/],
+    // Fix round after ac3371e (Codex finding 1, Claude must-fix 2): a combining mark or a Hangul filler after the id.
+    ['LND-62\u034f', /row 1 has the id "LND-62\\u034f", with a space or an invisible character in it/],
+    ['LND-62\ufe0f', /row 1 has the id "LND-62\\ufe0f", with a space or an invisible character in it/],
+    ['LND-62\u0301', /row 1 has the id "LND-62\\u0301", with a space or an invisible character in it/],
+    ['LND-62\u3164', /row 1 has the id "LND-62\\u3164", with a space or an invisible character in it/],
+    ['LND-62\u2800', /row 1 has the id "LND-62\\u2800", with a space or an invisible character in it/],
+    ['\u3164', /row 1 has no id \("\\u3164": no letter or digit\)/]]) {
     const dir = tree([
       listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
       listing('BONA-T62', 'LND-62', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
@@ -980,6 +1048,38 @@ test('a later page answered with another status than 200, or with a row without 
       assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at that page');
       assert.match(stderr, FAILED);
       assert.match(stderr, why);
+      assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
+      assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+// Fix round after ac3371e (Codex finding 2, Claude must-fix 1), through the real script: page 2 answered 302 or 301 to a
+// URL that answered 200 with an empty envelope at the asked offset. The read ended after page 1 ("2 API rows in 1
+// page"), the page-1 update was written, the plot on page 2 (SAR 55m on TK, over the cap) kept its committed price and
+// the run exited 0. It stops the run now, before anything is applied, and the redirect's target is never asked.
+test('a later page answered with a redirect stops the run: exit 1, listings.json byte for byte, the redirect not followed', async () => {
+  for (const code of [301, 302, 303, 307, 308]) {
+    const dir = tree([
+      listing('BONA-T60', 'VIL-60', { type: 'villa', kind: 'house' }),
+      listing('BONA-T62', 'LND-62', { type: 'land', kind: 'land', price: { amount: 9_000_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+    ]);
+    const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'));
+    const moved = (url) => url.pathname === '/moved';
+    let followed = 0;
+    try {
+      const { status, out, stderr, asked } = await syncOverHttp(dir, [{ id: 'VIL-60', status: 'sold', price: 'SAR 2,000,000', currency: 'SAR' }, ...tkRows(1),
+        { id: 'LND-62', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' }], {
+        max: 2,
+        answer: (offset, url) => (moved(url) ? (followed++, { data: [], limit: 2, offset, count: 0 }) : offset === 2 ? '' : null),
+        code: (offset, url) => (!moved(url) && offset === 2 ? code : 200),
+        headers: (offset, url) => (!moved(url) && offset === 2 ? { location: `/moved?limit=2&offset=${offset}` } : {}),
+      });
+      assert.equal(status, 1, `${code}: ${stderr}${out}`);
+      assert.equal(followed, 0, `${code}: the redirect is not followed`);
+      assert.deepEqual(asked.map((a) => a.offset), [0, 2], 'stops at that page');
+      assert.match(stderr, FAILED);
+      assert.match(stderr, new RegExp(`^sync FAILED: TK page 2 \\(offset 2\\): HTTP ${code}\\.`));
       assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, no partial apply');
       assert.ok(fs.readFileSync(path.join(dir, 'src/data/listings.json')).equals(before), 'listings.json byte for byte as committed');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }

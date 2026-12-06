@@ -278,12 +278,15 @@ export function parseTourUrl(value) {
  * TK's handler answers 200 (tk src/public-properties.js: res.json(), 400 or 500 for an error), so any other status is not
  * its answer, a 2xx one too. Codex review of PR #108, fix round after 4b72bf5: `res.ok` took any 2xx, and a later page
  * answered 206 Partial Content with an empty envelope ended the read, so the rows after it were never read (exit 0).
+ * A redirect is not its answer either, so it is not followed (redirect: 'manual' hands back the 3xx itself, which fails
+ * as `HTTP 3xx`). Fix round after ac3371e (Codex finding 2, Claude must-fix 1): fetch followed it by default, and a later
+ * page answered 302 to a URL that answered 200 with an empty envelope at the asked offset ended the read (exit 0).
  */
 export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { signal: ac.signal, headers: { accept: 'application/json', 'user-agent': 'bona-sync/1.0' } });
+    const res = await fetch(url, { redirect: 'manual', signal: ac.signal, headers: { accept: 'application/json', 'user-agent': 'bona-sync/1.0' } });
     if (res.status !== 200) {
       res.body?.cancel?.().catch(() => {});
       throw new Error(`HTTP ${res.status}`);
@@ -310,11 +313,16 @@ const isTkId = (v) => typeof v === 'string' || (typeof v === 'number' && Number.
  * after 3c72509 (Codex finding 1, Claude must-fix 1): only "" was refused, so a later page whose plot row had the id
  * "   " (a tab, a no-break space and U+200B the same) matched no listing; the plot counted as "not in TK's list", kept
  * its committed price although TK said SAR 55,000,000, and the run exited 0. A padded id (" LND-62") does the same.
+ * Invisible here: a space, a control or format character (\p{C}), a combining mark (\p{M}), a default-ignorable one
+ * (Hangul fillers such as U+3164 are letters to Unicode but are drawn as nothing) and U+2800 (braille blank). Fix round
+ * after ac3371e (Codex finding 1, Claude must-fix 2): "LND-006" with U+034F, U+FE0F, U+0301 or U+3164 after it passed
+ * and did the same. The letter or digit must be one that is not invisible: "\u3164" alone has no id.
  */
 const ID_CHAR = /[\p{L}\p{N}]/u;
-const ID_BLANK = /[\s\p{Z}\p{C}]/u;
+const ID_BLANK = /[\s\p{Z}\p{C}\p{M}\p{Default_Ignorable_Code_Point}\u2800]/u;
+const ID_BLANKS = new RegExp(ID_BLANK.source, 'gu');
 /** An id for a reason line: JSON, its spaces and invisible characters as \u escapes, at most 40 characters. */
-const shownId = (id) => JSON.stringify(id.slice(0, 40)).replace(/[\s\p{Z}\p{C}]/gu, (c) => {
+const shownId = (id) => JSON.stringify(id.slice(0, 40)).replace(ID_BLANKS, (c) => {
   const hex = c.codePointAt(0).toString(16);
   return hex.length > 4 ? `\\u{${hex}}` : `\\u${hex.padStart(4, '0')}`;
 });
@@ -359,7 +367,7 @@ function pageRows(list, fail) {
     if (r == null || typeof r !== 'object' || r.id == null || r.id === '') throw fail(`row ${i + 1} has no id`);
     if (!isTkId(r.id)) throw fail(`row ${i + 1} has an id that is ${kindOf(r.id)} (TK sends a string or a number)`);
     const id = String(r.id);
-    if (!ID_CHAR.test(id)) throw fail(`row ${i + 1} has no id (${shownId(id)}: no letter or digit)`);
+    if (!ID_CHAR.test(id.replace(ID_BLANKS, ''))) throw fail(`row ${i + 1} has no id (${shownId(id)}: no letter or digit)`);
     if (ID_BLANK.test(id)) throw fail(`row ${i + 1} has the id ${shownId(id)}, with a space or an invisible character in it (TK's ids have neither)`);
     if (ids.has(id)) throw fail(`row ${id} twice on one page`);
     if (!Object.hasOwn(r, 'price')) throw fail(`row ${id} has no price field (TK sends \`price\` on every row, null for none)`);
