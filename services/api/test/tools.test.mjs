@@ -764,9 +764,13 @@ test('search_units: a listing the inventory does not list as available, an unkno
 // Codex and Claude reviews of PR #108 at a43b7c5: on the inventory production serves (the site's catalogue), a committed
 // sold or reserved W014 was quoted while the site, not rebuilt yet, still listed it as available (the catalogue's status
 // won). The rule above holds there too: the local status can only remove a quote, never add one.
+// Fix round after 278bf0b (Codex item 1): a listing is served only when the committed type is the catalogue's, so the
+// committed W014 carries the real W014's type and kind (the site's catalogue here is the real listings.json); the
+// template's villa, with both sides available, is held back and not quoted (last block).
 test('search_units on the inventory production serves: committed sold or reserved and the site not rebuilt yet (available) → not published; so is site sold; both available → quoted', async () => {
   const template = readInventoryFile(WORKTREE_LISTINGS)[0];
-  const w014 = (status) => [{ ...template, id: 'BONA-W014', slug: 'darco-prime-waterfront-fixture', status }];
+  const real = readInventoryFile(WORKTREE_LISTINGS).find((l) => l.id === 'BONA-W014');
+  const w014 = (status, typed = { type: real.type, kind: real.kind }) => [{ ...template, ...typed, id: 'BONA-W014', slug: 'darco-prime-waterfront-fixture', status }];
   for (const [mine, shown] of [['sold', 'available'], ['reserved', 'available'], ['available', 'sold'], ['available', 'reserved']]) {
     const what = `committed ${mine}, site ${shown}`;
     const inventory = publishedInventory(w014(mine), 'BONA-W014', shown);
@@ -788,6 +792,15 @@ test('search_units on the inventory production serves: committed sold or reserve
   try {
     for (const source of SOURCES) assert.deepEqual((await h.ask(source)).result.summary, PUBLISHED_CUT, `both available, ${source}: the live page's rows`);
   } finally { h.cleanup(); }
+  // Both available, but the committed file calls W014 a villa (the template's type) and the site an apartment.
+  assert.notEqual(template.type, real.type, 'the fixture needs two different types');
+  const retyped = publishedInventory(w014('available', { type: template.type, kind: template.kind }), 'BONA-W014', 'available');
+  assert.equal(retyped.find('BONA-W014'), null, 'a listing the two sides type differently is not served');
+  const t = unitsHarness({ extra: { inventory: retyped } });
+  try {
+    for (const source of SOURCES) notPublished((await t.ask(source)).result, `types differ, ${source}`);
+    assert.deepEqual(t.site.calls, [], 'types differ: the page is not asked');
+  } finally { t.cleanup(); }
 });
 
 test('search_units: by default it reads the live page of the site the service is configured with (siteUrl: BONA_SITE or site.json)', async () => {

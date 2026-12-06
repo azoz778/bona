@@ -291,26 +291,82 @@ test('applyPublished: the category comes from the site with its price, so a cate
 // was a good refresh, and bona-api served the plot at that price with its committed exact pin. parseCatalogue now refuses
 // such a catalogue (the site's validator refuses the plot). A catalogue that gives the plot another type than the
 // committed file does (a newer commit, or a catalogue not built by the site) passes that check, so applyPublished holds
-// the plot back too: a committed plot (by its kind or its type) is served only at a price under the land cap.
+// the plot back too: a committed plot (by its kind or its type) is served only at a price under the land cap. Since the
+// fix round after 278bf0b a listing the two give different types is held back whatever its price (next test); the cap
+// check still holds a committed plot by its kind alone (a `kind: 'land'` the catalogue types as a villa).
 test('applyPublished: a committed plot the catalogue prices at or above the land cap, or on request, is not served, whatever type the catalogue gives it', () => {
   const plot = (id, p) => committed(id, { kind: 'land', type: 'land', price: price(9_000_000), map: { lat: 21.5, lng: 39.1 }, mapPrecision: 'exact', ...p });
-  const raw = [plot('BONA-046'), plot('BONA-047'), plot('BONA-048'), committed('BONA-049', { type: 'plot', kind: undefined }), plot('BONA-050'), committed('BONA-005')];
+  // BONA-052 to -054: land by the committed kind alone, typed a villa on both sides, so the type check lets them through.
+  const raw = [plot('BONA-046'), plot('BONA-047'), plot('BONA-048'), committed('BONA-049', { type: 'plot', kind: undefined }), plot('BONA-050'),
+    plot('BONA-051'), plot('BONA-052', { type: 'villa' }), plot('BONA-053', { type: 'villa' }), plot('BONA-054', { type: 'villa' }), committed('BONA-005')];
   const site = parseCatalogue(catalogue([
     committed('BONA-046', { price: price(13_000_000, { currency: 'EUR' }) }),
     committed('BONA-047', { price: price(null, { onRequest: true }) }),
     committed('BONA-048', { price: price(50_000_000) }),
     committed('BONA-049', { price: price(51_000_000) }),
     committed('BONA-050', { price: price(49_000_000) }),
+    committed('BONA-051', { kind: 'land', type: 'land', price: price(49_000_000) }),
+    committed('BONA-052', { price: price(13_000_000, { currency: 'EUR' }) }),
+    committed('BONA-053', { price: price(null, { onRequest: true }) }),
+    committed('BONA-054', { price: price(49_000_000) }),
     committed('BONA-005', { price: price(13_000_000, { currency: 'EUR' }) }),
   ]));
   assert.equal(site.get('BONA-046').type, 'villa', 'the catalogue calls it a villa, so parseCatalogue has no cap to check');
   const served = applyPublished(raw, site);
-  assert.deepEqual(served.map((l) => l.id), ['BONA-050', 'BONA-005'], 'the plots at EUR 13m, on request, at SAR 50m and over it are held back');
+  assert.deepEqual(served.map((l) => l.id), ['BONA-051', 'BONA-054', 'BONA-005'],
+    'the plots at EUR 13m, on request, at SAR 50m and over it are held back, and so is one the catalogue types otherwise (BONA-050)');
   assert.equal(served[0].price.amount, 49_000_000, 'a plot under the cap is served at the site\'s price');
-  assert.deepEqual(served[1].price, price(13_000_000, { currency: 'EUR' }), 'a house has no cap');
+  assert.equal(served[1].price.amount, 49_000_000, 'land by its kind alone, under the cap: served');
+  assert.deepEqual(served[2].price, price(13_000_000, { currency: 'EUR' }), 'a house has no cap');
   const inv = createInventory({ file: '/virtual.json', read: () => raw, published: liveFeed(catalogue([committed('BONA-046', { price: price(13_000_000, { currency: 'EUR' }) })])) });
   assert.equal(inv.exact('BONA-046'), null, 'no quote, no pin');
   assert.deepEqual(inv.search({ kind: 'land' }).map((l) => l.id), []);
+});
+
+// Codex review of PR #108 at 278bf0b (item 1): applyPublished took the site's price and category and kept the committed
+// type and kind. A fresh catalogue that lists a listing as land at SAR 49,000,000 (under the cap, so parseCatalogue
+// passes it) while the committed file calls it a villa (a newer commit, or a type change the site has not been rebuilt
+// from) was served as "Villa, SAR 49,000,000": by its id, and by a house search. Only the stale view held it back. A
+// listing whose committed type is not the catalogue's is now held back, fresh or stale, until the two agree: the
+// served record never puts the site's price under another type than the one the site lists it as.
+test('applyPublished: a listing the committed file and the catalogue give different types is not served, fresh or stale, until they agree', () => {
+  const raw = [
+    committed('BONA-001', { price: price(6_000_000) }), // the file: a villa
+    committed('BONA-002', { kind: 'land', type: 'land', price: price(3_000_000) }), // the file: land
+    committed('BONA-003', { kind: 'apartment', type: 'apartment', price: price(2_000_000) }), // the file: an apartment
+    committed('BONA-004', { kind: 'land', type: 'land', price: price(9_000_000) }), // land on both sides
+    committed('BONA-005', { price: price(6_700_000) }), // a villa on both sides
+  ];
+  const site = catalogue([
+    committed('BONA-001', { kind: 'land', type: 'land', price: price(49_000_000) }),
+    committed('BONA-002', { price: price(3_000_000) }),
+    committed('BONA-003', { price: price(2_100_000) }),
+    committed('BONA-004', { kind: 'land', type: 'land', price: price(9_500_000) }),
+    committed('BONA-005', { price: price(7_150_000) }),
+  ]);
+  const served = applyPublished(raw, parseCatalogue(site));
+  assert.deepEqual(served.map((l) => l.id), ['BONA-004', 'BONA-005'], 'held back: the site land / file villa, the site villa / file land, the site villa / file apartment');
+  assert.deepEqual(served.map((l) => [l.type, l.price.amount]), [['land', 9_500_000], ['villa', 7_150_000]], 'the same type: the site\'s price');
+
+  // Through the inventory on a fresh catalogue (Codex's case: find gave a villa at 49m, a house search listed it).
+  const inv = createInventory({ file: '/virtual.json', read: () => raw, published: liveFeed(site) });
+  for (const id of ['BONA-001', 'BONA-002', 'BONA-003']) {
+    assert.equal(inv.exact(id), null, `${id}: not served by its id`);
+    assert.equal(inv.find(id), null, `${id}: not found`);
+  }
+  assert.deepEqual(inv.search({}).map((l) => l.id).sort(), ['BONA-004', 'BONA-005']);
+  assert.deepEqual(inv.search({ kind: 'house' }).map((l) => l.id), ['BONA-005'], 'no villa at the plot\'s SAR 49,000,000');
+  assert.deepEqual(inv.search({ kind: 'land' }).map((l) => l.id), ['BONA-004']);
+  assert.deepEqual(inv.search({ kind: 'apartment' }).map((l) => l.id), []);
+
+  // Once the committed file gives the site's type (the VPS pulled the newer commit), the listing is served again.
+  const aligned = [
+    committed('BONA-001', { kind: 'land', type: 'land', price: price(49_000_000) }),
+    committed('BONA-002', { price: price(3_000_000) }),
+    committed('BONA-003', { price: price(2_000_000) }),
+  ];
+  assert.deepEqual(applyPublished(aligned, parseCatalogue(site)).map((l) => [l.id, l.type, l.price.amount]),
+    [['BONA-001', 'land', 49_000_000], ['BONA-002', 'villa', 3_000_000], ['BONA-003', 'villa', 2_100_000]]);
 });
 
 /* ---------------- the feed ---------------- */
@@ -836,43 +892,50 @@ test('a catalogue no GET has confirmed for MAX_AGE_MS: its plots are held back u
 // Fix round after 44a1881 (Codex finding 2, Claude must-fix): the stale view held a plot back by the committed type
 // only. A listing the catalogue lists as land (SAR 49,000,000, under the cap) and the committed file as a villa (a newer
 // commit, or a type change the site has not been rebuilt from) was still served at 49m, in search and by its id, after
-// the catalogue went stale; the site may have taken that plot off since. The stale view is "that catalogue without its
-// land plots", so a listing either side calls land is held back, by the committed type or the catalogue's.
-test('a stale catalogue holds back a listing that the committed file OR the catalogue calls land, in memory and after a restart', async () => {
+// the catalogue went stale; the site may have taken that plot off since. Fix round after 278bf0b (Codex item 1): it was
+// still served while the catalogue was fresh, so applyPublished now holds back any listing the two give different types,
+// fresh or stale (the test above); a stale catalogue then holds back the plots both sides call land, and keeps the rest.
+test('a listing the committed file and the catalogue type differently is held back fresh and stale; a stale catalogue holds back its plots, in memory and after a restart', async () => {
   let t = 10_000_000;
   let down = false;
   const site = catalogue([
     committed('BONA-001', { kind: 'land', type: 'land', price: price(49_000_000) }),
     committed('BONA-002', { price: price(3_000_000) }),
+    committed('BONA-003', { kind: 'land', type: 'land', price: price(9_500_000) }),
     committed('BONA-005', { price: price(7_150_000) }),
   ]);
   const raw = [
     committed('BONA-001', { price: price(6_000_000) }),
     committed('BONA-002', { kind: 'land', type: 'land', price: price(3_000_000) }),
+    committed('BONA-003', { kind: 'land', type: 'land', price: price(9_000_000) }),
     committed('BONA-005', { price: price(6_700_000) }),
   ];
   const fetch = async () => { if (down) throw new Error('ECONNREFUSED'); return new Response(JSON.stringify(site), { status: 200 }); };
   const feed = createPublishedListings({ siteUrl: SITE, fetch, now: () => t });
   const inv = createInventory({ file: '/virtual.json', read: () => raw, published: feed });
   assert.equal(await feed.refresh(), true);
-  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-001', 'BONA-002', 'BONA-005'], 'fresh: what the site lists');
-  assert.equal(inv.exact('BONA-001').price.amount, 49_000_000, 'fresh: the price the site shows');
+  assert.equal(feed.stale(), false);
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-003', 'BONA-005'], 'fresh: what the site lists, without the two the sides type differently');
+  assert.equal(inv.exact('BONA-001'), null, 'fresh: the catalogue calls it land, the file a villa: no villa at 49m');
+  assert.equal(inv.find('BONA-001'), null);
+  assert.equal(inv.exact('BONA-002'), null, 'fresh: the file calls it land, the catalogue a villa');
+  assert.deepEqual(inv.search({ kind: 'house' }).map((l) => l.id), ['BONA-005']);
+  assert.equal(inv.exact('BONA-003').price.amount, 9_500_000, 'fresh: a plot both call land, at the price the site shows');
 
   down = true;
   t += MAX_AGE_MS;
   assert.equal(feed.stale(), true);
-  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'stale: land by either type is held back');
-  assert.equal(inv.exact('BONA-001'), null, 'the catalogue calls it land: not served at 49m by its id');
-  assert.equal(inv.find('BONA-001'), null);
-  assert.equal(inv.exact('BONA-002'), null, 'the committed file calls it land (as before)');
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-005'], 'stale: the plot is held back too');
+  assert.equal(inv.exact('BONA-001'), null);
+  assert.equal(inv.exact('BONA-003'), null, 'stale: no quote for the plot, no pin');
   assert.deepEqual(inv.search({}).map((l) => l.id), ['BONA-005'], 'nor listed by a search');
-  assert.deepEqual(inv.search({ kind: 'house' }).map((l) => l.id), ['BONA-005']);
+  assert.deepEqual(inv.search({ kind: 'land' }).map((l) => l.id), []);
   assert.equal(inv.exact('BONA-005').price.amount, 7_150_000, 'a house both call a house keeps the last price the site showed');
 
   down = false;
   t += RETRY_MS;
   assert.equal(await feed.refresh(), true);
-  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-001', 'BONA-002', 'BONA-005'], 'the site answered: both are back');
+  assert.deepEqual(inv.all().map((l) => l.id), ['BONA-003', 'BONA-005'], 'the site answered: the plot is back; the two typed differently stay off');
 
   // The same after a restart from a cache no GET has confirmed for MAX_AGE_MS.
   const dir = scratch();
@@ -887,6 +950,7 @@ test('a stale catalogue holds back a listing that the committed file OR the cata
     const restarted = createInventory({ file: '/virtual.json', read: () => raw, published: old });
     assert.deepEqual(restarted.all().map((l) => l.id), ['BONA-005']);
     assert.equal(restarted.exact('BONA-001'), null);
+    assert.equal(restarted.exact('BONA-003'), null);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 

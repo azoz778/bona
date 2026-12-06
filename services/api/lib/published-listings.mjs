@@ -18,7 +18,9 @@
  *     together (a period on a rent only), and it is the section the site lists the listing in (Codex review of PR #108,
  *     fix round after 4b72bf5: a sale search served a rent at "SAR 23,000 / month"). A listing the catalogue does not
  *     list is not served: the site's sync took it off (the land cap), or it was committed after the last build and is
- *     not on the site yet;
+ *     not on the site yet. Nor is one whose committed type is not the catalogue's (a type change one side has not
+ *     caught up with): the site's price never goes out under another type (Codex review of PR #108 at 278bf0b, item 1:
+ *     a fresh catalogue's land at SAR 49,000,000 was served as a villa at that price);
  *   - the status is 'available' only when the committed file AND the catalogue both say so (servedStatus): the committed
  *     status can only take a listing off sale, never put one back, as in tools.mjs search_units (PR #86, round 6). A
  *     listing committed as sold or reserved while the site has not rebuilt yet (a delayed or failed Pages deploy) keeps
@@ -42,8 +44,9 @@
  *   - a last good catalogue no GET has confirmed for MAX_AGE_MS is stale (stale()): bona-api then serves it without its
  *     land plots, as with no catalogue, until the site answers again (Codex review of PR #108, round 3: a deploy that
  *     took a plot off while the GETs failed left bona-api quoting it, exact pin and all, for as long as they failed); a
- *     plot here is a listing the catalogue or the committed file calls land (fix round after 44a1881: by the committed
- *     type alone, one the catalogue lists as land at SAR 49,000,000 and the file as a villa was still served).
+ *     plot here is a listing the catalogue or the committed file calls land, and since both must give it the same type
+ *     (above), that is the committed type (fix round after 44a1881: one the catalogue lists as land at SAR 49,000,000
+ *     and the file as a villa was still served stale; fix round after 278bf0b: and fresh, now held back either way).
  *     Every GET that answers with a good catalogue rewrites the cache, the same content or not, so its savedAt is the last
  *     confirmation, and a cache read back after a restart counts from it (Codex review of PR #108, round 5: it counted
  *     from when the content was first seen); a cache without a usable savedAt is stale until the first GET answers;
@@ -218,7 +221,11 @@ export function servedStatus(committed, site) {
  * committed plot (isLandKind, by its kind or its type) is served only at a price under the land cap: a catalogue that
  * gives the plot another type than the committed file does (a newer commit, or a catalogue the site did not build)
  * passes parseCatalogue's land check, and the plot would be quoted, exact pin and all (fix round after 90355da,
- * finding 3). Neither input is mutated.
+ * finding 3). A listing whose committed type is not the catalogue's is not served either, fresh or stale, until the two
+ * agree (Codex review of PR #108 at 278bf0b, item 1: the site's price went out under the committed type, so a fresh
+ * catalogue that lists a listing as land at SAR 49,000,000 while the file calls it a villa served "Villa, SAR
+ * 49,000,000", by its id and in a house search). The deploy's sync never changes a type and publicListing() copies it,
+ * so the two differ only between a commit that changes a type and the next build or pull. Neither input is mutated.
  * @param {object[]} listings  the committed listings.json
  * @param {Map<string, { status: string, category: string, type: string, price: object }>} byId  parseCatalogue()
  */
@@ -227,6 +234,7 @@ export function applyPublished(listings, byId) {
   for (const l of Array.isArray(listings) ? listings : []) {
     const site = byId.get(l?.id);
     if (!site) continue;
+    if (l.type !== site.type) continue;
     if (isLandKind(l) && !landPricePublic(site.price)) continue;
     out.push({ ...l, status: servedStatus(l.status, site.status), category: site.category, price: { ...site.price } });
   }

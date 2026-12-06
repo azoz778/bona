@@ -527,10 +527,11 @@ export function readInventoryFile(file) {
  * then what the live site shows: each listing the site lists, with the site's price and
  * category (the deploy's TK sync never writes them back to the file), and available only
  * when the site and the file both say so (applyPublished: a listing committed as sold or
- * reserved stays so until the site has rebuilt). Until the first
+ * reserved stays so until the site has rebuilt), and only when the file and the site give it
+ * the same type. Until the first
  * catalogue arrives (and with no cache from before a restart), the file without its land
  * plots; while the catalogue is stale (no GET has confirmed it lately), that catalogue
- * without its land plots (a listing the catalogue or the file calls land). `ok()` still speaks for the file.
+ * without its land plots. `ok()` still speaks for the file.
  */
 export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reloadMs = RELOAD_MS, statMs = STAT_MS, now = () => Date.now(), read = readInventoryFile, published = null } = {}) {
   let listings = [];
@@ -582,15 +583,16 @@ export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reload
     // Codex review of PR #108, round 2: serving the whole file then quoted a plot the deploy's sync had taken off the
     // site for crossing the land cap. A plot is the one kind a TK change takes off; only the site knows which it shows.
     // Round 3: the same for a catalogue no GET has confirmed for MAX_AGE_MS (stale()): the site may have taken a plot
-    // off since, so the plots are held back; houses and apartments keep the last price the site showed. A plot by the
-    // committed type or the catalogue's (fix round after 44a1881, Codex finding 2, Claude must-fix: the committed type
-    // alone served a listing the catalogue lists as land at SAR 49,000,000 and the file as a villa, by its id and in search).
+    // off since, so the plots are held back; houses and apartments keep the last price the site showed. applyPublished
+    // serves a listing only when its committed type is the catalogue's (fix round after 278bf0b, Codex item 1), so a plot
+    // by the catalogue's type is one by the committed type here too (fix round after 44a1881, Codex finding 2, Claude
+    // must-fix: a listing the catalogue lists as land at SAR 49,000,000 and the file as a villa was served, by its id and
+    // in search; it is now held back fresh or stale).
     const stale = byId !== null && published.stale?.() === true;
     const key = byId ? `${published.version()}${stale ? ':stale' : ''}` : NO_CATALOGUE;
     if (view === null || viewOf !== raw || viewVersion !== key) {
       const shown = byId ? applyPublished(raw, byId) : raw;
-      const landOnSite = (l) => byId !== null && byId.has(l.id) && isPlot(byId.get(l.id));
-      view = byId && !stale ? shown : shown.filter((l) => !isPlot(l) && !landOnSite(l));
+      view = byId && !stale ? shown : shown.filter((l) => !isPlot(l));
       viewOf = raw;
       viewVersion = key;
     }
