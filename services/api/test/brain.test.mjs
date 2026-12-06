@@ -694,7 +694,7 @@ const errPage = (status) => ({ status, json: '<html><body><h1>Bad gateway</h1></
 /** 502 headers, then the body stream breaks (the reply was lost on its way back). */
 const headersThenReset = (status) => () => new Response(new ReadableStream({ start(c) { c.error(new TypeError('socket reset')); } }), { status });
 
-test('T28 r4 (Codex r4 1): on the website every 5xx and 408, whatever its body (a 502 page, 502 headers then a reset, 500 {}, a 500 server_error, a 503 text), is counted at its most, as the provider may have run the request; only a refusal (400, 401, 404, 413, 429) read whole as JSON with no usage costs nothing (a 4xx page or a 4xx body lost: T28 r6 below)', async () => {
+test('T28 r4 (Codex r4 1): on the website every 5xx and 408, whatever its body (a 502 page, 502 headers then a reset, 500 {}, a 500 server_error, a 503 text), is counted at its most, as the provider may have run the request; only a refusal (400, 401, 404, 413, 429) whose whole answer is one error object costs nothing (a 4xx page or a 4xx body lost: T28 r6 below; the allowlist: T28 r7)', async () => {
   for (const [label, one] of [
     ['502 page', errPage(502)],
     ['502 headers then a reset', headersThenReset(502)],
@@ -712,7 +712,7 @@ test('T28 r4 (Codex r4 1): on the website every 5xx and 408, whatever its body (
     assert.equal(unreadLines(h), 2, label);
   }
   for (const [label, one] of [
-    ['400 {}', http(400, {})],
+    ['400', http(400, { error: { type: 'invalid_request_error', message: 'Invalid request' } })],
     ['401', http(401, { error: { type: 'invalid_request_error', code: 'invalid_api_key', message: 'Incorrect API key' } })],
     ['404', http(404, { error: { type: 'invalid_request_error', message: 'Unknown model' } })],
     ['413', http(413, { error: { type: 'invalid_request_error', message: 'Request too large' } })],
@@ -790,7 +790,7 @@ test('T28 r4 (Codex r4 2): a website usage is checked before it is priced: one t
   assert.equal(unreadLines(full), 0);
 });
 
-test('T28 r4 (Claude r4 note 1): on the website a 2xx with an error field but no status \'failed\' is counted at its most; a 2xx that failed on the provider\'s side (status \'failed\' with its error, no usage) costs nothing; a failed one that still carries a usage it cannot read counts its most', async () => {
+test('T28 r4 (Claude r4 note 1): on the website a 2xx with an error field but no status \'failed\' is counted at its most; so is a 2xx that failed on the provider\'s side with no usage (free until T28 r7, Codex m2 3: it does not prove the model never ran) and a failed one that still carries a usage it cannot read', async () => {
   const errorOnly = { status: 200, json: { error: { message: 'Something went wrong' } } };
   const h = harness({ script: [errorOnly, errorOnly] });
   assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false);
@@ -800,7 +800,8 @@ test('T28 r4 (Claude r4 note 1): on the website a 2xx with an error field but no
   const failed = { status: 200, json: responseJson([], { status: 'failed', error: { code: 'server_error', message: 'The server had an error' }, usage: null }) };
   const f = harness({ script: [failed, failed] });
   assert.equal((await f.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false);
-  assert.equal(microToday(f), 0, 'failed on the provider\'s side with no usage: nothing');
+  assert.equal(microToday(f), f.calls.reduce((sum, c) => sum + mostOf(c), 0), 'failed on the provider\'s side with no usage: its most (T28 r7)');
+  assert.equal(unreadLines(f), 2);
   const failedPart = { status: 200, json: responseJson([], { status: 'failed', error: { code: 'server_error', message: 'The server had an error' }, usage: { input_tokens: 5_000 } }) };
   const p = harness({ script: [failedPart, failedPart] });
   assert.equal((await p.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false);
@@ -863,11 +864,11 @@ test('T28 r5 (Codex r5 1): a gateway that loses every reply the model completed 
   assert.equal(h.calls.length, sent + 1);
 });
 
-test('T28 r5 (Codex r5 2): a website usage that contradicts itself or the request (reasoning above the output, output above the request\'s max_output_tokens, input above the request\'s bytes plus framing, a total that is not input plus output, a negative detail, a count past a safe integer) counts its most; reasoning one below the output, output at the cap, input at the bound, cached equal to the input and a matching total are read as they are', async () => {
+test('T28 r5 (Codex r5 2): a website usage that contradicts itself or the request (reasoning above the output, output above the request\'s max_output_tokens, input above the request\'s bytes plus framing, a total that is not input plus output, a negative detail, a count past a safe integer) counts its most; reasoning that leaves the visible text its tokens, output at the cap, input at the bound, cached equal to the input and a matching total are read as they are', async () => {
   const capPlus = (n) => (req) => reply('Here is one home.', { input_tokens: 2_000, output_tokens: req.body.max_output_tokens + n });
   // The most input a request can bill (brain.mjs mostMicro): every byte of its body, plus FRAMING_TOKENS (2,000).
   const inBound = (req) => Buffer.byteLength(req.raw, 'utf8') + 2_000;
-  const inPlus = (n) => (req) => reply('Here is one home.', { input_tokens: inBound(req) + n, input_tokens_details: { cached_tokens: inBound(req) + n }, output_tokens: 1 });
+  const inPlus = (n) => (req) => reply('Here is one home.', { input_tokens: inBound(req) + n, input_tokens_details: { cached_tokens: inBound(req) + n }, output_tokens: 3 });
   for (const [label, one] of [
     ['reasoning above the output', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 1, output_tokens_details: { reasoning_tokens: 1_000 } })],
     ['output above the request\'s cap', capPlus(1)],
@@ -887,10 +888,10 @@ test('T28 r5 (Codex r5 2): a website usage that contradicts itself or the reques
     assert.equal(unreadLines(h), 1, `${label}: journalled costUnread`);
   }
   for (const [label, one, read] of [
-    ['reasoning one below the output', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, output_tokens_details: { reasoning_tokens: 299 } }), () => ({ in: 2_000, cached: 0, out: 300 })],
+    ['reasoning three below the output (17 visible characters: 3 tokens, T28 r7)', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, output_tokens_details: { reasoning_tokens: 297 } }), () => ({ in: 2_000, cached: 0, out: 300 })],
     ['output at the request\'s cap', capPlus(0), (req) => ({ in: 2_000, cached: 0, out: req.body.max_output_tokens })],
     ['cached equal to the input', reply('Here is one home.', { input_tokens: 2_000, input_tokens_details: { cached_tokens: 2_000 }, output_tokens: 300 }), () => ({ in: 2_000, cached: 2_000, out: 300 })],
-    ['input at the request\'s bound, all cached', inPlus(0), (req) => ({ in: inBound(req), cached: inBound(req), out: 1 })],
+    ['input at the request\'s bound, all cached', inPlus(0), (req) => ({ in: inBound(req), cached: inBound(req), out: 3 })],
     ['a total equal to input plus output', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, total_tokens: 2_300 }), () => ({ in: 2_000, cached: 0, out: 300 })],
   ]) {
     const h = harness({ script: [one] });
@@ -1131,8 +1132,8 @@ test('T28 r6 (Codex m1 3): a completed website answer whose usage cannot pay for
   assert.equal(unreadLines(t), 1);
   // Enough output beside the reasoning for what it shows: read as it is.
   for (const [label, one, read] of [
-    ['one output token beside the reasoning', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, output_tokens_details: { reasoning_tokens: 299 } }), { in: 2_000, cached: 0, out: 300 }],
-    ['two text parts, two output tokens', { status: 200, json: { ...twoParts.json, usage: { input_tokens: 2_000, output_tokens: 2 } } }, { in: 2_000, cached: 0, out: 2 }],
+    ['one output token for each 8 visible characters beside the reasoning (T28 r7)', reply('Here is one home.', { input_tokens: 2_000, output_tokens: 300, output_tokens_details: { reasoning_tokens: 297 } }), { in: 2_000, cached: 0, out: 300 }],
+    ['two text parts, one output token for each 8 characters of each (1 + 2)', { status: 200, json: { ...twoParts.json, usage: { input_tokens: 2_000, output_tokens: 3 } } }, { in: 2_000, cached: 0, out: 3 }],
   ]) {
     const h = harness({ script: [one] });
     assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true, label);
@@ -1186,6 +1187,196 @@ test('T28 r6 (Codex m1 5): a WhatsApp turn reads and writes only the settings it
   assert.equal(h.calls.length, 1);
   assert.equal(h.brain.health().ok, true);
   assert.deepEqual([...seen].filter((k) => !/^(get|set) brain_(usd_day|usd_month|out|month_alerted)$/.test(k)), [], 'only main\'s settings');
+});
+
+/*
+ * T28 fix round 7 (Codex meter r2; the final meter round): count the hold's most unless its answer is positively known
+ * to be cheaper. 1: a give-back is written once, never retried or read back, so no retry or stale read applies it
+ * twice. 2: a completed answer counts its own usage only above conservative floors (input_tokens at least the request's
+ * bytes / 8; beside the reasoning, one output token for each 8 visible characters) and only when the answer parses.
+ * 3: free only on an explicit allowlist of answers that prove the model never ran. 4: an alert reads the totals after a
+ * hold is taken back, so a hold taken back never triggers or uses up an alert.
+ */
+const SOL_IN = costMicroUsd('gpt-5.6-sol', { in: 1, cached: 0, out: 0 }); // micro-USD per uncached input token
+/** The input floor of a request (brain.mjs boundsOf: its UTF-8 bytes / 8). */
+const floorIn = (req) => Math.floor(Buffer.byteLength(req.raw, 'utf8') / 8);
+
+test('T28 r7 (Codex m2 1): a give-back is applied at most once: one whose write commits, throws and then reads back the old value is never applied again by a later save or budget check, so the day and month counters never hold less than was spent', async () => {
+  for (const k of ['brain_usd_day', 'brain_usd_month']) {
+    const h = harness({ script: [reply('Here is one home.'), reply('WhatsApp answers.')] });
+    const realSet = h.team.setSetting;
+    const realGet = h.team.getSetting;
+    const microOf = (v) => Number(String(v ?? '').split(':')[1] ?? 0);
+    let stale = null;
+    let faults = 0;
+    h.team.setSetting = (key, v, o) => {
+      const before = realGet(key);
+      if (key === k && faults === 0 && microOf(v) < microOf(before)) { realSet(key, v, o); faults += 1; stale = before; throw new Error('disk I/O error'); }
+      return realSet(key, v, o);
+    };
+    h.team.getSetting = (key) => { if (key === k && stale !== null) { const s = stale; stale = null; return s; } return realGet(key); };
+    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true, k);
+    assert.equal(faults, 1, `${k}: the fixture: the give-back write committed and threw`);
+    assert.equal((await h.brain.turn(turnArgs())).ok, true, `${k}: WhatsApp answers`);
+    assert.equal((await h.brain.turn(webArgs({ leadId: 'fedcba9876543210fedcba9876543210', spendShare: 0.5 }))).ok, true, `${k}: the website answers again`);
+    const spent = h.calls.reduce((sum, c) => sum + costMicroUsd(c.body.model, { in: 10_000, cached: 8_000, out: 300 }), 0);
+    for (const key of ['brain_usd_day', 'brain_usd_month']) {
+      const saved = microOf(realGet(key));
+      assert.ok(saved >= spent, `${k} fault: ${key} holds ${saved}, never less than the ${spent} spent (a give-back applied twice)`);
+      assert.ok(saved <= spent + mostOf(h.calls[0]), `${k} fault: ${key} holds ${saved}: at worst the faulted hold at its most`);
+    }
+    assert.ok(microToday(h) >= spent, `${k}: ops() counts ${microToday(h)} >= ${spent}`);
+  }
+});
+
+test('T28 r7 (Codex m2 2): a completed website answer counts its own usage only above conservative floors (input_tokens at least the request\'s bytes / 8; beside the reasoning, one output token for each 8 visible characters of each text, refusal or tool call) and only when it parses; below a floor, or with a malformed output (an item or part that is not an object, content that is not a list, a text or arguments that are not a string), it counts its most', async () => {
+  const text145 = 'Here is one home in Obhur: a four-bedroom villa with a pool, ten minutes from the sea; the listing page has the price, the plan and the photos.'.padEnd(145, '.');
+  assert.equal(text145.length, 145);
+  const visible = Math.ceil(145 / 8); // 19
+  const args80 = JSON.stringify({ city: 'Jeddah', district: 'Obhur', type: 'villa', note: 'x'.repeat(19) });
+  assert.equal(args80.length, 80);
+  const toolCall = (usage) => ({ status: 200, json: responseJson([{ id: 'fc_long', type: 'function_call', status: 'completed', call_id: 'call_long', name: 'search_properties', arguments: args80 }], { usage }) });
+  for (const [label, one] of [
+    ['1 input + 1 output token for a normal prompt and a 145-character reply', reply(text145, { input_tokens: 1, output_tokens: 1 })],
+    ['input one below the request\'s bytes / 8', (req) => reply(text145, { input_tokens: floorIn(req) - 1, output_tokens: 300 })],
+    ['visible output one below 145 / 8', reply(text145, { input_tokens: 10_000, output_tokens: 100 + visible - 1, output_tokens_details: { reasoning_tokens: 100 } })],
+    ['output [null]', { status: 200, json: responseJson([null], { usage: USAGE }) }],
+    ['output [7]', { status: 200, json: responseJson([7], { usage: USAGE }) }],
+    ['a reply beside a null item', { status: 200, json: responseJson([textItem('Here is one home.'), null], { usage: USAGE }) }],
+    ['a message whose content is not a list', { status: 200, json: responseJson([{ id: 'msg_x', type: 'message', role: 'assistant', status: 'completed', content: 'Here is one home.' }], { usage: USAGE }) }],
+    ['a text part that is not an object', { status: 200, json: responseJson([{ id: 'msg_y', type: 'message', role: 'assistant', status: 'completed', content: [null, { type: 'output_text', text: 'Here is one home.', annotations: [] }] }], { usage: USAGE }) }],
+    ['a text that is not a string', { status: 200, json: responseJson([{ id: 'msg_z', type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text: { value: 'Here is one home.' }, annotations: [] }] }], { usage: USAGE }) }],
+    ['a tool call whose arguments are not a string', { status: 200, json: responseJson([{ id: 'fc_obj', type: 'function_call', status: 'completed', call_id: 'call_obj', name: 'search_properties', arguments: { city: 'Jeddah' } }], { usage: USAGE }) }],
+    ['a tool call whose 97 characters outrun its output', toolCall({ input_tokens: 10_000, output_tokens: Math.ceil((17 + 80) / 8) - 1 })],
+  ]) {
+    const h = harness({ backupMode: 'handover', script: [one, reply('Here is one home.')] });
+    await h.brain.turn(webArgs({ spendShare: 0.5 }));
+    assert.ok(h.calls.length >= 1, label);
+    assert.equal(microToday(h) - (h.calls.length > 1 ? costMicroUsd(h.calls[1].body.model, { in: 10_000, cached: 8_000, out: 300 }) : 0), mostOf(h.calls[0]), `${label}: counted at exactly its most`);
+    assert.ok(unreadLines(h) >= 1, `${label}: journalled costUnread`);
+  }
+  // At the floors exactly: read as it is.
+  let atFloor = null;
+  const h = harness({ script: [(req) => { atFloor = { in: floorIn(req), cached: 0, out: visible }; return reply(text145, { input_tokens: atFloor.in, output_tokens: visible }); }] });
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true);
+  assert.equal(microToday(h), costMicroUsd(h.calls[0].body.model, atFloor), 'at the floors: read as it is');
+  assert.equal(unreadLines(h), 0);
+  const t = harness({ script: [toolCall({ input_tokens: 10_000, output_tokens: Math.ceil((17 + 80) / 8) }), reply('Here is one home.')] });
+  assert.equal((await t.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true);
+  assert.equal(unreadLines(t), 0, 'a tool call with one output token for each 8 of its characters: read');
+});
+
+test('T28 r7 (Codex m2 3): on the website only an answer that proves the model never ran is free: a connection that never opened, or a 400, 401, 403, 404, 413, 415, 422 or 429 whose whole answer is one error object; any other answer without a usage it can read counts its most (a JSON 499, a 402, a 2xx failed with or without visible output, a 400 carrying a completed answer, a 400 {} or an error with usage null); WhatsApp counts them as on main', async () => {
+  const errorOnly = (status) => http(status, { error: { type: 'invalid_request_error', code: 'x', message: 'Refused' } });
+  for (const status of [400, 401, 403, 404, 413, 415, 422, 429]) {
+    const h = harness({ backupMode: 'handover', script: [errorOnly(status), errorOnly(status)] });
+    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false, `${status}`);
+    assert.ok(h.calls.length >= 1);
+    assert.equal(microToday(h), 0, `${status} with one error object: refused before it ran, nothing counted`);
+    assert.equal(unreadLines(h), 0, `${status}`);
+  }
+  const failedShown = { status: 200, json: responseJson([textItem('Here is one home.')], { status: 'failed', error: { code: 'server_error', message: 'The server had an error' }, usage: undefined }) };
+  const failedBare = { status: 200, json: responseJson([], { status: 'failed', error: { code: 'server_error', message: 'The server had an error' }, usage: undefined }) };
+  for (const [label, one] of [
+    ['a JSON 499', http(499, { error: { type: 'client_closed_request', message: 'Client closed request' } })],
+    ['a 402', http(402, { error: { type: 'insufficient_quota', message: 'Payment required' } })],
+    ['a 408 error object', http(408, { error: { type: 'timeout', message: 'Request timeout' } })],
+    ['a 2xx failed with visible output, no usage', failedShown],
+    ['a 2xx failed, no output, no usage', failedBare],
+    ['a 400 carrying a completed answer, no usage', http(400, responseJson([textItem('Here is one home.')], { usage: undefined }))],
+    ['a 400 {}', http(400, {})],
+    ['a 429 error with usage null', http(429, { error: { type: 'requests', code: 'rate_limit_exceeded', message: 'Rate limit reached' }, usage: null })],
+    ['a 400 error that is a string', http(400, { error: 'Invalid request' })],
+    ['a 400 error beside an output', http(400, { error: { message: 'Invalid request' }, output: [] })],
+  ]) {
+    const h = harness({ backupMode: 'handover', script: [one, one] });
+    await h.brain.turn(webArgs({ spendShare: 0.5 }));
+    assert.ok(h.calls.length >= 1, label);
+    assert.equal(microToday(h), h.calls.reduce((sum, c) => sum + mostOf(c), 0), `${label}: counted at its most`);
+    assert.equal(unreadLines(h), h.calls.length, `${label}: journalled costUnread`);
+  }
+  // WhatsApp (no share) counts these as main does: nothing without a usage.
+  const wa = harness({ script: [failedShown, failedShown] });
+  assert.equal((await wa.brain.turn(turnArgs())).ok, false);
+  assert.equal(microToday(wa), 0);
+  assert.equal(unreadLines(wa), 0);
+});
+
+test('T28 r7 (Codex m2 4): a hold whose request was never sent (its counter write committed, its ack and read-back failed) never triggers or uses up an alert: once the counter reads again it is taken back first, so neither the month alert nor the day stop fires on it, and both still fire later on real spend', async () => {
+  /** The counter `k` commits a website hold's write and throws, and the read-back throws once. */
+  const faultHold = (h, k) => {
+    const realSet = h.team.setSetting;
+    const realGet = h.team.getSetting;
+    let mode = 'arm';
+    h.team.setSetting = (key, v, o) => { if (mode === 'arm' && key === k) { realSet(key, v, o); mode = 'read-throws'; throw new Error('disk I/O error'); } return realSet(key, v, o); };
+    h.team.getSetting = (key) => { if (mode === 'read-throws' && key === k) { mode = 'done'; throw new Error('disk I/O error'); } return realGet(key); };
+    return () => mode;
+  };
+  // The month: the hold alone is past 100% of a $0.05 month alert.
+  const m = harness({ env: { BONA_BRAIN_MONTH_ALERT_USD: '0.05' }, script: Array.from({ length: 3 }, () => reply('WhatsApp answers.')) });
+  const mMode = faultHold(m, 'brain_usd_month');
+  assert.equal((await m.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget', 'month: its outcome unknown, never sent');
+  assert.equal(m.calls.length, 0);
+  assert.equal(mMode(), 'done', 'month: the fixture: the hold write committed, the ack and the read-back failed');
+  assert.equal((await m.brain.turn(turnArgs())).ok, true, 'month: WhatsApp answers once the counter reads');
+  const wa = costMicroUsd(m.calls[0].body.model, { in: 10_000, cached: 8_000, out: 300 });
+  assert.equal(m.team.getSetting('brain_usd_month'), `2026-11:${wa}`, 'month: the hold never sent is taken back');
+  assert.equal(m.team.getSetting('brain_usd_day'), `2026-11-26:${wa}`, 'month: and nothing of it is left in the day');
+  assert.deepEqual(m.alerts.filter((a) => a.code === 'brain_spend'), [], 'month: no alert from the hold taken back');
+  assert.equal(m.team.getSetting('brain_month_alerted'), '', 'month: no alert level used up');
+  assert.equal((await m.brain.turn(turnArgs())).ok, true);
+  assert.deepEqual(m.alerts.filter((a) => a.code === 'brain_spend'), [], `month: ${2 * wa} is below 80% of $0.05`);
+  assert.equal((await m.brain.turn(turnArgs())).ok, true);
+  assert.deepEqual(m.alerts.filter((a) => a.code === 'brain_spend').map((a) => a.meta.level), [100], `month: real spend ${3 * wa} past $0.05 still alerts`);
+  // The day: $0.38 already spent today against a $1 day stop; the hold (under $0.12) still fits the website's half.
+  const S = 380_000;
+  const d = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [] });
+  d.team.setSetting('brain_usd_day', `2026-11-26:${S}`, { by: 'system' });
+  d.team.setSetting('brain_usd_month', `2026-11:${S}`, { by: 'system' });
+  const dMode = faultHold(d, 'brain_usd_day');
+  assert.equal((await d.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget', 'day: its outcome unknown, never sent');
+  assert.equal(d.calls.length, 0);
+  assert.equal(dMode(), 'done', 'day: the fixture: the hold write committed, the ack and the read-back failed');
+  const hold = Number(d.team.getSetting('brain_usd_day').split(':')[1]) - S; // the committed write: S + the hold at its most
+  assert.ok(hold > 40_000 && S + hold < 500_000, `day: the fixture: the hold (${hold}) fits the website's half`);
+  // WhatsApp spends what takes the day past the stop only with the hold counted: S + W < $1 <= S + W + hold.
+  const tokens = Math.floor((1_000_000 - S - hold / 2) / SOL_IN);
+  d.queue.push(reply('WhatsApp answers.', { input_tokens: tokens, output_tokens: 0 }), reply('WhatsApp answers.', { input_tokens: tokens, output_tokens: 0 }));
+  assert.equal((await d.brain.turn(turnArgs())).ok, true, 'day: WhatsApp answers: the hold taken back is no spend');
+  const w1 = costMicroUsd(d.calls[0].body.model, { in: tokens, cached: 0, out: 0 });
+  assert.ok(S + w1 < 1_000_000 && S + w1 + hold >= 1_000_000, 'day: the fixture: only the hold would reach the stop');
+  assert.equal(d.team.getSetting('brain_usd_day'), `2026-11-26:${S + w1}`, 'day: the hold never sent is taken back');
+  assert.deepEqual(d.alerts.filter((a) => a.code === 'brain_spend'), [], 'day: no stop alert from the hold taken back');
+  assert.equal(d.brain.health().ok, true);
+  assert.equal((await d.brain.turn(turnArgs())).code, 'budget', 'day: real spend past $1 reaches the stop');
+  assert.deepEqual(d.alerts.filter((a) => a.code === 'brain_spend').map((a) => a.meta), [{ level: 'stop', stop: 'day' }], 'day: and its stop alert goes out');
+});
+
+test('T28 r7 (Claude m2 note 2): a website hold from the day before, still in flight after midnight, is no part of the new day: the new day\'s stop is reached by the new day\'s own spend, ops() shows it exactly, and the hold stays in its own month', async () => {
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const held = async () => { await gate; return reply('Here is one home.', { input_tokens: 10_000, output_tokens: 300 }); };
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [held] });
+  h.now = Date.parse('2026-11-25T23:59:50+03:00');
+  const pending = h.brain.turn(webArgs({ spendShare: 0.5 }));
+  for (let i = 0; i < 50; i += 1) await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(h.calls.length, 1);
+  const most = mostOf(h.calls[0]);
+  h.advance(20_000); // 26 Nov, Riyadh
+  const tokens = Math.ceil(1_000_000 / SOL_IN); // one WhatsApp request worth the whole $1 day stop
+  h.queue.push(reply('WhatsApp answers.', { input_tokens: tokens, output_tokens: 0 }), reply('WhatsApp answers.'));
+  assert.equal((await h.brain.turn(turnArgs())).ok, false, 'the request that crosses the stop ends its turn with budget');
+  const w = costMicroUsd(h.calls[1].body.model, { in: tokens, cached: 0, out: 0 });
+  assert.equal(microToday(h), w, 'ops(): the new day is its own spend, the hold from the day before takes nothing off it');
+  assert.equal(Math.round(h.brain.ops().usdMonth * 1e6), w, 'ops(): the month leaves this process\'s own hold out');
+  assert.equal(h.team.getSetting('brain_usd_month'), `2026-11:${most + w}`, 'the month counter holds the hold');
+  assert.equal(h.brain.health().ok, false, 'the new day\'s stop is reached');
+  assert.equal((await h.brain.turn(turnArgs())).code, 'budget', 'the next WhatsApp turn is refused');
+  assert.equal(h.calls.length, 2, 'with no request');
+  assert.deepEqual(h.alerts.filter((a) => a.code === 'brain_spend').map((a) => a.meta), [{ level: 'stop', stop: 'day' }]);
+  open();
+  await pending;
+  assert.equal(h.team.getSetting('brain_usd_day'), `2026-11-26:${w}`, 'its answer takes nothing from the new day');
 });
 
 /* ---------------- the Responses API transport (T25b; PLAN T00 step 7) ---------------- */

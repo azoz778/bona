@@ -76,28 +76,32 @@ code merges inert; with the switch off the chat routes are the Retell path above
 - **Money**: the website stops at half of the brain's day or month $ stop (`503 ai_unavailable`, one `chat.web_share`
   journal line a day), so WhatsApp keeps the other half. The brain checks that half before every paid request of a
   website turn (`spendShare`), with the website's requests still in flight counted at their most (every byte of the
-  request as an uncached token, plus its output cap), so parallel chats cannot pass it. A website request counts its
-  usage only from a completed answer (a 2xx with status `completed`, no error field and an output list; the status is
-  checked first)
-  and only when that usage can be read (both token counts as whole numbers, the input within the request's bytes plus
-  framing, the output within its `max_output_tokens`, a total equal to their sum, its details as counts, cached within
-  the input, reasoning within the output, and beside the reasoning at least one output token for each text part and
-  tool call the answer shows; checked before it is priced) and stays within that most. Otherwise it is counted at that
-  most, never at 0 or a part, whatever usage it carries (`brain.call` journal line `costUnread: true`): its answer lost
-  or cut off, an error field, any status but `completed`, a timeout, a reset after sending, any 5xx or 408 (a gateway
-  may lose a reply the model completed; the status cannot tell), any other error status that carries a usage or whose
-  answer was not read whole as JSON (a body lost or cut after the headers, an HTML page), a usage that cannot be read.
-  Only a refusal (a 4xx other than 408) read whole as JSON with no usage, a response that failed on OpenAI's side with
-  no usage, or a connection that never opened costs nothing. So a long run of 5xx answers can close the website for
-  the rest of the day (at the default $20 day stop, after about 45 failed website turns; the breaker holds requests
-  back in a dense outage), while WhatsApp keeps its half. WhatsApp and email count such a request as before.
+  request as an uncached token, plus its output cap), so parallel chats cannot pass it. The rule: a website request
+  counts that most unless its answer is positively known to be cheaper. It counts its own usage only from a completed
+  answer (a 2xx with status `completed` that the completion parser takes as an answer: an output list of objects, no
+  error field, its tool calls whole) whose usage can be read: both token counts as whole numbers, the input at least
+  one token for each 8 bytes of the request and at most its bytes plus framing, the output within its
+  `max_output_tokens`, a total equal to their sum, its details as counts, cached within the input, reasoning within the
+  output, and beside the reasoning at least one output token for each 8 characters of each text, refusal or tool call
+  the answer shows (checked before it is priced), and stays within that most. It costs nothing only when its answer
+  proves the model never ran (an allowlist): a connection that never opened, or a 400, 401, 403, 404, 413, 415, 422
+  or 429 whose whole answer, read as JSON, is one error object and nothing else. Anything else counts that most, never
+  0 or a part, whatever usage it carries (`brain.call` journal line `costUnread: true`): its answer lost, cut off or
+  not JSON, an error field, a 2xx `failed` or any status but `completed`, a malformed output item, a timeout, a reset
+  after sending, a 402, 408, 499 or any 5xx (a gateway may lose a reply the model completed; the status cannot tell),
+  a usage below a floor, above the most or that cannot be read. So a long run of 5xx answers can close the website
+  for the rest of the day (at the default $20 day stop, after about 45 failed website turns; the breaker holds
+  requests back in a dense outage), while WhatsApp keeps its half. WhatsApp and email count such a request as before.
 - **Restart**: each website request is in the spend counters (`brain_usd_day` / `brain_usd_month`) at its most from
-  before it is sent (one whose hold cannot be saved is not sent) until its cost is counted; then the part it did not
-  spend goes back, to the day and month it was sent in while they are current. The running process leaves its own
-  holds out of its stops, month alerts and Ops rows, so WhatsApp sees what it saw before. The shutdown still exits
-  after 5 s, so a restart can cut requests OpenAI may still bill: they stay in the counters at their most, as a reset
-  after sending is counted, in their own day and month, once (no other record to read or clear). A give-back that
-  cannot be saved leaves the hold counted at its most: more, never less.
+  before it is sent until its cost is counted (one that a counter did not save is not sent, and is taken back from a
+  counter that took it; from one whose write may have committed, once the next read shows it did). Then the part it
+  did not spend goes back, to the day and month it was sent in while they are current, with one write per counter,
+  never retried or read back, so it never goes back twice; a give-back that is not saved leaves the hold counted at
+  its most (more, never less). The month alert reads the totals after a give-back, so a hold given back never
+  triggers or uses up an alert. The running process leaves its own holds in flight out of its stops, month alerts
+  and Ops rows, so WhatsApp sees what it saw before. The shutdown still exits after 5 s, so a restart can cut
+  requests OpenAI may still bill: they stay in the counters at their most, as a reset after sending is counted, in
+  their own day and month, once (no other record to read or clear).
 - **Ending**: `/v1/chat/end` while a reply runs ends the chat right after that reply (its lead keeps the phone, its
   transcript the last exchange).
 - **No web call**: with the switch on, `/v1/call/token` answers `503 not_provisioned` (the site's Call tab is a

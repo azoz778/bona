@@ -8,7 +8,8 @@ import { parseCaption } from '../services/intake/lib/commands.mjs';
 
 const read = (relative) => readFile(new URL(relative, import.meta.url), 'utf8');
 // The chat switch (src/data/site.json → concierge.enabled), read the way Concierge.astro reads it: on unless false.
-const chatOn = JSON.parse(await read('../src/data/site.json')).concierge?.enabled !== false;
+const site = JSON.parse(await read('../src/data/site.json'));
+const chatOn = site.concierge?.enabled !== false;
 const decodeAttribute = (value) => value
   .replaceAll('&quot;', '"')
   .replaceAll('&#39;', "'")
@@ -22,10 +23,11 @@ function conciergeConfig(html, route) {
   return JSON.parse(decodeAttribute(value));
 }
 
-test('the built English and Arabic entry points keep their locale, and Dana\'s mount follows the chat switch', async () => {
+test('the built English and Arabic entry points keep their locale, and the assistant\'s mount follows the chat switch', async () => {
   const entries = [
-    { route: '/', file: '../dist/index.html', locale: 'en', dir: 'ltr', name: 'Dana' },
-    { route: '/ar/', file: '../dist/ar/index.html', locale: 'ar', dir: 'rtl', name: 'دانة' },
+    // The assistant's localized name is site.json concierge.name (T28: nameless, "Bona's AI assistant").
+    { route: '/', file: '../dist/index.html', locale: 'en', dir: 'ltr', name: site.concierge?.name?.en },
+    { route: '/ar/', file: '../dist/ar/index.html', locale: 'ar', dir: 'rtl', name: site.concierge?.name?.ar },
   ];
 
   for (const entry of entries) {
@@ -34,11 +36,11 @@ test('the built English and Arabic entry points keep their locale, and Dana\'s m
     assert.match(html, /<main id="main"/, `${entry.route}: main entry point`);
     if (chatOn) {
       const config = conciergeConfig(html, entry.route);
-      assert.equal(config.enabled, true, `${entry.route}: Dana should be enabled`);
-      assert.equal(config.locale, entry.locale, `${entry.route}: Dana should inherit the page locale`);
-      assert.equal(config.name, entry.name, `${entry.route}: Dana's localized name`);
+      assert.equal(config.enabled, true, `${entry.route}: the assistant should be enabled`);
+      assert.equal(config.locale, entry.locale, `${entry.route}: the assistant should inherit the page locale`);
+      assert.equal(config.name, entry.name, `${entry.route}: the assistant's localized name`);
     } else {
-      assert.doesNotMatch(html, /\bdata-concierge\b/, `${entry.route}: chat switched off in site.json, so no Dana mount`);
+      assert.doesNotMatch(html, /\bdata-concierge\b/, `${entry.route}: chat switched off in site.json, so no assistant mount`);
     }
   }
 });
