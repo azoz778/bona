@@ -312,7 +312,11 @@ export function createApp(options = {}) {
   // The owner test (lib/owner-test.mjs) is built below, from the team; the team reads it back through this
   // reference on every call, so the owner's own number is a client's chat while his test is on (DESIGN §3.2).
   let ownerTest = null;
-  const team = options.team ?? createTeam(db, { log, ownerTest: () => ownerTest });
+  // The clock the team, the inbox pieces and the poller that feeds them read. Only tests pin it; everything else
+  // in this file keeps reading Date.now() as before. The team needs it too: its setting stamps are compared with
+  // message times (owner_as_client's `updated` is the owner test's history floor, lib/wa-poller.mjs testSince).
+  const clock = options.now ?? (() => Date.now());
+  const team = options.team ?? createTeam(db, { log, now: clock, ownerTest: () => ownerTest });
   // The owner (BONA_OWNER_JID) and the instance's own number (BONA_WA_INSTANCE_JID) are two
   // numbers since 2026-11-19 (design 2026-11-16 §11); unset, the second is the first.
   const wa = waConfig(cfg.env ?? {});
@@ -326,9 +330,6 @@ export function createApp(options = {}) {
     log({ level: 'error', evt: 'team.owner_seed_failed', error: err.code });
   }
   const audit = options.audit ?? createAudit(db, { log });
-  // The clock the inbox pieces, and the poller that feeds them, read. Only tests pin it;
-  // everything else in this file keeps reading Date.now() as before.
-  const clock = options.now ?? (() => Date.now());
   // The fetch the sender, the backfill and the poller go out through. A test hands in a
   // fake so nothing leaves the process; left undefined, each falls back to the global fetch.
   const fetchImpl = options.fetchImpl;

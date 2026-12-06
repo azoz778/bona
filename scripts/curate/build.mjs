@@ -7,7 +7,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { LISTINGS } from './listings.source.mjs';
 import { ROOMS } from './rooms.mjs';
-import { INTAKE_ID_RE, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, localFilesOf, photoNoteProblems, sarAmount, withdrawnAdvertising, WITHDRAWN_ADVERTISING, WITHHELD_LISTINGS } from './rules.mjs';
+import { INTAKE_ID_RE, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, localFilesOf, overCapLandLeaks, photoNoteProblems, sarAmount, withdrawnAdvertising, WITHDRAWN_ADVERTISING, WITHHELD_LISTINGS } from './rules.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GALLERY = path.join(ROOT, 'scripts', 'tk-gallery-data.json');
@@ -122,6 +122,7 @@ console.log(`TK live list: kept ${live.length}, dropped ${out.length - live.leng
 const INBOX = path.join(ROOT, 'scripts', 'curate', 'inbox');
 const inbox = [];
 const inboxIdsSeen = new Set(); // every id on disk, hidden ones included — for the stale-withheld check
+const inboxAll = []; // every inbox file as committed, hidden and withdrawn ones included — for the land-pin check
 let inboxHidden = 0;
 // Withdrawn advertising (rules.mjs): the permanent records plus the review register's
 // `withdrawnAdvertising` flags. A withdrawn intake listing is skipped WHATEVER its `hidden` says,
@@ -133,6 +134,7 @@ if (fs.existsSync(INBOX)) {
     const file = path.join(INBOX, name);
     let l;
     try { l = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) { throw new Error(`inbox/${name}: invalid JSON (${e.message})`); }
+    inboxAll.push(l);
     if (l.id) inboxIdsSeen.add(l.id);
     if (withdrawnAdvertising(l, WITHDRAWN)) { inboxWithdrawn.push({ id: l.id ?? name, slug: l.slug }); continue; }
     if (l.hidden === true) { inboxHidden++; continue; }
@@ -165,6 +167,16 @@ const withdrawnSlugs = new Set([...WITHDRAWN_ADVERTISING, ...WITHDRAWN, ...inbox
 const stillPublic = [...withdrawnSlugs].filter((slug) => fs.existsSync(path.join(ROOT, 'public', 'listings', slug)));
 if (stillPublic.length) {
   throw new Error(`withdrawn listing(s) still have public assets: ${stillPublic.map((slug) => `public/listings/${slug}/`).join(', ')} — a withdrawal is a full takedown: delete the directory (photos, brochure.pdf, videos) in the same change`);
+}
+
+// A plot over the land cap keeps its exact pin and its satellite stills out of this PUBLIC repo,
+// not only out of listings.json (owner 2026-12-06; rules.mjs overCapLandLeaks): Pages serves every
+// file in public/land/ whether a page links it or not. Checked on every curated entry and every
+// committed inbox file, and on what public/land/ holds — refuse to build until it is out.
+const LAND_DIR = path.join(ROOT, 'public', 'land');
+const landLeaks = overCapLandLeaks({ listings: [...out, ...inboxAll], landFiles: fs.existsSync(LAND_DIR) ? fs.readdirSync(LAND_DIR) : [] });
+if (landLeaks.length) {
+  throw new Error(`over-cap land in the public repo:\n  - ${landLeaks.join('\n  - ')}`);
 }
 
 // Two rules decide what reaches the public site, both applied to the COMBINED curated +

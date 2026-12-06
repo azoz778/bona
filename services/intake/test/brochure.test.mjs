@@ -205,6 +205,50 @@ describe('buildBrandedBrochure — the call into brochure_pdf.py', () => {
     assert.equal(argsOf(calls[0]).maxMb, '12.5');
   });
 
+  it('a listing priced by a developer unit sheet (src/data/units.json in cfg.repo) is drawn with --units-sheet', async () => {
+    const sheetRepo = path.join(dir, 'repo-sheet');
+    fs.mkdirSync(path.join(sheetRepo, 'src', 'data'), { recursive: true });
+    const units = path.join(sheetRepo, 'src', 'data', 'units.json');
+    const draw = async (name) => {
+      const { spawnImpl, calls } = fakeSpawn();
+      const res = await buildBrandedBrochure({
+        listing: LISTING, filesDir, outPath: path.join(dir, `${name}.pdf`), workDir: path.join(dir, `work-${name}`),
+        cfg: { ...cfg(), repo: sheetRepo }, spawnImpl,
+      });
+      return { res, calls };
+    };
+    fs.writeFileSync(units, JSON.stringify({ listingId: LISTING.id, units: [] }));
+    let r = await draw('sheet-one');
+    assert.ok(r.res.ok, r.res.error);
+    assert.equal(r.calls.length, 1);
+    assert.ok(r.calls[0].args.includes('--units-sheet'), r.calls[0].args.join(' '));
+    assert.equal(argsOf(r.calls[0]).siteJson, path.join(sheetRepo, 'src', 'data', 'site.json'), 'positional arguments unchanged');
+
+    fs.writeFileSync(units, JSON.stringify([{ listingId: 'BONA-W999' }, { listingId: LISTING.id }]));
+    r = await draw('sheet-list');
+    assert.ok(r.calls[0].args.includes('--units-sheet'), 'one record of a list');
+
+    fs.writeFileSync(units, JSON.stringify({ listingId: 'BONA-W999' }));
+    r = await draw('sheet-other');
+    assert.ok(r.res.ok, r.res.error);
+    assert.ok(!r.calls[0].args.includes('--units-sheet'), 'another listing\'s sheet');
+  });
+
+  it('a units.json that is not JSON draws nothing: { ok: false, reason: "input" }, no render', async () => {
+    const badRepo = path.join(dir, 'repo-bad-sheet');
+    fs.mkdirSync(path.join(badRepo, 'src', 'data'), { recursive: true });
+    fs.writeFileSync(path.join(badRepo, 'src', 'data', 'units.json'), '{ not json');
+    const { spawnImpl, calls } = fakeSpawn();
+    const res = await buildBrandedBrochure({
+      listing: LISTING, filesDir, outPath: path.join(dir, 'bad-sheet.pdf'), workDir: path.join(dir, 'work-bad-sheet'),
+      cfg: { ...cfg(), repo: badRepo }, spawnImpl,
+    });
+    assert.equal(res.ok, false);
+    assert.equal(res.reason, 'input');
+    assert.match(res.error, /units\.json/);
+    assert.equal(calls.length, 0, 'the script never ran');
+  });
+
   it('answers with what the script printed on its last line', async () => {
     const { spawnImpl } = fakeSpawn({ result: { ok: true, out: 'x', bytes: 1234, pages: 13, steps: ['measure', 'render', 'scale-0.75', 'write'], kinds: ['cover'] } });
     const res = await buildBrandedBrochure({ listing: LISTING, filesDir, outPath: path.join(dir, 'last.pdf'), workDir: path.join(dir, 'work-last'), cfg: cfg(), spawnImpl });
