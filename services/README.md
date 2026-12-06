@@ -76,12 +76,15 @@ code merges inert; with the switch off the chat routes are the Retell path above
 - **Money**: the website stops at half of the brain's day or month $ stop (`503 ai_unavailable`, one `chat.web_share`
   journal line a day), so WhatsApp keeps the other half. The brain checks that half before every paid request of a
   website turn (`spendShare`), with the website's requests still in flight counted at their most (every byte of the
-  request as an uncached token, plus its output cap), so parallel chats cannot pass it. A website request whose cost
-  cannot be read (its answer lost or cut off, a usage without both token counts, a timeout, a reset after sending, a
-  gateway timeout status 408/504/520/524) is counted at that most, never at 0 or a part (`brain.call` journal line
-  `costUnread: true`); an HTTP error answer (OpenAI's or a gateway's page, whatever its body), a response that failed
-  on OpenAI's side or a connection that never opened costs nothing, so an outage does not fill the website's half
-  with costs nobody billed. WhatsApp and email count such a request as before.
+  request as an uncached token, plus its output cap), so parallel chats cannot pass it. A website request counts its
+  usage only when that usage can be read (both token counts as whole numbers, its details as counts; checked before it
+  is priced) and stays within that most. Otherwise it is counted at that most, never at 0 or a part (`brain.call`
+  journal line `costUnread: true`): its answer lost or cut off, a timeout, a reset after sending, any 5xx or 408 (a
+  gateway may lose a reply the model completed; the status cannot tell), a usage that cannot be read. Only a refusal
+  (a 4xx other than 408), a response that failed on OpenAI's side with no usage, or a connection that never opened
+  costs nothing. So a long run of 5xx answers can close the website for the rest of the day (at the default $20 day
+  stop, after about 45 failed website turns; the breaker holds requests back in a dense outage), while WhatsApp keeps
+  its half. WhatsApp and email count such a request as before.
 - **Ending**: `/v1/chat/end` while a reply runs ends the chat right after that reply (its lead keeps the phone, its
   transcript the last exchange).
 - **No web call**: with the switch on, `/v1/call/token` answers `503 not_provisioned` (the site's Call tab is a

@@ -36,11 +36,13 @@
  *              capped request still in flight, plus this one, each at the most it can cost (`mostMicro`), must stay
  *              below that share of the day and the month stop, else the turn ends `budget` (no request, no stop
  *              alert: the share is no stop). So parallel website turns can never spend WhatsApp's part (Codex 3).
- *              A capped request whose cost cannot be read (its answer lost or cut off, a usage without both token
- *              counts, our timeout, a reset after sending, a gateway timeout status) is counted at that most, never at
- *              0 or a part; an HTTP error answer (whatever its body), a response that failed on the provider's side or
- *              a connection that never opened costs nothing (fix round 2, Codex 1; fix round 3, Codex r3 1 and
- *              Claude r3 note 1: `costUnread`).
+ *              A capped request counts its usage only when that usage can be read (both token counts as whole
+ *              numbers, some input, its details as counts; checked before it is priced) and stays within that most.
+ *              Otherwise it is counted at that most, never at 0 or a part: its answer lost or cut off, an error field
+ *              alone, our timeout, a reset after sending, any 5xx or 408 (a gateway may lose a reply the model
+ *              completed), a usage that cannot be read or reads above the most. Only a refusal (a 4xx other than
+ *              408), a response that failed on the provider's side with no usage, or a connection that never opened
+ *              costs nothing (fix rounds 2-4: Codex r2 1, r3 1, r4 1 and 2: `shareCost`).
  *
  * The loop (§3.4): rounds 1-3 `tool_choice:'auto'`, round 4 `'none'`; at most 6 tools, request_human
  * included (the rest answer `tool_limit`; in a batch request_human runs first, so the cap never
@@ -120,31 +122,38 @@ const FRAMING_TOKENS = 2_000;
  */
 const NEVER_SENT_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'EHOSTUNREACH', 'ENETUNREACH', 'UND_ERR_CONNECT_TIMEOUT']);
 /**
- * An HTTP error status a gateway gives when it stopped waiting for the provider (request timeout, gateway timeout,
- * Cloudflare's 520 unknown origin answer and 524 origin timeout): the provider may still have run the request.
+ * An HTTP error answer the request was refused with before it ran (T28 fix round 4, Codex r4 1): a 4xx (a bad request,
+ * auth, an unknown model, a body too large, a rate limit, no quota), except 408, a gateway's request timeout, after
+ * which the provider may still have run it. A 5xx cannot say whether the provider ran the request (a gateway may lose a
+ * reply the model completed, or time out before it sent anything), so it is never taken as free.
  */
-const MAY_HAVE_RUN_STATUSES = new Set([408, 504, 520, 524]);
-/** A usage whose cost can be read: both token counts, as numbers, and some input (every request sends some). */
+const refusedBeforeRun = (status) => status >= 400 && status < 500 && status !== 408;
+const optionalCount = (v) => v === undefined || v === null || (Number.isSafeInteger(v) && v >= 0);
+/**
+ * A usage whose cost can be read (fix rounds 3 and 4): both token counts as whole numbers, some input (every request
+ * sends some), and its details, when given, as counts (the cached count never above the input). It is checked before
+ * it is priced, and reading one that passes never throws (Codex r4 2).
+ */
 function usageRead(u) {
-  return !!u && typeof u === 'object' && Number.isSafeInteger(u.input_tokens) && u.input_tokens > 0
-    && Number.isSafeInteger(u.output_tokens) && u.output_tokens >= 0;
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return false;
+  if (!Number.isSafeInteger(u.input_tokens) || u.input_tokens <= 0 || !Number.isSafeInteger(u.output_tokens) || u.output_tokens < 0) return false;
+  const inD = u.input_tokens_details;
+  const outD = u.output_tokens_details;
+  if (inD != null && (typeof inD !== 'object' || Array.isArray(inD) || !optionalCount(inD.cached_tokens) || (inD.cached_tokens ?? 0) > u.input_tokens)) return false;
+  if (outD != null && (typeof outD !== 'object' || Array.isArray(outD) || !optionalCount(outD.reasoning_tokens))) return false;
+  return true;
 }
 /**
- * True when a request's cost cannot be read (T28 fix rounds 2 and 3). It can be read from a usage with both token
- * counts (fix round 3, Codex r3 1: `{}` or one count alone is not read as 0 or a part). It is known to be nothing for
- * an HTTP error answer, whatever its body (fix round 3, Claude r3 note 1: the provider bills a response it completed,
- * and answers that with a 2xx), unless a gateway timeout status says the provider may still have run it; for a
- * response that failed on the provider's side (`status:'failed'` with its error); and for a connection that never
- * opened. Anything else cannot be read (a 2xx answer lost or cut off, a usage without its counts, our timeout, a
- * reset after sending): the share-capped website counts such a request at its most.
+ * A request with no usage that can be read is known to have cost nothing only when it carries no usage at all and it
+ * was refused before it ran (`refusedBeforeRun`), it failed on the provider's side (`status:'failed'` with its error),
+ * or its connection never opened. Anything else may have been billed: a 2xx answer lost or cut off, one with an error
+ * field alone, our timeout, a reset after sending, any 5xx or 408, a usage that is there but cannot be read.
  */
-function costUnread(thrown, res, json) {
-  const body = json && typeof json === 'object' ? json : null;
-  if (usageRead(body?.usage)) return false;
-  if (res && !res.ok) return MAY_HAVE_RUN_STATUSES.has(res.status);
-  if (body?.status === 'failed' && body.error && typeof body.error === 'object') return false;
-  if (thrown && !res && NEVER_SENT_CODES.has(thrown.cause?.code)) return false;
-  return true;
+function knownFree(thrown, res, body) {
+  if (body?.usage != null) return false;
+  if (res && !res.ok) return refusedBeforeRun(res.status);
+  if (res && body?.status === 'failed' && body.error && typeof body.error === 'object') return true;
+  return Boolean(thrown && !res && NEVER_SENT_CODES.has(thrown.cause?.code));
 }
 
 /** What a tool call answers when it is refused or fails (never dropped: every tool_call gets an answer). */
@@ -587,6 +596,23 @@ export function createBrain(deps = {}) {
     return prices.costMicroUsd(model, { in: Buffer.byteLength(payload, 'utf8') + FRAMING_TOKENS, cached: 0, out });
   }
   /**
+   * What a share-capped request (the website, T28) counts, from its answer: a usage that can be read (`usageRead`,
+   * checked before it is priced) counts its own cost, but never more than `reserved`, the request's most (a usage
+   * above it contradicts the request); a request known to have cost nothing (`knownFree`) counts 0; anything else
+   * counts `reserved`, never 0 or a part (fix rounds 2-4: Codex r2 1, r3 1, r4 1 and 2). `unread` marks a count at the
+   * most (the `costUnread` journal field).
+   */
+  function shareCost(model, reserved, thrown, res, json) {
+    const body = json && typeof json === 'object' ? json : null;
+    if (usageRead(body?.usage)) {
+      const usage = usageOf(body);
+      const micro = prices.costMicroUsd(model, usage);
+      return micro <= reserved ? { usage, micro, unread: false } : { usage, micro: reserved, unread: true };
+    }
+    if (knownFree(thrown, res, body)) return { usage: null, micro: 0, unread: false };
+    return { usage: null, micro: reserved, unread: true };
+  }
+  /**
    * A turn capped at a share of the runaway stops (`spendShare`; T28, the website's half): 'budget' when the totals,
    * plus every capped request in flight (`state.shareHeld`), plus this one at its most (`micro`) reach that share of
    * the day or the month stop, else null. No alert: the share is no stop (index.mjs journals it once a day).
@@ -652,14 +678,19 @@ export function createBrain(deps = {}) {
         clearTimeout(timer);
       }
       if (!thrown) { try { json = JSON.parse(text); } catch { json = null; } }
-      if (json) usage = usageOf(json);
-      let micro = prices.costMicroUsd(model, usage);
-      // A share-capped request (the website) whose cost cannot be read is counted at its most, as it was held, never at
-      // 0: the provider may have billed it, and it must not escape the share and spend WhatsApp's part (Codex r2).
-      // WhatsApp and email count such a request as main does.
-      if (reserved && costUnread(thrown, res, json)) {
-        unread = true;
-        micro = Math.max(micro, reserved);
+      let micro;
+      if (reserved) {
+        // A share-capped request (the website): its usage is checked before it is priced, and a cost that cannot be read
+        // is counted at its most, as it was held, never at 0 or a part: the provider may have billed it, and it must not
+        // escape the share and spend WhatsApp's part (shareCost; Codex r2 1, r4 1 and 2).
+        const cost = shareCost(model, reserved, thrown, res, json);
+        if (cost.usage) usage = cost.usage;
+        micro = cost.micro;
+        unread = cost.unread;
+      } else {
+        // WhatsApp and email count as main does.
+        if (json) usage = usageOf(json);
+        micro = prices.costMicroUsd(model, usage);
       }
       if (acc) {
         for (const k of ['in', 'cached', 'out', 'reasoning']) acc.usage[k] += usage[k];

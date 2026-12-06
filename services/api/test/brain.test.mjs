@@ -107,6 +107,7 @@ function harness({ script = [], key = true, keyFile, env = {}, runTool, limits, 
     const next = queue.length ? queue.shift() : reply('Default answer.');
     const r = typeof next === 'function' ? await next(req) : next;
     if (r === 'network') throw new TypeError('fetch failed');
+    if (r instanceof Response) return r;
     if (r === 'hang') {
       return new Promise((_, reject) => {
         const fail = () => reject(Object.assign(new Error('The operation was aborted'), { name: 'AbortError' }));
@@ -599,7 +600,7 @@ const microToday = (h) => Math.round(h.brain.ops().usdToday * 1e6);
 /** A connection the provider's host refused: the request never left (undici's 'fetch failed' with its cause). */
 const refusedConnect = () => { throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('connect ECONNREFUSED 127.0.0.1:443'), { code: 'ECONNREFUSED' }) }); };
 
-test('T28 r2 (Codex 1): a website request the provider took but whose cost cannot be read (its answer lost, our timeout, a reset) is counted at its most against the $ meter; an error answer or a refused connection costs nothing; WhatsApp counts as on main', async () => {
+test('T28 r2 (Codex 1): a website request the provider took but whose cost cannot be read (its answer lost, our timeout, a reset) is counted at its most against the $ meter; a refusal (4xx) or a refused connection costs nothing; WhatsApp counts as on main', async () => {
   for (const [label, script, over] of [
     ['answer lost', [LOST, LOST], {}],
     ['our timeout', ['hang', 'hang'], { deadlineMs: 59 }],
@@ -614,7 +615,7 @@ test('T28 r2 (Codex 1): a website request the provider took but whose cost canno
     assert.equal(microToday(h), most, `${label}: each request sent is counted at its most, never at 0`);
   }
   for (const [label, script] of [
-    ['provider error answer', [http(500, { error: { type: 'server_error', message: 'The server had an error' } }), http(500, { error: { type: 'server_error', message: 'The server had an error' } })]],
+    ['provider refusal', [http(400, { error: { type: 'invalid_request_error', message: 'Invalid request' } }), http(400, { error: { type: 'invalid_request_error', message: 'Invalid request' } })]],
     ['connection refused', [refusedConnect, refusedConnect]],
   ]) {
     const h = harness({ script });
@@ -643,7 +644,7 @@ test('T28 r2 (Codex 1): website requests whose answers are lost one after anothe
   assert.equal(h.calls.length, sent + 1);
 });
 
-/* T28 fix round 3: what "its cost can be read" means (Codex r3 1: the token counts; Claude r3 note 1: an HTTP error answer). */
+/* T28 fix round 3: what "its cost can be read" means (Codex r3 1: the token counts). */
 const unreadLines = (h) => h.logs.filter((e) => e.evt === 'brain.call' && e.costUnread === true).length;
 
 test('T28 r3 (Codex r3 1): a completed website reply whose usage lacks a token count ({}, input only, output only, no input) is counted at its most, never at 0 or a part, and still answers; a full usage counts its own cost; WhatsApp counts what it reads, as on main', async () => {
@@ -683,40 +684,129 @@ test('T28 r3 (Codex r3 1): website replies with an empty usage, one after anothe
   assert.equal(h.calls.length, sent + 1);
 });
 
-test('T28 r3 (Claude r3 note 1): an HTTP error answer is an answer: on the website it costs nothing whatever its body (a 502 HTML page, a 500 {}, a 503 text, a 400 {}), as an OpenAI error answer does; only a timeout status (408, 504, 520, 524), after which the provider may still have run the request, is counted at its most', async () => {
-  const page = (status) => ({ status, json: '<html><body><h1>Bad gateway</h1></body></html>' });
-  for (const [label, script] of [
-    ['502 HTML page', [page(502), page(502)]],
-    ['500 {}', [http(500, {}), http(500, {})]],
-    ['503 text', [{ status: 503, json: 'upstream connect error' }, { status: 503, json: 'upstream connect error' }]],
-    ['400 {}', [http(400, {}), http(400, {})]],
+/*
+ * T28 fix round 4. Codex r4 1: a 5xx cannot say whether the provider ran the request (a gateway may lose a reply the
+ * model completed), so on the website only a refusal (4xx other than 408) is free. Codex r4 2: a usage is checked
+ * before it is priced, and one that cannot be read (or reads above the request's most) counts exactly that most.
+ * Claude r4 note 1: a 2xx with an error field and no status 'failed' is counted at its most.
+ */
+const errPage = (status) => ({ status, json: '<html><body><h1>Bad gateway</h1></body></html>' });
+/** 502 headers, then the body stream breaks (the reply was lost on its way back). */
+const headersThenReset = (status) => () => new Response(new ReadableStream({ start(c) { c.error(new TypeError('socket reset')); } }), { status });
+
+test('T28 r4 (Codex r4 1): on the website every 5xx and 408, whatever its body (a 502 page, 502 headers then a reset, 500 {}, a 500 server_error, a 503 text), is counted at its most, as the provider may have run the request; only a refusal (400, 401, 404, 413, 429) costs nothing', async () => {
+  for (const [label, one] of [
+    ['502 page', errPage(502)],
+    ['502 headers then a reset', headersThenReset(502)],
+    ['500 {}', http(500, {})],
+    ['500 server_error', http(500, { error: { type: 'server_error', message: 'The server had an error' } })],
+    ['503 text', { status: 503, json: 'upstream connect error or disconnect/reset before headers' }],
+    ['504 page', errPage(504)],
+    ['408 page', errPage(408)],
+    ['520 page', errPage(520)],
   ]) {
-    const h = harness({ script });
+    const h = harness({ script: [one, one] });
     assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false, label);
     assert.equal(h.calls.length, 2, `${label}: main and backup`);
-    assert.equal(microToday(h), 0, `${label}: an error answer costs nothing`);
+    assert.equal(microToday(h), h.calls.reduce((sum, c) => sum + mostOf(c), 0), `${label}: counted at its most`);
+    assert.equal(unreadLines(h), 2, label);
+  }
+  for (const [label, one] of [
+    ['400 {}', http(400, {})],
+    ['400 page', errPage(400)],
+    ['401', http(401, { error: { type: 'invalid_request_error', code: 'invalid_api_key', message: 'Incorrect API key' } })],
+    ['404', http(404, { error: { type: 'invalid_request_error', message: 'Unknown model' } })],
+    ['413 page', errPage(413)],
+    ['429 rate', http(429, { error: { type: 'requests', code: 'rate_limit_exceeded', message: 'Rate limit reached' } })],
+    ['429 headers then a reset', headersThenReset(429)],
+  ]) {
+    const h = harness({ script: [one, one] });
+    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false, label);
+    assert.ok(h.calls.length >= 1, label);
+    assert.equal(microToday(h), 0, `${label}: the request was refused before it ran: nothing is counted`);
     assert.equal(unreadLines(h), 0, label);
   }
-  for (const status of [408, 504, 520, 524]) {
-    const h = harness({ script: [page(status), page(status)] });
-    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false, String(status));
-    assert.equal(h.calls.length, 2, String(status));
-    assert.equal(microToday(h), h.calls.reduce((sum, c) => sum + mostOf(c), 0), `${status}: the provider may have run it: counted at its most`);
-    assert.equal(unreadLines(h), 2, String(status));
-  }
+  // WhatsApp (no share) counts an error answer as main does: nothing.
+  const wa = harness({ script: [errPage(502), errPage(502)] });
+  assert.equal((await wa.brain.turn(turnArgs())).ok, false);
+  assert.equal(microToday(wa), 0);
+  assert.equal(unreadLines(wa), 0);
 });
 
-test('T28 r3 (Claude r3 note 1): a long run of gateway error pages never closes the website for the day: after 12 failing website turns the meter is still at 0 and the website answers', async () => {
-  const page = { status: 502, json: '<html><body><h1>502 Bad Gateway</h1></body></html>' };
-  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [...Array.from({ length: 24 }, () => page), reply('Here is one home.')] });
-  for (let i = 0; i < 12; i += 1) {
-    assert.equal((await h.brain.turn(webArgs({ leadId: `web-session-${i}`, spendShare: 0.5 }))).code, 'down', `turn ${i}`);
+test('T28 r4 (Codex r4 1): a gateway that loses every reply the model completed (502 after the work) never lets the website spend more than it counts: it reaches its half and stops (budget, no further request, no stop alert), and WhatsApp still answers', async () => {
+  let ran = 0;
+  const lostAfterWork = (req) => { ran += costMicroUsd(req.body.model, { in: 5_000, cached: 0, out: 1_000 }); return errPage(502); };
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [...Array.from({ length: 40 }, () => lostAfterWork), reply('WhatsApp answers.')] });
+  const codes = [];
+  for (let i = 0; i < 20; i += 1) {
+    codes.push((await h.brain.turn(webArgs({ leadId: `web-session-${i}`, spendShare: 0.5 }))).code);
     h.advance(6 * MIN); // never 3 in the breaker's 10 minutes: every turn reaches the provider
   }
-  assert.equal(h.calls.length, 24);
-  assert.equal(microToday(h), 0);
-  const r = await h.brain.turn(webArgs({ spendShare: 0.5 }));
-  assert.equal(r.ok, true, `the website answers (${r.code})`);
+  assert.ok(codes.includes('budget'), `the share is reached (codes ${[...new Set(codes)].join(',')})`);
+  const sent = h.calls.length;
+  assert.ok(sent < 40, `refused turns send nothing (${sent} requests)`);
+  assert.ok(microToday(h) >= ran, `counted ${microToday(h)} >= ran ${ran}: the provider's work never escapes the meter`);
+  assert.ok(h.brain.ops().usdToday <= 0.5, `the website stays within its half of the $1 day stop (counted ${h.brain.ops().usdToday})`);
+  assert.deepEqual(h.alerts.filter((a) => a.code === 'brain_spend'), [], 'the share is no stop: no stop alert');
+  h.queue.splice(0, h.queue.length - 1);
+  const wa = await h.brain.turn(turnArgs());
+  assert.equal(wa.ok, true, `WhatsApp still answers (${wa.code})`);
+  assert.equal(h.calls.length, sent + 1);
+});
+
+test('T28 r4 (Codex r4 2): a website usage is checked before it is priced: one that cannot be read (input only, a count that is not a whole number, a cached count above the input, a detail that is not a count) or reads above the request\'s most counts exactly that most, never its partial price, and the $1 day stop is not reached for WhatsApp', async () => {
+  for (const [label, usage] of [
+    ['input only, 1,000,000', { input_tokens: 1_000_000 }],
+    ['above its most', { input_tokens: 1_000_000, output_tokens: 10 }],
+    ['input as text', { input_tokens: '10000', output_tokens: 300 }],
+    ['fractional output', { input_tokens: 10_000, output_tokens: 300.5 }],
+    ['cached above the input', { input_tokens: 1_000, input_tokens_details: { cached_tokens: 5_000 }, output_tokens: 300 }],
+    ['cached as text', { input_tokens: 10_000, input_tokens_details: { cached_tokens: '8000' }, output_tokens: 300 }],
+    ['cached details not an object', { input_tokens: 10_000, input_tokens_details: 'none', output_tokens: 300 }],
+  ]) {
+    const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [reply('Here is one home.', usage), reply('WhatsApp answers.')] });
+    const r = await h.brain.turn(webArgs({ spendShare: 0.5 }));
+    assert.equal(r.ok, true, `${label}: the reply still goes out (${r.code})`);
+    assert.equal(h.calls.length, 1, label);
+    assert.equal(microToday(h), mostOf(h.calls[0]), `${label}: counted at exactly its most`);
+    assert.equal(unreadLines(h), 1, `${label}: journalled costUnread`);
+    assert.deepEqual(h.alerts.filter((a) => a.code === 'brain_spend'), [], `${label}: no stop`);
+    assert.equal((await h.brain.turn(turnArgs())).ok, true, `${label}: WhatsApp still answers`);
+  }
+  // A usage detail no number can be read from ({"toString":null}: reading it as a number throws, as on main): the
+  // website request is still counted at its most (its hold is never released at 0); the turn ends bad_response, as on main.
+  for (const [label, usage] of [
+    ['cached {toString:null}', { input_tokens: 10_000, input_tokens_details: { cached_tokens: { toString: null } }, output_tokens: 300 }],
+    ['reasoning {toString:null}', { input_tokens: 10_000, output_tokens: 300, output_tokens_details: { reasoning_tokens: { toString: null } } }],
+  ]) {
+    const h = harness({ script: [reply('Here is one home.', usage), reply('Here is one home.', usage)] });
+    const r = await h.brain.turn(webArgs({ spendShare: 0.5 }));
+    assert.equal(r.code, 'bad_response', label);
+    assert.ok(h.calls.length >= 1, label);
+    assert.equal(microToday(h), mostOf(h.calls[0]), `${label}: counted at its most, never released at 0`);
+  }
+  // A usage that reads, within its most, counts its own cost.
+  const full = harness({ script: [reply('Here is one home.')] });
+  assert.equal((await full.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true);
+  assert.equal(microToday(full), costMicroUsd(full.calls[0].body.model, { in: 10_000, cached: 8_000, out: 300 }));
+  assert.equal(unreadLines(full), 0);
+});
+
+test('T28 r4 (Claude r4 note 1): on the website a 2xx with an error field but no status \'failed\' is counted at its most; a 2xx that failed on the provider\'s side (status \'failed\' with its error, no usage) costs nothing; a failed one that still carries a usage it cannot read counts its most', async () => {
+  const errorOnly = { status: 200, json: { error: { message: 'Something went wrong' } } };
+  const h = harness({ script: [errorOnly, errorOnly] });
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false);
+  assert.equal(h.calls.length, 2);
+  assert.equal(microToday(h), h.calls.reduce((sum, c) => sum + mostOf(c), 0), 'an error field alone: counted at its most');
+  assert.equal(unreadLines(h), 2);
+  const failed = { status: 200, json: responseJson([], { status: 'failed', error: { code: 'server_error', message: 'The server had an error' }, usage: null }) };
+  const f = harness({ script: [failed, failed] });
+  assert.equal((await f.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false);
+  assert.equal(microToday(f), 0, 'failed on the provider\'s side with no usage: nothing');
+  const failedPart = { status: 200, json: responseJson([], { status: 'failed', error: { code: 'server_error', message: 'The server had an error' }, usage: { input_tokens: 5_000 } }) };
+  const p = harness({ script: [failedPart, failedPart] });
+  assert.equal((await p.brain.turn(webArgs({ spendShare: 0.5 }))).ok, false);
+  assert.equal(microToday(p), p.calls.reduce((sum, c) => sum + mostOf(c), 0), 'failed with a usage it cannot read: its most');
 });
 
 /* ---------------- the Responses API transport (T25b; PLAN T00 step 7) ---------------- */
