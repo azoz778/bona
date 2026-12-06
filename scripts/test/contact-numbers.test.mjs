@@ -18,7 +18,7 @@ const EXAMPLE = /^9665000000\d\d$/;
 const FILES = [
   'src/data/faq.json', 'src/data/privacy.json', 'src/data/content-calendar.json', 'src/data/integrations.json',
   'marketing/page-meta.json', 'marketing/growth-targets.json', 'public/site.webmanifest', 'services/api/retell/prompt.md',
-  'services/api/lib/tools.mjs', 'services/api/index.mjs',
+  'services/api/lib/tools.mjs', 'services/api/index.mjs', 'services/api/prompts/assistant.md',
 ];
 // The owner's personal number, which both lines used before the move. Only the dated lines of the
 // privacy notice's "Changes" section may still name it (they say what it was replaced by).
@@ -91,8 +91,8 @@ test('the FAQ "How do I reach Bona?" answer gives the WhatsApp number and says c
   assert.ok(ar.includes(`‎${site.whatsapp.display}`), 'the Arabic number keeps its left-to-right mark');
 });
 
-test("a number Dana or a tool note offers as WhatsApp is site.whatsapp (prompt.md, tools.mjs, index.mjs)", () => {
-  for (const f of ['services/api/retell/prompt.md', 'services/api/lib/tools.mjs', 'services/api/index.mjs']) {
+test("a number the assistant or a tool note offers as WhatsApp is site.whatsapp (prompt.md, the brain's assistant.md, tools.mjs, index.mjs)", () => {
+  for (const f of ['services/api/retell/prompt.md', 'services/api/prompts/assistant.md', 'services/api/lib/tools.mjs', 'services/api/index.mjs']) {
     const offers = [...read(f).matchAll(/WhatsApp(?: and phone)?:?\s+\**(\+966 \d{2} \d{3} \d{4})/g)].map((m) => m[1]);
     assert.ok(offers.length > 0, `${f} offers a WhatsApp number`);
     for (const n of offers) assert.equal(n, site.whatsapp.display, `${f}: WhatsApp ${n}`);

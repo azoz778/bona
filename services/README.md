@@ -49,6 +49,28 @@ for the read-only WhatsApp loop that turns a `Ref` code into a lead with its cam
 (§10). The owner dashboard (`/dashboard`, `/v1/admin/*`) builds on the same store and
 arrives in its own workstream.
 
+### The website chat on the brain (PLAN T28, `BONA_WEB_CHAT_BRAIN=1`)
+
+The site's chat can run on Bona's own AI service (`lib/brain.mjs`, route `web`, the same one WhatsApp uses) instead
+of Retell. It is off until `BONA_WEB_CHAT_BRAIN=1` is in `bona-vps.env` (exactly `1`; anything else is off), so the
+code merges inert; with the switch off the chat routes are the Retell path above, byte for byte.
+
+- **Session** (`/v1/chat/session`): no Retell call. One `chats` unit of the day's budget (shared with Dana's legacy
+  Retell sessions), the nameless greeting, a session in memory (2 h, 40 turns) whose chat id is `web:<sid>`. A brain
+  that is not configured (no `~/.secrets/bona-brain.env`) answers `503 not_provisioned` and gives the unit back.
+- **Message** (`/v1/chat/message`): one `brain.turn({ route:'web' })` with the session's own history, the page path
+  (only a path the site has, as quoted data), the five website tools (`search_properties`, `show_property`,
+  `listing_details`, `search_units`, `create_lead`) and a 25 s deadline (the widget waits 30 s). The answer goes
+  through `lib/actions.mjs` as Retell's did (cards, `[[navigate:…]]`, `[[whatsapp:…]]`). One message at a time
+  (`429 busy`); every brain failure is `503 ai_unavailable`; a reply the guard or the model refused is one fixed line
+  with a WhatsApp button.
+- **The visitor's phone**: the model never sees it (`minimise()` turns it into `[phone]`); `phonesIn()` keeps the
+  number the visitor typed on the session, and `create_lead` takes it from code (`extra.visitorPhone`) only.
+- **Money**: the website stops at half of the brain's day or month $ stop (`503 ai_unavailable`, one `chat.web_share`
+  journal line a day), so WhatsApp keeps the other half.
+- **Alerts**: with the switch on the brain counts as in use, so an outage alert reaches the owner (note and push).
+- **Transcript**: `chats.jsonl` gets one line per finished chat (`engine:"brain"`, §8 data files).
+
 ---
 
 ## 2. HTTP contract
@@ -70,6 +92,7 @@ DNS points at this API's tunnel for exactly that reason; see `BONA_LEGACY_HOSTS`
 | `POST /v1/chat/session` | `{ locale, page?, attr? }` → `{ sessionId, greeting }` |
 | `POST /v1/chat/message` | `{ sessionId, text, locale?, page? }` → `{ messages, actions, leadCaptured? }` |
 | `POST /v1/chat/end` | `{ sessionId }` → `{ ok: true }` |
+| | The three chat routes run on Retell by default. With `BONA_WEB_CHAT_BRAIN=1` (PLAN T28) they run on the brain instead (route `web`, see "The website chat on the brain" below): same bodies and answers, plus `429 { error:"busy" }` (a message of the session is still being answered) and `503 { error:"ai_unavailable" }` (the brain did not answer; the widget shows its offline card) |
 | `POST /v1/call/token` | `{ locale, page?, attr? }` → `{ accessToken, callId }` |
 | `GET /v1/call/:callId/context` | → `{ listings: Card[], updatedAt }` |
 | `POST /v1/tools/<name>` | Retell custom tool (`X-Bona-Token:`) → a JSON string result |
@@ -350,6 +373,7 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_BRAIN_MODEL` / `_BACKUP_MODEL` / `_CLASSIFY_MODEL` | `gpt-5.6-sol` / `gpt-6.1-terra` / `gpt-6.1-terra` | the AI service's models; a value that is not a plain model id is the default |
 | `BONA_BRAIN_BACKUP_MODE` | `answer` | `answer` or `handover` (the backup is never called); any other value is `handover` |
 | `BONA_BRAIN_MONTH_ALERT_USD` / `_DAY_STOP_USD` / `_MONTH_STOP_USD` | `40` / `20` / `300` | the month check-in alert and the runaway stops, in $; a value that is not a plain positive number is the default |
+| `BONA_WEB_CHAT_BRAIN` | unset | `1` (exactly) puts the website chat on the brain (PLAN T28); unset or anything else keeps the Retell chat path. Written to `bona-vps.env` only with the owner's OK; rollback = remove the line and restart |
 
 Inventory resolution order: `BONA_INVENTORY_FILE` → `$BONA_REPO/src/data/listings.json`
 → the checkout the service is running from. The file's mtime is checked with one cheap
@@ -624,7 +648,7 @@ Data files under `~/bona-data` (owner-only, mode 0600):
 |---|---|
 | `bona.db` (+ `-wal`, `-shm`) | the SQLite store: sessions, events, leads, touchpoints, stage history, WhatsApp poller cursor, ad spend, fan-out queue, dashboard logins, the WhatsApp inbox (transcripts, outbox, read marks, gaps). Migrations run on start (`PRAGMA user_version`). Back it up with `sqlite3 bona.db ".backup …"`, not `cp`, while the service runs |
 | `leads.jsonl` | the append-only raw log: one line per **new** lead, same `id` as the store's `lead_id`. Imported into `bona.db` once at startup (`import.legacy` in the log; a rerun is a no-op) |
-| `calls.jsonl`, `chats.jsonl` | Retell webhook events and transcripts, one line per finished conversation |
+| `calls.jsonl`, `chats.jsonl` | Retell webhook events and transcripts, one line per finished conversation. A website chat on the brain (`BONA_WEB_CHAT_BRAIN=1`) writes one `chats.jsonl` line when it ends, expires or is trimmed: `{ ts, sessionId, chatId:"web:<sid>", engine:"brain", end:"end"\|"expired"\|"trim", locale, turns, leadCaptured, page, transcript }` (the transcript at most 20,000 characters) |
 
 - **Dana down, site shows the WhatsApp fallback** → `ssh hermes-vps sudo systemctl status bona-api cloudflared-bona`; `ssh hermes-vps sudo journalctl -u bona-api -n 50`. Uptime Kuma #25 (`api.bona-real-estate.com/health`, keyword `"retell":"ok"`) pages Telegram after ~3 minutes. If the VPS itself is gone: the PC twin is locked since the WhatsApp move, so `bash services/deploy/vps/rollback.sh` on the PC refuses; only with the owner, unlock it and give it its WhatsApp drop-in, and the script then restores the previous setup in about a minute (§6, "The PC `bona-api` twin since the WhatsApp move"; it says what is missing until then). Undoing the WhatsApp move itself is the VPS env alone (cutover runbook R1).
 - **Inventory stale after an intake publish** → `ssh hermes-vps sudo systemctl list-timers bona-repo-sync.timer` and `ssh hermes-vps sudo journalctl -u bona-repo-sync -n 5`; the API re-reads `listings.json` within 30 s of the pull.

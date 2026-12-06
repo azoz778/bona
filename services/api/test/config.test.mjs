@@ -235,3 +235,15 @@ test('redacted() prints the brain knobs and the warm-up anchor, which are not se
   assert.equal(r.danaTurnsMonthAlert, 1500);
   assert.deepEqual(r.waPersonalInstances, ['abdulaziz-personal']);
 });
+
+/* ---------------- T28: the website chat's switch (PR-W lands inert) ---------------- */
+
+test('BONA_WEB_CHAT_BRAIN (T28): only an exact "1" puts the website chat on the brain; unset or anything else is off', () => {
+  assert.equal(cfgOf({}).webChatBrain, false, 'unset: today\'s Retell path, byte for byte');
+  assert.equal(cfgOf({ BONA_WEB_CHAT_BRAIN: '1' }).webChatBrain, true);
+  for (const v of ['', '0', 'true', 'TRUE', 'yes', 'on', ' 1', '1 ', '01', '2', 'one']) {
+    assert.equal(cfgOf({ BONA_WEB_CHAT_BRAIN: v }).webChatBrain, false, JSON.stringify(v));
+  }
+  assert.equal(redacted(cfgOf({ BONA_WEB_CHAT_BRAIN: '1' })).webChatBrain, true, 'redacted() says whether it is on (not a secret)');
+  assert.equal(redacted(cfgOf({})).webChatBrain, false);
+});

@@ -24,6 +24,9 @@
  *   history:   [{ role:'user'|'assistant'|'team', content }] (historyFromInbox builds it from the inbox)
  *   earlierReplies: the texts of this lead's earlier replies the guard passed (wa_outbox dana rows with
  *              guarded=1; T12); their amounts are allowed again. Email and web hand in none.
+ *   route 'web' (T28): the website chat, from index.mjs while BONA_WEB_CHAT_BRAIN=1. leadId is the chat session id
+ *              (no LEAD- id, so never journalled), toolNames the five website tools, leadFacts { page } only,
+ *              deadlineMs 25 000; its tools reach index.mjs's runTool wrapper (the session's metadata, the typed phone).
  *
  * The loop (§3.4): rounds 1-3 `tool_choice:'auto'`, round 4 `'none'`; at most 6 tools, request_human
  * included (the rest answer `tool_limit`; in a batch request_human runs first, so the cap never

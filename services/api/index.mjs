@@ -10,6 +10,7 @@
  *   POST /v1/chat/session          { locale, page? }         -> { sessionId, greeting }
  *   POST /v1/chat/message          { sessionId, text, … }    -> { messages, actions, leadCaptured? }
  *   POST /v1/chat/end              { sessionId }             -> { ok }
+ *        (the website chat: Retell by default; the brain, route `web`, while BONA_WEB_CHAT_BRAIN=1, PLAN T28)
  *   POST /v1/call/token            { locale, page? }         -> { accessToken, callId, transport?, url?, iceServers? }
  *   GET  /v1/call/:callId/context                            -> { listings, updatedAt }
  *   POST /v1/tools/<name>?token=   (Retell custom tools)
@@ -30,7 +31,7 @@ import { previousEnquiry, saveEnquiryReceipt, recoverPendingNotifications } from
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { loadConfig, redacted } from './lib/config.mjs';
+import { loadConfig, redacted, BRAIN_DEFAULTS } from './lib/config.mjs';
 import { corsHeaders, isAllowedOrigin } from './lib/cors.mjs';
 import { isLegacyHost, legacyRedirectUrl } from './lib/legacy.mjs';
 import { createLimiter, clientIp, trustedPeer } from './lib/ratelimit.mjs';
@@ -46,7 +47,7 @@ import { createUnits } from './lib/units.mjs';
 import { createStore } from './lib/store.mjs';
 import { createRetellClient, createHealthProbe, RetellError } from './lib/retell.mjs';
 import { createToolHandlers, extractToken, tokenMatches, TOOL_NAMES } from './lib/tools.mjs';
-import { extractActions } from './lib/actions.mjs';
+import { extractActions, safePath } from './lib/actions.mjs';
 import { appendJsonl, createOrMergeLead } from './lib/leads.mjs';
 import { sendText, waConfig } from './lib/wa.mjs';
 import { createTeam, TeamError, isExcludedLead } from './lib/team.mjs';
@@ -73,14 +74,40 @@ import { createPushPolicy } from './lib/push-policy.mjs';
 import { createDanaCommit } from './lib/dana-commit.mjs';
 import { createMail } from './lib/mail/index.mjs';
 import { createBrain } from './lib/brain.mjs';
+import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
+import { phonesIn } from './lib/brain/minimise.mjs';
+import { routeToolNames } from './lib/brain/tool-schemas.mjs';
+import { WEB_SOURCE } from './lib/tools.mjs';
 import { createDailySummary, summaryOn, SUMMARY_HOUR, CATCH_UP_BEFORE_HOUR } from './lib/daily-summary.mjs';
 import { dayKey, TZ_OFFSET_MS } from './lib/dashboard/stats.mjs';
 
-/** The website chat's greeting when Retell sends none: nameless (brain migration, 27 Nov; PLAN T14). */
+/** The website chat's greeting: Retell's fallback when it sends none, and the brain's always (nameless; PLAN T14, T28). */
 const GREETING = {
   en: "Hello, I'm Bona's AI assistant. How can I help you today?",
   ar: 'أهلاً، أنا مساعدة بونا الذكية. كيف أقدر أساعدك؟',
 };
+/**
+ * The website chat on the brain (PLAN T28 PR-W; BONA_WEB_CHAT_BRAIN=1). A turn ends within 25 s: the widget gives
+ * /v1/chat/message 30 s (client.ts postMessage), and the backup restart still needs 12 s of it (lib/brain.mjs).
+ */
+const WEB_TURN_MS = 25_000;
+/**
+ * The website's share of the brain's $ stops (BONA_BRAIN_DAY_STOP_USD / _MONTH_STOP_USD, shared with WhatsApp): at half
+ * of either the website refuses new turns (503, the widget's offline card), so an anonymous caller can never use up
+ * the money WhatsApp clients need.
+ */
+const WEB_SPEND_SHARE = 0.5;
+/** What a website turn the reply guard or the model refused says instead: no price, no number, a principal on WhatsApp. */
+const WEB_FALLBACK = {
+  en: 'Sorry, I cannot help with that here. A Bona principal can help you on WhatsApp.',
+  ar: 'عذراً، ما أقدر أساعدك في هذا هنا. أحد شركاء بونا يقدر يساعدك عبر واتساب.',
+};
+const WEB_NO_ANSWER = {
+  en: "Sorry — I didn't catch that. Could you put it another way?",
+  ar: 'عذراً، ما وصلتني إجابة. ممكن تعيد صياغة سؤالك؟',
+};
+/** A finished website chat's transcript in chats.jsonl is clipped like Retell's webhook clipped it. */
+const TRANSCRIPT_MAX_CHARS = 20_000;
 
 /** Login-code outbox rows and purged chats' send stubs exist only to count the day's sends; two days covers any rolling 24 h. */
 const CODE_ROW_TTL_MS = 2 * 86_400_000;
@@ -296,7 +323,11 @@ export function createApp(options = {}) {
   const units = options.units ?? createUnits({
     file: path.join(path.dirname(cfg.inventoryFile), 'units.json'),
   });
-  const store = options.store ?? createStore();
+  // The website chat's sessions. On the brain (T28) a session holds its own turn history, and when it ends, expires
+  // or is trimmed the finished chat is written to chats.jsonl (`webChatDropped`), as Retell's webhook did.
+  const store = options.store ?? createStore({
+    now: options.now ?? (() => Date.now()), maxTurns: cfg.maxTurnsPerSession ?? 40, onDrop: (entry, why) => webChatDropped(entry, why),
+  });
   const db = options.db ?? openDb(cfg.dbFile ?? path.join(cfg.dataDir, 'bona.db'));
   const ownsDb = !options.db;
   if (ownsDb) recoverPendingNotifications(db);
@@ -411,6 +442,8 @@ export function createApp(options = {}) {
   // answers the models probe 401, say) is a journal line, never an owner note or a push.
   const brainInUse = () => {
     try {
+      // The website chat on the brain (T28) is client-facing from the moment the switch is on.
+      if (cfg.webChatBrain === true) return true;
       if (team.danaBrainEnabled?.() === true || team.ownInboxEnabled?.() === true || ownerTest.active?.() === true) return true;
       return ownerTest.ownNumberOk?.() === true
         && Boolean(db.db.prepare("SELECT 1 FROM leads WHERE inbox_state = 'in' AND inbox_via = 'own_number' LIMIT 1").get());
@@ -446,8 +479,21 @@ export function createApp(options = {}) {
     if (code === 'brain_out' && (push || meta?.code === 'quota' || meta?.code === 'auth')) alerts.notifyOwners?.({ reason: 'brain' });
   }
   brain = options.brain ?? createBrain({
-    cfg, runTool: (name, envelope) => tools.runInProcess(name, envelope), team, fetchImpl, now: clock, log, alert: brainAlert,
+    cfg, runTool: (name, envelope) => runBrainTool(name, envelope), team, fetchImpl, now: clock, log, alert: brainAlert,
   });
+  /**
+   * The brain's tools, in-process. WhatsApp and email go to tools.runInProcess unchanged. The website (T28): the brain's
+   * envelope says source bona-web and lead_id = the session id; the session's own metadata (locale, page, the
+   * visitor's attribution ids, set by code at /v1/chat/session) replaces it, and the phone the visitor typed goes in
+   * as code-only `visitorPhone` (create_lead's only phone on the website; the model only ever saw [phone]).
+   */
+  function runBrainTool(name, envelope) {
+    const meta = envelope?.chat?.metadata;
+    if (meta?.source !== WEB_SOURCE) return tools.runInProcess(name, envelope);
+    const session = store.getSession(String(meta.lead_id ?? ''));
+    const chat = { ...envelope.chat, metadata: { ...(session?.meta ?? {}), source: WEB_SOURCE } };
+    return tools.run(name, { ...envelope, chat }, { inProcess: true, visitorPhone: session?.contactPhone ?? null });
+  }
   // An outage the brain restored from its marker (PR-INT r3): the marker is set only by quota or auth, and its alert
   // went before the restart, or was held then; held again while the brain is not in use, so its first use delivers it.
   try {
@@ -1008,7 +1054,11 @@ export function createApp(options = {}) {
       try { app.opsAlerts(); } catch { /* the summary goes on */ }
       return summaryMinute();
     }),
-    sweep: tick('sweep', () => dana.sweep?.()),
+    sweep: tick('sweep', () => {
+      // The website chat on the brain (T28): an expired session writes its transcript line now, not at the next session.
+      if (cfg.webChatBrain === true) { try { store.sweep(); } catch { /* the sweep goes on */ } }
+      return dana.sweep?.();
+    }),
     viewing: tick('viewing', () => viewing.tick?.()),
     brainProbe: tick('brainProbe', async () => {
       const out = brain.configured === true ? await brain.probe?.() : undefined;
@@ -1202,6 +1252,7 @@ export function createApp(options = {}) {
   }
 
   async function chatSession(body, server = {}) {
+    if (cfg.webChatBrain === true) return brainChatSession(body, server);
     const locale = asLocale(body.locale);
     const page = body.page && typeof body.page === 'object' ? body.page : null;
     if (!cfg.chatAgentId) {
@@ -1232,6 +1283,7 @@ export function createApp(options = {}) {
       err.code = 'NO_SESSION';
       throw err;
     }
+    if (session.engine === 'brain') return brainChatMessage(session, body);
     const text = asText(body.text);
     if (!text) {
       const err = new Error('text is required');
@@ -1272,6 +1324,11 @@ export function createApp(options = {}) {
   async function chatEnd(body) {
     const sessionId = String(body.sessionId ?? '');
     const session = store.getSession(sessionId);
+    // The brain's session: no Retell chat to end; the store's onDrop writes its chats.jsonl line (webChatDropped).
+    if (session?.engine === 'brain') {
+      store.endSession(sessionId);
+      return { ok: true };
+    }
     if (session?.chatId) {
       try { await retell.endChat(session.chatId); } catch (err) { log({ level: 'warn', evt: 'chat.end_failed', error: String(err?.message ?? err) }); }
       try {
@@ -1284,6 +1341,162 @@ export function createApp(options = {}) {
     }
     store.endSession(sessionId);
     return { ok: true };
+  }
+
+  /* -------- the website chat on the brain (PLAN T28 PR-W; only while BONA_WEB_CHAT_BRAIN=1) -------- */
+
+  /** The page the widget is on, as a path the site really has (actions.safePath), else null: quoted data for the model. */
+  function pagePathOf(page) {
+    const raw = typeof page === 'string' ? page : page && typeof page === 'object' && typeof page.url === 'string' ? page.url : null;
+    return raw ? safePath(raw.slice(0, 300), { inventory }) : null;
+  }
+
+  /**
+   * /v1/chat/session on the brain: no Retell call. The session is the conversation (lib/store.mjs): its chat id is
+   * `web:<sid>`, which the brain's tools address (cards, create_lead's dedupe and markLead), and its metadata is the
+   * Retell-style record the tools read for the visitor's attribution. A brain that is not configured is
+   * not_provisioned (503, the day's unit given back), as a missing Retell agent was.
+   */
+  async function brainChatSession(body, server = {}) {
+    const locale = asLocale(body.locale);
+    const page = body.page && typeof body.page === 'object' ? body.page : null;
+    if (brain?.configured !== true) {
+      const err = new Error('the AI assistant is not configured');
+      err.code = 'NOT_PROVISIONED';
+      throw err;
+    }
+    const metadata = retellMetadata({ locale, page, attr: body.attr });
+    const pagePath = pagePathOf(body.page);
+    const session = store.createSession({ chatId: null, locale, page, greeting: GREETING[locale] });
+    session.engine = 'brain';
+    session.chatId = `web:${session.sessionId}`;
+    store.link(session.chatId, session.sessionId);
+    session.meta = { ...metadata, page: metadata.page ?? pagePath };
+    session.pagePath = pagePath;
+    log({ evt: 'chat.session', sessionId: session.sessionId, locale, visitorSession: metadata.session_id, engine: 'brain' });
+    recordConciergeStart('concierge_chat_start', { attr: metadata, page, locale, conversationId: session.chatId, server });
+    return { sessionId: session.sessionId, greeting: session.greeting };
+  }
+
+  /** Day or month: the brain's spend has reached the website's share of that stop (WEB_SPEND_SHARE), else null. */
+  let webShareDay = null;
+  function webShareReached() {
+    let o = {};
+    try { o = brain.ops?.() ?? {}; } catch { o = {}; }
+    const day = Number(o?.usdToday);
+    const month = Number(o?.usdMonth);
+    const dayStop = cfg.brainDayStopUsd ?? BRAIN_DEFAULTS.dayStopUsd;
+    const monthStop = cfg.brainMonthStopUsd ?? BRAIN_DEFAULTS.monthStopUsd;
+    const which = Number.isFinite(day) && day >= dayStop * WEB_SPEND_SHARE ? 'day'
+      : Number.isFinite(month) && month >= monthStop * WEB_SPEND_SHARE ? 'month' : null;
+    if (which) {
+      const today = dayKey(clock(), TZ_OFFSET_MS);
+      if (webShareDay !== today) { webShareDay = today; log({ level: 'warn', evt: 'chat.web_share', stop: which }); }
+    }
+    return which;
+  }
+
+  const aiUnavailable = () => Object.assign(new Error('the AI assistant is not answering'), { code: 'AI_UNAVAILABLE' });
+  const savedLead = (c) => {
+    if (c?.name !== 'create_lead' || c.ok !== true) return false;
+    try { return JSON.parse(c.result)?.saved === true; } catch { return false; }
+  };
+
+  /**
+   * /v1/chat/message on the brain: one turn on route `web` (the five website tools, the session's own history, the
+   * page as quoted data, 25 s), its answer through extractActions as Retell's was. One message at a time per session
+   * (429 busy), 40 turns (429 session_limit). Every failure is 503 ai_unavailable (the widget's offline card, with
+   * WhatsApp): the brain's own words never reach the visitor. A reply the guard or the model refused is one fixed
+   * line and a WhatsApp button. The phone the visitor typed is kept here, from the raw text (phonesIn: exactly what
+   * the model sees as [phone]), for create_lead.
+   */
+  async function brainChatMessage(session, body) {
+    const text = asText(body.text);
+    if (!text) {
+      const err = new Error('text is required');
+      err.code = 'BAD_BODY';
+      throw err;
+    }
+    if (session.turns >= maxTurns) {
+      if (!session.limitLogged) {
+        session.limitLogged = true;
+        log({ level: 'warn', evt: 'session.limit', sessionId: session.sessionId, turns: session.turns, max: maxTurns });
+      }
+      const err = new Error('this conversation has reached its length limit');
+      err.code = 'SESSION_LIMIT';
+      throw err;
+    }
+    if (session.inFlight) {
+      const err = new Error('a message of this conversation is still being answered');
+      err.code = 'BUSY';
+      throw err;
+    }
+    if (body.locale) session.locale = asLocale(body.locale);
+    if (body.page !== undefined && body.page !== null) session.pagePath = pagePathOf(body.page);
+    if (webShareReached()) throw aiUnavailable();
+    const sid = session.sessionId;
+    session.inFlight = true;
+    session.turns += 1;
+    let turn;
+    try {
+      const phones = phonesIn([...session.history.filter((h) => h.role === 'user').map((h) => h.content), text]);
+      if (phones.length) session.contactPhone = phones.at(-1);
+      turn = await brain.turn({
+        route: 'web', leadId: sid, language: session.locale, autoMode: false,
+        history: session.history.map((h) => ({ role: h.role, content: h.content })),
+        batchText: text,
+        ...(session.pagePath ? { leadFacts: { page: session.pagePath } } : {}),
+        turnContext: { firstReply: session.turns === 1 },
+        toolNames: routeToolNames('web'), earlierReplies: [], deadlineMs: WEB_TURN_MS,
+      });
+    } catch {
+      turn = { ok: false, code: 'bad_response' };
+    } finally {
+      session.inFlight = false;
+    }
+    if (turn?.ok !== true) {
+      const code = BRAIN_CODES.includes(turn?.code) ? turn.code : 'bad_response';
+      log({ level: 'warn', evt: 'chat.message', sessionId: sid, turns: session.turns, engine: 'brain', code });
+      if (code !== 'guard' && code !== 'refusal') throw aiUnavailable();
+      const line = WEB_FALLBACK[session.locale === 'ar' ? 'ar' : 'en'];
+      store.addHistory(sid, 'user', text);
+      store.addHistory(sid, 'assistant', line);
+      return { messages: [{ role: 'agent', text: line }], actions: [{ type: 'whatsapp', message: '' }] };
+    }
+    const result = extractActions(turn.messages ?? [], { inventory, siteUrl: cfg.siteUrl });
+    for (const action of result.actions) {
+      if (action.type === 'show_listing') store.addCard(sid, action.listing);
+    }
+    if (!result.messages.length) result.messages.push({ role: 'agent', text: WEB_NO_ANSWER[session.locale === 'ar' ? 'ar' : 'en'] });
+    // A lead only when create_lead saved one (extractActions counts any create_lead call).
+    delete result.leadCaptured;
+    if ((turn.toolCalls ?? []).some(savedLead)) {
+      session.leadCaptured = true;
+      result.leadCaptured = true;
+    }
+    store.addHistory(sid, 'user', text);
+    store.addHistory(sid, 'assistant', result.messages.map((m) => m.text).join('\n'));
+    log({ evt: 'chat.message', sessionId: sid, turns: session.turns, actions: result.actions.length, engine: 'brain', code: null });
+    return result;
+  }
+
+  /**
+   * A brain session is over (lib/store.mjs onDrop: ended, expired or trimmed): one chats.jsonl line, as Retell's
+   * webhook wrote one per finished chat, with the transcript (the greeting, then each turn), clipped like Retell's.
+   * Retell's sessions are written as before (chatEnd, the webhook).
+   */
+  function webChatDropped(entry, why) {
+    if (entry?.engine !== 'brain') return;
+    const lines = [`Agent: ${entry.greeting ?? ''}`, ...(entry.history ?? []).map((h) => `${h.role === 'user' ? 'User' : 'Agent'}: ${h.content}`)];
+    try {
+      appendJsonl(cfg.dataDir, 'chats.jsonl', {
+        ts: new Date(clock()).toISOString(), sessionId: entry.sessionId, chatId: entry.chatId, engine: 'brain', end: why,
+        locale: entry.locale, turns: entry.turns, leadCaptured: entry.leadCaptured === true, page: entry.pagePath ?? null,
+        transcript: lines.join('\n').slice(0, TRANSCRIPT_MAX_CHARS),
+      });
+    } catch (err) {
+      log({ level: 'error', evt: 'chat.transcript_failed', name: loggableName(err) });
+    }
   }
 
   async function callToken(body, server = {}) {
@@ -1637,6 +1850,9 @@ export function createApp(options = {}) {
       if (err?.code === 'ENQUIRY_CONFLICT') return sendJson(res, 409, { error: 'enquiry_conflict' }, cors);
       if (err?.code === 'BAD_BODY') return sendJson(res, 400, { error: 'bad_request', message: err.message }, cors);
       if (err?.code === 'SESSION_LIMIT') return sendJson(res, 429, { error: 'session_limit' }, cors);
+      // The website chat on the brain (T28): one message at a time; any brain failure is the widget's offline card.
+      if (err?.code === 'BUSY') return sendJson(res, 429, { error: 'busy' }, cors);
+      if (err?.code === 'AI_UNAVAILABLE') return sendJson(res, 503, { error: 'ai_unavailable' }, cors);
       if (err?.code === 'NOT_PROVISIONED') return sendJson(res, 503, { error: 'not_provisioned', message: err.message }, cors);
       if (err instanceof RetellError) return sendRetellError(res, err, { p, cors });
       log({ level: 'error', evt: 'route.failed', path: p, status: 500, error: String(err?.message ?? err) });

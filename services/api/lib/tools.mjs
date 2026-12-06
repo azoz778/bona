@@ -33,6 +33,11 @@ const LEAD_ID_RE = /^LEAD-[A-Za-z0-9-]{1,60}$/;
 /** The brain's WhatsApp source (lib/brain.mjs SOURCES.wa): the only one the five tools below serve. */
 export const WA_SOURCE = 'bona-whatsapp';
 /**
+ * The website chat's source (lib/brain.mjs SOURCES.web; index.mjs retellMetadata). On the brain route (T28, in-process)
+ * it keeps the concierge's own search row (no pin, no brochure flag) and create_lead takes the phone from code only.
+ */
+export const WEB_SOURCE = 'bona-web';
+/**
  * The tools keyed on the chat's lead (ctx.attr.lead_id) and refused outside a WhatsApp chat in auto mode
  * (DESIGN §2's same-release rule, §4.3). They run only in-process (`run(name, body, { inProcess: true })`,
  * `runInProcess`: the brain), never on the HTTP /v1/tools route, where a token holder could forge the
@@ -238,9 +243,10 @@ export function createToolHandlers({
   async function search_properties(args, ctx) {
     const listings = inventory.search({ ...normaliseSearchArgs(args), limit: 5 });
     // Today's row for every caller on the HTTP route (the concierge, the legacy WhatsApp agent, the phone line);
-    // the brain's in-process route gets the brochure flag and the pin too (PR-B4). A held brochure is no brochure
-    // to the model (send_brochure answers false for it).
-    const assistant = ctx.inProcess === true;
+    // the brain's in-process route gets the brochure flag and the pin too (PR-B4), except the website chat (T28),
+    // which keeps the concierge's row: no pin can reach the website model. A held brochure is no brochure to the
+    // model (send_brochure answers false for it).
+    const assistant = ctx.inProcess === true && (ctx.attr?.source ?? null) !== WEB_SOURCE;
     const results = listings.map((l) => inventory.row(l, { assistant }))
       .map((r) => (assistant && r.has_brochure && blocked.has(r.id) ? { ...r, has_brochure: false } : r));
     for (const l of listings.slice(0, 3)) store.addCard(ctx.conversationId, inventory.card(l));
@@ -369,8 +375,12 @@ export function createToolHandlers({
   }
 
   async function create_lead(args, ctx) {
+    // The website chat on the brain (T28): minimise() masks every phone before the model sees it, so the number is the
+    // one the visitor typed, kept by index.mjs and handed in as code-only `extra.visitorPhone`; whatever the model
+    // sends as a phone is ignored. The HTTP route (the Retell concierge) keeps the phone argument, byte for byte.
+    const webBrain = ctx.inProcess === true && (ctx.attr?.source ?? null) === WEB_SOURCE;
     const lead = {
-      name: args.name, phone: args.phone ?? args.phone_number ?? args.mobile,
+      name: args.name, phone: webBrain ? (typeof ctx.visitorPhone === 'string' && ctx.visitorPhone ? ctx.visitorPhone : undefined) : args.phone ?? args.phone_number ?? args.mobile,
       interest: args.interest ?? args.enquiry, budget: args.budget,
       timeline: args.timeline, notes: args.notes, language: args.language ?? ctx.locale,
       district: args.district ?? args.area ?? args.location,
@@ -392,7 +402,7 @@ export function createToolHandlers({
       await notifyHandoff(seen.id);
       log({ evt: 'lead.duplicate', id: seen.id, conversationId: ctx.conversationId ?? null });
       return {
-        saved: true, id: seen.id, duplicate: true,
+        saved: true, id: seen.id, duplicate: true, ...(webBrain ? { phone_on_file: Boolean(lead.phone) } : {}),
         note: 'This enquiry is already saved — do not save it again. Tell the visitor a Bona principal will be in touch.',
       };
     }
@@ -428,7 +438,10 @@ export function createToolHandlers({
       }
     }
     await notifyHandoff(record.lead_id);
-    return { saved: true, id: record.lead_id, note: 'Enquiry saved. Tell the visitor a Bona principal will be in touch, and offer WhatsApp +966 57 626 7694 to speak now.' };
+    return {
+      saved: true, id: record.lead_id, ...(webBrain ? { phone_on_file: Boolean(record.phone_e164) } : {}),
+      note: 'Enquiry saved. Tell the visitor a Bona principal will be in touch, and offer WhatsApp +966 57 626 7694 to speak now.',
+    };
   }
 
   /**
@@ -642,7 +655,8 @@ export function createToolHandlers({
 
   /**
    * Run a tool by name. `extra` comes from code only, never from the body: `{ inProcess: true }` (the brain,
-   * runInProcess) unlocks the five WhatsApp tools and the brain's search row; the HTTP route passes none.
+   * runInProcess) unlocks the five WhatsApp tools and the brain's search row; `visitorPhone` (T28, index.mjs's web
+   * runTool) is the number the website visitor typed, for create_lead; the HTTP route passes none.
    * @returns {Promise<string>} the JSON string handed back to Retell
    */
   async function run(name, body, extra = {}) {

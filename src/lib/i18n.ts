@@ -372,17 +372,17 @@ export const ui = {
   thumbnails: s('Thumbnails', 'الصور المصغّرة'),
   goToImage: s('Go to image {n}', 'الانتقال إلى الصورة {n}'),
 
-  // Concierge — Dana (chat + browser voice call). Shared by the panel markup and its client script.
+  // Concierge: the chat with Bona's AI assistant on the website, with no personal name (design 2026-11-26 §10), and a
+  // "Call us" link to Bona's phone line where the browser voice call was (PLAN T28). Shared by the panel markup and its
+  // client script.
   conciergeOpen: s('Concierge', 'الكونسيرج'),
   conciergeRole: s('Bona concierge', 'كونسيرج بونا'),
   conciergeClose: s('Close the concierge', 'إغلاق الكونسيرج'),
-  conciergeTabs: s('Concierge', 'الكونسيرج'),
-  conciergeTabChat: s('Chat', 'محادثة'),
-  conciergeTabCall: s('Call', 'مكالمة'),
-  conciergeConversation: s('Conversation with Dana', 'المحادثة مع دانة'),
+  conciergeCallUs: s('Call us', 'اتصل بنا'),
+  conciergeConversation: s('Conversation with Bona’s AI assistant', 'المحادثة مع مساعدة بونا الذكية'),
   conciergeYou: s('You', 'أنت'),
-  conciergeTyping: s('Dana is typing', 'دانة تكتب'),
-  conciergeInputLabel: s('Write to Dana', 'اكتب إلى دانة'),
+  conciergeTyping: s('Bona’s assistant is typing', 'مساعدة بونا تكتب'),
+  conciergeInputLabel: s('Write to Bona’s assistant', 'اكتب إلى مساعدة بونا'),
   conciergePlaceholder: s('Ask about a home, a district, a viewing…', 'اسأل عن منزل أو حي أو موعد معاينة…'),
   conciergeSend: s('Send', 'إرسال'),
   conciergeNewConversation: s('New conversation', 'محادثة جديدة'),
@@ -393,30 +393,13 @@ export const ui = {
   conciergeQuickApartmentsMsg: s('Show me the apartments you represent.', 'أرني الشقق التي تمثّلونها.'),
   conciergeQuickViewingMsg: s('I would like to book a viewing.', 'أرغب في حجز موعد لمعاينة عقار.'),
   conciergeQuickHumanMsg: s('I would like to speak with someone from Bona.', 'أرغب في التحدّث مع أحد من بونا.'),
-  conciergeOfflineTitle: s('Dana is resting', 'دانة في استراحة'),
+  conciergeOfflineTitle: s('Bona’s assistant is resting', 'مساعدة بونا في استراحة'),
   conciergeOfflineText: s('The concierge is not reachable at the moment. Write to us on WhatsApp and a principal will reply personally.', 'الكونسيرج غير متاح في هذه اللحظة. راسلنا عبر واتساب وسيردّ عليك أحد شركاء الدار شخصياً.'),
   conciergeRetry: s('Try again', 'إعادة المحاولة'),
-  conciergeAskDana: s('Ask Dana', 'اسأل دانة'),
-  conciergeAskAboutHome: s('Ask Dana about this home', 'اسأل دانة عن هذا المنزل'),
+  conciergeAskDana: s('Ask the AI assistant', 'اسأل المساعدة الذكية'),
+  conciergeAskAboutHome: s('Ask the AI assistant about this home', 'اسأل المساعدة الذكية عن هذا المنزل'),
   conciergeAskAboutHomeMsg: s('Tell me about {title} ({id}).', 'حدّثيني عن {title} ({id}).'),
-  conciergeCallIntro: s('A voice conversation in your browser, in Arabic or English. The microphone is used only while the call is running.', 'محادثة صوتية داخل المتصفح، بالعربية أو الإنجليزية. لا يُستخدم الميكروفون إلا أثناء المكالمة.'),
-  conciergeCallStart: s('Start the call', 'ابدأ المكالمة'),
-  conciergeCallIdle: s('Ready when you are', 'جاهزة متى شئت'),
-  conciergeCallPermission: s('Waiting for the microphone…', 'في انتظار إذن الميكروفون…'),
-  conciergeCallConnecting: s('Connecting…', 'جارٍ الاتصال…'),
-  conciergeCallLive: s('Dana is listening', 'دانة تستمع إليك'),
-  conciergeCallSpeaking: s('Dana is speaking', 'دانة تتحدّث'),
-  conciergeCallEnded: s('Call ended', 'انتهت المكالمة'),
-  conciergeCallNotConnected: s('We could not connect', 'تعذّر الاتصال'),
-  conciergeCallEnd: s('End call', 'إنهاء المكالمة'),
-  conciergeCallMute: s('Mute', 'كتم الصوت'),
-  conciergeCallUnmute: s('Unmute', 'إلغاء الكتم'),
-  conciergeCallTimer: s('Call duration', 'مدة المكالمة'),
-  conciergeCallMentioned: s('Mentioned properties', 'عقارات ذُكرت في المكالمة'),
-  conciergeMicDenied: s('The microphone is blocked for this site. Allow it in your browser, or reach us another way.', 'الميكروفون محجوب لهذا الموقع. اسمح به من إعدادات المتصفح، أو تواصل معنا بطريقة أخرى.'),
-  conciergeCallUnsupported: s('This browser cannot place a voice call. Call us or write on WhatsApp instead.', 'هذا المتصفح لا يدعم المكالمات الصوتية. اتصل بنا أو راسلنا عبر واتساب.'),
-  conciergeCallFailed: s('The call could not be connected. Call us or write on WhatsApp instead.', 'تعذّر إجراء المكالمة. اتصل بنا أو راسلنا عبر واتساب.'),
-  conciergeAiNote: s('Dana is an AI concierge. Conversations may be recorded and transcribed for quality.', 'دانة كونسيرج يعمل بالذكاء الاصطناعي. قد تُسجَّل المحادثات وتُفرَّغ نصياً لأغراض الجودة.'),
+  conciergeAiNote: s('This is Bona’s AI assistant. Conversations may be stored for quality.', 'هذه مساعدة بونا الذكية، وتعمل بالذكاء الاصطناعي. قد تُحفظ المحادثات لأغراض الجودة.'),
 
   // 404
   notFoundTitle: s('This page has moved on', 'هذه الصفحة لم تعد هنا'),
@@ -434,9 +417,6 @@ export const ui = {
   consentEssential: s('Essential only', 'الضرورية فقط'),
   consentSettings: s('Cookie settings', 'إعدادات ملفات تعريف الارتباط'),
   consentPrivacy: s('Privacy and cookies', 'الخصوصية وملفات تعريف الارتباط'),
-
-  // Concierge — storage notice under the chat composer
-  conciergeNotice: s('Conversations are stored to handle your enquiry', 'تُحفظ المحادثات لمتابعة استفسارك'),
 
   // REGA advertising block on listing pages (RegaBlock.astro)
   regaAdvertiser: s('Advertiser', 'المُعلن'),

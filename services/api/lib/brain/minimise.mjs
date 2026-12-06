@@ -481,6 +481,44 @@ function takeMatches(p, re, mask) {
 }
 
 /**
+ * The one masking pass: the parts (digits made ASCII), joined by `sep`, and every mask's span in that joined text
+ * ([{ start, end, mask }], in order). minimiseParts writes the masks from it; phonesIn reads the [phone] spans.
+ */
+function maskSpans(parts, sep) {
+  const list = (Array.isArray(parts) ? parts : []).map((x) => (typeof x === 'string' ? asciiDigits(x) : ''));
+  const s = list.join(sep);
+  const p = probe(s);
+  const cuts = [...takeMatches(p, WA_VALUE_RE, '[phone]'), ...takeMatches(p, EMAIL_RE, '[email]'), ...takeMatches(p, IBAN_RE, '[iban]'), ...numberCuts(p.text)].sort((x, y) => x.start - y.start);
+  // Each cut covers the original characters of its probe span (a mark inside it goes with it); a cut across a
+  // boundary masks its piece in each part.
+  const spans = cuts.map((c) => ({ start: p.from[c.start], end: p.to[c.end - 1], mask: c.mask }));
+  return { list, s, spans };
+}
+
+/**
+ * The phone numbers a visitor typed (T28, the website chat): the digits of every span minimise() masks as [phone],
+ * in order, taken from the same masking pass (never a second rule set), so every number the model only ever sees as
+ * [phone] is one the code can keep. A WhatsApp link's value is read URL-decoded ("%2B1%20(202)%20555-0123" →
+ * "12025550123"). An IBAN, an ID, an account number or an email is never one. Several parts (a visitor's messages,
+ * in order) are read as minimiseParts reads them, so a number split across two messages is one phone.
+ * @param {unknown} textOrParts  a string, or an array of strings
+ * @returns {string[]} digits only (lib/phone.mjs normalisePhone takes them as they are)
+ */
+export function phonesIn(textOrParts, sep = PART_SEP) {
+  const parts = Array.isArray(textOrParts) ? textOrParts : [textOrParts];
+  const { s, spans } = maskSpans(parts, sep);
+  const out = [];
+  for (const c of spans) {
+    if (c.mask !== '[phone]') continue;
+    let raw = s.slice(c.start, c.end);
+    try { raw = decodeURIComponent(raw); } catch { /* not URL-encoded: read as written */ }
+    const digits = asciiDigits(raw).replace(/[^0-9]/g, '');
+    if (digits) out.push(digits);
+  }
+  return out;
+}
+
+/**
  * @param {unknown} text
  * @returns {string} the text with phone, ID, IBAN, account and email shapes masked ('' for a non-string)
  */
@@ -500,13 +538,7 @@ export function minimise(text) {
  * @returns {string[]}
  */
 export function minimiseParts(parts, sep = PART_SEP) {
-  const list = (Array.isArray(parts) ? parts : []).map((x) => (typeof x === 'string' ? asciiDigits(x) : ''));
-  const s = list.join(sep);
-  const p = probe(s);
-  const cuts = [...takeMatches(p, WA_VALUE_RE, '[phone]'), ...takeMatches(p, EMAIL_RE, '[email]'), ...takeMatches(p, IBAN_RE, '[iban]'), ...numberCuts(p.text)].sort((x, y) => x.start - y.start);
-  // Each cut covers the original characters of its probe span (a mark inside it goes with it); a cut across a
-  // boundary masks its piece in each part.
-  const spans = cuts.map((c) => ({ start: p.from[c.start], end: p.to[c.end - 1], mask: c.mask }));
+  const { list, s, spans } = maskSpans(parts, sep);
   const out = [];
   let lo = 0;
   for (const part of list) {

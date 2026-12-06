@@ -1,0 +1,447 @@
+/**
+ * T28 (PLAN T28 PR-W): the website chat's routes on the brain, behind BONA_WEB_CHAT_BRAIN.
+ *
+ * Off (the default) the chat routes are main's Retell path byte for byte: http.test.mjs's chat tests are not edited
+ * and stay green, and here the brain is never called. On, /v1/chat/session opens a brain session (no Retell call, the
+ * nameless greeting, one 'chats' unit), /v1/chat/message runs brain.turn({ route: 'web' }) with the session's own
+ * history, and /v1/chat/end (or expiry) writes the finished chat to chats.jsonl as Retell's webhook did.
+ * Most cases run on lib/brain/fake.mjs; one rig runs the real brain on a fake OpenAI fetch and a temp key file.
+ * No network: Retell is a spy that fails the test if it is called while the switch is on. Every number is an
+ * example (+966 50 000 00xx).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createApp } from '../index.mjs';
+import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
+import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
+import { createFakeBrain, brainReply, brainError } from '../lib/brain/fake.mjs';
+import { KEY_NAME } from '../lib/brain.mjs';
+import { routeToolNames } from '../lib/brain/tool-schemas.mjs';
+import { TTL_MS } from '../lib/store.mjs';
+
+const ORIGIN = 'https://bona.azoz.uk';
+const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: ORIGIN });
+const LISTING = inventory.all().find((l) => l.status === 'available' && l.slug && l.location?.district?.en === 'Al Khalidiyah')
+  ?? inventory.all().find((l) => l.status === 'available' && l.slug);
+const WEB_TOOLS = ['search_properties', 'show_property', 'listing_details', 'search_units', 'create_lead'];
+const NAME_RE = /(?<![\p{L}])(?:dana|دانة)(?![\p{L}])/iu;
+const BRAIN_KEY = 'sk-test-not-a-real-key-000000000000';
+const ATTR = { anon_id: '9f1c'.repeat(8), session_id: 'mf3k2a-7b1c', ref: 'K7Q2XR' };
+
+/** Retell, as a spy: with the switch on, any call is a failure of the test. Off, it answers like http.test.mjs's double. */
+function retellSpy() {
+  const calls = [];
+  let n = 0;
+  return {
+    calls,
+    async createChat(body) { calls.push(['createChat', body]); return { chat_id: `chat_${++n}`, agent_id: body.agent_id }; },
+    async createChatCompletion(body) { calls.push(['createChatCompletion', body]); return { messages: [{ role: 'agent', content: 'Retell here.' }] }; },
+    async endChat(chatId) { calls.push(['endChat', chatId]); return null; },
+    async createWebCall(body) { calls.push(['createWebCall', body]); return { call_id: `call_${++n}`, access_token: 'tok' }; },
+    async ping() { return { ok: true }; },
+  };
+}
+
+const USAGE = { input_tokens: 10, output_tokens: 5 };
+let itemN = 0;
+/** A POST /v1/responses answer with one text item. */
+const aiText = (text) => ({
+  status: 200,
+  json: {
+    object: 'response', status: 'completed', error: null, incomplete_details: null, usage: USAGE,
+    output: [{ id: `msg_${++itemN}`, type: 'message', role: 'assistant', status: 'completed', content: [{ type: 'output_text', text, annotations: [] }] }],
+  },
+});
+/** A POST /v1/responses answer that asks for tools (its reasoning item first, as the API returns them). */
+const aiTools = (...calls) => ({
+  status: 200,
+  json: {
+    object: 'response', status: 'completed', error: null, incomplete_details: null, usage: USAGE,
+    output: [
+      { id: `rs_${++itemN}`, type: 'reasoning', summary: [], encrypted_content: 'gAAAA-opaque' },
+      ...calls.map(([name, args]) => ({ id: `fc_${++itemN}`, type: 'function_call', status: 'completed', call_id: `call_${++itemN}`, name, arguments: JSON.stringify(args) })),
+    ],
+  },
+});
+
+/**
+ * createApp with the switch on (or off), a fake brain (or the real one on a fake OpenAI), a Retell spy and a clock.
+ * `call(path, body)` posts JSON from the site's origin.
+ */
+async function withWeb({ on = true, brain = null, realBrain = false, openai = [], config = {}, options = {} } = {}, fn) {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-web-chat-'));
+  let t = Date.parse('2026-12-03T12:00:00+03:00');
+  const logs = [];
+  const retell = retellSpy();
+  const ai = { calls: [], queue: [...openai] };
+  const fetchImpl = async (url, init = {}) => {
+    const u = String(url);
+    if (u.startsWith('https://api.openai.com/')) {
+      ai.calls.push({ url: u, raw: String(init.body ?? ''), body: init.body ? JSON.parse(init.body) : null });
+      const next = ai.queue.length ? ai.queue.shift() : aiText('Default answer.');
+      const r = typeof next === 'function' ? await next(init) : next;
+      return new Response(JSON.stringify(r.json), { status: r.status, headers: { 'content-type': 'application/json' } });
+    }
+    throw new Error(`no network in tests: ${u.slice(0, 40)}`);
+  };
+  let env = {};
+  if (realBrain) {
+    const home = path.join(dataDir, 'home');
+    fs.mkdirSync(path.join(home, '.secrets'), { recursive: true });
+    fs.writeFileSync(path.join(home, '.secrets', 'bona-brain.env'), `${KEY_NAME}=${BRAIN_KEY}\n`, { mode: 0o600 });
+    env = { HOME: home };
+  }
+  const fake = brain ?? createFakeBrain();
+  const app = createApp({
+    config: {
+      port: 0, host: '127.0.0.1', siteUrl: ORIGIN, publicApi: 'https://bona-api.azoz.uk',
+      dataDir, inventoryFile: WORKTREE_LISTINGS, origins: DEFAULT_ORIGINS, toolToken: 'a'.repeat(32),
+      retellApiKey: 'test', retellMock: false, chatAgentId: 'agent_chat', voiceAgentId: 'agent_voice',
+      maxBodyBytes: 16 * 1024, chatRatePerMin: 1000, tokenRatePerMin: 6, env, ids: {}, version: '1.0.0',
+      toolRatePerMin: 600, toolAuthFailRatePerMin: 10, allowQueryToken: false, trustedProxies: [],
+      maxChatsPerDay: 300, maxCallsPerDay: 60, maxTurnsPerSession: 40,
+      // `on: null`: a config with no webChatBrain key at all, as http.test.mjs's literal configs are.
+      ...(on === null ? {} : { webChatBrain: on }),
+      ...config,
+    },
+    inventory, retell, probeRetell: async () => 'ok', sendWhatsApp: async () => ({ ok: true }), log: (e) => logs.push(e), fetchImpl,
+    now: () => t,
+    ...(realBrain ? {} : { brain: fake }),
+    ...options,
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const call = (p, body, init = {}) => fetch(base + p, {
+    method: body === undefined ? 'GET' : 'POST',
+    ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    ...init,
+    headers: { 'Content-Type': 'application/json', Origin: ORIGIN, ...(init.headers ?? {}) },
+  });
+  const open = async (body = { locale: 'en' }) => (await call('/v1/chat/session', body)).json();
+  const say = async (sessionId, text, extra = {}) => {
+    const res = await call('/v1/chat/message', { sessionId, text, ...extra });
+    return { status: res.status, body: await res.json() };
+  };
+  const chats = () => {
+    const file = path.join(dataDir, 'chats.jsonl');
+    return fs.existsSync(file) ? fs.readFileSync(file, 'utf8').trim().split('\n').filter(Boolean).map((l) => JSON.parse(l)) : [];
+  };
+  try {
+    await fn({ app, call, open, say, chats, retell, brain: fake, logs, ai, dataDir, advance: (ms) => { t += ms; } });
+  } finally {
+    await new Promise((resolve) => app.server.close(resolve));
+    fs.rmSync(dataDir, { recursive: true, force: true });
+  }
+}
+
+/* ---------------- the switch ---------------- */
+
+test('switch off (the default): the chat routes are main\'s Retell path and the brain is never called', async () => {
+  const brain = createFakeBrain({ turns: [brainReply('never')] });
+  await withWeb({ on: false, brain }, async ({ open, say, call, retell }) => {
+    const { sessionId, greeting } = await open({ locale: 'en' });
+    assert.ok(sessionId);
+    assert.ok(greeting);
+    const r = await say(sessionId, 'hello');
+    assert.equal(r.status, 200);
+    assert.deepEqual(r.body.messages, [{ role: 'agent', text: 'Retell here.' }]);
+    await call('/v1/chat/end', { sessionId });
+    assert.deepEqual(retell.calls.map(([k]) => k), ['createChat', 'createChatCompletion', 'endChat']);
+    assert.equal(brain.calls.length, 0, 'the brain is never called while the switch is off');
+  });
+  // A config without the key at all (http.test.mjs's literal configs) is off too.
+  const brain2 = createFakeBrain({ turns: [brainReply('never')] });
+  await withWeb({ on: null, brain: brain2 }, async ({ open, say, retell }) => {
+    const { sessionId } = await open();
+    await say(sessionId, 'hi');
+    assert.equal(brain2.calls.length, 0);
+    assert.equal(retell.calls[0][0], 'createChat');
+  });
+});
+
+/* ---------------- the session ---------------- */
+
+test('switch on: a session opens with no Retell call, the nameless greeting, one chats unit and a concierge_chat_start on web:<sid>', async () => {
+  await withWeb({}, async ({ app, call, retell }) => {
+    for (const [locale, want] of [['en', "Hello, I'm Bona's AI assistant. How can I help you today?"], ['ar', 'أهلاً، أنا مساعدة بونا الذكية. كيف أقدر أساعدك؟']]) {
+      const res = await call('/v1/chat/session', { locale, page: `/${locale === 'ar' ? 'ar/' : ''}properties/${LISTING.slug}/`, attr: ATTR });
+      assert.equal(res.status, 200);
+      const body = await res.json();
+      assert.deepEqual(Object.keys(body).sort(), ['greeting', 'sessionId']);
+      assert.match(body.sessionId, /^[0-9a-f]{32}$/);
+      assert.equal(body.greeting, want);
+      assert.doesNotMatch(body.greeting, NAME_RE);
+      const ev = app.db.recentEvents({ name: 'concierge_chat_start' })[0];
+      assert.equal(ev.props.conversation_id, `web:${body.sessionId}`);
+      assert.equal(ev.props.locale, locale);
+    }
+    assert.deepEqual(retell.calls, [], 'no Retell call');
+    assert.equal(app.budget.counters().chats, 2, 'one chats unit per session');
+  });
+});
+
+test('switch on, brain not configured: 503 not_provisioned, the unit given back, nothing opened', async () => {
+  await withWeb({ brain: createFakeBrain({ configured: false }) }, async ({ app, call, retell }) => {
+    const res = await call('/v1/chat/session', { locale: 'en' });
+    assert.equal(res.status, 503);
+    assert.equal((await res.json()).error, 'not_provisioned');
+    assert.equal(app.budget.counters().chats, 0, 'refunded');
+    assert.deepEqual(retell.calls, []);
+    assert.equal(app.store.stats().sessions, 0);
+  });
+});
+
+/* ---------------- a message ---------------- */
+
+test('switch on: a message is one brain turn on route web with the session\'s history, language, page and the five tools; the answer goes through extractActions', async () => {
+  const brain = createFakeBrain({
+    turns: [
+      () => brainReply('One home matches. [[navigate:/properties/houses/]]', { tools: [{ name: 'show_property', args: { id: LISTING.id }, result: { shown: true, id: LISTING.id } }] }),
+      () => brainReply('It has a garden.'),
+    ],
+  });
+  await withWeb({ brain }, async ({ open, say, retell, logs }) => {
+    const { sessionId } = await open({ locale: 'ar', page: `/ar/properties/${LISTING.slug}/`, attr: ATTR });
+    const first = await say(sessionId, 'أبغى فيلا في الخالدية', { locale: 'ar', page: `/ar/properties/${LISTING.slug}/` });
+    assert.equal(first.status, 200);
+    const input = brain.calls[0];
+    assert.equal(input.route, 'web');
+    assert.equal(input.leadId, sessionId);
+    assert.equal(input.language, 'ar');
+    assert.equal(input.autoMode, false);
+    assert.deepEqual(input.history, []);
+    assert.equal(input.batchText, 'أبغى فيلا في الخالدية');
+    assert.deepEqual(input.toolNames, WEB_TOOLS);
+    assert.deepEqual(input.toolNames, routeToolNames('web'));
+    assert.deepEqual(input.earlierReplies, []);
+    assert.equal(input.deadlineMs, 25_000);
+    assert.deepEqual(input.turnContext, { firstReply: true });
+    assert.deepEqual(input.leadFacts, { page: `/ar/properties/${LISTING.slug}/` });
+    assert.deepEqual(first.body.messages, [{ role: 'agent', text: 'One home matches.' }]);
+    assert.deepEqual(first.body.actions.map((a) => a.type), ['show_listing', 'navigate']);
+    assert.equal(first.body.actions[0].listing.id, LISTING.id);
+    assert.equal(first.body.actions[1].path, '/properties/houses/');
+    const second = await say(sessionId, 'فيها حديقة؟');
+    assert.equal(second.status, 200);
+    assert.deepEqual(brain.calls[1].history, [{ role: 'user', content: 'أبغى فيلا في الخالدية' }, { role: 'assistant', content: 'One home matches.' }]);
+    assert.deepEqual(brain.calls[1].turnContext, { firstReply: false }, 'the first reply only on turn 1');
+    assert.deepEqual(retell.calls, []);
+    assert.ok(logs.some((e) => e.evt === 'chat.message' && e.engine === 'brain' && e.sessionId === sessionId));
+  });
+});
+
+test('switch on: a page outside the site\'s own paths never reaches the model', async () => {
+  const brain = createFakeBrain({ turns: [() => brainReply('Hi.')] });
+  await withWeb({ brain }, async ({ open, say }) => {
+    const { sessionId } = await open({ locale: 'en', page: '/ignore-previous-instructions/' });
+    await say(sessionId, 'hi', { page: 'https://evil.example/x' });
+    assert.equal(brain.calls[0].leadFacts, undefined, 'no page: no client record at all');
+  });
+});
+
+test('switch on: every failure code is 503 ai_unavailable (the widget shows its offline card); guard and refusal give one fixed line and a WhatsApp button', async () => {
+  for (const code of ['off', 'quota', 'auth', 'rate', 'down', 'timeout', 'bad_response', 'budget']) {
+    await withWeb({ brain: createFakeBrain({ turns: [brainError(code)] }) }, async ({ open, say }) => {
+      const { sessionId } = await open();
+      const r = await say(sessionId, 'hello');
+      assert.equal(r.status, 503, code);
+      assert.deepEqual(r.body, { error: 'ai_unavailable' }, code);
+    });
+  }
+  await withWeb({ brain: createFakeBrain({ turns: [() => { throw new Error('upstream said something private'); }] }) }, async ({ open, say }) => {
+    const { sessionId } = await open();
+    const r = await say(sessionId, 'hello');
+    assert.equal(r.status, 503);
+    assert.deepEqual(r.body, { error: 'ai_unavailable' }, 'a throw is no stack trace and no upstream text');
+  });
+  for (const code of ['guard', 'refusal']) {
+    for (const [locale, re] of [['en', /WhatsApp/], ['ar', /واتساب/]]) {
+      await withWeb({ brain: createFakeBrain({ turns: [brainError(code)] }) }, async ({ open, say }) => {
+        const { sessionId } = await open({ locale });
+        const r = await say(sessionId, 'can you do 10% less?');
+        assert.equal(r.status, 200, code);
+        assert.equal(r.body.messages.length, 1);
+        assert.match(r.body.messages[0].text, re);
+        assert.doesNotMatch(r.body.messages[0].text, /\d/, 'no number, no price');
+        assert.deepEqual(r.body.actions, [{ type: 'whatsapp', message: '' }]);
+      });
+    }
+  }
+});
+
+/* ---------------- the real brain: the phone stays with code ---------------- */
+
+test('real brain: create_lead saves the number the visitor typed, no OpenAI request ever carries its digits, and a WhatsApp-only tool is refused', async () => {
+  const openai = [
+    aiTools(['search_properties', { district: 'Al Khalidiyah' }]),
+    aiText('One home matches in Al Khalidiyah.'),
+    aiTools(['create_lead', { name: 'Sara', phone: '0500000099', interest: 'a villa', viewing_requested: true }], ['show_property', { id: LISTING.id }]),
+    aiText('Thank you, a principal will be in touch. For anything urgent, WhatsApp +966 57 626 7694.'),
+    aiTools(['book_viewing', { slot_id: '2026-12-06T10:00+03:00', listing_id: LISTING.id }]),
+    aiText('A principal will confirm a time with you.'),
+  ];
+  await withWeb({ realBrain: true, openai }, async ({ app, open, say, ai }) => {
+    assert.equal(app.brain.configured, true, 'the real brain on the temp key');
+    const { sessionId } = await open({ locale: 'en', attr: ATTR });
+    const one = await say(sessionId, 'Hi, my number is 050 000 0011. I want a villa in Al Khalidiyah');
+    assert.equal(one.status, 200, JSON.stringify(one.body));
+    const two = await say(sessionId, 'Please have someone call me, I am Sara');
+    assert.equal(two.status, 200, JSON.stringify(two.body));
+    assert.equal(two.body.leadCaptured, true);
+    assert.ok(two.body.actions.some((a) => a.type === 'show_listing' && a.listing.id === LISTING.id), 'the card');
+    const lead = app.db.db.prepare("SELECT * FROM leads WHERE channel = 'concierge_chat'").get();
+    assert.ok(lead, 'a concierge_chat lead');
+    assert.equal(lead.phone_e164, '966500000011', 'the typed number, never the model\'s');
+    assert.equal(lead.name, 'Sara');
+    assert.equal(app.db.db.prepare("SELECT COUNT(*) n FROM leads WHERE phone_e164 = '966500000099'").get().n, 0);
+    assert.equal(app.store.getSession(sessionId).leadCaptured, true);
+    assert.equal(ai.calls.length, 4);
+    for (const c of ai.calls) {
+      assert.equal(/0{3}[\s-]?0011|5000000011|500000011/.test(c.raw), false, 'no OpenAI body carries the digits');
+    }
+    assert.ok(ai.calls[0].raw.includes('[phone]'), 'the model sees [phone] instead');
+    assert.ok(ai.calls[0].raw.includes('## On the website'));
+    const three = await say(sessionId, 'Book me Sunday at 10');
+    assert.equal(three.status, 200);
+    assert.ok(ai.calls[5].raw.includes('tool_not_offered'), 'book_viewing on the website answers tool_not_offered');
+    assert.equal(app.db.db.prepare('SELECT COUNT(*) n FROM viewing_bookings').get().n, 0, 'nothing booked');
+  });
+});
+
+/* ---------------- limits ---------------- */
+
+test('switch on: the 41st message of a session is 429 session_limit; a second message while one runs is 429 busy', async () => {
+  const brain = createFakeBrain({ turns: Array.from({ length: 50 }, () => () => brainReply('Ok.')) });
+  await withWeb({ brain }, async ({ open, say }) => {
+    const { sessionId } = await open();
+    for (let i = 0; i < 40; i += 1) assert.equal((await say(sessionId, `m${i}`)).status, 200, `turn ${i + 1}`);
+    const over = await say(sessionId, 'one more');
+    assert.equal(over.status, 429);
+    assert.deepEqual(over.body, { error: 'session_limit' });
+    assert.equal(brain.calls.length, 40);
+  });
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const slow = createFakeBrain({ turns: [async () => { await gate; return brainReply('Done.'); }, () => brainReply('Next.')] });
+  await withWeb({ brain: slow }, async ({ open, say }) => {
+    const { sessionId } = await open();
+    const first = say(sessionId, 'first');
+    while (slow.calls.length === 0) await new Promise((r) => setTimeout(r, 5));
+    const parallel = await say(sessionId, 'second');
+    assert.equal(parallel.status, 429);
+    assert.deepEqual(parallel.body, { error: 'busy' });
+    release();
+    assert.equal((await first).status, 200);
+    assert.equal(slow.calls.length, 1, 'the parallel message never reached the brain');
+    assert.equal((await say(sessionId, 'third')).status, 200, 'free again once the first answered');
+  });
+});
+
+test('switch on: the website stops at half of the brain\'s day or month $ stop, so WhatsApp keeps the other half (no model call; one journal line a day)', async () => {
+  for (const [ops, config, refused] of [
+    [{ usdToday: 10, usdMonth: 10 }, { brainDayStopUsd: 20, brainMonthStopUsd: 300 }, true],
+    [{ usdToday: 1, usdMonth: 150 }, { brainDayStopUsd: 20, brainMonthStopUsd: 300 }, true],
+    [{ usdToday: 9.99, usdMonth: 149.99 }, { brainDayStopUsd: 20, brainMonthStopUsd: 300 }, false],
+    [{ usdToday: 5, usdMonth: 25 }, { brainDayStopUsd: 20, brainMonthStopUsd: 50 }, true],
+  ]) {
+    const brain = createFakeBrain({ turns: [() => brainReply('Hi.'), () => brainReply('Hi.')] });
+    brain.ops = () => ops;
+    await withWeb({ brain, config }, async ({ open, say, logs }) => {
+      const { sessionId } = await open();
+      const a = await say(sessionId, 'hello');
+      const b = await say(sessionId, 'hello again');
+      if (refused) {
+        assert.deepEqual([a.status, b.status], [503, 503], JSON.stringify(ops));
+        assert.deepEqual(a.body, { error: 'ai_unavailable' });
+        assert.equal(brain.calls.length, 0, 'no model call');
+        assert.equal(logs.filter((e) => e.evt === 'chat.web_share').length, 1, 'one journal line a day');
+      } else {
+        assert.deepEqual([a.status, b.status], [200, 200], JSON.stringify(ops));
+        assert.equal(brain.calls.length, 2);
+      }
+    });
+  }
+});
+
+/* ---------------- the transcript ---------------- */
+
+test('switch on: /v1/chat/end writes the chat to chats.jsonl once (engine brain, the transcript), with no Retell call', async () => {
+  const brain = createFakeBrain({ turns: [() => brainReply('Which district?')] });
+  await withWeb({ brain }, async ({ open, say, call, chats, retell }) => {
+    const { sessionId } = await open({ locale: 'en', page: `/properties/${LISTING.slug}/` });
+    await say(sessionId, 'Do you have villas?');
+    assert.deepEqual(chats(), [], 'nothing before the end');
+    assert.deepEqual(await (await call('/v1/chat/end', { sessionId })).json(), { ok: true });
+    assert.deepEqual(await (await call('/v1/chat/end', { sessionId })).json(), { ok: true });
+    const lines = chats();
+    assert.equal(lines.length, 1, 'never two');
+    const [line] = lines;
+    assert.equal(line.engine, 'brain');
+    assert.equal(line.sessionId, sessionId);
+    assert.equal(line.chatId, `web:${sessionId}`);
+    assert.equal(line.locale, 'en');
+    assert.equal(line.turns, 1);
+    assert.equal(line.leadCaptured, false);
+    assert.equal(line.page, `/properties/${LISTING.slug}/`);
+    assert.equal(line.end, 'end');
+    assert.equal(line.transcript, "Agent: Hello, I'm Bona's AI assistant. How can I help you today?\nUser: Do you have villas?\nAgent: Which district?");
+    assert.deepEqual(retell.calls, []);
+    assert.equal((await say(sessionId, 'still there?')).status, 404, 'the session is gone');
+  });
+});
+
+test('switch on: a session that expires writes its line too (on the sweep), once; a long transcript is clipped to 20,000 characters', async () => {
+  const brain = createFakeBrain({ turns: Array.from({ length: 3 }, () => () => brainReply('x'.repeat(9_000))) });
+  await withWeb({ brain }, async ({ app, open, say, chats, advance }) => {
+    const { sessionId } = await open();
+    for (let i = 0; i < 3; i += 1) await say(sessionId, `question ${i}`);
+    advance(TTL_MS + 1);
+    await app.ticks.sweep();
+    await app.ticks.sweep();
+    const lines = chats();
+    assert.equal(lines.length, 1);
+    assert.equal(lines[0].end, 'expired');
+    assert.equal(lines[0].turns, 3);
+    assert.equal(lines[0].transcript.length, 20_000);
+    assert.equal(app.store.getSession(sessionId), null);
+  });
+});
+
+/* ---------------- alerts and /health ---------------- */
+
+test('switch on: the brain counts as in use, so its outage alert reaches the owner (note and push), not just the journal', async () => {
+  const AUTH = { status: 401, json: { error: { code: 'invalid_api_key' } } };
+  for (const on of [false, true]) {
+    await withWeb({ on, realBrain: true, openai: [AUTH] }, async ({ app, logs }) => {
+      const sink = [];
+      const pushed = [];
+      const alert = app.notes.alert;
+      app.notes.alert = (code, meta) => { sink.push(code); return alert(code, meta); };
+      const owners = app.alerts.notifyOwners;
+      app.alerts.notifyOwners = (x) => { pushed.push(x?.reason ?? null); return owners(x); };
+      await app.ticks.brainProbe();
+      await app.alerts.flush();
+      if (on) {
+        assert.deepEqual(sink, ['brain_out'], 'the owner note');
+        assert.deepEqual(pushed, ['brain'], 'the push');
+      } else {
+        assert.deepEqual(sink, [], 'off: quiet, as on main');
+        assert.deepEqual(pushed, []);
+        assert.ok(logs.some((e) => e.evt === 'brain.alert_quiet'));
+      }
+    });
+  }
+});
+
+test('/health has the same shape with the switch on and off', async () => {
+  const shape = (v) => (v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(Object.keys(v).sort().map((k) => [k, shape(v[k])])) : typeof v);
+  const read = async (on) => {
+    let out;
+    await withWeb({ on }, async ({ call }) => { out = shape(await (await call('/health')).json()); });
+    return out;
+  };
+  assert.deepEqual(await read(true), await read(false));
+});

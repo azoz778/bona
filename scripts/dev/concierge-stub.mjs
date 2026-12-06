@@ -8,8 +8,8 @@
  * exactly this arrangement. See docs/qa/concierge/README.md.
  *
  * Canned but contract-shaped: a greeting, a reply that carries one `show_listing` Card built from
- * src/data/listings.json, a `navigate` action for "show me houses", a `whatsapp` action, a fake call
- * token (so the Call tab exercises its failure path) and a call-context endpoint.
+ * src/data/listings.json, a `navigate` action for "show me houses", a `whatsapp` action, and the old call
+ * token and call-context endpoints (the widget no longer calls them since PLAN T28; the API still serves them).
  *
  * Expired-session drill: `--expire-once`, or `GET/POST /__stub/expire-next` at any time, makes the next
  * /v1/chat/message answer 404 once — the widget must silently open a new session and resend.

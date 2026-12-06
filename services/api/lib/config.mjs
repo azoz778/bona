@@ -234,6 +234,10 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     brainMonthAlertUsd: positiveAmount(env.BONA_BRAIN_MONTH_ALERT_USD, BRAIN_DEFAULTS.monthAlertUsd),
     brainDayStopUsd: positiveAmount(env.BONA_BRAIN_DAY_STOP_USD, BRAIN_DEFAULTS.dayStopUsd),
     brainMonthStopUsd: positiveAmount(env.BONA_BRAIN_MONTH_STOP_USD, BRAIN_DEFAULTS.monthStopUsd),
+    // T28: the website chat answers through the brain (route `web`) only while this is exactly '1' (bona-vps.env).
+    // Unset, or anything else, keeps today's Retell chat path byte for byte, so PR-W merges inert (PLAN §0) and the
+    // rollback is one line out of bona-vps.env plus a restart.
+    webChatBrain: env.BONA_WEB_CHAT_BRAIN === '1',
     env: withoutAiKeys(env),
     ids,
     version: version(),
@@ -268,6 +272,6 @@ export function redacted(cfg) {
     hasKumaWaLinkPush: Boolean(cfg.kumaWaLinkPush),
     brainModel: cfg.brainModel, brainBackupModel: cfg.brainBackupModel, brainClassifyModel: cfg.brainClassifyModel,
     brainBackupMode: cfg.brainBackupMode, brainMonthAlertUsd: cfg.brainMonthAlertUsd, brainDayStopUsd: cfg.brainDayStopUsd,
-    brainMonthStopUsd: cfg.brainMonthStopUsd,
+    brainMonthStopUsd: cfg.brainMonthStopUsd, webChatBrain: cfg.webChatBrain === true,
   };
 }
