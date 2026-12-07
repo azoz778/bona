@@ -40,7 +40,7 @@ test('no curated listing that is not available in the source reaches listings.js
 });
 
 const BUILD_FILES = [
-  'scripts/curate/build.mjs', 'scripts/curate/listings.source.mjs', 'scripts/curate/rooms.mjs', 'scripts/curate/rules.mjs',
+  'scripts/curate/build.mjs', 'scripts/curate/listings.source.mjs', 'scripts/curate/rooms.mjs', 'scripts/curate/rules.mjs', 'scripts/curate/sold.mjs',
   'scripts/curate/licences.json', 'scripts/curate/inbox', 'scripts/tk-gallery-data.json', 'scripts/tk-public-properties.snapshot.json',
   'src/data/site.json', 'src/data/kind-map.json', 'src/data/district-pins.json', 'src/lib/units-summary.mjs',
   'marketing/daily/property-reviews.json',
@@ -101,10 +101,11 @@ test('soldInSource() matches a sold curated listing by its positional id or its 
   for (const l of json('src/data/listings.json')) assert.equal(soldInSource(l), null, `${l.id} is published and not sold`);
 });
 
-test('the deploy routes that do not run build.mjs check the same rule', () => {
-  for (const route of ['scripts/sync-listings.mjs', 'scripts/curate/validate.mjs']) {
-    assert.match(fs.readFileSync(path.join(ROOT, route), 'utf8'), /soldInSource\(l\)/, `${route} applies soldInSource()`);
-  }
+test('build.mjs, sync-listings.mjs and validate.mjs apply the one rule (sold.mjs)', () => {
+  const src = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+  assert.match(src('scripts/curate/build.mjs'), /const live = out\.filter\(\(l\) => !soldInSource\(l\) &&/, 'build.mjs filters on it');
+  assert.match(src('scripts/sync-listings.mjs'), /const overCap = listings\.filter\([^\n]*\|\| soldInSource\(l\)\);/, 'sync-listings.mjs drops on it');
+  assert.match(src('scripts/curate/validate.mjs'), /const sold = soldInSource\(l\);\s*if \(sold\) err\(/, 'validate.mjs refuses on it');
 });
 
 const ROUTE_FILES = [
@@ -145,9 +146,10 @@ test('sync-listings.mjs drops a restored BONA-001 row although TK still lists VI
   const snapshot = json('scripts/tk-public-properties.snapshot.json');
   assert.match(String(snapshot.data.find((r) => r.id === 'VIL-013')?.status), /^available$/i, 'the case this guards: TK says available');
   const server = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(snapshot)));
-  await new Promise((r) => server.listen(0, '127.0.0.1', r));
-  const dir = routeTree();
-  try {
+  let dir = null;
+  try { // the server is closed and the tree removed whatever fails, so a broken fixture cannot hang the run
+    await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });
+    dir = routeTree();
     const file = path.join(dir, 'src/data/listings.json');
     const current = json('src/data/listings.json');
     fs.writeFileSync(file, JSON.stringify([restoredRow(), ...current], null, 2));
@@ -158,7 +160,7 @@ test('sync-listings.mjs drops a restored BONA-001 row although TK still lists VI
     assert.ok(!after.some((l) => l.id === 'BONA-001'), 'the row is gone');
     assert.deepEqual(after.map((l) => l.id), current.map((l) => l.id), 'nothing else is dropped');
   } finally {
-    server.close();
-    fs.rmSync(dir, { recursive: true, force: true });
+    server.close(() => {});
+    if (dir) fs.rmSync(dir, { recursive: true, force: true });
   }
 });
