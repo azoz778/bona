@@ -98,6 +98,9 @@ test('soldInSource() matches a sold curated listing by its positional id or its 
   assert.equal(soldInSource({ id: 'BONA-W999', slug: LISTINGS[0].slug }), 'sold', 'the same villa under another id');
   assert.equal(soldInSource({ id: 'BONA-999' }), null, 'an id past the source is nobody');
   assert.equal(soldInSource(null), null);
+  assert.equal(soldInSource({ id: 'BONA-001' }, [{ slug: 'x', status: '' }]), 'not available', 'a blank status is not available');
+  assert.equal(soldInSource({ id: 'BONA-001' }, [{ slug: 'x' }]), 'not available', 'nor is a missing one');
+  assert.equal(soldInSource({ id: 'BONA-001' }, [{ slug: 'x', status: 'available' }]), null);
   for (const l of json('src/data/listings.json')) assert.equal(soldInSource(l), null, `${l.id} is published and not sold`);
 });
 
@@ -115,10 +118,12 @@ const ROUTE_FILES = [
 ];
 function routeTree() {
   const dir = scratch('bona-sold-routes-');
-  for (const f of ROUTE_FILES) {
-    fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true });
-    fs.cpSync(path.join(ROOT, f), path.join(dir, f), { recursive: true });
-  }
+  try {
+    for (const f of ROUTE_FILES) {
+      fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true });
+      fs.cpSync(path.join(ROOT, f), path.join(dir, f), { recursive: true });
+    }
+  } catch (e) { fs.rmSync(dir, { recursive: true, force: true }); throw e; } // no partial tree left behind
   return dir;
 }
 const runNode = (dir, script, env = {}) => new Promise((resolve) => {

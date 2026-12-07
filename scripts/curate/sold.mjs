@@ -20,7 +20,7 @@ export function soldInSource(row, listings = LISTINGS) {
   const byId = m ? listings[Number(m[1]) - 1] : undefined;
   const bySlug = row?.slug ? listings.find((s) => s.slug === row.slug) : undefined;
   for (const s of [byId, bySlug]) {
-    if (s && s.status !== 'available') return String(s.status);
+    if (s && s.status !== 'available') return String(s.status || 'not available'); // blank or missing is not available either
   }
   return null;
 }
