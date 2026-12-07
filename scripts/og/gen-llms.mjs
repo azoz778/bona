@@ -59,15 +59,6 @@ const specs = (l) => {
 };
 const listingUrl = (l, locale = 'en') => abs(`${locale === 'ar' ? '/ar' : ''}/properties/${l.slug}/`);
 const live = listings.filter((l) => l.status !== 'sold');
-// The inventory figures are computed from listings.json exactly as the About page does (AboutPage.astro), not
-// copied from about.json's stored values, which go stale with every sale or new listing.
-const aboutStats = (about.stats || []).map((s) => {
-  const label = String(s?.label?.en ?? '');
-  if (/residences/i.test(label)) return { ...s, value: String(live.length) };
-  if (/districts/i.test(label)) return { ...s, value: String(new Set(live.filter((l) => l.location.city.en === 'Jeddah').map((l) => l.location.district.en)).size) };
-  if (/countries/i.test(label)) return { ...s, value: String(new Set(live.map((l) => l.location.countryCode)).size) };
-  return s;
-});
 const tours = live.filter(tourOf);
 const byKind = (list) => KINDS.map((k) => ({ ...k, items: list.filter((l) => kindOf(l) === k.key) })).filter((k) => k.items.length);
 const kindsPresent = new Set(listings.map(kindOf));
@@ -201,7 +192,7 @@ ${about.values.map((v) => `- ${v.title.en} (${v.title.ar}): ${v.text.en}`).join(
 Team:
 - ${founder.name.en} (${founder.name.ar}) — ${founder.role.en} (${founder.role.ar})${founder.licence ? `, REGA FAL licence ${founder.licence}` : ''}. Bona has no other agents; anyone else claiming to act for Bona should be verified on WhatsApp ${site.whatsapp.display}.
 ` : ''}${about.stats?.length ? `
-Key figures (as of ${today}): ${aboutStats.map((s) => `${s.label.en}: ${s.value}`).join(' · ')}.
+Key figures (as of ${today}): ${about.stats.map((s) => `${s.label.en}: ${s.value}`).join(' · ')}.
 ` : ''}
 More: ${abs('/about/')} · Arabic: ${abs('/ar/about/')}
 `
