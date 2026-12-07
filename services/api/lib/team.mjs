@@ -31,7 +31,8 @@ export const ROLES = ['owner', 'staff'];
  * and `mail_since` (the mail poller), `mail_from_ok` (the reply sender checked),
  * `dana_month_alerted` / `brain_month_alerted` (the month alerts), `brain_out` (since when
  * the AI service has not answered), the restart-safe spend counters `brain_usd_day` /
- * `brain_usd_month` (micro-USD), `owner_command_ts`, the time of the newest owner
+ * `brain_usd_month` (micro-USD; the website chat adds to them through `addBrainSpend`, T28),
+ * `owner_command_ts`, the time of the newest owner
  * `#dana …` command applied to each switch (lib/owner-test.mjs, PR-A2: `<switch>:<ms>`
  * pairs, comma-separated), so a restart never lets an older command undo a newer one, and
  * `greeting_seen`, the Greeting/Away detector's memory of the sent texts the owner's test chat
@@ -91,6 +92,23 @@ export const SETTINGS_ALLOWED = {
 };
 /** The owner's on/off switches: each one is '0' or '1' and nothing else, and fails closed. */
 export const SWITCH_KEYS = Object.keys(SETTINGS_ALLOWED).filter((k) => SETTINGS_ALLOWED[k] === SWITCH);
+/** The most a spend counter holds (COUNT: 15 digits of micro-USD). */
+const MAX_SPEND_MICRO = 999_999_999_999_999;
+/**
+ * addBrainSpend's one statement per counter (T28): adds to a `<period>:<digits>` value of the same period in SQL, else
+ * (another period, an empty or unreadable value, no row) writes `<period>:<micro>`. Numbers bind as REAL in
+ * node:sqlite, hence the casts.
+ */
+const ADD_SPEND_SQL = `INSERT INTO settings (key, value, updated, updated_by) VALUES ($key, $period || ':' || CAST($micro AS INTEGER), $ts, $by)
+  ON CONFLICT(key) DO UPDATE SET
+    value = CASE
+      WHEN substr(settings.value, 1, length($period) + 1) = $period || ':'
+        AND length(settings.value) BETWEEN length($period) + 2 AND length($period) + 16
+        AND substr(settings.value, length($period) + 2) NOT GLOB '*[^0-9]*'
+      THEN $period || ':' || min(CAST(substr(settings.value, length($period) + 2) AS INTEGER) + CAST($micro AS INTEGER), ${MAX_SPEND_MICRO})
+      ELSE excluded.value END,
+    updated = excluded.updated, updated_by = excluded.updated_by
+  RETURNING value`;
 export const MAX_NAME = 80;
 export const MAX_NEVER_NOTE = 120;
 
@@ -330,6 +348,29 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
       .run(String(key), String(value), now(), by);
     return getSetting(key);
   }
+  /**
+   * Adds `micro` (micro-USD) to both restart-safe spend counters, `brain_usd_day` for `day` and `brain_usd_month` for
+   * `month`, in ONE transaction, each with one SQL statement that adds to the stored value (ADD_SPEND_SQL), never a
+   * read in code and a write after it, so no stale read can undo it (T28: the website chat counts each request at its
+   * most before it is sent, lib/brain.mjs). Both counters take it or neither does. A counter that holds another day or
+   * month, or a value that is not `<period>:<digits>`, starts this period at `micro`, as the brain reads it (0); a
+   * total stops at 15 digits. Returns the new totals { dayMicro, monthMicro }. Only route web calls it: WhatsApp and
+   * email keep their own save (setSetting).
+   */
+  function addBrainSpend({ day, month, micro, by = null } = {}) {
+    const add = Number(micro);
+    if (!Number.isSafeInteger(add) || add < 0 || add > MAX_SPEND_MICRO) throw new TeamError('bad_setting_value');
+    const parts = [['brain_usd_day', String(day ?? '')], ['brain_usd_month', String(month ?? '')]];
+    for (const [key, period] of parts) if (!SETTINGS_ALLOWED[key].test(`${period}:${add}`)) throw new TeamError('bad_setting_value');
+    const ts = now();
+    const values = transaction(() => parts.map(([key, period]) => prep(ADD_SPEND_SQL).get({ key, period, micro: add, ts, by }).value), { immediate: true });
+    const [dayMicro, monthMicro] = values.map((v, i) => {
+      const m = /:(\d{1,15})$/.exec(String(v));
+      if (!m || !SETTINGS_ALLOWED[parts[i][0]].test(String(v))) throw new TeamError('bad_setting_value');
+      return Number(m[1]);
+    });
+    return { dayMicro, monthMicro };
+  }
   /** Fail closed: only an exact `'1'` is ON. Anything else — including old or corrupt data — is OFF. */
   const sendingEnabled = () => getSetting('sending_enabled') === '1';
   /** Replies to clients from the dashboard: fails closed the same way, and ships off. */
@@ -364,7 +405,7 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
   return {
     ensureOwner, getUser, getUserByPhone, listUsers, addUser, deactivateUser, reactivateUser, setRole, touchLogin,
     addNever, removeNever, listNever, isExcludedPhone, exceptLid,
-    getSetting, setSetting, sendingEnabled, repliesEnabled, danaEnabled,
+    getSetting, setSetting, addBrainSpend, sendingEnabled, repliesEnabled, danaEnabled,
     isOn, ownInboxEnabled, ownerAsClientEnabled, calendarBookingEnabled, ownerNotesEnabled, emailRepliesEnabled,
     ownerMailCopyEnabled, danaBrainEnabled, brainOutSince,
   };

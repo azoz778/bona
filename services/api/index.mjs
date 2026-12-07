@@ -96,8 +96,9 @@ const WEB_TURN_MS = 25_000;
 /**
  * The website's share of the brain's $ stops (BONA_BRAIN_DAY_STOP_USD / _MONTH_STOP_USD, shared with WhatsApp): at half
  * of either the website refuses new turns (503, the widget's offline card), so an anonymous caller can never use up
- * the money WhatsApp clients need. The brain holds every paid request of a website turn to it too (`spendShare`), with
- * the website's requests in flight counted at their most, so parallel turns cannot pass it (T28 fix round 1).
+ * the money WhatsApp clients need. The brain checks every paid request of a website turn against it too (`spendShare`):
+ * each website request is in the spend counters at its most before it is sent, for good (never given back; owner,
+ * 7 Dec), so parallel turns cannot pass it.
  */
 const WEB_SPEND_SHARE = 0.5;
 /** What a website turn the reply guard or the model refused says instead: no price, no number, a principal on WhatsApp. */

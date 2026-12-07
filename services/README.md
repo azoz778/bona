@@ -73,35 +73,25 @@ code merges inert; with the switch off the chat routes are the Retell path above
   number the visitor typed on the session (the last one, never one of Bona's own numbers from `site.json`: its phone,
   its WhatsApp, the licensed advertiser's phone), and `create_lead`
   takes it from code (`extra.visitorPhone`) only.
-- **Money**: the website stops at half of the brain's day or month $ stop (`503 ai_unavailable`, one `chat.web_share`
-  journal line a day), so WhatsApp keeps the other half. The brain checks that half before every paid request of a
-  website turn (`spendShare`), with the website's requests still in flight counted at their most (every byte of the
-  request as an uncached token, plus its output cap), so parallel chats cannot pass it. The rule: a website request
-  counts that most unless its answer is positively known to be cheaper. It counts its own usage only from a completed
-  answer (a 2xx with status `completed` that the completion parser takes as an answer: an output list of objects, no
-  error field, its tool calls whole) whose usage can be read: both token counts as whole numbers, the input at least
-  one token for each 8 bytes of the request and at most its bytes plus framing, the output within its
-  `max_output_tokens`, a total equal to their sum, its details as counts, cached within the input, reasoning within the
-  output, and beside the reasoning at least one output token for each 8 characters of each text, refusal or tool call
-  the answer shows (checked before it is priced), and stays within that most. It costs nothing only when its answer
-  proves the model never ran (an allowlist): a connection that never opened, or a 400, 401, 403, 404, 413, 415, 422
-  or 429 whose whole answer, read as JSON, is one error object and nothing else. Anything else counts that most, never
-  0 or a part, whatever usage it carries (`brain.call` journal line `costUnread: true`): its answer lost, cut off or
-  not JSON, an error field, a 2xx `failed` or any status but `completed`, a malformed output item, a timeout, a reset
-  after sending, a 402, 408, 499 or any 5xx (a gateway may lose a reply the model completed; the status cannot tell),
-  a usage below a floor, above the most or that cannot be read. So a long run of 5xx answers can close the website
-  for the rest of the day (at the default $20 day stop, after about 45 failed website turns; the breaker holds
-  requests back in a dense outage), while WhatsApp keeps its half. WhatsApp and email count such a request as before.
-- **Restart**: each website request is in the spend counters (`brain_usd_day` / `brain_usd_month`) at its most from
-  before it is sent until its cost is counted (one that a counter did not save is not sent, and is taken back from a
-  counter that took it; from one whose write may have committed, once the next read shows it did). Then the part it
-  did not spend goes back, to the day and month it was sent in while they are current, with one write per counter,
-  never retried or read back, so it never goes back twice; a give-back that is not saved leaves the hold counted at
-  its most (more, never less). The month alert reads the totals after a give-back, so a hold given back never
-  triggers or uses up an alert. The running process leaves its own holds in flight out of its stops, month alerts
-  and Ops rows, so WhatsApp sees what it saw before. The shutdown still exits after 5 s, so a restart can cut
-  requests OpenAI may still bill: they stay in the counters at their most, as a reset after sending is counted, in
-  their own day and month, once (no other record to read or clear).
+- **Money** (owner, 7 Dec 2026): the website counts every message at its maximum cost and never gives any of it back.
+  Each request a website message sends (a reply that needs a tool round sends two or more) is counted at the most it
+  can cost (every byte of the request as an uncached input token, plus 2,000 framing tokens, plus its output cap:
+  about $0.10-0.17 today) in the spend counters (`brain_usd_day` / `brain_usd_month`) BEFORE it is sent, with the
+  store's atomic add (`value = value + most` in one SQL transaction, both counters or neither, so no stale read can
+  undo it). Whatever comes back (an answer, an error, nothing, a usage of any size) changes nothing: the provider's
+  usage goes to the journal only (`brain.call {route:"web", inTok, cachedTok, outTok, reasoningTok}`, the fields
+  WhatsApp's lines have), and the `brain.turn` line's `usd` is what the turn counted. An add the store refuses, or
+  whose outcome is unknown, sends nothing (`503 ai_unavailable`, a `brain.meter_failed {kind:"write"}` line; a commit
+  stays counted). The website stops at half of the brain's day or month $ stop on these counted values (`503
+  ai_unavailable`, one `chat.web_share` journal line a day), checked before every request, so WhatsApp keeps the
+  other half: at the current stops ($20 a day, $300 a month) that is about 60-100 website messages a day and
+  900-1,500 a month. The month alert ($40, 80% and 100%) and the stops read the counted values too, so they may fire
+  on counted spend before the bill gets there, never after it. One request in flight at a Riyadh midnight (or month
+  end) counts in the day (or month) it was sent in. WhatsApp and email count what each answer's usage says, as
+  before.
+- **Restart**: nothing to restore. A request in flight is already in the counters at its most, so a restart or a
+  crash (the shutdown exits after 5 s and may cut requests OpenAI still bills) leaves it counted once, in its own day
+  and month.
 - **Ending**: `/v1/chat/end` while a reply runs ends the chat right after that reply (its lead keeps the phone, its
   transcript the last exchange).
 - **No web call**: with the switch on, `/v1/call/token` answers `503 not_provisioned` (the site's Call tab is a

@@ -624,6 +624,63 @@ test('brain_usd_day / brain_usd_month take only YYYY-MM-DD:<int> / YYYY-MM:<int>
   s.close();
 });
 
+test('T28 addBrainSpend adds to both spend counters in SQL (value = value + micro), one transaction: a new period or an unreadable value starts at micro, a total stops at 15 digits, a stale read cannot undo it', () => {
+  const { s, team, tick } = teamHarness();
+  const add = (micro, day = '2026-11-27', month = '2026-11') => team.addBrainSpend({ day, month, micro, by: 'system' });
+  assert.deepEqual(add(170_000), { dayMicro: 170_000, monthMicro: 170_000 }, 'no row yet: the period starts at micro');
+  assert.deepEqual(add(5), { dayMicro: 170_005, monthMicro: 170_005 });
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:170005', 'stored as the counter shape setSetting takes (no REAL ".0")');
+  assert.equal(team.getSetting('brain_usd_month'), '2026-11:170005');
+  assert.equal(s.db.prepare("SELECT updated_by FROM settings WHERE key = 'brain_usd_day'").get().updated_by, 'system');
+  // A read taken before an add, written back after it, is what a read-modify-write does; the add itself never reads in
+  // code, so two adds after one stale read both count.
+  const stale = team.getSetting('brain_usd_day');
+  add(100);
+  add(100);
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:170205', `both adds count (the stale read said ${stale})`);
+  // The next day, the same month: the day starts again, the month goes on.
+  assert.deepEqual(add(7, '2026-11-28'), { dayMicro: 7, monthMicro: 170_212 });
+  // The next month.
+  assert.deepEqual(add(9, '2026-12-01', '2026-12'), { dayMicro: 9, monthMicro: 9 });
+  // A value that is not <period>:<digits> (set by hand in the database) reads as 0, as the brain reads it.
+  for (const junk of ['', '2026-12-01:', '2026-12-01:12x', '2026-12-01: 5', 'junk']) {
+    s.db.prepare("UPDATE settings SET value = ? WHERE key = 'brain_usd_day'").run(junk);
+    assert.equal(add(3, '2026-12-01', '2026-12').dayMicro, 3, `"${junk}" starts the day at micro`);
+  }
+  // The 15-digit cap.
+  team.setSetting('brain_usd_day', '2026-12-01:999999999999990');
+  assert.equal(add(70, '2026-12-01', '2026-12').dayMicro, 999_999_999_999_999);
+  assert.equal(team.getSetting('brain_usd_day'), '2026-12-01:999999999999999');
+  tick(1);
+  // Refused before anything is written: a bad amount or period.
+  const before = [team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')];
+  for (const [label, bad] of [
+    ['negative', { day: '2026-12-01', month: '2026-12', micro: -1 }],
+    ['fraction', { day: '2026-12-01', month: '2026-12', micro: 1.5 }],
+    ['not a number', { day: '2026-12-01', month: '2026-12', micro: 'x' }],
+    ['16 digits', { day: '2026-12-01', month: '2026-12', micro: 1e15 }],
+    ['bad day', { day: '2026-12-1', month: '2026-12', micro: 1 }],
+    ['bad month', { day: '2026-12-01', month: '2026-12-01', micro: 1 }],
+    ['no periods', { micro: 1 }],
+  ]) {
+    assert.equal(codeOf(() => team.addBrainSpend(bad)), 'bad_setting_value', label);
+  }
+  assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], before, 'nothing written');
+  s.close();
+});
+
+test('T28 addBrainSpend is both counters or neither: a month write the database refuses rolls the day back', () => {
+  const { s, team } = teamHarness();
+  team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 1_000 });
+  s.db.exec(`CREATE TRIGGER refuse_month BEFORE UPDATE ON settings WHEN NEW.key = 'brain_usd_month' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+  assert.throws(() => team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 500 }), /database or disk is full/);
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:1000', 'the day add was rolled back');
+  assert.equal(team.getSetting('brain_usd_month'), '2026-11:1000');
+  s.db.exec('DROP TRIGGER refuse_month');
+  assert.deepEqual(team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 500 }), { dayMicro: 1_500, monthMicro: 1_500 });
+  s.close();
+});
+
 test('the month-alert markers take \'\' or YYYY-MM with an optional :80 / :100 level', () => {
   const { s, team } = teamHarness();
   for (const key of ['brain_month_alerted', 'dana_month_alerted']) {
