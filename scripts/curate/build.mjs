@@ -103,6 +103,9 @@ for (const l of out) {
   }
 }
 // Owner rule (2026-09-05): the site publishes ONLY listings that exist in TK's live public list and are available there.
+// A curated listing must ALSO be `status: 'available'` in listings.source.mjs: marking it sold there takes it off
+// the site even while TK's list still says available (owner, 2026-12-07: BONA-001 Durrat Al Arous sold). Never
+// delete its entry instead: ids are positional, so removing one would renumber every listing after it.
 const API = JSON.parse(fs.readFileSync(new URL('../tk-public-properties.snapshot.json', import.meta.url), 'utf8')).data || [];
 const apiById = new Map(API.map((r) => [String(r.id), r]));
 // Owner decision 2026-09-06 (revises the 2026-09-05 21:00 blanket hold): land plots are published on
@@ -110,8 +113,8 @@ const apiById = new Map(API.map((r) => [String(r.id), r]));
 // entirely (no listings.json entry, so no sitemap/OG/card can leak them) — the Land page carries a CTA
 // instead. The rule itself is isLandPublic() in rules.mjs, shared with sync-listings.mjs and
 // validate.mjs so the daily deploy cannot republish a plot whose price crossed the line.
-const live = out.filter((l) => l.sourceRef && apiById.has(String(l.sourceRef)) && !/sold|reserved|rented|inactive|withdrawn/i.test(String(apiById.get(String(l.sourceRef)).status || '')) && isLandPublic(l));
-console.log(`TK live list: kept ${live.length}, dropped ${out.length - live.length} (no sourceRef in the API, or not available there)`);
+const live = out.filter((l) => l.status === 'available' && l.sourceRef && apiById.has(String(l.sourceRef)) && !/sold|reserved|rented|inactive|withdrawn/i.test(String(apiById.get(String(l.sourceRef)).status || '')) && isLandPublic(l));
+console.log(`TK live list: kept ${live.length}, dropped ${out.length - live.length} (sold in the source, no sourceRef in the API, or not available there)`);
 
 // ---- WhatsApp intake (services/intake) --------------------------------------------------
 // Listings the owner published from his phone by dropping a brochure PDF into the Bona

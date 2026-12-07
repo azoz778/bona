@@ -22,38 +22,38 @@
     "times": "Asia/Riyadh. Sun-Thu working week. Evening peak 21:00-24:00, secondary 13:00-15:00, Snapchat morning 07:30-08:30, LinkedIn working hours only. Maghrib/Isha (18:15-20:10) and Friday Jumuʿah (11:15-13:45) are avoided. Heuristics — replace with the account's own Insights after 30 days."
   },
   "counts": {
-    "entries": 165,
+    "entries": 147,
     "publishableNow": 87,
-    "blockedOnAdLicence": 78,
+    "blockedOnAdLicence": 60,
     "byLicenceBasis": {
       "developer-authorisation": 20,
       "rega-ad-licence": 0,
-      "rega-pending": 78
+      "rega-pending": 60
     },
-    "assetsReady": 165,
+    "assetsReady": 147,
     "byPlatform": {
-      "snapchat": 21,
-      "instagram": 72,
-      "x": 13,
-      "facebook": 13,
-      "tiktok": 26,
-      "youtube": 12,
+      "snapchat": 19,
+      "instagram": 64,
+      "x": 11,
+      "facebook": 11,
+      "tiktok": 23,
+      "youtube": 11,
       "linkedin": 8
     },
     "byPillar": {
-      "listings": 98,
+      "listings": 80,
       "brand": 29,
       "education": 17,
       "market": 12,
       "district": 9
     },
     "byFormat": {
-      "image": 81,
-      "carousel": 30,
-      "video": 54
+      "image": 74,
+      "carousel": 25,
+      "video": 48
     },
-    "distinctPieces": 45,
-    "listingsCovered": 20
+    "distinctPieces": 41,
+    "listingsCovered": 19
   },
   "warnings": [],
   "notes": [
@@ -121,182 +121,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-002",
-      "date": "2026-09-10",
-      "time": "13:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Thu",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "story",
-      "format": "image",
-      "pillar": "listings",
-      "pieceKey": "story-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/stories/story-new-BONA-001.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/stories/story-new-BONA-001.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-006",
-      "date": "2026-09-10",
-      "time": "14:00",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Thu",
-      "platform": "x",
-      "platformName": "X",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/carousels/BONA-001/01.png",
-        "marketing/queue/carousels/BONA-001/02.png",
-        "marketing/queue/carousels/BONA-001/03.png",
-        "marketing/queue/carousels/BONA-001/04.png",
-        "marketing/queue/carousels/BONA-001/05.png",
-        "marketing/queue/carousels/BONA-001/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-001/01.jpg",
-        "marketing/queue/carousels/BONA-001/02.jpg",
-        "marketing/queue/carousels/BONA-001/03.jpg",
-        "marketing/queue/carousels/BONA-001/04.jpg",
-        "marketing/queue/carousels/BONA-001/05.jpg",
-        "marketing/queue/carousels/BONA-001/06.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n8,000,000 ر.س\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nhttps://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\nSAR 8,000,000\nREGA advertising licence: {{AD_LICENCE}}\nhttps://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-007",
-      "date": "2026-09-10",
-      "time": "20:20",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Thu",
-      "platform": "facebook",
-      "platformName": "Facebook",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "post",
-      "format": "image",
-      "pillar": "listings",
-      "pieceKey": "post-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/posts/post-new-BONA-001.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/posts/post-new-BONA-001.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-003",
       "date": "2026-09-10",
       "time": "21:05",
@@ -351,64 +175,6 @@
       "adLicenceRequired": false,
       "blocked": false,
       "blockedReason": null,
-      "assetsReady": true
-    },
-    {
-      "id": "q-001",
-      "date": "2026-09-10",
-      "time": "21:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Thu",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "reel",
-      "format": "video",
-      "pillar": "listings",
-      "pieceKey": "reel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/reels/reel-BONA-001.mp4"
-      ],
-      "assetsJpg": [],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nالفيديو بلا موسيقى — أضف صوتاً رائجاً عند النشر.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nSilent by design — add a trending audio when you post.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": "Asset is silent by design (no music licence). Pick a trending in-app track when posting.",
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -528,76 +294,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-009",
-      "date": "2026-09-11",
-      "time": "16:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Fri",
-      "platform": "tiktok",
-      "platformName": "TikTok",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/carousels/BONA-001/01.png",
-        "marketing/queue/carousels/BONA-001/02.png",
-        "marketing/queue/carousels/BONA-001/03.png",
-        "marketing/queue/carousels/BONA-001/04.png",
-        "marketing/queue/carousels/BONA-001/05.png",
-        "marketing/queue/carousels/BONA-001/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-001/01.jpg",
-        "marketing/queue/carousels/BONA-001/02.jpg",
-        "marketing/queue/carousels/BONA-001/03.jpg",
-        "marketing/queue/carousels/BONA-001/04.jpg",
-        "marketing/queue/carousels/BONA-001/05.jpg",
-        "marketing/queue/carousels/BONA-001/06.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-011",
       "date": "2026-09-12",
       "time": "12:15",
@@ -652,64 +348,6 @@
       "adLicenceRequired": false,
       "blocked": false,
       "blockedReason": null,
-      "assetsReady": true
-    },
-    {
-      "id": "q-013",
-      "date": "2026-09-12",
-      "time": "17:00",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Sat",
-      "platform": "youtube",
-      "platformName": "YouTube Shorts",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "short",
-      "format": "video",
-      "pillar": "listings",
-      "pieceKey": "reel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/reels/reel-BONA-001.mp4"
-      ],
-      "assetsJpg": [],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nالفيديو بلا موسيقى — أضف صوتاً رائجاً عند النشر.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nSilent by design — add a trending audio when you post.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": "Asset is silent by design (no music licence). Pick a trending in-app track when posting.",
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -995,76 +633,6 @@
       "adLicenceRequired": false,
       "blocked": false,
       "blockedReason": null,
-      "assetsReady": true
-    },
-    {
-      "id": "q-021",
-      "date": "2026-09-13",
-      "time": "20:20",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Sun",
-      "platform": "facebook",
-      "platformName": "Facebook",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/carousels/BONA-001/01.png",
-        "marketing/queue/carousels/BONA-001/02.png",
-        "marketing/queue/carousels/BONA-001/03.png",
-        "marketing/queue/carousels/BONA-001/04.png",
-        "marketing/queue/carousels/BONA-001/05.png",
-        "marketing/queue/carousels/BONA-001/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-001/01.jpg",
-        "marketing/queue/carousels/BONA-001/02.jpg",
-        "marketing/queue/carousels/BONA-001/03.jpg",
-        "marketing/queue/carousels/BONA-001/04.jpg",
-        "marketing/queue/carousels/BONA-001/05.jpg",
-        "marketing/queue/carousels/BONA-001/06.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -1468,134 +1036,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-022",
-      "date": "2026-09-14",
-      "time": "20:45",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Mon",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/carousels/BONA-001/01.png",
-        "marketing/queue/carousels/BONA-001/02.png",
-        "marketing/queue/carousels/BONA-001/03.png",
-        "marketing/queue/carousels/BONA-001/04.png",
-        "marketing/queue/carousels/BONA-001/05.png",
-        "marketing/queue/carousels/BONA-001/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-001/01.jpg",
-        "marketing/queue/carousels/BONA-001/02.jpg",
-        "marketing/queue/carousels/BONA-001/03.jpg",
-        "marketing/queue/carousels/BONA-001/04.jpg",
-        "marketing/queue/carousels/BONA-001/05.jpg",
-        "marketing/queue/carousels/BONA-001/06.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-026",
-      "date": "2026-09-14",
-      "time": "22:45",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Mon",
-      "platform": "snapchat",
-      "platformName": "Snapchat",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "reel",
-      "format": "video",
-      "pillar": "listings",
-      "pieceKey": "reel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/reels/reel-BONA-001.mp4"
-      ],
-      "assetsJpg": [],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nالفيديو بلا موسيقى — أضف صوتاً رائجاً عند النشر.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nSilent by design — add a trending audio when you post.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": "Asset is silent by design (no music licence). Pick a trending in-app track when posting.",
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-031",
       "date": "2026-09-15",
       "time": "07:45",
@@ -1879,50 +1319,6 @@
       "adLicenceRequired": true,
       "blocked": true,
       "blockedReason": "REGA per-ad advertising licence not recorded for BONA-022. Record it in the WhatsApp group (licence BONA-022 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-032",
-      "date": "2026-09-15",
-      "time": "21:40",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Tue",
-      "platform": "x",
-      "platformName": "X",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "reel",
-      "format": "video",
-      "pillar": "listings",
-      "pieceKey": "reel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/reels/reel-BONA-001.mp4"
-      ],
-      "assetsJpg": [],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n8,000,000 ر.س\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nhttps://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\nSAR 8,000,000\nREGA advertising licence: {{AD_LICENCE}}\nhttps://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": "Asset is silent by design (no music licence). Pick a trending in-app track when posting.",
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -3059,66 +2455,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-051",
-      "date": "2026-09-19",
-      "time": "21:40",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Sat",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "story",
-      "format": "image",
-      "pillar": "listings",
-      "pieceKey": "story-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/stories/story-new-BONA-001.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/stories/story-new-BONA-001.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-057",
       "date": "2026-09-20",
       "time": "07:45",
@@ -3942,66 +3278,6 @@
       "adLicenceRequired": true,
       "blocked": true,
       "blockedReason": "REGA per-ad advertising licence not recorded for BONA-005. Record it in the WhatsApp group (licence BONA-005 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-067",
-      "date": "2026-09-22",
-      "time": "13:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Tue",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "story",
-      "format": "image",
-      "pillar": "listings",
-      "pieceKey": "story-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/stories/story-new-BONA-001.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/stories/story-new-BONA-001.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -7128,66 +6404,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-120",
-      "date": "2026-10-01",
-      "time": "21:05",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Thu",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "story",
-      "format": "image",
-      "pillar": "listings",
-      "pieceKey": "story-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/stories/story-new-BONA-001.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/stories/story-new-BONA-001.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-118",
       "date": "2026-10-01",
       "time": "21:30",
@@ -7432,66 +6648,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-128",
-      "date": "2026-10-03",
-      "time": "12:15",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Sat",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "story",
-      "format": "image",
-      "pillar": "listings",
-      "pieceKey": "story-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/stories/story-new-BONA-001.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/stories/story-new-BONA-001.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-130",
       "date": "2026-10-03",
       "time": "17:00",
@@ -7661,66 +6817,6 @@
       "adLicenceRequired": false,
       "blocked": false,
       "blockedReason": null,
-      "assetsReady": true
-    },
-    {
-      "id": "q-135",
-      "date": "2026-10-04",
-      "time": "07:45",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Sun",
-      "platform": "snapchat",
-      "platformName": "Snapchat",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "story",
-      "format": "image",
-      "pillar": "listings",
-      "pieceKey": "story-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/stories/story-new-BONA-001.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/stories/story-new-BONA-001.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -8762,64 +7858,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-147",
-      "date": "2026-10-06",
-      "time": "22:15",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Tue",
-      "platform": "tiktok",
-      "platformName": "TikTok",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "reel",
-      "format": "video",
-      "pillar": "listings",
-      "pieceKey": "reel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/reels/reel-BONA-001.mp4"
-      ],
-      "assetsJpg": [],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nالفيديو بلا موسيقى — أضف صوتاً رائجاً عند النشر.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nSilent by design — add a trending audio when you post.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": "Asset is silent by design (no music licence). Pick a trending in-app track when posting.",
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-156",
       "date": "2026-10-07",
       "time": "08:30",
@@ -9458,64 +8496,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-157",
-      "date": "2026-10-08",
-      "time": "21:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Thu",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "reel",
-      "format": "video",
-      "pillar": "listings",
-      "pieceKey": "reel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/reels/reel-BONA-001.mp4"
-      ],
-      "assetsJpg": [],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nالفيديو بلا موسيقى — أضف صوتاً رائجاً عند النشر.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nSilent by design — add a trending audio when you post.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": "Asset is silent by design (no music licence). Pick a trending in-app track when posting.",
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-160",
       "date": "2026-10-08",
       "time": "22:15",
@@ -9627,76 +8607,6 @@
       "adLicenceRequired": false,
       "blocked": false,
       "blockedReason": null,
-      "assetsReady": true
-    },
-    {
-      "id": "q-165",
-      "date": "2026-10-09",
-      "time": "16:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Fri",
-      "platform": "tiktok",
-      "platformName": "TikTok",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-001",
-      "listingRef": "BONA-001",
-      "listingUrl": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "district": "Durrat Al Arous",
-      "assets": [
-        "marketing/queue/carousels/BONA-001/01.png",
-        "marketing/queue/carousels/BONA-001/02.png",
-        "marketing/queue/carousels/BONA-001/03.png",
-        "marketing/queue/carousels/BONA-001/04.png",
-        "marketing/queue/carousels/BONA-001/05.png",
-        "marketing/queue/carousels/BONA-001/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-001/01.jpg",
-        "marketing/queue/carousels/BONA-001/02.jpg",
-        "marketing/queue/carousels/BONA-001/03.jpg",
-        "marketing/queue/carousels/BONA-001/04.jpg",
-        "marketing/queue/carousels/BONA-001/05.jpg",
-        "marketing/queue/carousels/BONA-001/06.jpg"
-      ],
-      "caption": {
-        "ar": "فيلا بشاطئ خاص، درة العروس\nدرة العروس، جدة\n5 غرف نوم · 8 دورات مياه · 537 م²\n\nعلى الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.\nوصول مباشر إلى الشاطئ · مسبح خاص يطل على البحر · خمس غرف نوم رئيسية · مصعد خاص\n\n8,000,000 ر.س\nالمرجع BONA-001 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Private Beach Villa, Durrat Al Arous\nDurrat Al Arous, Jeddah\n5 bed · 8 bath · 537 m²\n\nSet directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.\nDirect beach access · Private pool facing the sea · Five master bedrooms · Private elevator\n\nSAR 8,000,000\nRef. BONA-001 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#فلل_جدة",
-        "#فلل_للبيع_في_جدة",
-        "#فلل_فاخرة_جدة",
-        "#فيلا_للبيع",
-        "#luxuryvilla",
-        "#villaforsale",
-        "#درة_العروس",
-        "#durratalarous",
-        "#عقارات_الشاطئ",
-        "#واجهة_بحرية",
-        "#waterfrontliving",
-        "#بونا"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا",
-        "en": "Details: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/\n\n#عقارات_السعودية #jeddahrealestate #luxuryrealestate #jeddah #saudirealestate #bona #فلل_جدة #فلل_للبيع_في_جدة #فلل_فاخرة_جدة #فيلا_للبيع #luxuryvilla #villaforsale #درة_العروس #durratalarous #عقارات_الشاطئ #واجهة_بحرية #waterfrontliving #بونا"
-      },
-      "link": "https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-001. Record it in the WhatsApp group (licence BONA-001 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     }
   ]

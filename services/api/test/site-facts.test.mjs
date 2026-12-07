@@ -102,13 +102,14 @@ test('the token estimate is a fixed bound (Arabic 2 chars a token, everything el
   const dir = path.dirname(WORKTREE_LISTINGS);
   const facts = createSiteFacts({ dir });
   assert.equal(facts.ok(), true);
+  const firstId = JSON.parse(fs.readFileSync(WORKTREE_LISTINGS, 'utf8'))[0].id; // BONA-001 was sold on 2026-12-07
   for (const lang of ['en', 'ar']) {
     const block = facts.block(lang);
     assert.ok(estimateTokens(block) <= MAX_FACT_TOKENS, `${lang}: ${estimateTokens(block)} tokens`);
     assert.ok(block.length > 2000, `${lang}: the block is not empty`);
     assert.deepEqual(findAmounts(block), [], `${lang}: no price in the real block`);
     assert.deepEqual(unitRefs(block), [], `${lang}: no unit in the real block`);
-    assert.ok(block.includes('BONA-001'), 'the real listings are indexed');
+    assert.ok(block.includes(firstId), `the real listings are indexed (${firstId})`);
   }
 });
 
