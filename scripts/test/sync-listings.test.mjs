@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createServer } from 'node:http';
+import { createServer, get as httpGet } from 'node:http';
 import { execFile, execFileSync, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { fetchAllRows, fetchJson, landCurrencyHold, MAX_PAGES, PAGE_SIZE, parsePrice, readTkPrice } from '../sync-listings.mjs';
@@ -495,12 +495,15 @@ test('fetchAllRows reads a list of more than one page twice; two reads that diff
   await assert.rejects(fetchAllRows('https://tk.example.com/p', { fetchPage }),
     /^Error: TK's list changed while it was read: a second read of its 2 pages listed other rows$/);
   assert.equal(calls, 6);
+  // Each answer is its own copy of the rows, as each page over HTTP is its own parsed JSON (Claude review of PR #108 at
+  // c3d7f04, non-blocking: the fake handed both reads the same row objects, so the edit below reached the first read's
+  // rows too, and a fetchAllRows that kept the first read's rows passed this test).
   let n = 0;
-  const later = tkRows(5).map((r) => ({ ...r }));
+  const later = tkRows(5);
   const edits = async (url) => {
     const offset = Number(new URL(url).searchParams.get('offset'));
     if (++n === 3) later[4].price = 'SAR 9,000,000'; // a price edited between the two reads, the order the same
-    const data = later.slice(offset, offset + 3);
+    const data = later.slice(offset, offset + 3).map((r) => ({ ...r }));
     return { data, limit: 3, offset, count: data.length };
   };
   const got = await fetchAllRows('https://tk.example.com/p', { fetchPage: edits });
@@ -699,6 +702,116 @@ test('fetchJson: a body that is not UTF-8 fails, saying so; UTF-8 with Arabic te
   try { assert.deepEqual(await fetchJson(bom.url), arabic); } finally { await bom.close(); }
 });
 
+// Codex review of PR #108 at c3d7f04: TK's handler answers Cache-Control: public, max-age=60 (tk
+// src/public-properties.js), and fetchJson asked for no fresh answer, so a shared cache in front of TK (a CDN cache rule, a
+// caching proxy) could answer the second read from the first. The two reads then list the same rows whatever TK's list
+// did between them, and the change check is defeated: exit 0, an over-cap plot kept at its committed price. Live TK
+// answers carry cf-cache-status DYNAMIC today (Cloudflare does not cache them), so it was not reachable on 7 Dec 2026.
+// Every page request now tells fetch not to use or fill a cache (cache: 'no-store') and tells any cache on the way to ask
+// TK (Cache-Control: no-cache, and Pragma: no-cache for an HTTP/1.0 cache), on every page of both reads.
+test('fetchJson asks for every page of both reads fresh: cache no-store, Cache-Control and Pragma no-cache', async () => {
+  const tk = tkPages(tkRows(PAGE_SIZE + 1));
+  const calls = [];
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url, init) => {
+    calls.push({ url: String(url), init });
+    return new Response(JSON.stringify(await tk.fetchPage(String(url))),
+      { status: 200, headers: { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' } });
+  };
+  let got;
+  try {
+    got = await fetchAllRows('https://tk.example.com/api/public/properties'); // fetchPage: fetchJson, the script's own
+  } finally { globalThis.fetch = real; }
+  assert.equal(got.length, PAGE_SIZE + 1);
+  assert.deepEqual(calls.map((c) => Number(new URL(c.url).searchParams.get('offset'))), [0, PAGE_SIZE, PAGE_SIZE + 1, 0, PAGE_SIZE, PAGE_SIZE + 1],
+    'two reads of two pages of rows and the empty page after them');
+  for (const { url, init } of calls) {
+    assert.equal(init.cache, 'no-store', url);
+    const h = new Headers(init.headers);
+    assert.equal(h.get('cache-control'), 'no-cache', url);
+    assert.equal(h.get('pragma'), 'no-cache', url);
+    assert.equal(h.get('accept'), 'application/json', `${url}: the headers it sent before are still sent`);
+    assert.equal(h.get('user-agent'), 'bona-sync/1.0', url);
+    assert.equal(init.redirect, 'manual', url);
+  }
+});
+
+/**
+ * A shared HTTP cache in front of `origin` (a base URL), as a CDN cache rule or a caching proxy in front of TK would be: it
+ * keeps each 200 answer by URL for the max-age of its `Cache-Control: public, max-age=N` (TK's handler sends public,
+ * max-age=60) and replays it to a later request for the same URL, unless that request says no-cache (Cache-Control
+ * no-cache, no-store or max-age=0, or Pragma: no-cache with no Cache-Control; RFC 9111 5.2.1, 5.4), which goes to the
+ * origin and refreshes the copy. `seen` records each request: its URL, its Cache-Control and Pragma, and whether the cache
+ * answered it (`replayed`). Resolves to { url (the base), seen, close() }.
+ */
+async function cachingProxy(origin) {
+  const kept = new Map();
+  const seen = [];
+  const server = createServer(async (req, res) => {
+    const cc = req.headers['cache-control'];
+    const directives = String(cc ?? '').toLowerCase().split(',').map((d) => d.trim());
+    const fresh = directives.some((d) => d === 'no-cache' || d === 'no-store' || d === 'max-age=0')
+      || (cc == null && /\bno-cache\b/i.test(String(req.headers.pragma ?? '')));
+    const copy = kept.get(req.url);
+    const replayed = !fresh && copy != null && Date.now() < copy.until;
+    seen.push({ url: req.url, cacheControl: cc, pragma: req.headers.pragma, replayed });
+    if (replayed) {
+      return res.writeHead(copy.status, { ...copy.headers, age: String(Math.floor((Date.now() - copy.at) / 1000)), 'x-cache': 'HIT' }).end(copy.body);
+    }
+    try {
+      const up = await new Promise((resolve, reject) => httpGet(new URL(req.url, origin), { agent: false }, (r) => {
+        const chunks = [];
+        r.on('data', (c) => chunks.push(c)).on('end', () => resolve({ status: r.statusCode, headers: r.headers, body: Buffer.concat(chunks) })).on('error', reject);
+      }).on('error', reject));
+      const headers = { 'content-type': up.headers['content-type'] ?? 'application/json' };
+      if (up.headers['cache-control']) headers['cache-control'] = up.headers['cache-control'];
+      const maxAge = /\bpublic\b/.test(headers['cache-control'] ?? '') ? Number(/\bmax-age=(\d+)/.exec(headers['cache-control'])?.[1] ?? 0) : 0;
+      if (up.status === 200 && maxAge > 0) kept.set(req.url, { status: 200, headers, body: up.body, at: Date.now(), until: Date.now() + maxAge * 1000 });
+      res.writeHead(up.status, { ...headers, 'x-cache': 'MISS' }).end(up.body);
+    } catch { res.writeHead(502).end('bad gateway'); }
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise((r) => { server.closeAllConnections?.(); server.close(r); }) };
+}
+
+/** TK at its page size behind `cachingProxy`: 200 rows, then plot LND-006 at SAR 55m; R-5 leaves after request 1. */
+async function tkBehindCache() {
+  const rows = [...tkRows(PAGE_SIZE), { id: 'LND-006', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' }];
+  const tk = tkPages(rows);
+  let requests = 0;
+  const origin = await serve(async (req, res) => {
+    if (++requests === 2) rows.splice(5, 1); // R-5 leaves once page 1 is answered: LND-006 shifts to offset 199
+    const body = await tk.fetchPage(new URL(req.url, 'http://127.0.0.1').href);
+    res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' }).end(JSON.stringify(body)); // TK's header
+  });
+  const proxy = await cachingProxy(origin.url);
+  return { api: `${proxy.url}/p`, asked: tk.asked, seen: proxy.seen, close: async () => { await proxy.close(); await origin.close(); } };
+}
+
+// The fake is a real cache: requests that do not say no-cache (what fetchJson sent before the fix) are answered from it,
+// so the second read is the first replayed, the two agree, and the plot that moved into page 1 is read on neither. With
+// fetchJson every request reaches TK, and the second read sees the change.
+test('behind the cache-replay fake: requests without no-cache read a stale second read; fetchJson\'s reach TK and fail the call', async () => {
+  const plain = await tkBehindCache();
+  try {
+    const rows = await fetchAllRows(plain.api, { fetchPage: async (url) => (await fetch(url)).json() }); // no no-cache
+    assert.equal(rows.length, PAGE_SIZE);
+    assert.ok(!rows.some((r) => r.id === 'LND-006'), 'the plot is read on neither read');
+    assert.deepEqual(plain.seen.map((s) => s.replayed), [false, false, true, true], 'the second read is the first, replayed by the cache');
+    assert.deepEqual(plain.asked.map((a) => a.offset), [0, PAGE_SIZE], 'TK itself was asked for each page once');
+  } finally { await plain.close(); }
+  const fresh = await tkBehindCache();
+  try {
+    await assert.rejects(fetchAllRows(fresh.api), /^Error: TK's list changed while it was read: a second read of its 1 page listed other rows$/);
+    assert.deepEqual(fresh.seen.map((s) => s.replayed), [false, false, false, false], 'the cache answered none of them');
+    assert.deepEqual(fresh.asked.map((a) => a.offset), [0, PAGE_SIZE, 0, PAGE_SIZE], 'every request reached TK');
+    for (const s of fresh.seen) {
+      assert.equal(s.cacheControl, 'no-cache', s.url);
+      assert.equal(s.pragma, 'no-cache', s.url);
+    }
+  } finally { await fresh.close(); }
+});
+
 test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in one request, a bare array or { data }', async () => {
   let calls = 0;
   const bare = await fetchAllRows('data:application/json,[]', { fetchPage: async () => { calls++; return tkRows(250); } });
@@ -717,10 +830,11 @@ test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in
  * may replace a page's reply: a string (as UTF-8) or a Buffer (its bytes) is sent as the body as it is, anything else as
  * JSON. `code(offset)` is the HTTP status
  * of a page's reply (200, TK's, unless the test says otherwise), and `headers(offset)` any other headers it carries (a
- * `location`, say). Each of the three also gets the request's URL. Resolves to the exit status, stdout (`out`), stderr
- * and the offsets asked for.
+ * `location`, say). Each of the three also gets the request's URL. `front(origin)`, if given, puts a server in front of
+ * the fake (cachingProxy, say; it resolves to { url, close() }), and the script asks that server. Resolves to the exit
+ * status, stdout (`out`), stderr and the offsets asked for (of the fake itself).
  */
-async function syncOverHttp(dir, rows, { answer = () => null, code = () => 200, headers = () => ({}), ...opts } = {}) {
+async function syncOverHttp(dir, rows, { answer = () => null, code = () => 200, headers = () => ({}), front, ...opts } = {}) {
   const tk = tkPages(rows, opts);
   const server = createServer(async (req, res) => {
     const url = new URL(req.url, 'http://127.0.0.1');
@@ -737,13 +851,19 @@ async function syncOverHttp(dir, rows, { answer = () => null, code = () => 200, 
     } catch { res.writeHead(502).end('bad gateway'); }
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  let proxy = null;
   try {
-    const api = `http://127.0.0.1:${server.address().port}/api/public/properties`;
+    const origin = `http://127.0.0.1:${server.address().port}`;
+    if (front) proxy = await front(origin);
+    const api = `${proxy?.url ?? origin}/api/public/properties`;
     const run = await new Promise((resolve) => execFile(process.execPath, [path.join(dir, 'scripts/sync-listings.mjs')],
       { encoding: 'utf8', env: { ...process.env, TK_PUBLIC_API: api } },
       (err, stdout, stderr) => resolve({ status: err ? err.code : 0, out: stdout, stderr })));
     return { ...run, asked: tk.asked };
-  } finally { await new Promise((r) => server.close(r)); }
+  } finally {
+    await proxy?.close();
+    await new Promise((r) => server.close(r));
+  }
 }
 
 test('the deploy sync updates a listing that sits on a later page of TK\'s list', async () => {
@@ -810,6 +930,57 @@ test('a row that leaves TK\'s list after a full first page stops the run: exit 1
     assert.deepEqual(asked.map((a) => a.offset), [0, 2, 0, 2]);
     assert.match(out, /sync: 2 API rows in 1 page \(read twice\), 2 matched/);
   } finally { fs.rmSync(one, { recursive: true, force: true }); }
+});
+
+// Codex review of PR #108 at c3d7f04, through the real script: TK behind a shared cache that keeps TK's answers for the
+// 60 s its handler allows (Cache-Control: public, max-age=60). 201 rows at TK's page size: R-0 to R-199, then plot BONA-046
+// (LND-006) at SAR 55,000,000. R-5 leaves TK's list once request 1 is answered, so the plot shifts into page 1's range and
+// the page at offset 200 comes back empty: the first read is one full page, so it is read again. Before this fix the cache
+// answered the second read from the first (the same 200 rows, the same empty page): the reads agreed, the run exited 0 and
+// the plot kept its committed SAR 3,816,000 and its place on the site. Now every request says no-cache, the second read
+// reaches TK and lists other rows, and the run stops: exit 1, listings.json byte for byte.
+test('behind a shared cache, the second read still reaches TK: a page-1 row leaving after request 1 stops the run, exit 1, listings.json byte for byte', async () => {
+  const listings = () => [
+    listing('BONA-T70', 'R-7', { type: 'villa', kind: 'house' }),
+    listing('BONA-046', 'LND-006', { type: 'land', kind: 'land', price: { amount: 3_816_000, currency: 'SAR', from: false, period: null, onRequest: false } }),
+  ];
+  const tkList = () => [...tkRows(PAGE_SIZE), { id: 'LND-006', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' }];
+  const tkCache = () => ({ 'cache-control': 'public, max-age=60' }); // TK's handler (tk src/public-properties.js)
+  let proxy;
+  const front = async (origin) => (proxy = await cachingProxy(origin));
+  const dir = tree(listings());
+  const before = fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8');
+  try {
+    const rows = tkList();
+    let requests = 0;
+    const leave = () => { if (++requests === 2) rows.splice(5, 1); return null; }; // R-5 leaves after request 1
+    const { status, out, stderr, asked } = await syncOverHttp(dir, rows, { answer: leave, headers: tkCache, front });
+    assert.equal(status, 1, `exit 1, not 0 (stdout: ${out})`);
+    assert.deepEqual(asked.map((a) => a.offset), [0, PAGE_SIZE, 0, PAGE_SIZE],
+      'every request reached TK: one full page and the empty page after it, read twice');
+    assert.deepEqual(proxy.seen.map((s) => s.replayed), [false, false, false, false], 'the cache answered none of them');
+    for (const s of proxy.seen) {
+      assert.equal(s.cacheControl, 'no-cache', `${s.url}: Cache-Control`);
+      assert.equal(s.pragma, 'no-cache', `${s.url}: Pragma`);
+    }
+    assert.match(stderr, FAILED);
+    assert.match(stderr, /^sync FAILED: TK's list changed while it was read: a second read of its 1 page listed other rows\./);
+    assert.doesNotMatch(out, /^sync[ :(]/m, 'no "sync:" summary, nothing applied');
+    assert.equal(fs.readFileSync(path.join(dir, 'src/data/listings.json'), 'utf8'), before, 'listings.json is exactly as committed');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  // Control: nothing leaves. 201 rows through the same kind of cache: two pages of rows and the empty page, read twice,
+  // every request at TK with no-cache; the plot is read and comes off for the cap.
+  const ok = tree(listings());
+  try {
+    const { status, out, stderr, asked } = await syncOverHttp(ok, tkList(), { headers: tkCache, front });
+    assert.equal(status, 0, stderr);
+    assert.deepEqual(asked.map((a) => a.offset), [0, PAGE_SIZE, PAGE_SIZE + 1, 0, PAGE_SIZE, PAGE_SIZE + 1]);
+    assert.equal(proxy.seen.length, 6);
+    assert.ok(proxy.seen.every((s) => !s.replayed && s.cacheControl === 'no-cache' && s.pragma === 'no-cache'), JSON.stringify(proxy.seen));
+    assert.match(out, /sync: 201 API rows in 2 pages \(read twice\), 2 matched/);
+    assert.match(out, /BONA-046 REMOVED — land at\/above the SAR 50,000,000 cap \(55,000,000 SAR eq\.\)/);
+    assert.deepEqual(read(ok).map((l) => l.id), ['BONA-T70']);
+  } finally { fs.rmSync(ok, { recursive: true, force: true }); }
 });
 
 // Owner decision 6 Dec 2026 on PR #108, "Stop the deploy": if any page of TK's list fails, the build fails and the live

@@ -290,12 +290,24 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true });
  * UTF-8`. Fix round after a43b7c5 (Codex finding 2, Claude must-fix 2): res.text() turned the bad bytes into U+FFFD,
  * so a later page whose plot id had one (0xFF, a cut 0xC3, an overlong "-") read as an id that matched no listing, and
  * the plot kept its committed price (exit 0).
+ * Every page is asked for fresh: no cache of fetch's own is used or filled (cache: 'no-store'), and any cache on the way
+ * is told to ask TK (Cache-Control: no-cache, and Pragma: no-cache for an HTTP/1.0 one). Codex review of PR #108 at
+ * c3d7f04: TK's handler answers Cache-Control: public, max-age=60 (tk src/public-properties.js), so a shared cache in
+ * front of TK (a CDN cache rule, a caching proxy) could answer fetchAllRows' second read from the first; the two reads
+ * then agree whatever TK's list did between them, and its change check is defeated (exit 0, an over-cap plot kept at its
+ * committed price). Not reachable on 7 Dec 2026: TK's answers carry cf-cache-status DYNAMIC (Cloudflare does not cache
+ * them).
  */
 export async function fetchJson(url, timeoutMs = TIMEOUT_MS) {
   const ac = new AbortController();
   const timer = setTimeout(() => ac.abort(), timeoutMs);
   try {
-    const res = await fetch(url, { redirect: 'manual', signal: ac.signal, headers: { accept: 'application/json', 'user-agent': 'bona-sync/1.0' } });
+    const res = await fetch(url, {
+      cache: 'no-store',
+      redirect: 'manual',
+      signal: ac.signal,
+      headers: { 'Cache-Control': 'no-cache', Pragma: 'no-cache', accept: 'application/json', 'user-agent': 'bona-sync/1.0' },
+    });
     if (res.status !== 200) {
       res.body?.cancel?.().catch(() => {});
       throw new Error(`HTTP ${res.status}`);
