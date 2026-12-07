@@ -55,10 +55,15 @@
     "distinctPieces": 41,
     "listingsCovered": 19
   },
-  "warnings": [],
+  "warnings": [
+    "tiktok feed: 2026-09-10 video then 2026-09-13 video — same format back to back",
+    "tiktok feed: 2026-10-05 carousel then 2026-10-07 carousel — same format back to back",
+    "instagram feed: 2026-09-13 video then 2026-09-15 video — same format back to back"
+  ],
   "notes": [
     "youtube: single-format, single-pillar channel (video / listings) — format mixing does not apply.",
-    "snapchat: single-format, single-pillar channel (video / listings) — format mixing does not apply."
+    "snapchat: single-format, single-pillar channel (video / listings) — format mixing does not apply.",
+    "2026-12-07: the 18 BONA-001 entries were removed after the listing sold (owner); the queue was not re-planned, so the warnings above are the adjacencies that removal left."
   ],
   "entries": [
     {

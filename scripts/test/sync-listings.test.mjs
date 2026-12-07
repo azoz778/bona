@@ -17,7 +17,7 @@ function tree(listings) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bona-sync-')));
   // The script's whole import chain. If any of these gains an import, the tests fail with
   // ERR_MODULE_NOT_FOUND naming the missing file (every test fails): add it to this list.
-  for (const f of ['scripts/sync-listings.mjs', 'scripts/curate/rules.mjs', 'src/lib/units-summary.mjs']) {
+  for (const f of ['scripts/sync-listings.mjs', 'scripts/curate/rules.mjs', 'scripts/curate/sold.mjs', 'scripts/curate/listings.source.mjs', 'src/lib/units-summary.mjs']) {
     fs.mkdirSync(path.join(dir, path.dirname(f)), { recursive: true });
     fs.copyFileSync(path.join(ROOT, f), path.join(dir, f));
   }
