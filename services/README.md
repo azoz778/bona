@@ -221,9 +221,11 @@ Returned inside `actions[].listing` and in the call context.
 }
 ```
 
-Prices come straight from `listings.json` through the same formatter as
-`src/lib/i18n.ts`. A listing with no printed price formats as "Price on request" /
-"السعر عند الطلب" — the API never estimates one (TAQEEM).
+Prices come from `listings.json` through the same formatter as `src/lib/i18n.ts`, with
+each listing's price and category as the live site shows them, and a listing on sale only
+when the site and `listings.json` both say so (`BONA_PUBLISHED_LISTINGS`, below). A listing
+with no printed price formats as "Price on request" / "السعر عند الطلب" — the API never
+estimates one (TAQEEM).
 
 ### Actions
 
@@ -373,10 +375,11 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_TOOL_TOKEN` | *(generated)* | 32 hex; gates `/v1/tools/*` and the webhook |
 | `BONA_ALLOW_QUERY_TOKEN` | `0` | `1` also accepts `?token=` on `/v1/tools/*` (the webhook always does) |
 | `BONA_TRUSTED_PROXY` | — | comma separated; addresses allowed to set `CF-Connecting-IP` |
-| `BONA_DATA` | `~/bona-data` | `bona.db`, `leads.jsonl`, `calls.jsonl`, `chats.jsonl` |
+| `BONA_DATA` | `~/bona-data` | `bona.db`, `leads.jsonl`, `calls.jsonl`, `chats.jsonl`, `published-listings.json` |
 | `BONA_DB_FILE` | `$BONA_DATA/bona.db` | the SQLite store (WAL; created 0600) |
 | `BONA_REPO` | `~/bona-bot` | checkout whose `src/data/listings.json` is served |
 | `BONA_INVENTORY_FILE` | — | overrides the two rules above outright |
+| `BONA_PUBLISHED_LISTINGS` | `1` when `NODE_ENV=production` (the VPS unit), else `0` | serve each listing's price and category from the live site's `/social-catalogue.json` on `BONA_SITE`, available only when the site and the committed file both say so (lib/published-listings.mjs); `0` is the kill switch |
 | `BONA_CORS_ORIGINS` | site, Pages, localhost:4321 | comma separated |
 | `BONA_LEGACY_HOSTS` | `bona.azoz.uk` | comma separated; each is 301'd to `BONA_SITE`, path and query kept. Anything listed must also be routed to the tunnel via `BONA_EXTRA_HOSTNAMES` |
 | `BONA_RETELL_VOICE_AGENT_ID` / `_CHAT_AGENT_ID` | from `ids.json` | env wins |
@@ -417,6 +420,46 @@ WhatsApp-intake publish is being served within half a minute, without a restart.
 that it is re-read every 10 minutes anyway. A broken `listings.json` keeps the last good
 copy in memory; a *first* load that yields nothing makes `/health` answer
 `503 { ok: false, inventory: 0 }` rather than quietly serving an empty portfolio.
+
+The committed file is not what the site shows. The deploy (`deploy.yml`) runs
+`scripts/sync-listings.mjs` in the build runner — status, price and tour from TK's public
+list (every page), plots over the land cap or without a price it can read in full dropped —
+and builds the site from that copy; nothing is committed back. If any page of TK's list cannot
+be read (or does not add up, or the list moved while it was read), the sync exits 1 and the
+deploy stops before it builds, so the site and its catalogue stay as they were (owner
+decision, 6 Dec 2026). So with `BONA_PUBLISHED_LISTINGS` on,
+the API reads the live site's `/social-catalogue.json` (every built listing) at start and
+every 10 minutes (after a
+failure, the next request that comes 1 minute later or more tries again) and serves each
+committed listing the site lists, with the site's price and category (the category
+travels with the price: the validator checks the two together, and it is the section the site
+lists the listing in). Its status is `available` only when the site and the committed file
+both say so: a listing committed as sold or reserved keeps that status while the site has not
+rebuilt yet (a delayed or failed deploy), so it is not quoted and gets no viewing slot, and one
+committed as available that the site has off sale takes the site's status. Off sale on both
+sides, the committed status is kept (committed reserved, site sold: reserved; neither is
+quoted or booked). (So a listing committed as sold that TK puts
+back on sale stays off sale in the API until `listings.json` says available again.) A listing
+the site does not list is not served (taken off by the sync, or committed after the last build), nor is one the
+site lists under another type than the committed file (a type change one side has not caught up with: the site's
+price never goes out under another type). A catalogue is used whole or not at all: one with fewer
+than 24 or more than 80 listings (the validator's count), an id, a type or a price the site's
+validator refuses (a currency, period or Sakani price `validate.mjs` would not build) or a
+plot at or above the land cap is a failed refresh, and
+a committed plot is served only at a price under the cap (the rules are copied into `lib/published-listings.mjs`, since the VPS checkout has no
+`scripts/`; `scripts/test/published-listings-parity.test.mjs` holds them to the site's). The last
+good catalogue is kept in `$BONA_DATA/published-listings.json` (id, status, category, type
+and price only), and a restart starts from it, so a plot the site took off stays off while the site cannot be
+reached. With no catalogue yet and no kept one (the first start) it serves the file without
+its land plots until the site answers: a plot is the one kind the sync takes off (the land
+cap, no published price), and only the site knows which plots it shows. A failed refresh
+keeps the last good catalogue, but once no GET has confirmed it for 30 minutes (a kept one
+counts from its `savedAt`, which every good GET rewrites) its plots are held back the same way until the site answers again
+(a listing is served only when both sides give it the same type, so a plot by either side's type is held back);
+houses and apartments keep the last price the site showed (journal: `listings.published`,
+`listings.published_cached`, `listings.published_failed` with `serving` =
+`last_catalogue`, `last_catalogue_without_land` or `committed_file_without_land`,
+`listings.published_cache_failed`).
 
 ---
 
@@ -665,6 +708,7 @@ back, legacy path) the same commands are `systemctl --user …` / `journalctl --
 | `/health` says `retell: "error"` | Retell key or balance — `ssh hermes-vps sudo journalctl -u bona-api -n 50` |
 | Chat works, calls do not | mic permission in the browser, then the voice agent id in `ids.json` |
 | Dana quotes a property that is gone | `curl -s https://bona-api.azoz.uk/health \| jq .inventory`; the file reloads within 30 s of a publish |
+| Dana's price differs from the site's | `ssh hermes-vps sudo journalctl -u bona-api \| grep listings.published` (`_failed` names the reason); `curl -s https://bona-real-estate.com/social-catalogue.json \| jq '.listings[] \| select(.id=="BONA-005") \| .price'` is what she should quote |
 | No lead reached WhatsApp | the lead is still in `~/bona-data/leads.jsonl`; check `EVOLUTION_API_URL` reachability |
 | Tool webhooks 401 | `BONA_TOOL_TOKEN` changed after provisioning — re-run `provision.mjs` so the tools carry the new header |
 | `503 budget_exhausted` | the day's chat/call ceiling is spent; `ssh hermes-vps sudo journalctl -u bona-api \| grep budget.exhausted`, raise `BONA_MAX_*` if that is the answer |

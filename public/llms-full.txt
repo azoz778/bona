@@ -1,6 +1,6 @@
 # Bona (بونا) — full knowledge file
 
-Last generated: 2026-12-05. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
+Last generated: 2026-12-07. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
 
 ## What Bona is
 
@@ -46,7 +46,7 @@ Values:
 Team:
 - Abdulaziz Zaidan (عبدالعزيز زيدان) — Founder & Principal (المؤسس والشريك الرئيسي), REGA FAL licence 1100313556. Bona has no other agents; anyone else claiming to act for Bona should be verified on WhatsApp +966 57 626 7694.
 
-Key figures (as of 2026-12-05): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
+Key figures (as of 2026-12-07): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
 
 More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.com/ar/about/
 
@@ -77,8 +77,8 @@ More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.co
 ## Pages
 
 - [Bona Real Estate — Jeddah](https://bona-real-estate.com/): Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad. A REGA-licensed boutique brokerage — homes shown by appointment. WhatsApp +966 57 626 7694.
-- [Luxury Villas & Apartments for Sale in Jeddah](https://bona-real-estate.com/properties/): Browse Bona's portfolio: luxury villas, penthouses and apartments for sale and rent in Al Khalidiyah, North Obhur, Al Shati, Al Rawdah and Durrat Al Arous. Asking prices, no estimates.
-- [Luxury Houses & Villas in Jeddah](https://bona-real-estate.com/properties/houses/): Villas, mansions and duplexes represented by Bona in Al Shati, Al Khalidiyah, North Obhur and Durrat Al Arous, for sale and rent. Viewings by appointment.
+- [Luxury Villas & Apartments for Sale in Jeddah](https://bona-real-estate.com/properties/): Browse Bona's portfolio: luxury villas, penthouses and apartments for sale and rent in Al Khalidiyah, North Obhur, Al Shati and Al Rawdah. Asking prices, no estimates.
+- [Luxury Houses & Villas in Jeddah](https://bona-real-estate.com/properties/houses/): Villas, mansions and duplexes represented by Bona in Al Shati, Al Khalidiyah and North Obhur, for sale and rent. Viewings by appointment.
 - [Luxury Apartments & Penthouses in Jeddah](https://bona-real-estate.com/properties/apartments/): Apartments, penthouses and branded residences in Al Rawdah, Al Zahra, Al Salamah and on the Corniche, ready and off-plan. Floor plans and terms on request.
 - [Land & Plots for Sale in Jeddah](https://bona-real-estate.com/properties/land/): Residential plots and land represented by Bona in Jeddah, with plot size, zoning notes and satellite view. Asking prices only. Enquire with the reference.
 - [Villas & Homes for Sale in Jeddah](https://bona-real-estate.com/properties/for-sale/): Luxury villas, mansions, penthouses and apartments for sale in Jeddah's finest districts. Private viewings with Bona, a REGA-licensed brokerage.
@@ -162,13 +162,13 @@ Source: https://bona-real-estate.com/faq/#valuations · Arabic: https://bona-rea
 
 ### Which parts of Jeddah does Bona cover?
 
-Our portfolio concentrates on Jeddah's established northern and waterfront districts: Al Shati, Al Khalidiyah, Al Rawdah, Al Salamah, Al Nahda, Al Nuzhah, Al Zahra, Al Basateen, Al Murjan, North Obhur and Durrat Al Arous.
+Our portfolio concentrates on Jeddah's established northern and waterfront districts: Al Shati, Al Khalidiyah, Al Rawdah, Al Salamah, Al Nahda, Al Nuzhah, Al Zahra, Al Basateen, Al Murjan and North Obhur.
 
 We also represent homes in Riyadh, and an international portfolio in Dubai, Muscat, the Côte d'Azur and the Costa del Sol, sourced through partner brokerages.
 
 **أي مناطق جدة تغطيها بونا؟**
 
-تتركّز محفظتنا في أحياء جدة الشمالية والواجهة البحرية العريقة: الشاطئ، والخالدية، والروضة، والسلامة، والنهضة، والنزهة، والزهراء، والبساتين، والمرجان، وأبحر الشمالية، ودرة العروس.
+تتركّز محفظتنا في أحياء جدة الشمالية والواجهة البحرية العريقة: الشاطئ، والخالدية، والروضة، والسلامة، والنهضة، والنزهة، والزهراء، والبساتين، والمرجان، وأبحر الشمالية.
 
 كما نمثّل منازل في الرياض، ومحفظة دولية في دبي ومسقط والريفييرا الفرنسية وكوستا ديل سول، عبر شراكات مع مكاتب وساطة في تلك الأسواق.
 
@@ -282,45 +282,18 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-11-26): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. In short: the site is static and sets no cookies; enquiry forms open WhatsApp and nothing is stored by the site; analytics (GA4 / Meta Pixel) are built in but currently disabled; data subjects have PDPL rights of access, correction, deletion and consent withdrawal via WhatsApp +966 57 626 7694.
 
-## Listings (55 live)
+## Listings (54 live)
 
-Grouped by kind: Houses 19 · Apartments 27 · Land 9.
+Grouped by kind: Houses 18 · Apartments 27 · Land 9.
 
-## Houses (19) — https://bona-real-estate.com/properties/houses/
-
-### Private Beach Villa, Durrat Al Arous — فيلا بشاطئ خاص، درة العروس
-- ID: BONA-001 (ref VIL-013)
-- URL: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/ · Arabic: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/
-- Kind: House · Type: Villa · Category: For sale · Status: available
-- Location: Durrat Al Arous, Jeddah, Saudi Arabia (درة العروس، جدة)
-- Asking price: SAR 8,000,000
-- Specs: 5 bed, 8 bath, 537 m² built, 537 m² plot
-- Coordinates: 21.9458152, 38.9575876
-- Highlights: Direct beach access; Private pool facing the sea; Five master bedrooms; Private elevator; Panoramic sea views from every level; 537 sqm plot
-- المميزات: وصول مباشر إلى الشاطئ؛ مسبح خاص يطل على البحر؛ خمس غرف نوم رئيسية؛ مصعد خاص؛ إطلالات بحرية بانورامية من كل الطوابق؛ أرض بمساحة 537 متراً مربعاً
-- Listed: 2026-03-21
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04852_2_-8b7bbc.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04810-34922b.jpeg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04815-8e4c37de-63c764.jpeg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04808-c5bab7.jpeg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04787-08e5295a-732cd7.jpeg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/aiease_1771959761782-d416b6.jpg
-
-Set directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.
-
-Four master bedrooms and a kitchenette occupy the first floor. The roof level holds a fifth master bedroom with panoramic views of the beach, together with the maid's room and laundry. A private elevator serves every floor, and the house is fully air-conditioned.
-
-The plot measures 537 square metres, with finishes of a high standard throughout. It is a quiet, coastal address a short drive from the city.
-
-على الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.
-
-يضم الطابق الأول أربع غرف نوم رئيسية ومطبخاً صغيراً. وفي الطابق العلوي غرفة نوم رئيسية خامسة بإطلالة بانورامية على الشاطئ، إلى جانب غرفة الخادمة وغرفة الغسيل. يخدم مصعد خاص جميع الطوابق، والتكييف مركزي في كامل المنزل.
-
-تبلغ مساحة الأرض 537 متراً مربعاً، والتشطيبات على مستوى رفيع في كل التفاصيل. عنوان ساحلي هادئ على مسافة قصيرة بالسيارة من المدينة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Private%20Beach%20Villa%2C%20Durrat%20Al%20Arous%20(BONA-001).
+## Houses (18) — https://bona-real-estate.com/properties/houses/
 
 ### Contemporary Villa, Al Khalidiyah — فيلا عصرية، الخالدية
 - ID: BONA-005 (ref VIL-038)
 - URL: https://bona-real-estate.com/properties/contemporary-villa-al-khalidiyah/ · Arabic: https://bona-real-estate.com/ar/properties/contemporary-villa-al-khalidiyah/
 - Kind: House · Type: Villa · Category: For sale · Status: available
 - Location: Al Khalidiyah, Jeddah, Saudi Arabia (الخالدية، جدة)
-- Asking price: SAR 6,700,000
+- Asking price: SAR 7,150,000
 - Specs: 5 bed, 8 bath, 640 m² built, 375 m² plot
 - Coordinates: 21.560194, 39.133472
 - Highlights: Steps from Sari Street and Prince Sultan Road; Private pool with water features; Glass elevator to all floors; Five master bedrooms and a dedicated office; 640 sqm built-up area; Separate service kitchen

@@ -218,6 +218,17 @@ test('the homepage title names Bona Real Estate and Jeddah once; the hero keeps 
 });
 
 test('the land index names Jeddah in the title, H1 and description', () => {
+  // The land index is built only while the site lists a plot (src/pages/properties/[slug].astro: kindsPresent()), and
+  // the deploy's TK sync can take every plot off (TK sends no price for any of them, or prices them all over the cap).
+  // The site must still deploy then, without the index and without an llms.txt entry for it. Codex review of PR #108,
+  // fix round after 500a6c0 (finding 4): this test failed on such a build, stopped the deploy, and the old site went on
+  // listing the plots. validate.mjs keeps `kind` in step with `type`, so `kind` says which listings are plots.
+  if (!listingsSource.some((l) => l.kind === 'land')) {
+    for (const route of ['/properties/land/', '/ar/properties/land/']) assert.ok(!byRoute.has(route), `no plot is listed, yet ${route} was built`);
+    const llms = readFileSync(path.join(dist, 'llms.txt'), 'utf8');
+    assert.ok(!llms.includes(`${SITE}/properties/land/`), 'no plot is listed, yet llms.txt links the land index');
+    return;
+  }
   const en = page('/properties/land/');
   const ar = page('/ar/properties/land/');
   assert.equal(en.title, 'Land & Plots for Sale in Jeddah — Bona');

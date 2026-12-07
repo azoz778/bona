@@ -246,7 +246,7 @@ const flagIn = (dir, id) => {
 };
 
 test('validate.mjs (the deploy\'s last gate) fails a withdrawn listing, its public files, or a register-flagged one', () => {
-  const files = ['scripts/curate/validate.mjs', 'scripts/curate/rules.mjs', 'src/lib/units-summary.mjs', 'src/data/kind-map.json', 'src/data/listings.json', REGISTER];
+  const files = ['scripts/curate/validate.mjs', 'scripts/curate/rules.mjs', 'scripts/curate/sold.mjs', 'scripts/curate/listings.source.mjs', 'src/lib/units-summary.mjs', 'src/data/kind-map.json', 'src/data/listings.json', REGISTER];
   const current = json('src/data/listings.json').filter((l) => l.id !== W009.id);
   const write = (dir, listings) => fs.writeFileSync(path.join(dir, 'src/data/listings.json'), JSON.stringify(listings, null, 2));
   const dir = tree(files, { publicListings: false });
@@ -279,7 +279,7 @@ test('validate.mjs (the deploy\'s last gate) fails a withdrawn listing, its publ
 test('validate.mjs fails the public files of an intake listing caught by name, or by a register flag with no slug', () => {
   // Both are committed by hand without build.mjs (the deploy never runs it): listings.json never names
   // them, so only the inbox record says which public/listings/<slug>/ belongs to a withdrawn listing.
-  const files = ['scripts/curate/validate.mjs', 'scripts/curate/rules.mjs', 'src/lib/units-summary.mjs', 'src/data/kind-map.json', 'src/data/listings.json', 'scripts/curate/inbox', REGISTER];
+  const files = ['scripts/curate/validate.mjs', 'scripts/curate/rules.mjs', 'scripts/curate/sold.mjs', 'scripts/curate/listings.source.mjs', 'src/lib/units-summary.mjs', 'src/data/kind-map.json', 'src/data/listings.json', 'scripts/curate/inbox', REGISTER];
   const dir = tree(files, { publicListings: false });
   const inbox = (l) => fs.writeFileSync(path.join(dir, 'scripts/curate/inbox', `${l.slug}.json`), JSON.stringify(l, null, 2));
   const assets = (slug) => {
@@ -321,7 +321,7 @@ test('validate.mjs fails the public files of an intake listing caught by name, o
 });
 
 const BUILD_FILES = [
-  'scripts/curate/build.mjs', 'scripts/curate/listings.source.mjs', 'scripts/curate/rooms.mjs', 'scripts/curate/rules.mjs',
+  'scripts/curate/build.mjs', 'scripts/curate/listings.source.mjs', 'scripts/curate/rooms.mjs', 'scripts/curate/rules.mjs', 'scripts/curate/sold.mjs',
   'scripts/curate/licences.json', 'scripts/curate/inbox', 'scripts/tk-gallery-data.json', 'scripts/tk-public-properties.snapshot.json',
   'src/data/site.json', 'src/data/kind-map.json', 'src/data/district-pins.json', 'src/lib/units-summary.mjs', REGISTER,
 ];

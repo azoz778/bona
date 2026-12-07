@@ -18,7 +18,7 @@ const kianBuilding = (n, district) => ({ name: { en: `Kian Al-Masiah — Buildin
 export const LISTINGS = [
   // ───────────────────────────── BUY ─────────────────────────────
   {
-    slug: 'private-beach-villa-durrat-al-arous', sourceRef: 'VIL-013', status: 'available', category: 'buy', type: 'villa', featured: true,
+    slug: 'private-beach-villa-durrat-al-arous', sourceRef: 'VIL-013', status: 'sold', category: 'buy', type: 'villa', featured: false, // sold (owner, 2026-12-07)
     title: { en: 'Private Beach Villa, Durrat Al Arous', ar: 'فيلا بشاطئ خاص، درة العروس' },
     location: loc({ en: 'Durrat Al Arous', ar: 'درة العروس' }),
     price: { amount: 8000000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -125,7 +125,7 @@ export const LISTINGS = [
     slug: 'contemporary-villa-al-khalidiyah', sourceRef: 'VIL-038', status: 'available', category: 'buy', type: 'villa', featured: true,
     title: { en: 'Contemporary Villa, Al Khalidiyah', ar: 'فيلا عصرية، الخالدية' },
     location: loc({ en: 'Al Khalidiyah', ar: 'الخالدية' }),
-    price: { amount: 6700000, currency: 'SAR', from: false, period: null, onRequest: false },
+    price: { amount: 7150000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: 5, baths: 8, areaSqm: 640, plotSqm: 375, yearBuilt: null, floors: 3 },
     folder: 'ultra-modern-luxury-villa-al-khalidiyah',
     images: [[16, 'facade_night'], [25, 'pool_night'], [8, 'pool'], [2, 'entrance'], [74, 'hall'], [78, 'living'], [82, 'kitchen'], [96, 'staircase'], [45, 'bathroom'], [88, 'terrace']],
