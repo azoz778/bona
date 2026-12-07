@@ -1,9 +1,11 @@
 // @ts-check
+import { readFileSync } from 'node:fs';
 import { copyFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
+import { pruneUnpublishedAssets } from './scripts/curate/published-assets.mjs';
 
 /**
  * @astrojs/sitemap emits `sitemap-index.xml` (+ `sitemap-0.xml`), and robots.txt points there —
@@ -31,6 +33,30 @@ const sitemapAlias = {
   },
 };
 
+/**
+ * public/ is copied into dist/ whole, so the satellite stills of every curated plot (public/land/), published or not,
+ * and the social cards of a listing the deploy's TK sync took off (public/social/property/<id>/) went out to GitHub
+ * Pages, where anyone with the URL could fetch them (Codex review of PR #108). This removes from dist/ every such file of
+ * a listing that is not in the listings.json the build read (scripts/curate/published-assets.mjs); they stay in public/.
+ * test/published-assets.test.mjs checks dist/ before the deploy uploads it.
+ */
+/** The project root (astro:config:done), where src/data/listings.json is. */
+let projectRoot = /** @type {URL | null} */ (null);
+/** @type {import('astro').AstroIntegration} */
+const publishedAssetsOnly = {
+  name: 'bona:published-assets-only',
+  hooks: {
+    'astro:config:done': ({ config }) => { projectRoot = config.root; },
+    'astro:build:done': async ({ dir, logger }) => {
+      // Deliberately uncaught, like the alias above: a build that cannot read its listings or remove a file fails.
+      if (!projectRoot) throw new Error('bona:published-assets-only: no project root');
+      const listings = JSON.parse(readFileSync(new URL('./src/data/listings.json', projectRoot), 'utf8'));
+      const gone = pruneUnpublishedAssets(fileURLToPath(dir), listings);
+      logger.info(`${gone.length} file(s) of listings not on the site left out of dist/${gone.length ? `: ${gone.join(', ')}` : ''}`);
+    },
+  },
+};
+
 export default defineConfig({
   site: 'https://bona-real-estate.com',
   output: 'static',
@@ -54,6 +80,7 @@ export default defineConfig({
       i18n: { defaultLocale: 'en', locales: { en: 'en', ar: 'ar' } },
     }),
     sitemapAlias,
+    publishedAssetsOnly,
   ],
   vite: {
     plugins: [tailwindcss()],

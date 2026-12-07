@@ -155,6 +155,11 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     dataDir,
     dbFile: env.BONA_DB_FILE ?? path.join(dataDir, 'bona.db'),
     inventoryFile: resolveInventoryFile(env),
+    // Serve each listing's price and category as the live site shows them, available only when the committed file
+    // agrees (lib/published-listings.mjs): the deploy's TK sync updates the site, never the committed listings.json.
+    // On by default where the service runs (the VPS unit sets NODE_ENV=production), off in tests and the eval;
+    // BONA_PUBLISHED_LISTINGS=0 is the kill switch.
+    publishedListings: truthy(env.BONA_PUBLISHED_LISTINGS, env.NODE_ENV === 'production'),
     // The site's own origin is always allowed, whatever the allowlist says: browser routes
     // are now origin-checked fail-closed, so a domain move that outran BONA_CORS_ORIGINS
     // would 403 every event, every enquiry and the whole concierge.
@@ -244,7 +249,7 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
 export function redacted(cfg) {
   return {
     port: cfg.port, host: cfg.host, siteUrl: cfg.siteUrl, publicApi: cfg.publicApi,
-    dataDir: cfg.dataDir, inventoryFile: cfg.inventoryFile, origins: cfg.origins,
+    dataDir: cfg.dataDir, inventoryFile: cfg.inventoryFile, publishedListings: cfg.publishedListings === true, origins: cfg.origins,
     legacyHosts: cfg.legacyHosts,
     retellMock: cfg.retellMock, hasRetellKey: Boolean(cfg.retellApiKey),
     hasToolToken: Boolean(cfg.toolToken), allowQueryToken: cfg.allowQueryToken,

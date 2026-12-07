@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { applyPublished } from './published-listings.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 /** `services/api/lib` → repo root of this worktree. */
@@ -47,6 +48,11 @@ export function kindOf(listing) {
   if (listing?.kind && KINDS.includes(listing.kind)) return listing.kind;
   return KIND_BY_TYPE[String(listing?.type ?? '').toLowerCase()] ?? 'house';
 }
+
+/** A land plot by its kind or by its type (scripts/curate/rules.mjs isLandKind): either one is enough to hold it back. */
+const isPlot = (listing) => kindOf(listing) === 'land' || KIND_BY_TYPE[String(listing?.type ?? '').toLowerCase()] === 'land';
+/** served()'s view key while the published feed has no catalogue. */
+const NO_CATALOGUE = 'none';
 
 const TYPE_LABELS = {
   villa: { en: 'Villa', ar: 'فيلا' }, apartment: { en: 'Apartment', ar: 'شقة' },
@@ -516,8 +522,18 @@ export function readInventoryFile(file) {
  * `ok()` is false when the very first load produced no listings at all (missing file,
  * broken JSON, or a publisher caught mid-write): serving an empty portfolio quietly
  * is worse than saying the service is degraded.
+ *
+ * `published` (lib/published-listings.mjs, BONA_PUBLISHED_LISTINGS): what is served is
+ * then what the live site shows: each listing the site lists, with the site's price and
+ * category (the deploy's TK sync never writes them back to the file), and available only
+ * when the site and the file both say so (applyPublished: a listing committed as sold or
+ * reserved stays so until the site has rebuilt), and only when the file and the site give it
+ * the same type. Until the first
+ * catalogue arrives (and with no cache from before a restart), the file without its land
+ * plots; while the catalogue is stale (no GET has confirmed it lately), that catalogue
+ * without its land plots. `ok()` still speaks for the file.
  */
-export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reloadMs = RELOAD_MS, statMs = STAT_MS, now = () => Date.now(), read = readInventoryFile } = {}) {
+export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reloadMs = RELOAD_MS, statMs = STAT_MS, now = () => Date.now(), read = readInventoryFile, published = null } = {}) {
   let listings = [];
   let loaded = false;
   let loadedAt = 0;
@@ -555,23 +571,51 @@ export function createInventory({ file, siteUrl = 'https://bona.azoz.uk', reload
     return listings;
   }
 
+  /** The file's listings as the site shows them (see `published` above), rebuilt only when either side changed. */
+  let view = null;
+  let viewOf = null;
+  let viewVersion = null;
+  function served() {
+    const raw = maybeReload();
+    if (!published) return raw;
+    const byId = published.current() ?? null;
+    // No catalogue yet (the first start, no cache, the site not answered or not reachable): the file without its land.
+    // Codex review of PR #108, round 2: serving the whole file then quoted a plot the deploy's sync had taken off the
+    // site for crossing the land cap. A plot is the one kind a TK change takes off; only the site knows which it shows.
+    // Round 3: the same for a catalogue no GET has confirmed for MAX_AGE_MS (stale()): the site may have taken a plot
+    // off since, so the plots are held back; houses and apartments keep the last price the site showed. applyPublished
+    // serves a listing only when its committed type is the catalogue's (fix round after 278bf0b, Codex item 1), so a plot
+    // by the catalogue's type is one by the committed type here too (fix round after 44a1881, Codex finding 2, Claude
+    // must-fix: a listing the catalogue lists as land at SAR 49,000,000 and the file as a villa was served, by its id and
+    // in search; it is now held back fresh or stale).
+    const stale = byId !== null && published.stale?.() === true;
+    const key = byId ? `${published.version()}${stale ? ':stale' : ''}` : NO_CATALOGUE;
+    if (view === null || viewOf !== raw || viewVersion !== key) {
+      const shown = byId ? applyPublished(raw, byId) : raw;
+      view = byId && !stale ? shown : shown.filter((l) => !isPlot(l));
+      viewOf = raw;
+      viewVersion = key;
+    }
+    return view;
+  }
+
   return {
     file,
     siteUrl,
     get lastError() { return lastError; },
     /** False while the first load has produced nothing — `/health` answers 503. */
     ok() { return maybeReload().length > 0 || !firstLoadEmpty; },
-    all() { return maybeReload(); },
-    count() { return maybeReload().length; },
+    all() { return served(); },
+    count() { return served().length; },
     reload: load,
-    search(q) { return search(maybeReload(), q); },
-    find(ref) { return findOne(maybeReload(), ref); },
+    search(q) { return search(served(), q); },
+    find(ref) { return findOne(served(), ref); },
     card(listing) { return toCard(listing, { siteUrl }); },
     /** `{ assistant: true }`: the brain route's row (PR-B4); otherwise today's. */
     row(listing, { assistant = false } = {}) { return toToolRow(listing, { siteUrl, assistant }); },
     /** The listing with exactly this id or slug, or null (no loose title match). */
-    exact(ref) { return exactListing(maybeReload(), ref); },
+    exact(ref) { return exactListing(served(), ref); },
     /** listing_details (PR-B4): one published listing by its exact id or slug, in `lang`; `{ found: false }` otherwise. */
-    details(ref, lang = 'en') { return listingDetails(exactListing(maybeReload(), ref), lang, { siteUrl }); },
+    details(ref, lang = 'en') { return listingDetails(exactListing(served(), ref), lang, { siteUrl }); },
   };
 }
