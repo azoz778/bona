@@ -669,6 +669,16 @@ test('T28 addBrainSpend adds to both spend counters in SQL (value = value + micr
   s.close();
 });
 
+test('T28 fix round (Codex item 5): a stored counter with an embedded NUL byte is junk to the brain (0), so the add starts the period at micro and never carries its numeric prefix', () => {
+  const { s, team } = teamHarness();
+  for (const junk of ['2026-11-27:150000000\u0000x', '2026-11-27:150000000\u0000', '2026-11-27:15\u000000000000']) {
+    s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_day', ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(junk);
+    s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_month', ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(junk.replace('2026-11-27', '2026-11'));
+    assert.deepEqual(team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 7 }), { dayMicro: 7, monthMicro: 7 }, JSON.stringify(junk));
+  }
+  s.close();
+});
+
 test('T28 addBrainSpend is both counters or neither: a month write the database refuses rolls the day back', () => {
   const { s, team } = teamHarness();
   team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 1_000 });

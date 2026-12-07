@@ -89,6 +89,13 @@ code merges inert; with the switch off the chat routes are the Retell path above
   on counted spend before the bill gets there, never after it. One request in flight at a Riyadh midnight (or month
   end) counts in the day (or month) it was sent in. WhatsApp and email count what each answer's usage says, as
   before.
+  An add that answers without both totals, or whose totals reach the counter's 15-digit cap, counts as a refusal
+  (nothing is sent); a model the price table does not list has no real maximum, so the website never sends it
+  (`brain.meter_failed {kind:"price"}`); a month alert already due goes out on the next website turn even after a save
+  error or a restart. **Accepted limit (owner, 7 Dec 2026):** WhatsApp's and email's own spend write
+  (`flushSpend`) is an absolute write of `<period>:<total>` from its own read, and is unchanged. bona-api is one
+  process with one synchronous SQLite connection, so a stale read cannot sit between a read and a write; a second
+  process or connection writing the same counters could undo a website charge. Revisit if that ever changes.
 - **Restart**: nothing to restore. A request in flight is already in the counters at its most, so a restart or a
   crash (the shutdown exits after 5 s and may cut requests OpenAI still bills) leaves it counted once, in its own day
   and month.

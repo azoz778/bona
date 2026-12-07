@@ -16,6 +16,9 @@ export const PRICES = Object.freeze({
 
 const DEAREST = Object.values(PRICES).reduce((a, b) => (Math.max(b.input, b.write) + b.output > Math.max(a.input, a.write) + a.output ? b : a));
 
+/** True for a model the table lists (the website's meter needs a real price: it counts the most a request can cost). */
+export const isPriced = (model) => Object.hasOwn(PRICES, model);
+
 export const priceFor = (model) => PRICES[model] ?? DEAREST;
 
 const count = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);

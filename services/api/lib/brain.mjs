@@ -106,7 +106,7 @@ import { requestBody, parseCompletion, assistantMessage, safetyIdentifier, cache
 import { toolsFor, routeToolNames, schemaArgNames } from './brain/tool-schemas.mjs';
 import { loadPrompts, systemPrompt, contextNote, clientTurn, PROMPT_DIR, CHANNEL_SECTIONS } from './brain/prompt.mjs';
 import { minimise as defaultMinimise, minimiseParts } from './brain/minimise.mjs';
-import { costMicroUsd as defaultCost } from './brain/prices.mjs';
+import { costMicroUsd as defaultCost, isPriced } from './brain/prices.mjs';
 
 export const KEY_NAME = 'BONA_OPENAI_API_KEY';
 export const KEY_FILE_NAME = 'bona-brain.env';
@@ -586,6 +586,8 @@ export function createBrain(deps = {}) {
   function shareGate(share, micro) {
     const cur = readSpend(now());
     if (!cur.readable) return 'budget';
+    // A month alert already due (a crash or a refused save between a count and its alert) goes out on the next website turn.
+    monthAlert(cur);
     return reachesShare(cur, share, micro) ? 'budget' : null;
   }
   /**
@@ -605,9 +607,17 @@ export function createBrain(deps = {}) {
     } else {
       if (typeof team.addBrainSpend !== 'function') return false;
       try {
-        cur = { ...p, ...team.addBrainSpend({ day: p.day, month: p.month, micro, by: 'system' }) };
+        const r = team.addBrainSpend({ day: p.day, month: p.month, micro, by: 'system' });
+        // The add counts only when it answers both totals, each holding this request in full and below the counter's cap
+        // (a counter at the cap takes part of it): anything else is a refusal (an add that answers nothing counted nothing).
+        const took = (v) => Number.isSafeInteger(v) && v >= micro && v < CAP_MICRO;
+        if (!r || !took(r.dayMicro) || !took(r.monthMicro)) throw new Error('add_refused');
+        cur = { ...p, dayMicro: r.dayMicro, monthMicro: r.monthMicro };
       } catch {
         say({ level: 'error', evt: 'brain.meter_failed', kind: 'write' });
+        // A charge that committed before the throw is in the counters: its month alert still goes out.
+        const seen = readSpend(now());
+        if (seen.readable) monthAlert(seen);
         return false;
       }
       monthAlert(cur);
@@ -642,6 +652,11 @@ export function createBrain(deps = {}) {
     const web = ctx.route === 'web';
     let most = 0;
     if (web) {
+      // A model the price table does not list has no real maximum (it would be priced as the dearest listed one): not sent.
+      if (!isPriced(model)) {
+        say({ level: 'error', evt: 'brain.meter_failed', kind: 'price' });
+        return fail('budget');
+      }
       most = mostMicro(model, boundsOf(payload, body));
       if (ctx.share && shareGate(ctx.share, most)) return fail('budget');
       if (!countMost(most, ctx.share)) return fail('budget');

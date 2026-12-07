@@ -104,6 +104,7 @@ const ADD_SPEND_SQL = `INSERT INTO settings (key, value, updated, updated_by) VA
     value = CASE
       WHEN substr(settings.value, 1, length($period) + 1) = $period || ':'
         AND length(settings.value) BETWEEN length($period) + 2 AND length($period) + 16
+        AND length(CAST(settings.value AS BLOB)) = length(settings.value)
         AND substr(settings.value, length($period) + 2) NOT GLOB '*[^0-9]*'
       THEN $period || ':' || min(CAST(substr(settings.value, length($period) + 2) AS INTEGER) + CAST($micro AS INTEGER), ${MAX_SPEND_MICRO})
       ELSE excluded.value END,

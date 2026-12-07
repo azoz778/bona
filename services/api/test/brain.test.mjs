@@ -811,6 +811,66 @@ test('T28 simplified: a website request whose count the store refuses, or whose 
   assert.equal((await n.brain.turn(turnArgs())).ok, true);
 });
 
+test('T28 fix round (Codex item 2): a store whose add answers without both totals (false, null, undefined, {}, a NaN or a string total) did not count the request: it is never sent (budget), and WhatsApp still answers', async () => {
+  for (const [label, answer] of [['false', false], ['null', null], ['undefined', undefined], ['empty object', {}], ['NaN totals', { dayMicro: NaN, monthMicro: NaN }], ['string totals', { dayMicro: '5', monthMicro: '5' }], ['one total', { dayMicro: 5 }]]) {
+    const h = harness({ script: [reply('WhatsApp answers.')] });
+    h.team.addBrainSpend = () => answer;
+    assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget', `${label}: not sent`);
+    assert.equal(h.calls.length, 0, label);
+    assert.deepEqual(h.logs.filter((e) => e.evt === 'brain.meter_failed'), [{ level: 'error', evt: 'brain.meter_failed', kind: 'write' }], label);
+    assert.equal((await h.brain.turn(turnArgs())).ok, true, `${label}: WhatsApp still answers`);
+  }
+});
+
+test('T28 fix round (Codex item 4): counters one micro-USD below the 15-digit cap take only part of a request: it is never sent (budget), whatever the stops are', async () => {
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '2200000000', BONA_BRAIN_MONTH_STOP_USD: '2200000000' }, script: [reply('Here is one home.')] });
+  h.team.setSetting('brain_usd_day', '2026-11-26:999999999999998');
+  h.team.setSetting('brain_usd_month', '2026-11:999999999999998');
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(h.calls.length, 0, 'never sent');
+});
+
+test('T28 fix round (Codex item 3): a charge that committed and then threw still sends the month alert; a restart with the alert due and the website share reached sends it once, on the first website turn', async () => {
+  const probe = harness({ script: [reply('Here is one home.', TINY)] });
+  await probe.brain.turn(webArgs({ spendShare: 0.5 }));
+  const one = mostOf(probe.calls[0]);
+  const alertUsd = (one / 1.1 / 1e6).toFixed(6); // one request's most is above 100% of it
+  const h = harness({ env: { BONA_BRAIN_MONTH_ALERT_USD: alertUsd }, script: [reply('Here is one home.', TINY)] });
+  const real = h.team.addBrainSpend;
+  const added = [];
+  h.team.addBrainSpend = (a) => { real(a); added.push(a.micro); throw new Error('disk I/O error'); };
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(h.alerts.filter((a) => a.code === 'brain_spend').map((a) => a.meta), [{ level: 100 }], 'the committed charge crossed the alert: sent');
+  assert.equal(h.team.getSetting('brain_month_alerted'), '2026-11:100');
+  // Restart: the stored month total is at the alert, the marker still at 80, the website share already reached.
+  const r = harness({ env: { BONA_BRAIN_MONTH_ALERT_USD: '40', BONA_BRAIN_MONTH_STOP_USD: '80' }, script: [reply('Here is one home.', TINY)] });
+  r.team.setSetting('brain_usd_month', '2026-11:40100000');
+  r.team.setSetting('brain_month_alerted', '2026-11:80');
+  const again = r.rebuild();
+  const levels = () => r.alerts.filter((a) => a.code === 'brain_spend').map((a) => a.meta);
+  assert.equal((await again.turn(webArgs({ spendShare: 0.5 }))).code, 'budget', 'the share is reached');
+  assert.equal(r.calls.length, 0);
+  assert.deepEqual(levels(), [{ level: 100 }], 'the alert due is sent');
+  assert.equal(r.team.getSetting('brain_month_alerted'), '2026-11:100');
+  assert.equal((await again.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.deepEqual(levels(), [{ level: 100 }], 'once');
+});
+
+test('T28 fix round (Codex item 6): a website request on a model the price table does not list has no real maximum: never sent, nothing counted (budget); WhatsApp meters it as on main; a listed model is sent', async () => {
+  const env = { BONA_BRAIN_MODEL: 'gpt-unlisted-9', BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10' };
+  const w = harness({ env, script: [reply('Here is one home.')] });
+  assert.equal((await w.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(w.calls.length, 0, 'never sent');
+  assert.deepEqual(counters(w), ['', ''], 'nothing counted');
+  assert.deepEqual(w.logs.filter((e) => e.evt === 'brain.meter_failed'), [{ level: 'error', evt: 'brain.meter_failed', kind: 'price' }]);
+  const wa = harness({ env, script: [reply('WhatsApp answers.')] });
+  assert.equal((await wa.brain.turn(turnArgs())).ok, true, 'WhatsApp is sent as on main');
+  assert.equal(microToday(wa), costMicroUsd('gpt-unlisted-9', { in: 10_000, cached: 8_000, out: 300 }), 'and metered as on main');
+  const ok = harness({ script: [reply('Here is one home.')] });
+  assert.equal((await ok.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true, 'a listed model is sent');
+});
+
 test('T28 simplified: a website request in flight at a Riyadh midnight counts in the day and month it was sent in (the owner-accepted bound); its answer after midnight takes nothing from and adds nothing to the new day or month', async () => {
   const g = gated();
   const h = harness({ script: [g.after(reply('Here is one home.')), reply('WhatsApp answers.')] });
