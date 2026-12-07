@@ -8,6 +8,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { soldInSource } from './sold.mjs';
 import { forbiddenHits, HYPE, imageFocusProblems, isLandPublic, isLocalSrc, isPublishable, LAND_PRICE_CAP, faqProblems, licenceProblems, LISTING_ID_RE, loadRegisterWithdrawals, localFilesOf, LOCAL_LAND_STILL, LOCAL_LISTING_THUMB, modelsProblems, photoNoteProblems, projectFactsProblems, sarAmount, seoTitleProblems, subsidisedPriceProblems, unitsSheetProblems, videoEntryProblems, withdrawnAdvertising, withdrawnInboxListings, withdrawnNotice, WITHDRAWN_ADVERTISING } from './rules.mjs';
 
 function matterportIdOf(value) {
@@ -221,6 +222,10 @@ for (const l of data) {
   } else if (!isPublishable(l)) {
     err(id, 'this listing is withheld from the public site by owner decision (scripts/curate/rules.mjs) — re-run scripts/curate/build.mjs');
   }
+  // A curated listing the owner marked sold in listings.source.mjs (sold.mjs): the deploy's sync copies TK's
+  // status, and TK may still say available, so a stale row would otherwise go back on the site.
+  const sold = soldInSource(l);
+  if (sold) err(id, `marked ${sold} in scripts/curate/listings.source.mjs — re-run scripts/curate/build.mjs`);
   // Same for land (owner rule 2026-09-06, cap SAR 50,000,000; a plot with no published price is
   // off-market too) — the deploy's sync can move a price, so the rule is checked here as well.
   if (!isLandPublic(l)) {

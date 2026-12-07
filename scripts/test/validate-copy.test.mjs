@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { ORDINARY_COPY } from './ordinary-copy-fixture.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
-const FILES = ['scripts/curate/validate.mjs', 'scripts/curate/rules.mjs', 'src/lib/units-summary.mjs', 'src/data/kind-map.json', 'src/data/listings.json'];
+const FILES = ['scripts/curate/validate.mjs', 'scripts/curate/rules.mjs', 'scripts/curate/sold.mjs', 'scripts/curate/listings.source.mjs', 'src/lib/units-summary.mjs', 'src/data/kind-map.json', 'src/data/listings.json'];
 
 // Under ~/.cache, not os.tmpdir(): /tmp is RAM on this host.
 const TMP_BASE = path.join(os.homedir(), '.cache', 'bona-tests');

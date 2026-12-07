@@ -18,6 +18,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { isLandKind, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, modelsProblems, SAR_RATE, sarAmount, subsidisedPriceProblems, withdrawnAdvertising } from './curate/rules.mjs';
+import { soldInSource } from './curate/sold.mjs';
 
 const API = process.env.TK_PUBLIC_API || 'https://dashboard.azoz.uk/api/public/properties';
 /** Per page. */
@@ -648,19 +649,22 @@ async function main() {
   // over its cap, and the daily deploy runs this script and then builds WITHOUT re-running
   // scripts/curate/build.mjs — so without this, a sync would quietly republish what the rule
   // exists to hide. (Codex review 2026-09-08: land was missing.) The same goes for a listing whose
-  // advertising permission was withdrawn (rules.mjs, or a flag in the review register), and for a plot
-  // TK now prices in another currency at or over the cap (heldOff, landCurrencyHold above).
+  // advertising permission was withdrawn (rules.mjs, or a flag in the review register), for a plot
+  // TK now prices in another currency at or over the cap (heldOff, landCurrencyHold above), and for a curated
+  // listing the owner marked sold in listings.source.mjs while TK still lists it as available (sold.mjs).
   const withdrawals = loadRegisterWithdrawals(ROOT);
-  const overCap = listings.filter((l) => heldOff.has(l.id) || !isPublishable(l, withdrawals) || !isLandPublic(l));
+  const overCap = listings.filter((l) => heldOff.has(l.id) || !isPublishable(l, withdrawals) || !isLandPublic(l) || soldInSource(l));
   if (overCap.length) {
     for (const l of overCap) {
       const sar = sarAmount(l.price);
       const which = withdrawnAdvertising(l, withdrawals)
         ? 'advertising permission withdrawn'
-        : !isPublishable(l)
-          ? 'withheld from the public site by owner decision'
-          : heldOff.has(l.id) && isLandPublic(l)
-            ? heldOff.get(l.id)
+        : soldInSource(l)
+          ? `${soldInSource(l)} in scripts/curate/listings.source.mjs`
+          : !isPublishable(l)
+            ? 'withheld from the public site by owner decision'
+            : heldOff.has(l.id) && isLandPublic(l)
+              ? heldOff.get(l.id)
             : `land at/above the SAR ${LAND_PRICE_CAP.toLocaleString('en-US')} cap (${sar === null ? 'no published price' : `${Math.round(sar).toLocaleString('en-US')} SAR eq.`})`;
       changes.push(`${l.id} REMOVED — ${which}`);
     }
