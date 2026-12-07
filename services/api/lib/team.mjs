@@ -353,9 +353,9 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
    * Adds `micro` (micro-USD) to both restart-safe spend counters, `brain_usd_day` for `day` and `brain_usd_month` for
    * `month`, in ONE transaction, each with one SQL statement that adds to the stored value (ADD_SPEND_SQL), never a
    * read in code and a write after it, so no stale read can undo it (T28: the website chat counts each request at its
-   * most before it is sent, lib/brain.mjs). Both counters take it or neither does. A counter that holds another day or
-   * month, or a value that is not `<period>:<digits>`, starts this period at `micro`, as the brain reads it (0); a
-   * total stops at 15 digits. Returns the new totals { dayMicro, monthMicro }. Only route web calls it: WhatsApp and
+   * most before it is sent, lib/brain.mjs). Both counters take it or neither does: an add that would bring either to the
+   * 15-digit cap is refused whole (TeamError spend_cap, nothing written). A counter that holds another day or
+   * month, or a value that is not `<period>:<digits>`, starts this period at `micro`, as the brain reads it (0). Returns the new totals { dayMicro, monthMicro }. Only route web calls it: WhatsApp and
    * email keep their own save (setSetting).
    */
   function addBrainSpend({ day, month, micro, by = null } = {}) {
@@ -364,7 +364,13 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     const parts = [['brain_usd_day', String(day ?? '')], ['brain_usd_month', String(month ?? '')]];
     for (const [key, period] of parts) if (!SETTINGS_ALLOWED[key].test(`${period}:${add}`)) throw new TeamError('bad_setting_value');
     const ts = now();
-    const values = transaction(() => parts.map(([key, period]) => prep(ADD_SPEND_SQL).get({ key, period, micro: add, ts, by }).value), { immediate: true });
+    const values = transaction(() => {
+      const out = parts.map(([key, period]) => prep(ADD_SPEND_SQL).get({ key, period, micro: add, ts, by }).value);
+      // A total at the cap was clipped by the statement (or is the cap): the request is refused whole, so the throw rolls
+      // both counters back and neither is charged (Codex 2, 7 Dec: the other counter used to keep its part).
+      for (const v of out) if (Number(/:(\d{1,15})$/.exec(String(v))?.[1]) >= MAX_SPEND_MICRO) throw new TeamError('spend_cap');
+      return out;
+    }, { immediate: true });
     const [dayMicro, monthMicro] = values.map((v, i) => {
       const m = /:(\d{1,15})$/.exec(String(v));
       if (!m || !SETTINGS_ALLOWED[parts[i][0]].test(String(v))) throw new TeamError('bad_setting_value');

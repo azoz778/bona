@@ -470,7 +470,7 @@ export function createApp(options = {}) {
       if (code === 'brain_out' && (meta?.code === 'quota' || meta?.code === 'auth')) deferredBrainOut = { code, meta: { code: meta.code }, push: true };
       return;
     }
-    deliverBrainAlert(code, meta);
+    return deliverBrainAlert(code, meta);
   };
   // This process's first models probe has answered (r5): until then a RESTORED hold waits (a 200 drops it).
   let probeAnswered = false;
@@ -486,8 +486,11 @@ export function createApp(options = {}) {
     deliverBrainAlert(code, meta, { push });
   };
   function deliverBrainAlert(code, meta, { push = false } = {}) {
-    try { notes?.alert?.(code, meta); } catch (err) { log({ level: 'error', evt: 'brain.alert_failed', code: String(code), name: loggableName(err) }); }
+    let queued = true;
+    try { notes?.alert?.(code, meta); } catch (err) { queued = false; log({ level: 'error', evt: 'brain.alert_failed', code: String(code), name: loggableName(err) }); }
     if (code === 'brain_out' && (push || meta?.code === 'quota' || meta?.code === 'auth')) alerts.notifyOwners?.({ reason: 'brain' });
+    // false when the owner note could not be queued: the website's month alert keeps itself due then (brain.webMonthAlert).
+    return queued;
   }
   brain = options.brain ?? createBrain({
     cfg, runTool: (name, envelope) => runBrainTool(name, envelope), team, fetchImpl, now: clock, log, alert: brainAlert,
@@ -1449,7 +1452,11 @@ export function createApp(options = {}) {
     }
     if (body.locale) session.locale = asLocale(body.locale);
     if (body.page !== undefined && body.page !== null) session.pagePath = pagePathOf(body.page);
-    if (webShareReached()) throw aiUnavailable();
+    if (webShareReached()) {
+      // A month alert that is due still goes out on a refused turn (Codex 1, fix round 2); never a reason to fail it.
+      try { brain.webAlert?.(); } catch { /* best effort */ }
+      throw aiUnavailable();
+    }
     const sid = session.sessionId;
     session.inFlight = true;
     session.turns += 1;

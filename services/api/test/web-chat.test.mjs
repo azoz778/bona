@@ -545,6 +545,45 @@ test('switch on: the website stops at half of the brain\'s day or month $ stop, 
   }
 });
 
+/* ---------------- the month alert on a refused website turn (Codex 1 and 3, fix round 2) ---------------- */
+
+const alertRows = (app) => app.db.db.prepare("SELECT dedupe_key, status FROM owner_notes WHERE dedupe_key LIKE 'al:brain_spend:%'").all();
+const MONTH_ALERT_RIG = { realBrain: true, config: { brainMonthAlertUsd: 40, brainMonthStopUsd: 80, brainDayStopUsd: 1000 } };
+/** $40.10 counted in the month (above the $40 alert, above half of the $80 stop), the 80% marker already set. */
+const dueAlertState = (app) => {
+  app.team.setSetting('brain_usd_month', '2026-12:40100000');
+  app.team.setSetting('brain_month_alerted', '2026-12:80');
+};
+
+test('fix round 2 (Codex 1): a month alert that is due goes out on a website message the spend limit refuses (HTTP 503), once', async () => {
+  await withWeb(MONTH_ALERT_RIG, async ({ app, open, say, ai }) => {
+    dueAlertState(app);
+    const { sessionId } = await open();
+    const a = await say(sessionId, 'hello');
+    assert.equal(a.status, 503, 'the website limit is reached');
+    assert.equal(ai.calls.length, 0, 'no model call');
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:100', 'the alert due was sent');
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1);
+    assert.equal((await say(sessionId, 'again')).status, 503);
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'once');
+  });
+});
+
+test('fix round 2 (Codex 3): a month alert whose owner note could not be queued keeps its marker back, and goes out on the next website message once the store works', async () => {
+  await withWeb(MONTH_ALERT_RIG, async ({ app, open, say }) => {
+    dueAlertState(app);
+    app.db.db.exec(`CREATE TRIGGER refuse_note BEFORE INSERT ON owner_notes BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'hello')).status, 503);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:80', 'the marker did not advance: no note was queued');
+    assert.deepEqual(alertRows(app), []);
+    app.db.db.exec('DROP TRIGGER refuse_note');
+    assert.equal((await say(sessionId, 'hello again')).status, 503);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:100');
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'the alert went out');
+  });
+});
+
 /* ---------------- the transcript ---------------- */
 
 test('switch on: /v1/chat/end writes the chat to chats.jsonl once (engine brain, the transcript), with no Retell call', async () => {

@@ -105,6 +105,19 @@ code merges inert; with the switch off the chat routes are the Retell path above
   `tel:` link).
 - **Alerts**: with the switch on the brain counts as in use, so an outage alert reaches the owner (note and push).
 - **Transcript**: `chats.jsonl` gets one line per finished chat (`engine:"brain"`, §8 data files).
+- **Month alert**: a month alert that is due also goes out on a website message the website's spend limit refuses
+  (the handler asks the brain first, `webAlert`), and when its owner note could not be queued the website path puts the
+  marker back, so the next website message sends it again. WhatsApp's own save path (`monthAlert` after `flushSpend`)
+  still sets the marker before the note is queued: a failed queue there loses that alert (already so on main; to fix in
+  its own PR).
+- **Counter cap**: an add that would bring the day or the month counter to 999,999,999,999,999 micro-USD is refused whole
+  (`spend_cap`): neither counter is charged and nothing is sent.
+- **Before the website chat is switched on** (owner list, 7 Dec; PR-D3 is the planned privacy PR):
+  1. The privacy notice (`src/data/privacy.json`, both languages) still says website messages and voice go to Retell.
+     With the switch on, the chat text goes to OpenAI directly and the browser voice control is gone: rewrite the
+     notice before the switch (PR-D3).
+  2. The VPS listing inventory has no Pages publication filter.
+  3. The reply guard passes bare amounts under 100,000.
 
 ---
 

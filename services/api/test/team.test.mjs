@@ -624,7 +624,7 @@ test('brain_usd_day / brain_usd_month take only YYYY-MM-DD:<int> / YYYY-MM:<int>
   s.close();
 });
 
-test('T28 addBrainSpend adds to both spend counters in SQL (value = value + micro), one transaction: a new period or an unreadable value starts at micro, a total stops at 15 digits, a stale read cannot undo it', () => {
+test('T28 addBrainSpend adds to both spend counters in SQL (value = value + micro), one transaction: a new period or an unreadable value starts at micro, a total never reaches 15 digits, a stale read cannot undo it', () => {
   const { s, team, tick } = teamHarness();
   const add = (micro, day = '2026-11-27', month = '2026-11') => team.addBrainSpend({ day, month, micro, by: 'system' });
   assert.deepEqual(add(170_000), { dayMicro: 170_000, monthMicro: 170_000 }, 'no row yet: the period starts at micro');
@@ -647,10 +647,10 @@ test('T28 addBrainSpend adds to both spend counters in SQL (value = value + micr
     s.db.prepare("UPDATE settings SET value = ? WHERE key = 'brain_usd_day'").run(junk);
     assert.equal(add(3, '2026-12-01', '2026-12').dayMicro, 3, `"${junk}" starts the day at micro`);
   }
-  // The 15-digit cap.
+  // The 15-digit cap: an add that would reach it is refused whole (the next test).
   team.setSetting('brain_usd_day', '2026-12-01:999999999999990');
-  assert.equal(add(70, '2026-12-01', '2026-12').dayMicro, 999_999_999_999_999);
-  assert.equal(team.getSetting('brain_usd_day'), '2026-12-01:999999999999999');
+  assert.equal(codeOf(() => add(70, '2026-12-01', '2026-12')), 'spend_cap');
+  assert.equal(team.getSetting('brain_usd_day'), '2026-12-01:999999999999990', 'nothing written');
   tick(1);
   // Refused before anything is written: a bad amount or period.
   const before = [team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')];
@@ -676,6 +676,26 @@ test('T28 fix round (Codex item 5): a stored counter with an embedded NUL byte i
     s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_month', ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(junk.replace('2026-11-27', '2026-11'));
     assert.deepEqual(team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 7 }), { dayMicro: 7, monthMicro: 7 }, JSON.stringify(junk));
   }
+  s.close();
+});
+
+test('T28 fix round 2 (Codex 2): an add that would reach the 15-digit cap in either counter is refused whole (spend_cap): neither counter is written', () => {
+  const { s, team } = teamHarness();
+  const CAP = 999_999_999_999_999;
+  for (const [label, day, month] of [
+    ['day one below the cap', `2026-11-27:${CAP - 1}`, '2026-11:1000'],
+    ['month one below the cap', '2026-11-27:1000', `2026-11:${CAP - 1}`],
+    ['both at the cap', `2026-11-27:${CAP}`, `2026-11:${CAP}`],
+  ]) {
+    team.setSetting('brain_usd_day', day);
+    team.setSetting('brain_usd_month', month);
+    assert.equal(codeOf(() => team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 170_880, by: 'system' })), 'spend_cap', label);
+    assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], [day, month], `${label}: nothing written`);
+  }
+  // Just below the cap on both: taken in full.
+  team.setSetting('brain_usd_day', `2026-11-27:${CAP - 10}`);
+  team.setSetting('brain_usd_month', `2026-11:${CAP - 10}`);
+  assert.deepEqual(team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 9 }), { dayMicro: CAP - 1, monthMicro: CAP - 1 });
   s.close();
 });
 

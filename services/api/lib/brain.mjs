@@ -587,8 +587,33 @@ export function createBrain(deps = {}) {
     const cur = readSpend(now());
     if (!cur.readable) return 'budget';
     // A month alert already due (a crash or a refused save between a count and its alert) goes out on the next website turn.
-    monthAlert(cur);
+    webMonthAlert(cur);
     return reachesShare(cur, share, micro) ? 'budget' : null;
+  }
+  /**
+   * The month alert as the website path sends it (monthAlert is WhatsApp's and stays main's): the same levels and the same
+   * marker, but when the sink reports that it could not queue the owner note (it answers false or throws) the marker
+   * goes back to what it was, so the next website turn sends the alert again instead of losing it for the month.
+   */
+  function webMonthAlert(cur) {
+    const level = cur.monthMicro >= usd.alert * 1e6 ? 100 : cur.monthMicro >= usd.alert * 0.8 * 1e6 ? 80 : 0;
+    if (!level) return;
+    const levelOf = (v) => { const m = /^(\d{4}-\d{2}):(80|100)$/.exec(String(v ?? '')); return m && m[1] === cur.month ? Number(m[2]) : 0; };
+    const was = { memory: state.spend.alerted, marker: team ? setting('brain_month_alerted') : null };
+    if (level <= Math.max(team ? levelOf(was.marker) : 0, levelOf(was.memory))) return;
+    state.spend.alerted = `${cur.month}:${level}`; // recorded before it is sent, as monthAlert does (never sent twice)
+    store('brain_month_alerted', `${cur.month}:${level}`);
+    let sent = false;
+    try { sent = alert('brain_spend', { level }) !== false; } catch { sent = false; }
+    if (sent) return;
+    say({ level: 'error', evt: 'brain.alert_unsent', code: 'brain_spend', alertLevel: level });
+    state.spend.alerted = was.memory;
+    if (team) store('brain_month_alerted', typeof was.marker === 'string' ? was.marker : '');
+  }
+  /** The website's refused turn (index.mjs, at the website's spend limit) still sends a month alert that is due. */
+  function webAlert() {
+    const cur = readSpend(now());
+    if (cur.readable) webMonthAlert(cur);
   }
   /**
    * Counts a website request at its most (`micro`) before it is sent: true when both counters took it and their new
@@ -617,10 +642,10 @@ export function createBrain(deps = {}) {
         say({ level: 'error', evt: 'brain.meter_failed', kind: 'write' });
         // A charge that committed before the throw is in the counters: its month alert still goes out.
         const seen = readSpend(now());
-        if (seen.readable) monthAlert(seen);
+        if (seen.readable) webMonthAlert(seen);
         return false;
       }
-      monthAlert(cur);
+      webMonthAlert(cur);
     }
     return !(share && reachesShare(cur, share, 0));
   }
@@ -1142,6 +1167,6 @@ export function createBrain(deps = {}) {
 
   return {
     get configured() { return configured; },
-    turn, classify, probe, health, ops,
+    turn, classify, probe, health, ops, webAlert,
   };
 }

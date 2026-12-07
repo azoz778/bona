@@ -830,6 +830,16 @@ test('T28 fix round (Codex item 4): counters one micro-USD below the 15-digit ca
   assert.equal(h.calls.length, 0, 'never sent');
 });
 
+test('T28 fix round 2 (Codex 2): a day counter one micro-USD below the cap refuses the request whole: not sent, and neither counter is charged (no unequal charge)', async () => {
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '2200000000', BONA_BRAIN_MONTH_STOP_USD: '2200000000' }, script: [reply('Here is one home.')] });
+  h.team.setSetting('brain_usd_day', '2026-11-26:999999999999998');
+  h.team.setSetting('brain_usd_month', '2026-11:1000');
+  const before = counters(h);
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(h.calls.length, 0, 'never sent');
+  assert.deepEqual(counters(h), before, 'neither counter moved');
+});
+
 test('T28 fix round (Codex item 3): a charge that committed and then threw still sends the month alert; a restart with the alert due and the website share reached sends it once, on the first website turn', async () => {
   const probe = harness({ script: [reply('Here is one home.', TINY)] });
   await probe.brain.turn(webArgs({ spendShare: 0.5 }));
