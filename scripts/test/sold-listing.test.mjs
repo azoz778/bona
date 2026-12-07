@@ -150,7 +150,13 @@ test('validate.mjs (the deploy\'s last gate) refuses a restored BONA-001 row', a
 test('sync-listings.mjs drops a restored BONA-001 row although TK still lists VIL-013 as available', async () => {
   const snapshot = json('scripts/tk-public-properties.snapshot.json');
   assert.match(String(snapshot.data.find((r) => r.id === 'VIL-013')?.status), /^available$/i, 'the case this guards: TK says available');
-  const server = http.createServer((req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(snapshot)));
+  // TK's list is paged ({ data, limit, offset, count }) and the sync reads it page after page to an empty page.
+  const server = http.createServer((req, res) => {
+    const q = new URL(req.url, 'http://127.0.0.1').searchParams;
+    const limit = Number(q.get('limit')), offset = Number(q.get('offset'));
+    const data = snapshot.data.slice(offset, offset + limit);
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ data, limit, offset, count: data.length }));
+  });
   let dir = null;
   try { // the server is closed and the tree removed whatever fails, so a broken fixture cannot hang the run
     await new Promise((resolve, reject) => { server.once('error', reject); server.listen(0, '127.0.0.1', resolve); });

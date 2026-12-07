@@ -742,16 +742,17 @@ test('fetchJson asks for every page of both reads fresh: cache no-store, Cache-C
  * max-age=60) and replays it to a later request for the same URL, unless that request says no-cache (Cache-Control
  * no-cache, no-store or max-age=0, or Pragma: no-cache with no Cache-Control; RFC 9111 5.2.1, 5.4), which goes to the
  * origin and refreshes the copy. `seen` records each request: its URL, its Cache-Control and Pragma, and whether the cache
- * answered it (`replayed`). Resolves to { url (the base), seen, close() }.
+ * answered it (`replayed`). Resolves to { url (the base), seen, close() }. With `ignoreDirectives` the cache never looks at a
+ * request's directives (Cloudflare's cache does not either): it replays by URL alone.
  */
-async function cachingProxy(origin) {
+async function cachingProxy(origin, { ignoreDirectives = false } = {}) {
   const kept = new Map();
   const seen = [];
   const server = createServer(async (req, res) => {
     const cc = req.headers['cache-control'];
     const directives = String(cc ?? '').toLowerCase().split(',').map((d) => d.trim());
-    const fresh = directives.some((d) => d === 'no-cache' || d === 'no-store' || d === 'max-age=0')
-      || (cc == null && /\bno-cache\b/i.test(String(req.headers.pragma ?? '')));
+    const fresh = !ignoreDirectives && (directives.some((d) => d === 'no-cache' || d === 'no-store' || d === 'max-age=0')
+      || (cc == null && /\bno-cache\b/i.test(String(req.headers.pragma ?? ''))));
     const copy = kept.get(req.url);
     const replayed = !fresh && copy != null && Date.now() < copy.until;
     seen.push({ url: req.url, cacheControl: cc, pragma: req.headers.pragma, replayed });
@@ -775,7 +776,7 @@ async function cachingProxy(origin) {
 }
 
 /** TK at its page size behind `cachingProxy`: 200 rows, then plot LND-006 at SAR 55m; R-5 leaves after request 1. */
-async function tkBehindCache() {
+async function tkBehindCache(proxyOptions) {
   const rows = [...tkRows(PAGE_SIZE), { id: 'LND-006', status: 'available', price: 'SAR 55,000,000', currency: 'SAR' }];
   const tk = tkPages(rows);
   let requests = 0;
@@ -784,7 +785,7 @@ async function tkBehindCache() {
     const body = await tk.fetchPage(new URL(req.url, 'http://127.0.0.1').href);
     res.writeHead(200, { 'content-type': 'application/json', 'cache-control': 'public, max-age=60' }).end(JSON.stringify(body)); // TK's header
   });
-  const proxy = await cachingProxy(origin.url);
+  const proxy = await cachingProxy(origin.url, proxyOptions);
   return { api: `${proxy.url}/p`, asked: tk.asked, seen: proxy.seen, close: async () => { await proxy.close(); await origin.close(); } };
 }
 
@@ -794,7 +795,9 @@ async function tkBehindCache() {
 test('behind the cache-replay fake: requests without no-cache read a stale second read; fetchJson\'s reach TK and fail the call', async () => {
   const plain = await tkBehindCache();
   try {
-    const rows = await fetchAllRows(plain.api, { fetchPage: async (url) => (await fetch(url)).json() }); // no no-cache
+    // no no-cache, and no `fresh` parameter either: this is the request fetchJson sent before the no-cache fix
+    const unkeyed = (url) => { const u = new URL(url); u.searchParams.delete('fresh'); return u.href; };
+    const rows = await fetchAllRows(plain.api, { fetchPage: async (url) => (await fetch(unkeyed(url))).json() });
     assert.equal(rows.length, PAGE_SIZE);
     assert.ok(!rows.some((r) => r.id === 'LND-006'), 'the plot is read on neither read');
     assert.deepEqual(plain.seen.map((s) => s.replayed), [false, false, true, true], 'the second read is the first, replayed by the cache');
@@ -810,6 +813,20 @@ test('behind the cache-replay fake: requests without no-cache read a stale secon
       assert.equal(s.pragma, 'no-cache', s.url);
     }
   } finally { await fresh.close(); }
+});
+
+// A cache that ignores request directives (Cloudflare's does) replays by URL alone, so no-cache cannot reach TK through it.
+// Every page request therefore carries a parameter no earlier request had: a different URL is a different cache entry.
+test('behind a cache that ignores request directives: a unique parameter on every page request still reaches TK and fails the call', async () => {
+  const f = await tkBehindCache({ ignoreDirectives: true });
+  try {
+    await assert.rejects(fetchAllRows(f.api), /^Error: TK's list changed while it was read: a second read of its 1 page listed other rows$/);
+    assert.deepEqual(f.seen.map((s) => s.replayed), [false, false, false, false], 'the cache answered none of them');
+    assert.deepEqual(f.asked.map((a) => a.offset), [0, PAGE_SIZE, 0, PAGE_SIZE], 'every request reached TK');
+    const fresh = f.seen.map((s) => new URL(s.url, 'http://x').searchParams.get('fresh'));
+    assert.ok(fresh.every((v) => v && v.length >= 16), 'each request has a fresh parameter');
+    assert.equal(new Set(fresh).size, fresh.length, 'no two requests share one');
+  } finally { await f.close(); }
 });
 
 test('fetchAllRows: a source that cannot page (a data: URL) is the whole list in one request, a bare array or { data }', async () => {

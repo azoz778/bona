@@ -14,6 +14,7 @@
 // only when the validator's price rules still pass for that listing (priceProblems).
 // virtualTourUrl is filled from the API's `virtual_tour_url` only when the local value is null
 // (a non-null local value is never overwritten, and an empty API value never clears ours).
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -292,7 +293,9 @@ const UTF8 = new TextDecoder('utf-8', { fatal: true });
  * so a later page whose plot id had one (0xFF, a cut 0xC3, an overlong "-") read as an id that matched no listing, and
  * the plot kept its committed price (exit 0).
  * Every page is asked for fresh: no cache of fetch's own is used or filled (cache: 'no-store'), and any cache on the way
- * is told to ask TK (Cache-Control: no-cache, and Pragma: no-cache for an HTTP/1.0 one). Codex review of PR #108 at
+ * is told to ask TK (Cache-Control: no-cache, and Pragma: no-cache for an HTTP/1.0 one). Those headers are only a request:
+ * a cache may ignore them (Cloudflare's does), so what keeps one from answering is readPages' unique `fresh` parameter on
+ * every page's URL, which no earlier request had (a cache keys by URL). Codex review of PR #108 at
  * c3d7f04: TK's handler answers Cache-Control: public, max-age=60 (tk src/public-properties.js), so a shared cache in
  * front of TK (a CDN cache rule, a caching proxy) could answer fetchAllRows' second read from the first; the two reads
  * then agree whatever TK's list did between them, and its change check is defeated (exit 0, an over-cap plot kept at its
@@ -431,6 +434,9 @@ async function readPages(api, fetchPage, pageSize, maxPages) {
     const u = new URL(api);
     u.searchParams.set('limit', String(pageSize));
     u.searchParams.set('offset', String(offset));
+    // A cache can ignore the request's no-cache (Cloudflare's does), but it keys by URL: a parameter no earlier request
+    // had makes every request a cache miss. TK ignores parameters it does not know.
+    u.searchParams.set('fresh', randomUUID());
     let json;
     try { json = await fetchPage(u.href); } catch (e) { throw fail(e instanceof Error ? e.message : String(e)); }
     if (Array.isArray(json)) throw fail("a bare list, not TK's paged answer { data, limit, offset, count }");
