@@ -150,10 +150,10 @@ export const ui = {
   clearFilters: s('Clear filters', 'مسح الخيارات'),
   forSaleTitle: s('Homes for sale', 'عقارات للبيع'),
   forSaleIntro: s('Villas, penthouses and apartments for sale in Jeddah and Riyadh, represented by Bona.', 'فلل وبنتهاوس وشقق للبيع في جدة والرياض، تمثّلها بونا.'),
-  forSaleMetaDesc: s('Villas, penthouses and apartments for sale in Jeddah and Riyadh, represented by Bona. Browse the homes on offer and enquire about any of them on WhatsApp.', 'فلل وبنتهاوس وشقق للبيع في جدة والرياض تمثّلها بونا. تصفّح العقارات المعروضة واستفسر عن أي منها مباشرة عبر واتساب أو الهاتف.'),
+  forSaleMetaDesc: s('Villas, apartments and land for sale in Jeddah, represented by Bona. Browse the homes and plots on offer and enquire about any of them on WhatsApp.', 'فلل وشقق وأراضٍ للبيع في جدة تمثّلها بونا. تصفّح العقارات المعروضة واستفسر عن أي منها مباشرة عبر واتساب أو الهاتف.'),
   forRentTitle: s('Homes for rent', 'عقارات للإيجار'),
   forRentIntro: s('Furnished and unfurnished residences to rent, chosen with the same care as the homes we sell.', 'مساكن للإيجار، مفروشة وغير مفروشة، اخترناها بالعناية نفسها التي نختار بها ما نبيعه.'),
-  forRentMetaDesc: s('Homes to rent, chosen with the same care as the homes Bona sells. Tell us on WhatsApp what you are looking for in Jeddah, and we will say when one fits.', 'مساكن للإيجار نختارها بالعناية نفسها التي نختار بها ما نبيعه. أخبرنا عبر واتساب بما تبحث عنه في جدة، وسنخبرك حين يتوفر ما يناسبك.'),
+  forRentMetaDesc: s('Homes to rent, chosen with the same care as the homes Bona sells. Tell us on WhatsApp what you are looking for in Jeddah and when you plan to move in.', 'مساكن للإيجار نختارها بالعناية نفسها التي نختار بها ما نبيعه. أخبرنا عبر واتساب بما تبحث عنه في جدة وبموعد انتقالك المتوقع.'),
   // EN names what the page's own intro is about — branded residences — which is also the query it
   // ranks ~22 for (Search Console, 2026-09-24). The Arabic title is untouched: its queries are project names.
   offPlanTitle: s('Off-plan and branded residences', 'مشاريع على الخارطة'),

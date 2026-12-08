@@ -267,7 +267,8 @@ test('every fixed page has a search description of 100–155 characters', () => 
   // Bing Webmaster (2026-12-08) flagged 13 category, contact and journal pages as "meta description too
   // short": they reused a one-line visible intro of 53–99 characters. Single listing pages (<body data-listing>)
   // are left out because their description comes from listing data the intake writes, and a data edit must
-  // never fail a deploy. 155 is the cap metaDescription() cuts at, so a longer string would ship with "…".
+  // never fail a deploy. metaDescription() cuts anything over 155 characters (ending it in "…"), so this check
+  // catches short descriptions; over-long source copy is caught by the source test below for property indexes.
   const fixed = indexable.filter((p) => !/<body[^>]*\sdata-listing="/.test(p.html));
   assert.ok(fixed.length >= 30, `expected at least 30 fixed pages, found ${fixed.length}`);
   const bad = fixed
@@ -280,17 +281,27 @@ test('every property index description is 100–155 characters, including indexe
   // /properties/buildings/ (and any other kind or category index) is built as soon as the intake publishes a
   // listing of that kind, so its description is checked from the source copy, not only from dist/.
   const src = readFileSync(path.join(root, 'src/lib/i18n.ts'), 'utf8');
-  const keys = ['propertiesMetaDesc', 'forSaleMetaDesc', 'forRentMetaDesc', 'offPlanMetaDesc', 'internationalMetaDesc',
-    'housesPageMetaDesc', 'apartmentsPageMetaDesc', 'landPageMetaDesc', 'buildingsPageMetaDesc'];
   const page = readFileSync(path.join(root, 'src/components/pages/PropertiesPage.astro'), 'utf8');
-  for (const key of keys) {
-    const m = src.match(new RegExp(`^  ${key}: s\\('([^']*)', '([^']*)'\\),$`, 'm'));
+  const str = "'((?:[^'\\\\]|\\\\.)*)'";
+  const wiring = {
+    forSaleMetaDesc: 'buy', forRentMetaDesc: 'rent', offPlanMetaDesc: "'off-plan'", internationalMetaDesc: 'international',
+    housesPageMetaDesc: 'house', apartmentsPageMetaDesc: 'apartment', landPageMetaDesc: 'land', buildingsPageMetaDesc: 'building',
+  };
+  for (const key of ['propertiesMetaDesc', ...Object.keys(wiring)]) {
+    const m = src.match(new RegExp(`^  ${key}: s\\(${str}, ${str}\\),$`, 'm'));
     assert.ok(m, `${key} is missing from src/lib/i18n.ts`);
     for (const [lang, text] of [['en', m[1]], ['ar', m[2]]]) {
-      assert.ok(text.length >= 100 && text.length <= 155, `${key} (${lang}) is ${text.length} chars`);
+      const len = text.replace(/\\(.)/g, '$1').length;
+      assert.ok(len >= 100 && len <= 155, `${key} (${lang}) is ${len} chars`);
     }
-    assert.ok(page.includes(`ui.${key}`), `PropertiesPage.astro does not use ui.${key}`);
   }
+  // Each index maps to its own description, and the <meta> description is built from those mappings.
+  for (const [key, entry] of Object.entries(wiring)) {
+    const esc = entry.replace(/[-']/g, (c) => `\\${c}`);
+    assert.match(page, new RegExp(`${esc}: \\{[^}]*\\bmeta: ui\\.${key} \\}`), `${entry} does not use ui.${key} as its meta`);
+  }
+  assert.match(page, /const metaDesc = metaDescription\(kind \? t\(kindCopy\[kind\]\.meta, locale\) : all \? t\(ui\.propertiesMetaDesc, locale\) : t\(copy\[category!\]\.meta, locale\)\);/);
+  assert.match(page, /<Base [^>]*description=\{metaDesc\}/);
 });
 
 test('the homepage meta description fits a conventional snippet and keeps the positioning', () => {
