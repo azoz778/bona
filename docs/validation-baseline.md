@@ -139,8 +139,10 @@ Gaps the baseline does not close (each is live-account or live-ops by nature):
    model); the baseline runs only its `--dry-run` shape test.
 4. The intake's AI steps (`claude -p`) have no offline oracle: a prompt change is checked by the contract tests
    on the response shape and by a `--dry-run` on a real PDF, by hand.
-5. The TK listings sync is non-fatal in the deploy (`|| echo "sync skipped"`), so a TK outage silently keeps
-   yesterday's listings; nothing local reproduces it.
+5. The TK listings sync is fatal in the deploy (since 6 Dec 2026: a failed read exits 1 and the build job stops,
+   the live site stays as it was; `scripts/test/sync-listings.test.mjs` asserts `deploy.yml` has no fallback). The
+   gap is on the other side: nothing local reproduces the live TK read, so a TK outage shows up only as a red
+   deploy, and recovery is a person re-running the workflow once TK answers.
 6. `public/llms*.txt` can sit stale in git between deploys (see §1); harmless for the live site, confusing in a diff.
 7. The marketing integrations (Meta CAPI permission, Snap, TikTok, GA4 ingestion) are owner-side; the verifier
    is the only check and needs secrets.
