@@ -16,7 +16,7 @@ name: Two-model review gate
 # Limits and operating rules: docs/auto-merge.md.
 
 on:
-  issue_comment:
+  issue_comment: # zizmor: ignore[dangerous-triggers] owner-only job; checks out only the default branch's gate script, runs no PR code
     types: [created, edited, deleted]
 
 permissions:
