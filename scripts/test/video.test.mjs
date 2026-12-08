@@ -1,0 +1,516 @@
+// Voiced Arabic videos, PR-2: script lint, sources, timeline, ElevenLabs request, approval record
+// and the eligibility check. Fixtures and fixed dates only: nothing here reads
+// src/data/listings.json or touches the network. The ffmpeg smoke test is skipped without ffmpeg.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { REPO_ROOT } from '../social/lib/fonts.mjs';
+import { FFMPEG, FFPROBE } from '../social/lib/util.mjs';
+import {
+  captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256, spokenText, timeline,
+} from '../social/lib/video-script.mjs';
+import {
+  assertAllowed, elevenLabsEngine, loadApiKey, makeEngine, parseKeyFile, redact,
+} from '../social/lib/tts.mjs';
+import { buildApproval, fileSha256, videoEligibility } from '../social/lib/video-approval.mjs';
+import { approve } from '../social/approve-video.mjs';
+import { PALETTE, backdrop, isolateRuns } from '../social/lib/video-cards.mjs';
+import { renderVideo, probe } from '../social/make-video.mjs';
+import { site } from '../social/lib/listing.mjs';
+
+const policy = loadPolicy();
+const SCRIPT_A = path.join(REPO_ROOT, 'marketing/video/scripts/v-buyer-broker-licence.json');
+const SCRIPT_B = path.join(REPO_ROOT, 'marketing/video/scripts/v-district-north-obhur.json');
+const A = loadScript(SCRIPT_A);
+const clone = (x) => JSON.parse(JSON.stringify(x));
+const problems = (s) => scriptProblems(s, { policy, quotes: false });
+const has = (list, re) => list.some((p) => re.test(p));
+const NOW = new Date('2026-12-09T10:00:00Z');
+
+// ---------- policy and committed files ----------
+test('policy: ElevenLabs only, mon/wed/sat, 90 days, broker phrase matches site.json', () => {
+  assert.deepEqual(policy.tts.allowed, ['elevenlabs']);
+  assert.deepEqual(policy.days, ['mon', 'wed', 'sat']);
+  assert.equal(policy.validDays, 90);
+  assert.deepEqual(policy.kinds, ['district-guide', 'buyer-answer']);
+  assert.deepEqual(policyProblems(policy, site), []);
+  assert.equal(policy.disclosure.ar, 'التعليق الصوتي مُولَّد آلياً.');
+  assert.equal(policy.disclosure.en, 'AI-generated voice-over.');
+  assert.equal(policy.brokerPhrase.ar, 'عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)');
+  assert.equal(policy.brokerPhrase.en, 'through its licensed broker Abdulaziz Zaidan (FAL 1100313556)');
+});
+
+test('policy check names a broker phrase that lost the FAL number or the name', () => {
+  const bad = clone(policy);
+  bad.brokerPhrase.en = 'through its licensed broker';
+  assert.equal(policyProblems(bad, site).length, 2);
+});
+
+test('approvals.json stays empty: the owner approves after watching', () => {
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/approvals.json'), 'utf8')), {});
+});
+
+test('the two committed scripts lint clean and every quote is in its source', () => {
+  for (const f of [SCRIPT_A, SCRIPT_B]) {
+    const s = loadScript(f);
+    assert.deepEqual(scriptProblems(s, { policy }), [], f);
+    assert.deepEqual(quoteProblems(s), [], f);
+    assert.equal(path.basename(f), `${s.id}.json`);
+  }
+});
+
+test('committed scripts: the voice never speaks a digit, a URL, a Latin word or an id', () => {
+  for (const f of [SCRIPT_A, SCRIPT_B]) {
+    for (const l of loadScript(f).lines) {
+      const say = spokenText(l);
+      assert.doesNotMatch(say, /[0-9٠-٩]/, say);
+      assert.doesNotMatch(say, /[A-Za-z]/, say);
+    }
+  }
+  const four = A.lines[3];
+  assert.match(four.ar, /rega\.gov\.sa/);
+  assert.doesNotMatch(four.say, /rega|gov/);
+  const five = A.lines[4];
+  assert.match(five.ar, /1100313556/);
+  assert.doesNotMatch(five.say, /1100313556/);
+  assert.match(five.say, /عبدالعزيز زيدان/);
+});
+
+test('committed scripts show no property: no id, price, area or per-ad licence talk', () => {
+  for (const f of [SCRIPT_A, SCRIPT_B]) {
+    const all = JSON.stringify(loadScript(f));
+    assert.doesNotMatch(all, /BONA-|SAR|ريال|متر مربع|m²|properties\//);
+  }
+});
+
+// ---------- lint ----------
+test('lint refuses a licence claim for Bona itself', () => {
+  for (const claim of ['تحمل رخصة بونا من الهيئة', 'ترخيص بونا ساري', 'بونا مرخّصة رسمياً', "Bona's licence is valid", 'Bona holds a licence', 'Bona is a licensed agency']) {
+    const s = clone(A);
+    s.lines[0].ar = claim;
+    s.lines[0].en = claim;
+    assert.ok(has(problems(s), /claims Bona holds a licence/), `${claim} -> ${problems(s).join(' | ')}`);
+  }
+  const s = clone(A);
+  s.lines[1].ar = 'رخصة بونا هي فال';
+  assert.ok(has(problems(s), /claims Bona holds a licence/));
+  const e = clone(A);
+  e.lines[1].en = "Bona's licence number is FAL";
+  assert.ok(has(problems(e), /claims Bona holds a licence/));
+});
+
+test('lint refuses the FAL number without the broker name', () => {
+  const s = clone(A);
+  s.caption.ar = 'رقم فال 1100313556';
+  assert.ok(has(problems(s), /FAL number without the broker/));
+  const ok = clone(A);
+  ok.caption.ar = 'عبدالعزيز زيدان فال 1100313556';
+  assert.ok(!has(problems(ok), /FAL number without the broker/));
+});
+
+test('lint refuses the licence placeholder and the free-valuation phrase', () => {
+  const s = clone(A);
+  s.lines[0].ar = 'رقم الترخيص {{AD_LICENCE}}';
+  assert.ok(has(problems(s), /placeholder|AD_LICENCE/));
+  const t = clone(A);
+  t.caption.ar = 'احصل على تقييم مجاني';
+  assert.ok(has(problems(t), /caption ar: .*forbidden|Valuers/));
+});
+
+test('district and buyer videos refuse ids, prices, areas and per-ad licence explanations', () => {
+  const cases = [
+    ['شاهد BONA-015 الآن', /names a listing/],
+    ['شقة في الزهراء بسعر مناسب', /price or currency/],
+    ['بمبلغ 2000000 ريال', /price or currency/],
+    ['مساحتها 200 متر مربع', /floor-area/],
+    ['كل إعلان يحتاج ترخيص الإعلان الخاص به', /per-advert licences/],
+    ['every advert needs its own advertising licence', /per-advert licences/],
+  ];
+  for (const [txt, re] of cases) {
+    const s = clone(A);
+    s.lines[2].ar = txt; s.lines[2].say = 'نص بلا أرقام';
+    s.lines[2].sources = [{ ref: 'src/data/faq.json#licence', quote: 'x' }];
+    assert.ok(has(problems(s), re), `${txt} -> ${problems(s).join(' | ')}`);
+  }
+});
+
+test('lint requires a source on a line with a digit, a URL or an authority name', () => {
+  const s = clone(A);
+  s.lines[3].sources = [];
+  assert.ok(has(problems(s), /line 4: has a digit, a URL or an authority name and needs a source/));
+  const t = clone(A);
+  t.lines[0].ar = 'اسأل الهيئة العامة للعقار';
+  t.lines[0].sources = [];
+  assert.ok(has(problems(t), /line 1: .*needs a source/));
+  const c = clone(A);
+  c.caption.sources = [];
+  assert.ok(has(problems(c), /caption: .*needs sources/));
+});
+
+test('lint refuses a digit, a URL or a Latin word in the voice text', () => {
+  for (const [say, re] of [['الرقم 1100313556', /digit/], ['موقع rega.gov.sa', /URL|Latin/], ['اسم Bona', /Latin/]]) {
+    const s = clone(A);
+    s.lines[4].say = say;
+    assert.ok(has(problems(s), re), say);
+  }
+  const noSay = clone(A);
+  delete noSay.lines[3].say;
+  assert.ok(has(problems(noSay), /line 4: the voice text has/), 'no "say" means the on-screen text is spoken');
+});
+
+test('lint refuses a walkthrough clearly, and a listingId on the supported kinds', () => {
+  const w = clone(A);
+  w.kind = 'walkthrough'; w.listingId = 'BONA-015';
+  const p = problems(w);
+  assert.equal(p.length, 1);
+  assert.match(p[0], /"walkthrough" is not supported yet/);
+  const l = clone(A);
+  l.listingId = 'BONA-015';
+  assert.ok(has(problems(l), /listingId must be null/));
+  const k = clone(A);
+  k.kind = 'market-update';
+  assert.ok(has(problems(k), /kind must be one of/));
+});
+
+test('lint refuses an engine the policy does not allow, and a script with no hashtags', () => {
+  for (const engine of ['azure', 'edge-tts', 'piper', 'fal']) {
+    const s = clone(A);
+    s.voice.engine = engine;
+    assert.ok(has(problems(s), /is not allowed/), engine);
+  }
+  const h = clone(A);
+  h.caption.hashtags = [];
+  assert.ok(has(problems(h), /hashtags/));
+});
+
+// ---------- sources ----------
+function sourceRoot() {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-video-src-'));
+  for (const f of ['src/data/faq.json', 'src/data/journal.json', 'src/data/site.json', 'scripts/social/lib/editorial.mjs', 'scripts/social/make-approval-packages.mjs', 'marketing/video/policy.json']) {
+    fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
+    fs.copyFileSync(path.join(REPO_ROOT, f), path.join(root, f));
+  }
+  fs.mkdirSync(path.join(root, 'marketing/video/scripts'), { recursive: true });
+  for (const f of [SCRIPT_A, SCRIPT_B]) fs.copyFileSync(f, path.join(root, 'marketing/video/scripts', path.basename(f)));
+  return root;
+}
+
+test('changing a cited quote in a temporary source invalidates the video', () => {
+  const root = sourceRoot();
+  try {
+    assert.deepEqual(quoteProblems(A, root), []);
+    const faq = path.join(root, 'src/data/faq.json');
+    fs.writeFileSync(faq, fs.readFileSync(faq, 'utf8').replaceAll('سجل الهيئة العامة للعقار', 'سجل الهيئة'));
+    const q = quoteProblems(A, root);
+    assert.ok(q.some((x) => /faq\.json#licence/.test(x)), q.join('|'));
+    // a .mjs block: edit the cited editorial item
+    const ed = path.join(root, 'scripts/social/lib/editorial.mjs');
+    fs.writeFileSync(ed, fs.readFileSync(ed, 'utf8').replace('اسأل عن رقم فال', 'اسأل عن الرقم'));
+    assert.ok(quoteProblems(A, root).some((x) => /edu-broker-licence/.test(x)));
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a quote must sit inside the cited item, not just anywhere in the file', () => {
+  const root = sourceRoot();
+  try {
+    const s = clone(A);
+    // a phrase that exists in the FAQ, but in the "contact" item, cited as "licence"
+    s.lines[5].sources = [{ ref: 'src/data/faq.json#licence', quote: 'واتساب أسرع وسيلة' }];
+    assert.ok(quoteProblems(s, root).length === 1);
+    s.lines[5].sources = [{ ref: 'src/data/faq.json#nope', quote: 'x' }];
+    assert.match(quoteProblems(s, root)[0], /source item missing/);
+    s.lines[5].sources = [{ ref: '../outside.json#a', quote: 'x' }];
+    assert.match(quoteProblems(s, root)[0], /outside the repository/);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+// ---------- caption ----------
+test('caption: script words, then the broker line, then the AI-voice line last', () => {
+  for (const f of [SCRIPT_A, SCRIPT_B]) {
+    const c = composeCaption(loadScript(f), policy);
+    assert.ok(c.ar.endsWith('التعليق الصوتي مُولَّد آلياً.'));
+    assert.ok(c.en.endsWith('AI-generated voice-over.'));
+    assert.match(c.ar, /تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان \(رخصة فال 1100313556\)\./);
+    assert.match(c.en, /Bona works through its licensed broker Abdulaziz Zaidan \(FAL 1100313556\)\./);
+    assert.ok(c.hashtags.length >= 3);
+  }
+  assert.ok(composeCaption(SCRIPT_B_OBJ(), policy).hashtags.includes('#أبحر_الشمالية'));
+});
+function SCRIPT_B_OBJ() { return loadScript(SCRIPT_B); }
+
+// ---------- timeline ----------
+test('timeline: caption windows equal the line windows; lead, gaps and end card are exact', () => {
+  const tl = timeline([3, 4, 3.5, 4, 3, 2.5]);
+  assert.deepEqual(tl.lines[0], { index: 1, start: 0.3, end: 3.3 });
+  assert.deepEqual(tl.lines[1], { index: 2, start: 3.55, end: 7.55 });
+  assert.equal(tl.voiceEnd, 0.3 + 20 + 5 * 0.25);
+  assert.equal(tl.endCardStart, tl.voiceEnd);
+  assert.equal(tl.total, tl.voiceEnd + 2.5);
+  for (let i = 1; i < tl.lines.length; i++) assert.equal(Math.round((tl.lines[i].start - tl.lines[i - 1].end) * 100) / 100, 0.25);
+});
+
+test('timeline refuses 14.9 s and 30.1 s, accepts 15.0 s and 30.0 s, and names the line to shorten', () => {
+  const sixSecs = (total) => { const sum = total - 0.3 - 5 * 0.25 - 2.5; return [sum - 5 * 1, 1, 1, 1, 1, 1].map((x) => x); };
+  assert.throws(() => timeline(sixSecs(14.9)), /under 15 s/);
+  assert.throws(() => timeline(sixSecs(30.1)), /over 30 s: shorten line 1/);
+  assert.equal(timeline(sixSecs(15)).total, 15);
+  assert.equal(timeline(sixSecs(30)).total, 30);
+  assert.throws(() => timeline([4, 4, 20, 4]), /shorten line 3/);
+  assert.throws(() => timeline([]), /positive duration/);
+});
+
+// ---------- ElevenLabs ----------
+const KEY = 'sk_test_0123456789abcdef0123456789abcdef';
+const fakeMp3 = Buffer.alloc(400, 1);
+
+test('ElevenLabs request: URL, voice id, model id, key header and a JSON body (fake fetch, no network)', async () => {
+  const calls = [];
+  const fetchImpl = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, arrayBuffer: async () => fakeMp3 }; };
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-tts-'));
+  try {
+    const converted = [];
+    const eng = elevenLabsEngine({ voiceId: A.voice.voiceId, model: A.voice.model, apiKey: KEY, fetchImpl, convert: (mp3, wav) => { converted.push([mp3, wav]); fs.writeFileSync(wav, 'wav'); } });
+    const r = await eng.synth('مرحباً بكم', path.join(dir, 'a.wav'));
+    assert.equal(calls.length, 1);
+    assert.equal(calls[0].url, 'https://api.elevenlabs.io/v1/text-to-speech/MI88rOZjXbH22N8KHXUo?output_format=mp3_44100_128');
+    assert.equal(calls[0].init.method, 'POST');
+    assert.equal(calls[0].init.headers['xi-api-key'], KEY);
+    assert.match(calls[0].init.headers['content-type'], /json/);
+    assert.deepEqual(JSON.parse(calls[0].init.body), { text: 'مرحباً بكم', model_id: 'eleven_multilingual_v2' });
+    assert.deepEqual(r, { characters: 10 });
+    assert.equal(fs.existsSync(path.join(dir, 'a.wav')), true);
+    assert.equal(converted[0][0].endsWith('.mp3'), true);
+    assert.equal(fs.existsSync(converted[0][0]), false, 'the mp3 intermediate is removed');
+    assert.equal(JSON.stringify(r).includes(KEY), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('ElevenLabs errors never carry the key, even when the API echoes it', async () => {
+  const echo = async () => ({ ok: false, status: 401, text: async () => `bad key ${KEY}` });
+  const eng = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: echo, convert() {} });
+  await assert.rejects(eng.synth('x', path.join(os.tmpdir(), 'never.wav')), (e) => { assert.match(e.message, /HTTP 401/); assert.equal(e.message.includes(KEY), false); return true; });
+  const boom = async () => { throw new Error(`socket closed for ${KEY}`); };
+  const eng2 = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: boom, convert() {} });
+  await assert.rejects(eng2.synth('x', path.join(os.tmpdir(), 'never.wav')), (e) => { assert.equal(e.message.includes(KEY), false); return true; });
+  assert.equal(redact(`a ${KEY} b`, KEY).includes(KEY), false);
+});
+
+test('a disallowed TTS engine throws; the allowed one needs a key', () => {
+  for (const name of ['azure', 'edge-tts', 'piper', 'fal']) {
+    assert.throws(() => assertAllowed(policy, name), /not allowed/);
+    assert.throws(() => makeEngine({ policy, voice: { ...A.voice, engine: name }, env: { ELEVENLABS_API_KEY: KEY } }), /not allowed/);
+  }
+  assert.doesNotThrow(() => assertAllowed(policy, 'elevenlabs'));
+  assert.throws(() => makeEngine({ policy, voice: A.voice, env: {}, keyFile: '/nonexistent/key.env' }), (e) => /no ElevenLabs key/.test(e.message) && !e.message.includes(KEY));
+  const fake = { name: 'fake', synth: async () => ({}) };
+  assert.equal(makeEngine({ policy, voice: A.voice, engine: fake }), fake);
+  assert.throws(() => makeEngine({ policy, voice: { ...A.voice, engine: 'azure' }, engine: fake }), /not allowed/, 'an injected engine still has to be allowed');
+});
+
+test('key loading: env first, then a key file; comments and quotes are handled', () => {
+  assert.equal(parseKeyFile(`# note\nELEVENLABS_API_KEY="${KEY}"\n`), KEY);
+  assert.equal(parseKeyFile(`export ELEVENLABS_API_KEY=${KEY}\r\n`), KEY);
+  assert.equal(parseKeyFile('OTHER=1\n'), null);
+  assert.equal(loadApiKey({ env: { ELEVENLABS_API_KEY: ` ${KEY} ` }, readFile: () => { throw new Error('unused'); } }), KEY);
+  assert.equal(loadApiKey({ env: {}, keyFile: '/k', readFile: (f) => { assert.equal(f, '/k'); return `ELEVENLABS_API_KEY=${KEY}`; } }), KEY);
+  assert.throws(() => loadApiKey({ env: {}, keyFile: '/k', readFile: () => 'nothing here' }), /no ELEVENLABS_API_KEY line/);
+});
+
+// ---------- pictures ----------
+test('backdrop moved to lib/video-cards.mjs keeps its palette and size', () => {
+  assert.equal(PALETTE.north.bg, '#0f1214');
+  assert.equal(PALETTE.north.accent, '#c8a96a');
+  const svg = backdrop(1080, 1920, PALETTE.north).toString();
+  assert.match(svg, /width="1080" height="1920"/);
+});
+
+test('isolateRuns keeps Latin and numbers in order and the parenthetical whole', () => {
+  const s = isolateRuns('موقع rega.gov.sa (رخصة فال 1100313556)');
+  assert.match(s, /⁦rega\.gov\.sa⁩/);
+  assert.match(s, /⁧\(رخصة فال ⁦1100313556⁩\)⁩/);
+});
+
+// ---------- approval record and eligibility ----------
+function approvalFixture({ now = NOW } = {}) {
+  const root = sourceRoot();
+  const approvedDir = path.join(root, 'approved');
+  const renders = path.join(root, 'renders', A.id);
+  fs.mkdirSync(renders, { recursive: true });
+  fs.writeFileSync(path.join(renders, 'video.mp4'), Buffer.from('fixture mp4 bytes'));
+  const caption = composeCaption(A, policy);
+  const render = {
+    id: A.id, kind: A.kind,
+    script: { path: `marketing/video/scripts/${A.id}.json`, sha256: scriptSha256(A) },
+    caption: { sha256: captionSha256(caption) },
+    tts: { engine: 'elevenlabs', voiceName: 'Ali', voiceId: A.voice.voiceId, model: A.voice.model },
+    audio: { sha256: 'a'.repeat(64) }, background: { sha256: ['b'.repeat(64)] },
+    video: { file: 'video.mp4', sha256: fileSha256(path.join(renders, 'video.mp4')), bytes: 17, durationSec: 23.2 },
+  };
+  fs.writeFileSync(path.join(renders, 'render.json'), JSON.stringify(render));
+  return { root, approvedDir, renderFile: path.join(renders, 'render.json'), render, now };
+}
+const approveFx = (fx, extra = {}) => approve({ render: fx.renderFile, reviewer: 'Owner (watched and listened)', root: fx.root, approvedDir: fx.approvedDir, now: fx.now.toISOString(), ...extra });
+
+test('approve-video: writes the record, copies the MP4 by hash (mode 600), keeps approvals sorted', () => {
+  const fx = approvalFixture();
+  try {
+    const r = approveFx(fx);
+    const file = JSON.parse(fs.readFileSync(path.join(fx.root, 'marketing/video/approvals.json'), 'utf8'));
+    const a = file[A.id];
+    assert.equal(a.status, 'approved');
+    assert.equal(a.reviewer, 'Owner (watched and listened)');
+    assert.equal(a.reviewedAt, NOW.toISOString());
+    assert.equal(a.validDays, 90);
+    assert.deepEqual(a.channels, ['instagram', 'facebook', 'tiktok']);
+    assert.equal(a.scriptSha256, fx.render.script.sha256);
+    assert.equal(a.captionSha256, fx.render.caption.sha256);
+    assert.equal(a.audioSha256, 'a'.repeat(64));
+    assert.deepEqual(a.tts, { engine: 'elevenlabs', voice: 'Ali', voiceId: 'MI88rOZjXbH22N8KHXUo', model: 'eleven_multilingual_v2' });
+    assert.equal(a.property, null);
+    assert.equal(a.listingId, null);
+    assert.equal(r.approvedFile, path.join(fx.approvedDir, `${a.mp4Sha256}.mp4`));
+    assert.equal(fs.statSync(r.approvedFile).mode & 0o777, 0o600);
+    assert.equal(fileSha256(r.approvedFile), a.mp4Sha256);
+    assert.equal(videoEligibility(A.id, { root: fx.root, now: NOW, approvedDir: fx.approvedDir }).ok, true);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('approve-video refuses: no reviewer, tampered MP4, changed script, a second approval, unknown channel', () => {
+  const fx = approvalFixture();
+  try {
+    assert.throws(() => approveFx(fx, { reviewer: '  ' }), /reviewer is required/);
+    assert.throws(() => approveFx(fx, { channels: ['youtube'] }), /channel not in policy/);
+    fs.appendFileSync(path.join(path.dirname(fx.renderFile), 'video.mp4'), 'x');
+    assert.throws(() => approveFx(fx), /no longer matches render\.json/);
+    fs.writeFileSync(path.join(path.dirname(fx.renderFile), 'video.mp4'), Buffer.from('fixture mp4 bytes'));
+    const sf = path.join(fx.root, 'marketing/video/scripts', `${A.id}.json`);
+    const edited = clone(A); edited.title.en = 'Changed';
+    fs.writeFileSync(sf, JSON.stringify(edited));
+    assert.throws(() => approveFx(fx), /script changed after this render/);
+    fs.writeFileSync(sf, JSON.stringify(A));
+    approveFx(fx);
+    assert.throws(() => approveFx(fx), /already has an approval/);
+    assert.doesNotThrow(() => approveFx(fx, { replace: true }));
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('videoEligibility names the reason: not approved, script, caption, quote, MP4, expiry', () => {
+  const fx = approvalFixture();
+  try {
+    const opts = { root: fx.root, now: NOW, approvedDir: fx.approvedDir };
+    const codes = (o = opts) => videoEligibility(A.id, o).reasons.map((r) => r.code);
+    assert.deepEqual(codes(), ['not_approved']);
+    const r = approveFx(fx);
+    assert.deepEqual(videoEligibility(A.id, opts).reasons, []);
+
+    // expiry: 90 days
+    assert.deepEqual(codes({ ...opts, now: new Date('2027-03-08T09:59:59Z') }), []);
+    assert.deepEqual(codes({ ...opts, now: new Date('2027-03-09T10:00:01Z') }), ['approval_expired']);
+
+    // MP4 bytes
+    fs.appendFileSync(r.approvedFile, 'x');
+    assert.deepEqual(codes(), ['mp4_changed']);
+    fs.rmSync(r.approvedFile);
+    assert.deepEqual(codes(), ['mp4_missing']);
+    fs.writeFileSync(r.approvedFile, Buffer.from('fixture mp4 bytes'));
+    assert.deepEqual(codes(), []);
+
+    // caption changed through the policy's disclosure line
+    const pf = path.join(fx.root, 'marketing/video/policy.json');
+    const pol = JSON.parse(fs.readFileSync(pf, 'utf8'));
+    fs.writeFileSync(pf, JSON.stringify({ ...pol, disclosure: { ar: 'صوت آلي.', en: pol.disclosure.en } }));
+    assert.deepEqual(codes(), ['caption_changed']);
+    fs.writeFileSync(pf, JSON.stringify(pol));
+
+    // a cited quote disappears from its source
+    const faq = path.join(fx.root, 'src/data/faq.json');
+    const original = fs.readFileSync(faq, 'utf8');
+    fs.writeFileSync(faq, original.replaceAll('سجل الهيئة العامة للعقار', 'سجل الهيئة'));
+    assert.deepEqual(codes(), ['quote_missing']);
+    fs.writeFileSync(faq, original);
+
+    // the script itself changes (still lint-clean): its hash no longer matches
+    const sf = path.join(fx.root, 'marketing/video/scripts', `${A.id}.json`);
+    const edited = clone(A); edited.title.en = 'How to check a broker licence';
+    fs.writeFileSync(sf, JSON.stringify(edited));
+    assert.deepEqual(codes(), ['script_changed']);
+
+    // a script that no longer lints
+    edited.lines[0].ar = 'رخصة بونا';
+    fs.writeFileSync(sf, JSON.stringify(edited));
+    assert.ok(codes().includes('script_invalid'));
+    fs.rmSync(sf);
+    assert.deepEqual(codes(), ['script_missing']);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('buildApproval needs a reviewer and policy channels only', () => {
+  const fx = approvalFixture();
+  try {
+    assert.throws(() => buildApproval({ render: fx.render, reviewer: '', now: NOW, policy }), /reviewer/);
+    const a = buildApproval({ render: fx.render, reviewer: 'x', now: NOW, channels: ['facebook'], policy });
+    assert.deepEqual(a.channels, ['facebook']);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+// ---------- smoke: a real render with a fake voice (skipped without ffmpeg) ----------
+const haveFfmpeg = spawnSync(FFMPEG, ['-version']).status === 0 && spawnSync(FFPROBE, ['-version']).status === 0;
+
+function silentWav(seconds, sr = 24000) {
+  const n = Math.round(sr * seconds);
+  const b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16);
+  b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22); b.writeUInt32LE(sr, 24); b.writeUInt32LE(sr * 2, 28);
+  b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(Math.sin(i / 25) * 2500), 44 + i * 2); // a quiet tone, not silence: loudnorm needs signal
+  return b;
+}
+
+test('smoke: render script A with a fake voice; h264 1080x1920 30 fps, aac 48 kHz, 15-30 s, no key anywhere', { skip: haveFfmpeg ? false : 'ffmpeg not installed' }, async () => {
+  // Outside /tmp (RAM on the dev PC); the package is ~2 MB.
+  const base = path.join(os.homedir(), '.cache');
+  fs.mkdirSync(base, { recursive: true });
+  const out = fs.mkdtempSync(path.join(base, 'bona-video-smoke-'));
+  const calls = [];
+  const engine = { name: 'fake', async synth(text, wav) { calls.push(text); fs.writeFileSync(wav, silentWav([...text].length * 0.07)); return { characters: [...text].length }; } };
+  try {
+    const r = await renderVideo({ scriptFile: SCRIPT_A, outDir: out, engine, env: { ELEVENLABS_API_KEY: KEY }, now: NOW });
+    assert.equal(calls.length, 6);
+    assert.equal(calls[3], A.lines[3].say, 'the voice speaks "say", not the on-screen URL');
+    assert.equal(calls.some((c) => /rega|1100313556/.test(c)), false);
+    const info = probe(path.join(out, 'video.mp4'));
+    const v = info.streams.find((s) => s.codec_type === 'video'), a = info.streams.find((s) => s.codec_type === 'audio');
+    assert.equal(v.codec_name, 'h264');
+    assert.equal(`${v.width}x${v.height}`, '1080x1920');
+    assert.equal(v.r_frame_rate, '30/1');
+    assert.equal(v.pix_fmt, 'yuv420p');
+    assert.equal(a.codec_name, 'aac');
+    assert.equal(Number(a.sample_rate), 48000);
+    const d = Number(info.format.duration);
+    assert.ok(d >= 15 && d <= 30, `duration ${d}`);
+    assert.ok(Math.abs(d - r.timeline.total) < 0.15);
+    for (const f of ['video.mp4', 'voice.wav', 'sheet.jpg', 'transcript.md', 'render.json']) assert.ok(fs.statSync(path.join(out, f)).size > 0, f);
+    assert.equal(fs.existsSync(path.join(out, 'work')), false, 'intermediates are removed');
+    const json = fs.readFileSync(path.join(out, 'render.json'), 'utf8');
+    assert.equal(json.includes(KEY), false);
+    assert.equal(r.video.sha256, fileSha256(path.join(out, 'video.mp4')));
+    assert.ok(r.video.loudness.integratedLufs > -20 && r.video.loudness.integratedLufs < -12, `LUFS ${r.video.loudness.integratedLufs}`);
+    assert.match(fs.readFileSync(path.join(out, 'transcript.md'), 'utf8'), /التعليق الصوتي مُولَّد آلياً\./);
+    // a second render reuses every cached line: no new voice calls (no cost)
+    calls.length = 0;
+    await renderVideo({ scriptFile: SCRIPT_A, outDir: out, engine, now: NOW });
+    assert.equal(calls.length, 0);
+  } finally { fs.rmSync(out, { recursive: true, force: true }); }
+});
+
+test('a render that would be too long is refused before any picture work, naming the line', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-video-long-'));
+  const engine = { name: 'fake', async synth(text, wav) { fs.writeFileSync(wav, silentWav(6)); return {}; } };
+  try {
+    if (!haveFfmpeg) return; // needs ffprobe to measure the fake WAVs
+    await assert.rejects(renderVideo({ scriptFile: SCRIPT_A, outDir: dir, engine, now: NOW }), /over 30 s: shorten line/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});

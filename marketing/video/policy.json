@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "timezone": "Asia/Riyadh",
+  "days": ["mon", "wed", "sat"],
+  "daysNote": "Owner 2026-12-08: videos on Mon, Wed and Sat. Unused until the publishing PR (PR-3a); nothing in PR-2 reads it.",
+  "channels": ["instagram", "facebook", "tiktok"],
+  "kinds": ["district-guide", "buyer-answer"],
+  "deferredKinds": ["walkthrough"],
+  "validDays": 90,
+  "minSeconds": 15,
+  "maxSeconds": 30,
+  "tts": {
+    "allowed": ["elevenlabs"],
+    "note": "Owner 2026-12-09: ElevenLabs only (voice Ali, eleven_multilingual_v2). The key comes from ELEVENLABS_API_KEY or a --key-file; it is never written anywhere."
+  },
+  "disclosure": {
+    "ar": "التعليق الصوتي مُولَّد آلياً.",
+    "en": "AI-generated voice-over."
+  },
+  "brokerPhrase": {
+    "ar": "عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)",
+    "en": "through its licensed broker Abdulaziz Zaidan (FAL 1100313556)"
+  },
+  "brokerLead": {
+    "ar": "تعمل بونا",
+    "en": "Bona works"
+  }
+}
