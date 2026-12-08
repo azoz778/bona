@@ -198,13 +198,42 @@ test('one BreadcrumbList per page, and the JSON-LD on every indexable page parse
   }
 });
 
+// ---- image URLs in the JSON-LD are absolute ------------------------------------------------------------
+// GEO audit 8 Dec 2026: listing `image`, ItemList `image` and the tour `thumbnailUrl` were "/listings/…"
+// paths. Search engines resolve them against the page, but other readers of the JSON-LD (AI answer
+// engines, feeds) take the value as is. Every image-bearing key, at any depth, must be an https URL.
+
+const IMAGE_KEYS = new Set(['image', 'thumbnailUrl', 'contentUrl', 'logo']);
+function relativeImageUrls(node, where = '', out = []) {
+  if (Array.isArray(node)) { node.forEach((n, i) => relativeImageUrls(n, `${where}[${i}]`, out)); return out; }
+  if (!node || typeof node !== 'object') return out;
+  for (const [k, v] of Object.entries(node)) {
+    const imageValue = IMAGE_KEYS.has(k) || (k === 'url' && node['@type'] === 'ImageObject');
+    if (imageValue) for (const u of Array.isArray(v) ? v : [v]) if (typeof u === 'string' && !/^https:\/\//.test(u)) out.push(`${where}.${k}: ${u}`);
+    if (v && typeof v === 'object') relativeImageUrls(v, `${where}.${k}`, out);
+  }
+  return out;
+}
+
+test('self-check: the absolute-image assertion can fail', () => {
+  assert.deepEqual(relativeImageUrls([{ image: ['/listings/x/01.jpg', 'https://bona-real-estate.com/a.jpg'], thumbnailUrl: '/t.jpg',
+    primaryImageOfPage: { '@type': 'ImageObject', url: 'og.jpg' }, url: '/not-an-image/' }], '/p/'),
+  ['/p/[0].image: /listings/x/01.jpg', '/p/[0].thumbnailUrl: /t.jpg', '/p/[0].primaryImageOfPage.url: og.jpg']);
+});
+
+test('every image URL in the JSON-LD is an absolute https URL, on every indexable page', () => {
+  const bad = indexable.flatMap((p) => relativeImageUrls(p.graph ?? [], p.route));
+  assert.deepEqual(bad.slice(0, 10), [], `${bad.length} relative image URL(s) in the JSON-LD`);
+});
+
 // ---- homepage snippet --------------------------------------------------------------------------------
 
 test('the homepage title names Bona Real Estate and Jeddah once; the hero keeps the tagline', () => {
   const en = page('/');
   const ar = page('/ar/');
   assert.equal(en.title, 'Bona Real Estate — Jeddah');
-  assert.equal(ar.title, 'بونا — جدة');
+  // Arabic: nameAr (no Arabic legal name on file) plus what the site has; "بونا — جدة" was too short for Bing (8 Dec 2026).
+  assert.equal(ar.title, 'بونا — عقارات للبيع في جدة');
   // The hero puts each tagline word in its own span. Join those spans, so the
   // check is the tagline itself and not the missing space characters between them.
   const heroWords = (html) => {
@@ -214,7 +243,7 @@ test('the homepage title names Bona Real Estate and Jeddah once; the hero keeps 
   assert.equal(heroWords(en.html), 'Exceptional homes, quietly.');
   assert.equal(heroWords(ar.html), 'منازل استثنائية، بهدوء.');
   assert.match(en.html, /property="og:title" content="Bona Real Estate — Jeddah"/);
-  assert.match(ar.html, /property="og:title" content="بونا — جدة"/);
+  assert.match(ar.html, /property="og:title" content="بونا — عقارات للبيع في جدة"/);
 });
 
 test('the land index names Jeddah in the title, H1 and description', () => {

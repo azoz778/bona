@@ -36,6 +36,9 @@ export function absoluteUrl(path: string): string {
   return new URL(path, site.url).href;
 }
 
+/** An image src as an absolute URL for JSON-LD (relative /listings/… paths resolved on the site origin); undefined stays undefined. */
+export const absoluteImage = (src?: string): string | undefined => (src ? absoluteUrl(src) : undefined);
+
 /** hreflang alternates for a path in either locale: { en, ar, xDefault } (absolute). */
 export function alternates(path: string): { en: string; ar: string; xDefault: string } {
   const en = absoluteUrl(switchLocalePath(path, 'en'));
@@ -351,7 +354,7 @@ export function collectionPageJsonLd(opts: {
       position: i + 1,
       url: pageUrl,
       name,
-      image: x.photoNote ? undefined : x.images?.[0]?.src,
+      image: x.photoNote ? undefined : absoluteImage(x.images?.[0]?.src),
       item: tour,
     });
   });
@@ -424,7 +427,7 @@ export function tourJsonLd(listing: Listing, locale: Locale): object | undefined
     embedUrl: u,
     encodingFormat: 'text/html',
     isAccessibleForFree: true,
-    thumbnailUrl: listing.photoNote ? undefined : listing.images?.[0]?.src,
+    thumbnailUrl: listing.photoNote ? undefined : absoluteImage(listing.images?.[0]?.src),
     inLanguage: l,
     about: { '@id': `${pageUrl}#residence` },
     mainEntityOfPage: pageUrl,
@@ -443,7 +446,7 @@ export function listingJsonLd(listing: Listing, locale: Locale): object {
   const name = listing.title?.[l] ?? listing.title?.en ?? listing.id;
   const description = (listing.description?.[l] ?? listing.description?.en ?? '').trim();
   // A listing whose photos show another project (photoNote) declares no images: they are not of this residence.
-  const images = listing.photoNote ? [] : (listing.images ?? []).map((i) => i.src).filter(Boolean);
+  const images = listing.photoNote ? [] : (listing.images ?? []).map((i) => absoluteImage(i.src)).filter((u): u is string => Boolean(u));
   const kind = kindOf(x);
   const residenceKind = residenceType[(listing.type || '').toLowerCase()] ?? kindResidenceType[kind] ?? 'Residence';
   const label = typeLabel[(listing.type || '').toLowerCase()]?.[l] ?? listing.type;
