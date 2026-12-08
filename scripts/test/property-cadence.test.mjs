@@ -232,6 +232,7 @@ test('browser run(): a blocked off day fails like a property day (uncertain: dow
       fs.writeFileSync(ledger, torn);
       ({ err, calls } = await run1({ dry: true }));
       assert.ok(err?.uncertain, `${channel} torn dry: uncertain`);
+      assert.match(err.message, /ended in a truncated record; left as it is \(dry run\)/, `${channel} torn dry: says it did not repair`);
       assert.equal(fs.readFileSync(ledger, 'utf8'), torn, `${channel} torn dry: nothing written`);
       ({ err, calls } = await run1());
       assert.ok(err?.uncertain, `${channel} torn: uncertain`);

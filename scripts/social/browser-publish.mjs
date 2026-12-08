@@ -175,7 +175,7 @@ export async function run(channel, opts = {}, deps = null) {
   // mark today uncertain; a human decides what that record was. Same on property and off days.
   const tornTail = () => {
     if (!dry) appendRecord(ledger, { channel, date, id: entryId(channel, date), status: 'uncertain', reason: REPAIR_REASON });
-    return Object.assign(new Error(`${channel}: ${ledger} ended in a truncated record; recorded uncertain — check the account and settle it (docs/browser-publishing.md)`), { uncertain: true });
+    return Object.assign(new Error(`${channel}: ${ledger} ended in a truncated record; ${dry ? 'left as it is (dry run)' : 'recorded uncertain'} — check the account and settle it (docs/browser-publishing.md)`), { uncertain: true });
   };
   const uncertainPost = () => Object.assign(new Error(`${channel}: an earlier post is uncertain; check the account, then append a published or confirmed-not-published line to ${ledger} (docs/browser-publishing.md)`), { uncertain: true });
   // A blocked off day: the locked re-read only. It returns or throws; it never renders, fetches or posts.

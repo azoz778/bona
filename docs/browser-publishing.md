@@ -257,7 +257,11 @@ The ledger is read strictly: any line that is not a JSON record stops every run 
 ledger record") until it is fixed by hand — a corrupt audit trail never reads as "nothing
 published". The one exception is a final line with no newline (a crash mid-write): the run
 newline-terminates it, appends `{"status":"uncertain","reason":"truncated final ledger line repaired"}`
-for today and stops; settle that day as below.
+for the day of THAT run (an off day too) and stops; a dry or render-only run reports the torn
+tail and leaves it as it is. The marker's `id`/`date` are the repairing run's, which can differ
+from the attempt that was cut off: settle the marker AND every earlier `intent`/`uncertain` entry
+still open (step 2 records a live post against the original attempt's `id` and `date`; step 3
+settles each remaining id), or the channel stays blocked.
 
 **To unblock `uncertain`** (exit 2, `systemctl --user --failed` shows it):
 
@@ -273,15 +277,21 @@ for today and stops; settle that day as below.
    Settle with one only after it
    shows the Page as author, today's full caption with the listing id, and an id time after the run
    started (`id >> 22` = epoch ms).
+   Before appending by hand, make sure the file ends in a newline (a last record can be complete
+   but unterminated, and `>>` would glue the new line onto it):
+   ```bash
+   L=~/bona-data/tiktok/published.jsonl; [ -n "$(tail -c1 "$L")" ] && echo >> "$L"
+   ```
 2. If the post **is live**, append the URL so it is never posted again:
    ```bash
-   echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","kind":"property","itemId":"BONA-001","listingId":"BONA-001","status":"published","url":"https://www.tiktok.com/@bonarealestatesa/video/…","manual":true,"at":"'$(date -u +%FT%TZ)'"}' >> ~/bona-data/tiktok/published.jsonl
+   echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","kind":"property","itemId":"BONA-001","listingId":"BONA-001","status":"published","url":"https://www.tiktok.com/@bonarealestatesa/video/…","manual":true,"at":"'$(date -u +%FT%TZ)'"}' >> "$L"
    ```
 3. If it is **not** live (and no half-posted draft is processing), append:
    ```bash
-   echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","status":"confirmed-not-published","evidence":"checked Studio by hand","at":"'$(date -u +%FT%TZ)'"}' >> ~/bona-data/tiktok/published.jsonl
+   echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","status":"confirmed-not-published","evidence":"checked Studio by hand","at":"'$(date -u +%FT%TZ)'"}' >> "$L"
    ```
-   The next tick (inside the window) posts again. Use the same `id` and `date` as the blocking line.
+   Use the same `id` and `date` as the blocking line (one line per open id). The next tick inside
+   the window on a property day posts again; on an off day it reports `off-day`.
 
 ## Voyager fields relied on
 
