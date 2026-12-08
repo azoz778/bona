@@ -1,6 +1,12 @@
 # Bona — social channel signup checklist
 
-**For:** Abdulaziz Zidan · **Prepared:** 2026-09-08 · **Availability checked:** 2026-09-08
+**For:** Abdulaziz Zaidan · **Prepared:** 2026-09-08 · **Availability checked:** 2026-09-08
+
+> **Archived (2026-12-09).** The accounts exist; this checklist is kept as a record. For any bio, about text or
+> description, paste from `marketing/social-bios.md` instead. Several texts below show FAL 1100313556 as if it
+> were Bona's licence ("REGA licence", "We are a REGA-licensed brokerage", a bare "رخصة فال 1100313556").
+> Do not reuse them: FAL 1100313556 is the personal licence of the broker, Abdulaziz Zaidan. Say "Bona works
+> through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556)".
 
 Everything below is copy-paste. Work top to bottom. Do not improvise handles —
 they were checked one by one and the ones listed are the ones that were free.
