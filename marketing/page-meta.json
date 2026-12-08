@@ -6,8 +6,8 @@
       "ar": "بونا — جدة"
     },
     "description": {
-      "en": "Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad. A REGA-licensed boutique brokerage — homes shown by appointment. WhatsApp +966 57 626 7694.",
-      "ar": "فلل وبنتهاوس ومنازل واجهية منتقاة في جدة والرياض والخارج. بوتيك وساطة مرخّص من الهيئة العامة للعقار — المعاينة بموعد. واتساب +966 57 626 7694."
+      "en": "Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad, via a REGA-licensed broker. Shown by appointment. WhatsApp +966 57 626 7694.",
+      "ar": "فلل وبنتهاوس ومنازل واجهية منتقاة في جدة والرياض والخارج، عبر وسيط مرخّص من الهيئة العامة للعقار — المعاينة بموعد. واتساب +966 57 626 7694."
     }
   },
   "/properties/": {
@@ -26,8 +26,8 @@
       "ar": "فلل ومنازل للبيع في جدة"
     },
     "description": {
-      "en": "Luxury villas, mansions, penthouses and apartments for sale in Jeddah's finest districts. Private viewings with Bona, a REGA-licensed brokerage.",
-      "ar": "فلل وقصور وبنتهاوس وشقق فاخرة للبيع في أرقى أحياء جدة. معاينات خاصة مع بونا، وساطة مرخّصة من الهيئة العامة للعقار."
+      "en": "Villas, apartments and land for sale in Jeddah, represented by Bona through its REGA-licensed broker. Private viewings by appointment.",
+      "ar": "فلل وشقق وأراضٍ للبيع في جدة، تمثّلها بونا عبر وسيطها المرخّص من الهيئة العامة للعقار. معاينات خاصة بموعد مسبق."
     }
   },
   "/properties/for-rent/": {
@@ -112,12 +112,12 @@
   },
   "/about/": {
     "title": {
-      "en": "About Bona — Licensed Luxury Brokerage in Jeddah",
-      "ar": "عن بونا — وساطة عقارية فاخرة مرخّصة في جدة"
+      "en": "About Bona — Luxury Real Estate Boutique in Jeddah",
+      "ar": "عن بونا — بوتيك عقاري فاخر في جدة"
     },
     "description": {
-      "en": "Bona is a private real-estate boutique in Jeddah (REGA FAL 1100313556). How we work, the districts we cover, and why the best homes sell quietly.",
-      "ar": "بونا بوتيك عقاري خاص في جدة (رخصة فال 1100313556). كيف نعمل، والأحياء التي نغطيها، ولماذا تُباع أفضل المنازل بهدوء."
+      "en": "Bona is a private real-estate boutique in Jeddah, via a licensed broker (FAL 1100313556). How we work, our districts, and why the best homes sell quietly.",
+      "ar": "بونا بوتيك عقاري خاص في جدة، عبر وسيط مرخّص (رخصة فال 1100313556). كيف نعمل، والأحياء التي نغطيها، ولماذا تُباع أفضل المنازل بهدوء."
     }
   },
   "/sell/": {
@@ -146,8 +146,8 @@
       "ar": "سياسة الخصوصية"
     },
     "description": {
-      "en": "How Bona handles your personal data under the Saudi PDPL: what this site collects (almost nothing), WhatsApp enquiries, retention, sharing and your rights.",
-      "ar": "كيف تتعامل بونا مع بياناتك الشخصية وفق نظام حماية البيانات الشخصية السعودي: ما يجمعه الموقع (لا شيء تقريباً)، استفسارات واتساب، الاحتفاظ، المشاركة، وحقوقك."
+      "en": "How Bona handles personal data under the Saudi PDPL: what the site records, enquiries, WhatsApp and the AI assistants, retention, sharing and your rights.",
+      "ar": "كيف تتعامل بونا مع بياناتك وفق نظام حماية البيانات الشخصية: ما يسجّله الموقع، والاستفسارات، وواتساب والمساعدات الذكية، والاحتفاظ، والمشاركة، وحقوقك."
     }
   },
   "/404/": {

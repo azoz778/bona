@@ -249,18 +249,70 @@ test('the notes restate cited answers, and llms.txt says when to use the site', 
   assert.equal(index.h1, 'Notes');
   assert.match(index.html, /\/journal\/licensed-brokerage\//);
   const article = page('/journal/licensed-brokerage/');
-  assert.match(article.h1, /licensed brokerage/);
+  // FAL 1100313556 is the broker's licence, not Bona's (owner 2026-12-08): the note says Bona works through him.
+  assert.match(article.h1, /licensed broker\b/);
   assert.match(article.html, /1100313556/);
   assert.match(article.html, /href="\/faq\/#licence"/);
   const ar = page('/ar/journal/non-saudi-ownership-jeddah/');
   assert.equal(ar.dir, 'rtl');
-  assert.match(ar.h1, /النطاقات الرسمية/);
+  assert.match(ar.h1, /غير السعودي/);
+  // The note once said a non-Saudi could buy "only" inside the zones; Art. 2(3) gives a legal resident one home
+  // outside them (owner 2026-12-08), so neither title may say "only" again.
+  assert.doesNotMatch(ar.h1, /فقط/);
+  assert.doesNotMatch(page('/journal/non-saudi-ownership-jeddah/').h1, /\bonly\b/i);
   const llms = readFileSync(path.join(dist, 'llms.txt'), 'utf8');
   assert.match(llms, /## When to use Bona/);
   assert.match(llms, /Do not use this site for a valuation/);
   const line = llms.split('\n').find((l) => l.includes(`](${SITE}/journal/licensed-brokerage/)`));
   assert.ok(line, 'llms.txt has no entry for the licence note');
   assert.equal(line.match(/^- \[([^\]]+)\]\(/)?.[1], article.h1);
+});
+
+test('every fixed page has a search description of 100–155 characters', () => {
+  // Bing Webmaster (2026-12-08) flagged 13 category, contact and journal pages as "meta description too
+  // short": they reused a one-line visible intro of 53–99 characters. Single listing pages (the route rule of
+  // listingSkipReason: a listings.json slug that is not a reserved section) are left out because their
+  // description comes from listing data the intake writes, and a data edit must never fail a deploy.
+  // metaDescription() cuts anything over 155 characters (ending it in "…"), so this check
+  // catches short descriptions; over-long source copy is caught by the source test below for property indexes.
+  const listingSlug = (route) => route.match(/^\/(?:ar\/)?properties\/([^/]+)\/$/)?.[1];
+  const isListing = (route) => { const slug = listingSlug(route); return Boolean(slug) && listingSkipReason(slug) === null; };
+  const fixed = indexable.filter((p) => !isListing(p.route));
+  assert.ok(fixed.length >= 30, `expected at least 30 fixed pages, found ${fixed.length}`);
+  const bad = fixed
+    .filter((p) => !p.description || p.description.length < 100 || p.description.length > 155)
+    .map((p) => `${p.route} (${p.description?.length ?? 0} chars)`);
+  assert.deepEqual(bad, [], `descriptions outside 100–155 characters: ${bad.join(', ')}`);
+});
+
+test('every property index description is 100–155 characters, including indexes not built today', async () => {
+  // /properties/buildings/ (and any other kind or category index) is built as soon as the intake publishes a
+  // listing of that kind, so its description is checked from the copy itself, not only from dist/.
+  const { ui } = await import('../src/lib/i18n.ts');
+  const page = readFileSync(path.join(root, 'src/components/pages/PropertiesPage.astro'), 'utf8');
+  const wiring = {
+    forSaleMetaDesc: 'buy', forRentMetaDesc: 'rent', offPlanMetaDesc: "'off-plan'", internationalMetaDesc: 'international',
+    housesPageMetaDesc: 'house', apartmentsPageMetaDesc: 'apartment', landPageMetaDesc: 'land', buildingsPageMetaDesc: 'building',
+  };
+  for (const key of ['propertiesMetaDesc', ...Object.keys(wiring)]) {
+    assert.ok(ui[key], `ui.${key} is missing from src/lib/i18n.ts`);
+    for (const lang of ['en', 'ar']) {
+      // Measured the way metaDescription() renders it: whitespace runs collapsed, ends trimmed.
+      const len = (ui[key][lang] ?? '').replace(/\s+/g, ' ').trim().length;
+      assert.ok(len >= 100 && len <= 155, `ui.${key} (${lang}) is ${len} chars`);
+    }
+  }
+  // Each index maps to its own description, and the <meta> description is built from those mappings.
+  // Whitespace is removed first, so reformatting the page never fails this check; a trailing comma after the
+  // meta entry (`meta: ui.x, }`) is allowed too.
+  const code = page.replace(/\s+/g, '');
+  for (const [key, entry] of Object.entries(wiring)) {
+    const esc = entry.replace(/[-']/g, (c) => `\\${c}`);
+    assert.match(code, new RegExp(`${esc}:\\{[^}]*\\bmeta:ui\\.${key},?\\}`), `${entry} does not use ui.${key} as its meta`);
+  }
+  assert.ok(code.includes('constmetaDesc=metaDescription(kind?t(kindCopy[kind].meta,locale):all?t(ui.propertiesMetaDesc,locale):t(copy[category!].meta,locale));'),
+    'PropertiesPage.astro no longer builds metaDesc from the meta keys');
+  assert.match(code, /<Base[^>]*description=\{metaDesc\}/);
 });
 
 test('the homepage meta description fits a conventional snippet and keeps the positioning', () => {
@@ -397,6 +449,33 @@ test('Organization sameAs lists only verified, live profiles', () => {
   assert.ok(Array.isArray(org.sameAs) && org.sameAs.includes('https://www.instagram.com/bonarealestatesa/'));
   for (const u of org.sameAs) {
     assert.ok(/^https:\/\/(www\.instagram\.com\/bonarealestatesa\/|www\.tiktok\.com\/@bonarealestatesa|www\.linkedin\.com\/company\/bonarealestate\/|www\.facebook\.com\/1245646955305748|wa\.me\/966576267694)$/.test(u), `unverified profile in sameAs: ${u}`);
+  }
+});
+
+// The FAL brokerage licence is the founder's personal licence, not Bona's (owner 2026-12-08): the graph must
+// not credit it to the organisation on any page, and the founder Person keeps it.
+test('the FAL licence is credited to the founder Person, never to the Bona organisation', () => {
+  const site = JSON.parse(readFileSync(path.join(root, 'src', 'data', 'site.json'), 'utf8'));
+  const about = JSON.parse(readFileSync(path.join(root, 'src', 'data', 'about.json'), 'utf8'));
+  const fal = about.team?.[0]?.licence ?? site.advertiser?.fal ?? site.licences.fal;
+  assert.ok(fal, 'no FAL number in about.json or site.json');
+  for (const p of pages) {
+    // Any organisation-typed node, not only the RealEstateAgent one (a node typed just Organization counts too).
+    for (const org of new Set([...nodesOf(p, 'RealEstateAgent'), ...nodesOf(p, 'Organization')])) {
+      assert.equal(org.hasCredential, undefined, `${p.route}: the organisation carries a credential`);
+      // schema.org identifier may be a PropertyValue, a plain string or number, or an array of either.
+      const ids = [org.identifier ?? []].flat(Infinity);
+      const isFal = (i) => (i !== null && typeof i === 'object')
+        ? /FAL/i.test(String(i.propertyID ?? '')) || String(i.value ?? '').includes(String(fal))
+        : String(i).includes(String(fal));
+      assert.ok(!ids.some(isFal), `${p.route}: the organisation carries the FAL number as an identifier`);
+    }
+  }
+  for (const route of ['/', '/ar/']) {
+    const [person] = nodesOf(page(route), 'Person');
+    assert.ok(person, `${route}: no founder Person node`);
+    assert.equal(person.hasCredential?.identifier, String(fal), `${route}: the founder Person lost the FAL credential`);
+    assert.equal(person.hasCredential?.credentialCategory, 'license');
   }
 });
 

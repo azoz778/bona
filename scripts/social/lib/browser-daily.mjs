@@ -222,11 +222,11 @@ export function linkedinPropertyCaption(p, advertiser, review, { max = CHANNELS.
 }
 export function tiktokEducationCaption(item, { fal, max = CHANNELS.tiktok.maxCaption }) {
   const tags = [...TIKTOK_CORE_TAGS, '#نصائح_عقارية', '#BonaRealEstate'];
-  return finish([`${item.topic.ar}\n${item.caption.ar}`, item.topic.en, `بونا · ترخيص فال ${fal}`, tags.join(' ')], max);
+  return finish([`${item.topic.ar}\n${item.caption.ar}`, item.topic.en, `بونا · عبر وسيطها المرخّص، رخصة فال ${fal}`, tags.join(' ')], max);
 }
 export function linkedinEducationCaption(item, { fal, max = CHANNELS.linkedin.maxCaption }) {
   const tags = ['#BonaRealEstate', '#JeddahRealEstate', '#SaudiRealEstate'];
-  return finish([`${item.topic.en}\n\n${item.caption.en}`, item.topic.ar, `Bona · FAL ${fal} · ${SITE.replace('https://', '')}`, tags.join(' ')], max);
+  return finish([`${item.topic.en}\n\n${item.caption.en}`, item.topic.ar, `Bona · via its licensed broker, FAL ${fal} · ${SITE.replace('https://', '')}`, tags.join(' ')], max);
 }
 function finish(parts, max) {
   const text = parts.filter(Boolean).join('\n\n').replace(/\n{3,}/g, '\n\n').trim();

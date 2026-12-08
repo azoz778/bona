@@ -1,5 +1,5 @@
 {
-  "updated": "2026-10-20",
+  "updated": "2026-12-08",
   "title": { "en": "Notes", "ar": "ملاحظات" },
   "intro": {
     "en": "Longer versions of answers already on the questions page. A note is not a valuation, a tax opinion, or an advertisement for a home that is not listed.",
@@ -11,22 +11,26 @@
       "date": "2026-10-20",
       "faqId": "licence",
       "title": {
-        "en": "Bona is a licensed brokerage. An advert still needs its own licence.",
-        "ar": "بونا وساطة مرخّصة. والإعلان يحتاج ترخيصه الخاص."
+        "en": "Bona works through a licensed broker. An advert usually needs its own licence too.",
+        "ar": "تعمل بونا عبر وسيط مرخّص. والإعلان يحتاج عادةً ترخيصه الخاص."
       },
       "description": {
-        "en": "FAL brokerage licence 1100313556 is not the same thing as the advertising licence a Saudi property advert must carry.",
-        "ar": "رخصة فال للوساطة رقم 1100313556 ليست هي ترخيص الإعلان الذي يجب أن يحمله كل إعلان عقاري في السعودية."
+        "en": "The broker's FAL licence, 1100313556, is not the same thing as the advertising licence a Saudi property advert usually needs.",
+        "ar": "رخصة فال للوسيط رقم 1100313556 ليست هي ترخيص الإعلان الذي يحتاجه الإعلان العقاري في السعودية عادةً."
+      },
+      "metaDescription": {
+        "en": "Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556). Ads usually need their own licence. How to check a broker's FAL licence.",
+        "ar": "تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)، ويحتاج الإعلان العقاري عادةً ترخيصاً مستقلاً. تعرّف على طريقة التحقق من رخصة الوسيط."
       },
       "body": {
         "en": [
-          "Yes. Bona holds REGA brokerage licence (FAL) number 1100313556 and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.",
-          "Separately from the brokerage licence, every real-estate advertisement in Saudi Arabia must carry its own advertising licence number tied to the property's deed and to the broker. If you see a listing anywhere without one, that is a reason to ask questions before you go further.",
+          "Yes. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556), and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.",
+          "Separately from the broker's licence, a property advert in Saudi Arabia usually needs its own advertising licence number, tied to the property's deed and to the broker (with narrow exemptions, for example when the advertiser is licensed to market an entire project, such as an off-plan sale). If you see a listing anywhere without one, that is a reason to ask questions before you go further.",
           "The short version of this answer, with the same wording, is on the questions page."
         ],
         "ar": [
-          "نعم. تحمل بونا رخصة الوساطة العقارية (فال) رقم 1100313556 الصادرة عن الهيئة العامة للعقار، ومقرّها حي الروضة بجدة. ويمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa.",
-          "وبمعزل عن رخصة الوساطة، يجب أن يحمل كل إعلان عقاري في المملكة رقم ترخيص إعلاني خاصاً به مرتبطاً بصك العقار وبالوسيط. وإن رأيت إعلاناً في أي مكان بلا رقم ترخيص، فذلك سبب كافٍ للسؤال قبل المضي قدماً.",
+          "نعم. تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)، ومقرّها حي الروضة بجدة. ويمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa.",
+          "وبمعزل عن رخصة الوسيط، يحتاج الإعلان العقاري في المملكة عادةً إلى رقم ترخيص إعلاني خاص به، مرتبط بصك العقار وبالوسيط (مع استثناءات محدودة، كأن يكون المعلن مرخّصاً بتسويق المشروع العقاري كاملاً، مثل البيع على الخارطة). وإن رأيت إعلاناً في أي مكان بلا رقم ترخيص، فذلك سبب كافٍ للسؤال قبل المضي قدماً.",
           "النسخة المختصرة من هذه الإجابة، بالصيغة نفسها، في صفحة الأسئلة."
         ]
       }
@@ -36,23 +40,23 @@
       "date": "2026-10-20",
       "faqId": "non-saudi-ownership",
       "title": {
-        "en": "A non-Saudi can buy in Jeddah only inside the official zones.",
-        "ar": "يستطيع غير السعودي الشراء في جدة داخل النطاقات الرسمية فقط."
+        "en": "Can a non-Saudi buy a home in Jeddah? What the law allows since January 2026.",
+        "ar": "هل يستطيع غير السعودي شراء منزل في جدة؟ ما يجيزه النظام منذ يناير 2026."
       },
       "description": {
-        "en": "The non-Saudi ownership law has been in force since 22 January 2026. The zone map, not a broker's summary, decides a specific home.",
-        "ar": "نظام تملّك غير السعوديين للعقار نافذ منذ 22 يناير 2026. خريطة النطاقات، لا ملخص الوسيط، هي التي تحسم أمر منزل بعينه."
+        "en": "The non-Saudi ownership law has been in force since 22 January 2026. What it allows, and why the official platform, not a broker, decides a specific home.",
+        "ar": "نظام تملّك غير السعوديين للعقار نافذ منذ 22 يناير 2026. ما الذي يسمح به، ولماذا تحسم المنصة الرسمية، لا ملخص الوسيط، أمر منزل بعينه."
       },
       "body": {
         "en": [
-          "Yes, within designated geographic zones. The Law of Real Estate Ownership by Non-Saudis entered into force on 22 January 2026, and Jeddah is one of the cities it covers. Ownership is permitted inside zones approved by the Council of Ministers, not everywhere in the city.",
-          "Whether one particular home qualifies depends on where its title deed sits on the official zone map, so the honest answer for any specific property is \"let us check the deed\". REGA runs the official platform for this at saudiproperties.rega.gov.sa, and the zone map is the only authority that matters — press coverage and agent summaries, including this page, are not.",
-          "Makkah and Madinah are treated differently from the rest of the Kingdom and carry their own restrictions on who may own there. Send us the listing reference on WhatsApp and we will confirm the zone status before you spend time on a viewing."
+          "Yes, within the law's conditions. Under the Law of Real Estate Ownership by Non-Saudis, in force since 22 January 2026, a non-Saudi may own property within the geographic zones set by the Council of Ministers. In addition, a non-Saudi individual who legally resides in the Kingdom may own one property for their own residence outside those zones, as the implementing regulations specify, except in Makkah and Madinah. Under Article 2, a non-Saudi individual who does not reside in the Kingdom relies on the general zone route, under the conditions the implementing regulations set. For any non-Saudi, Article 5 also keeps the better rights that other laws grant, such as those for GCC nationals or Privileged Residency holders.",
+          "Whether one particular home is open to you depends on whether it lies inside the official zones and on your own status, so the honest answer for any specific property is \"let us check the deed\". REGA runs the official platform for this at saudiproperties.rega.gov.sa, and REGA and that platform are the authority that matters — press coverage and agent summaries, including this page, are not. Bona does not give legal advice: confirm your case there before you decide.",
+          "Inside Makkah and Madinah, a non-Saudi's ownership through the zone route is limited to Muslim individuals, and the one-home route for residents does not apply there. Send us the listing reference on WhatsApp and we will check the property's status before you spend time on a viewing."
         ],
         "ar": [
-          "نعم، ضمن نطاقات جغرافية محددة. دخل نظام تملّك غير السعوديين للعقار حيّز التنفيذ في 22 يناير 2026، وجدة من المدن التي يشملها. والتملّك مسموح داخل النطاقات المعتمدة بقرار من مجلس الوزراء، لا في كل أنحاء المدينة.",
-          "أما إن كان منزل بعينه مؤهلاً فيتوقف على موقع صكّه من خريطة النطاقات الرسمية، ولذلك فالإجابة الصادقة عن أي عقار محدد هي: دعنا نتحقق من الصك. وتُشغّل الهيئة العامة للعقار المنصة الرسمية لذلك على saudiproperties.rega.gov.sa، وخريطة النطاقات هي المرجع الوحيد المعتبر — لا التغطيات الصحفية ولا ملخصات الوسطاء، وهذه الصفحة منها.",
-          "وتُعامَل مكة المكرمة والمدينة المنورة معاملة مختلفة عن بقية المملكة، وعليهما قيود خاصة بمن يحق له التملّك فيهما. أرسل لنا رقم العقار على واتساب وسنؤكد وضعه النظامي قبل أن تصرف وقتاً في المعاينة."
+          "نعم، وفق شروط النظام. فبموجب نظام تملّك غير السعوديين للعقار، النافذ منذ 22 يناير 2026، يجوز لغير السعودي تملّك العقار داخل النطاقات الجغرافية التي يحددها مجلس الوزراء. ويجوز كذلك للفرد غير السعودي المقيم في المملكة بصورة نظامية تملّك عقار واحد مخصص لسكنه خارج هذه النطاقات، وفق ما تحدده اللائحة التنفيذية، باستثناء مكة المكرمة والمدينة المنورة. أما الفرد غير السعودي غير المقيم في المملكة فيعتمد، بموجب المادة الثانية، على مسار النطاقات العام وفق الشروط التي تحددها اللائحة التنفيذية. ولأي غير سعودي، لا يخل النظام بالحقوق الأفضل التي تمنحها أنظمة أخرى، كتنظيم تملّك مواطني دول مجلس التعاون أو نظام الإقامة المميزة (المادة الخامسة).",
+          "أما إن كان منزل بعينه متاحاً لك فيتوقف على وقوعه داخل النطاقات الرسمية أو خارجها وعلى وضعك أنت، ولذلك فالإجابة الصادقة عن أي عقار محدد هي: دعنا نتحقق من الصك. وتُشغّل الهيئة العامة للعقار المنصة الرسمية لذلك على saudiproperties.rega.gov.sa، والمرجع المعتبر هو الهيئة ومنصتها — لا التغطيات الصحفية ولا ملخصات الوسطاء، وهذه الصفحة منها. وبونا لا تقدّم استشارات قانونية، فتحقّق من حالتك هناك قبل أن تتخذ قرارك.",
+          "وفي مكة المكرمة والمدينة المنورة يقتصر تملّك غير السعودي عبر مسار النطاقات على الأفراد المسلمين، ولا ينطبق فيهما حق المقيم في تملّك مسكن واحد خارج النطاقات. أرسل لنا رقم العقار على واتساب وسنتحقق من وضعه النظامي قبل أن تصرف وقتاً في المعاينة."
         ]
       }
     },
@@ -67,6 +71,10 @@
       "description": {
         "en": "Bona does not value homes. Valuation in Saudi Arabia belongs to a TAQEEM-accredited valuer, not a brokerage.",
         "ar": "بونا لا تقيّم المنازل. تقييم العقار في السعودية لمقيّم معتمد من تقييم، لا للوساطة."
+      },
+      "metaDescription": {
+        "en": "Every sale price on this site is the seller's asking price. Bona does not value homes: valuation in Saudi Arabia belongs to a TAQEEM-accredited valuer.",
+        "ar": "كل سعر بيع في هذا الموقع هو السعر الذي يطلبه البائع. بونا لا تقيّم المنازل، فالتقييم في السعودية لمقيّم معتمد من الهيئة السعودية للمقيّمين المعتمدين."
       },
       "body": {
         "en": [
