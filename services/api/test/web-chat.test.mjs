@@ -584,6 +584,65 @@ test('fix round 2 (Codex 3): a month alert whose owner note could not be queued 
   });
 });
 
+/* ---------------- fix round 3 (Codex 27e884a, points 1, 2 and 4, through the handler) ---------------- */
+
+test('fix round 3 (Codex 1): a month alert whose note insert AND marker restore the store refuses is not lost: once both faults clear, the next website message sends it, once', async () => {
+  await withWeb(MONTH_ALERT_RIG, async ({ app, open, say }) => {
+    dueAlertState(app);
+    app.db.db.exec(`CREATE TRIGGER refuse_note BEFORE INSERT ON owner_notes BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    // The write that would put the 80% marker back (fix round 2's restore) is refused too.
+    app.db.db.exec(`CREATE TRIGGER refuse_restore BEFORE UPDATE ON settings WHEN NEW.key = 'brain_month_alerted' AND NEW.value = '2026-12:80' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'hello')).status, 503);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:80', 'no note, so no 100% marker either');
+    assert.deepEqual(alertRows(app), []);
+    app.db.db.exec('DROP TRIGGER refuse_note');
+    app.db.db.exec('DROP TRIGGER refuse_restore');
+    assert.equal((await say(sessionId, 'hello again')).status, 503);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:100');
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'the alert went out');
+    assert.equal((await say(sessionId, 'and again')).status, 503);
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'once');
+  });
+});
+
+test('fix round 3 (Codex 2): a month counter with a stray character after its $40.10 is never read as zero: the website message is refused (503) with no model call, the stored value stays, and the owner gets one brain_meter note', async () => {
+  await withWeb(MONTH_ALERT_RIG, async ({ app, open, say, ai }) => {
+    app.team.setSetting('brain_month_alerted', '2026-12:80');
+    const junk = '2026-12:40100000x';
+    app.db.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_month', ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(junk);
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'hello')).status, 503);
+    assert.equal(ai.calls.length, 0, 'no model call');
+    assert.equal(app.team.getSetting('brain_usd_month'), junk, 'the value stays as it is');
+    assert.equal(app.team.getSetting('brain_usd_day'), '', 'nothing counted');
+    const meterRows = () => app.db.db.prepare("SELECT dedupe_key FROM owner_notes WHERE dedupe_key LIKE 'al:brain_meter:%'").all();
+    assert.equal(meterRows().length, 1, 'the owner is told');
+    assert.equal((await say(sessionId, 'again')).status, 503);
+    assert.equal(ai.calls.length, 0);
+    assert.equal(meterRows().length, 1, 'once');
+    assert.equal(app.team.getSetting('brain_usd_month'), junk);
+  });
+});
+
+test('fix round 3 (Codex 4 and 3): a paid website message that ends in 503 (a provider 401) stays in the transcript, and brain.turn journals what the counters took', async () => {
+  const AUTH = { status: 401, json: { error: { type: 'invalid_request_error', code: 'invalid_api_key', message: 'Incorrect API key provided' } } };
+  await withWeb({ realBrain: true, openai: [AUTH] }, async ({ app, open, say, call, chats, ai, logs }) => {
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'Do you have villas in Al Khalidiyah?')).status, 503);
+    assert.equal(ai.calls.length, 1, 'the provider got the message (paid)');
+    assert.deepEqual(await (await call('/v1/chat/end', { sessionId })).json(), { ok: true });
+    const [line] = chats();
+    assert.equal(line.turns, 1);
+    assert.equal(line.transcript, "Agent: Hello, I'm Bona's AI assistant. How can I help you today?\nUser: Do you have villas in Al Khalidiyah?", 'the visitor\'s message is kept');
+    const month = Number(/:(\d+)$/.exec(app.team.getSetting('brain_usd_month'))[1]);
+    assert.ok(month > 0, 'counted');
+    const turn = logs.filter((e) => e.evt === 'brain.turn').at(-1);
+    assert.equal(turn.code, 'auth');
+    assert.equal(Math.round(turn.usd * 1e6), month, 'the journal says what the counters hold');
+  });
+});
+
 /* ---------------- the transcript ---------------- */
 
 test('switch on: /v1/chat/end writes the chat to chats.jsonl once (engine brain, the transcript), with no Retell call', async () => {

@@ -14,6 +14,7 @@ import { createHash } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { createBrain, LIMITS, historyFromInbox, inboxTurn, retellMessages, KEY_NAME } from '../lib/brain.mjs';
 import { createFakeBrain, brainReply, brainError } from '../lib/brain/fake.mjs';
 import { REPAIR_NOTE } from '../lib/reply-guard.mjs';
@@ -95,7 +96,7 @@ function chatView(body) {
 const http = (status, json = {}, headers = {}) => ({ status, json, headers });
 const QUOTA = http(429, { error: { type: 'insufficient_quota', code: 'insufficient_quota', message: 'You exceeded your current quota' } });
 
-function harness({ script = [], key = true, keyFile, env = {}, runTool, limits, backupMode, teamless = false, siteFacts, promptDir, baseUrl, sleep, now } = {}) {
+function harness({ script = [], key = true, keyFile, env = {}, runTool, limits, backupMode, teamless = false, siteFacts, promptDir, baseUrl, sleep, now, dbFile } = {}) {
   let t = T0;
   const clock = now ?? (() => t);
   const calls = [];
@@ -117,7 +118,7 @@ function harness({ script = [], key = true, keyFile, env = {}, runTool, limits, 
     }
     return new Response(typeof r.json === 'string' ? r.json : JSON.stringify(r.json), { status: r.status, headers: r.headers });
   };
-  const store = openDb(':memory:');
+  const store = openDb(dbFile ?? ':memory:');
   const team = teamless ? null : createTeam(store, { now: clock });
   const logs = [];
   const alerts = [];
@@ -865,6 +866,118 @@ test('T28 fix round (Codex item 3): a charge that committed and then threw still
   assert.equal(r.team.getSetting('brain_month_alerted'), '2026-11:100');
   assert.equal((await again.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
   assert.deepEqual(levels(), [{ level: 100 }], 'once');
+});
+
+/* ---------------- T28 fix round 3 (Codex 27e884a, points 1-3) ---------------- */
+
+const force = (h, key, v) => h.store.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES (?, ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, v);
+const turnLines = (h) => h.logs.filter((e) => e.evt === 'brain.turn');
+
+test('T28 fix round 3 (Codex 1): the website month alert writes its marker and queues its note in ONE transaction: while the note is being queued the marker is not durable yet (a crash there leaves the alert due), and a marker write the store refuses queues no note and keeps the alert due', async () => {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'alert-db-'));
+  const file = path.join(dir, 'bona.db');
+  const h = harness({ dbFile: file, env: { BONA_BRAIN_MONTH_ALERT_USD: '40', BONA_BRAIN_MONTH_STOP_USD: '80' } });
+  h.team.setSetting('brain_usd_month', '2026-11:40100000');
+  h.team.setSetting('brain_month_alerted', '2026-11:80');
+  // Another connection sees only what is committed: what a process that died at that moment would leave on disk.
+  const disk = new DatabaseSync(file, { readOnly: true });
+  const durable = () => disk.prepare("SELECT value FROM settings WHERE key = 'brain_month_alerted'").get()?.value;
+  const seen = [];
+  h.deps.alert = (code, meta) => { seen.push({ code, meta, durable: durable() }); };
+  const b = h.rebuild();
+  assert.equal((await b.turn(webArgs({ spendShare: 0.5 }))).code, 'budget', 'the website share is reached');
+  assert.equal(h.calls.length, 0);
+  assert.deepEqual(seen, [{ code: 'brain_spend', meta: { level: 100 }, durable: '2026-11:80' }], 'while the note is queued the disk still holds 80%: a crash there leaves the alert due');
+  assert.equal(durable(), '2026-11:100', 'committed together once the note was queued');
+  // A marker write the store refuses: no note, the alert stays due, and it goes once the store works.
+  const r = harness({ env: { BONA_BRAIN_MONTH_ALERT_USD: '40', BONA_BRAIN_MONTH_STOP_USD: '80' } });
+  r.team.setSetting('brain_usd_month', '2026-11:40100000');
+  r.team.setSetting('brain_month_alerted', '2026-11:80');
+  r.store.db.exec(`CREATE TRIGGER refuse_marker BEFORE UPDATE ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+  const levels = () => r.alerts.filter((a) => a.code === 'brain_spend').map((a) => a.meta);
+  assert.equal((await r.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.deepEqual(levels(), [], 'no note without its marker');
+  assert.equal(r.team.getSetting('brain_month_alerted'), '2026-11:80');
+  assert.deepEqual(r.logs.filter((e) => e.evt === 'brain.alert_unsent'), [{ level: 'error', evt: 'brain.alert_unsent', code: 'brain_spend', alertLevel: 100 }]);
+  r.store.db.exec('DROP TRIGGER refuse_marker');
+  assert.equal((await r.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.deepEqual(levels(), [{ level: 100 }], 'the store works again: the alert goes, once');
+  assert.equal(r.team.getSetting('brain_month_alerted'), '2026-11:100');
+  assert.equal((await r.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.deepEqual(levels(), [{ level: 100 }], 'once');
+  disk.close();
+});
+
+test('T28 fix round 3 (Codex 2): a spend counter with a value that is not a counter (a stray character after the month\'s $40.10) is never read as zero or written over: the website turn is refused (budget) before anything is sent or counted, the value stays, and the owner is told once a day (brain_meter)', async () => {
+  const h = harness({ env: { BONA_BRAIN_MONTH_ALERT_USD: '40', BONA_BRAIN_MONTH_STOP_USD: '80' }, script: [reply('Here is one home.'), reply('Here is one home.')] });
+  h.team.setSetting('brain_month_alerted', '2026-11:80');
+  const junk = '2026-11:40100000x';
+  force(h, 'brain_usd_month', junk);
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(h.calls.length, 0, 'never sent');
+  assert.deepEqual(counters(h), ['', junk], 'nothing counted; the value stays as it is');
+  assert.deepEqual(h.alerts, [{ code: 'brain_meter', meta: {} }], 'the owner is told');
+  assert.deepEqual(h.logs.filter((e) => e.evt === 'brain.meter_failed'), [{ level: 'error', evt: 'brain.meter_failed', kind: 'value' }]);
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(h.calls.length, 0);
+  assert.equal(h.alerts.length, 1, 'once a day');
+  assert.equal(h.logs.filter((e) => e.evt === 'brain.meter_failed').length, 1, 'logged once while it stays');
+  h.advance(24 * 60 * MIN);
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.deepEqual(h.alerts, [{ code: 'brain_meter', meta: {} }, { code: 'brain_meter', meta: {} }], 'the next day, again');
+  assert.deepEqual(counters(h), ['', junk]);
+  // The day counter alike.
+  const d = harness({ script: [reply('Here is one home.')] });
+  force(d, 'brain_usd_day', '2026-11-26:9x');
+  assert.equal((await d.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(d.calls.length, 0);
+  assert.deepEqual(counters(d), ['2026-11-26:9x', '']);
+  assert.deepEqual(d.alerts, [{ code: 'brain_meter', meta: {} }]);
+  // Fixed by hand: the website answers again, and adds to the real total.
+  h.team.setSetting('brain_usd_month', '2026-11:100');
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true);
+  assert.equal(h.calls.length, 1);
+  assert.equal(counters(h)[1], `2026-11:${100 + mostOf(h.calls[0])}`);
+});
+
+test('T28 fix round 3 (Codex 3): a failed website turn journals what it counted (brain.turn usd = what the counters took): a provider 401, a request counted and never sent, a count that committed and then threw; a refused count journals 0; WhatsApp journals a failed turn as main does', async () => {
+  const AUTH = http(401, { error: { type: 'invalid_request_error', code: 'invalid_api_key', message: 'Incorrect API key provided' } });
+  const a = harness({ script: [AUTH] });
+  assert.equal((await a.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'auth');
+  assert.equal(a.calls.length, 1, 'sent, so counted');
+  assert.ok(microMonth(a) > 0);
+  assert.equal(Math.round(turnLines(a).at(-1).usd * 1e6), microMonth(a), 'the journal says what the counters hold');
+  assert.equal(Math.round(turnLines(a).at(-1).usd * 1e6), mostOf(a.calls[0]));
+  // Counted by the add and never sent (a stale read let it past the share).
+  const s = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [reply('never')] });
+  const realGet = s.team.getSetting;
+  const realAdd = s.team.addBrainSpend;
+  const added = [];
+  s.team.addBrainSpend = (x) => { added.push(x.micro); return realAdd(x); };
+  s.team.setSetting('brain_usd_day', '2026-11-26:499000');
+  s.team.getSetting = (k) => (k === 'brain_usd_day' || k === 'brain_usd_month' ? '' : realGet(k));
+  assert.equal((await s.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(s.calls.length, 0, 'never sent');
+  assert.equal(added.length, 1, 'counted');
+  assert.equal(Math.round(turnLines(s).at(-1).usd * 1e6), added[0], 'journaled as counted');
+  // A count that committed and then threw (its outcome learnt from the counters), and one refused (nothing committed).
+  const u = harness({ script: [reply('never')] });
+  const uAdd = u.team.addBrainSpend;
+  const uAdded = [];
+  u.team.addBrainSpend = (x) => { uAdd(x); uAdded.push(x.micro); throw new Error('disk I/O error'); };
+  assert.equal((await u.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(Math.round(turnLines(u).at(-1).usd * 1e6), uAdded[0], 'committed: journaled as counted');
+  assert.equal(microMonth(u), uAdded[0]);
+  const f = harness({ script: [reply('never')] });
+  f.team.addBrainSpend = () => { throw new Error('database or disk is full'); };
+  assert.equal((await f.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(turnLines(f).at(-1).usd, 0, 'refused: nothing counted, nothing journaled');
+  assert.deepEqual(counters(f), ['', '']);
+  // WhatsApp: as on main, a failed turn journals usd 0 (its own meter counts the usage).
+  const w = harness({ script: [FAILED_200, FAILED_200] });
+  assert.equal((await w.brain.turn(turnArgs())).ok, false);
+  assert.ok(microMonth(w) > 0, 'WhatsApp counted the usage');
+  assert.equal(turnLines(w).at(-1).usd, 0, 'and journals 0, as on main');
 });
 
 test('T28 fix round (Codex item 6): a website request on a model the price table does not list has no real maximum: never sent, nothing counted (budget); WhatsApp meters it as on main; a listed model is sent', async () => {

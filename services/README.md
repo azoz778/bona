@@ -80,7 +80,7 @@ code merges inert; with the switch off the chat routes are the Retell path above
   store's atomic add (`value = value + most` in one SQL transaction, both counters or neither, so no stale read can
   undo it). Whatever comes back (an answer, an error, nothing, a usage of any size) changes nothing: the provider's
   usage goes to the journal only (`brain.call {route:"web", inTok, cachedTok, outTok, reasoningTok}`, the fields
-  WhatsApp's lines have), and the `brain.turn` line's `usd` is what the turn counted. An add the store refuses, or
+  WhatsApp's lines have), and the `brain.turn` line's `usd` is what the turn counted, a failed turn's too. An add the store refuses, or
   whose outcome is unknown, sends nothing (`503 ai_unavailable`, a `brain.meter_failed {kind:"write"}` line; a commit
   stays counted). The website stops at half of the brain's day or month $ stop on these counted values (`503
   ai_unavailable`, one `chat.web_share` journal line a day), checked before every request, so WhatsApp keeps the
@@ -104,12 +104,20 @@ code merges inert; with the switch off the chat routes are the Retell path above
 - **No web call**: with the switch on, `/v1/call/token` answers `503 not_provisioned` (the site's Call tab is a
   `tel:` link).
 - **Alerts**: with the switch on the brain counts as in use, so an outage alert reaches the owner (note and push).
-- **Transcript**: `chats.jsonl` gets one line per finished chat (`engine:"brain"`, §8 data files).
+- **Transcript**: `chats.jsonl` gets one line per finished chat (`engine:"brain"`, §8 data files). A message that got
+  no answer (`503`) stays in the transcript, and in the history the next turn sends.
 - **Month alert**: a month alert that is due also goes out on a website message the website's spend limit refuses
-  (the handler asks the brain first, `webAlert`), and when its owner note could not be queued the website path puts the
-  marker back, so the next website message sends it again. WhatsApp's own save path (`monthAlert` after `flushSpend`)
-  still sets the marker before the note is queued: a failed queue there loses that alert (already so on main; to fix in
-  its own PR).
+  (the handler asks the brain first, `webAlert`). The website path writes the alert marker and queues the owner note in
+  ONE SQLite transaction (`team.setSettingWith`): a note that could not be queued, a marker write the store refused, or
+  a crash between the two leaves neither, so the next website message sends it again. WhatsApp's own save path
+  (`monthAlert` after `flushSpend`) still sets the marker before the note is queued: a failed queue there loses that
+  alert (already so on main; to fix in its own PR).
+- **A counter that is not a counter**: a `brain_usd_day` / `brain_usd_month` value that is neither empty nor
+  `<period>:<digits>` (set by hand, or damaged) is never read as zero and never written over by the website: every
+  website message is refused (`503`, `brain.meter_failed {kind:"value"}`), the store's add refuses it too
+  (`spend_unreadable`), and the owner gets a `brain_meter` note once a day until the value is fixed by hand.
+  WhatsApp's and email's own save (`flushSpend`, unchanged from main) still reads such a value as 0 and writes its own
+  total over it on its next charge.
 - **Counter cap**: an add that would bring the day or the month counter to 999,999,999,999,999 micro-USD is refused whole
   (`spend_cap`): neither counter is charged and nothing is sent.
 - **Before the website chat is switched on** (owner list, 7 Dec; PR-D3 is the planned privacy PR):

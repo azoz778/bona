@@ -326,6 +326,8 @@ export function createBrain(deps = {}) {
     attempts: {},
     turns: [],
   };
+  /** The website's own (T28 fix round 3): a spend counter it cannot read (webMeterBad), and the day its alert went. */
+  const webMeter = { bad: false, alerted: null };
 
   function enterOut(code) {
     const t = now();
@@ -592,36 +594,73 @@ export function createBrain(deps = {}) {
   }
   /**
    * The month alert as the website path sends it (monthAlert is WhatsApp's and stays main's): the same levels and the same
-   * marker, but when the sink reports that it could not queue the owner note (it answers false or throws) the marker
-   * goes back to what it was, so the next website turn sends the alert again instead of losing it for the month.
+   * marker, but the marker and the owner note are ONE step (fix round 3, Codex 1): the store's setSettingWith writes the
+   * marker and queues the note in one SQLite transaction, kept only when the sink queued the note (it answers anything
+   * but false and does not throw). A note the sink could not queue, a marker write the store refused, or a crash
+   * between the two leaves neither, so the alert stays due and the next website turn sends it. A store without that
+   * step queues the note first and saves the marker only after it (a marker save that fails sends it again after a
+   * restart, never loses it). This process's own marker (state.spend.alerted) keeps it from going twice meanwhile.
    */
   function webMonthAlert(cur) {
     const level = cur.monthMicro >= usd.alert * 1e6 ? 100 : cur.monthMicro >= usd.alert * 0.8 * 1e6 ? 80 : 0;
     if (!level) return;
     const levelOf = (v) => { const m = /^(\d{4}-\d{2}):(80|100)$/.exec(String(v ?? '')); return m && m[1] === cur.month ? Number(m[2]) : 0; };
-    const was = { memory: state.spend.alerted, marker: team ? setting('brain_month_alerted') : null };
-    if (level <= Math.max(team ? levelOf(was.marker) : 0, levelOf(was.memory))) return;
-    state.spend.alerted = `${cur.month}:${level}`; // recorded before it is sent, as monthAlert does (never sent twice)
-    store('brain_month_alerted', `${cur.month}:${level}`);
+    const was = state.spend.alerted;
+    if (level <= Math.max(team ? levelOf(setting('brain_month_alerted')) : 0, levelOf(was))) return;
+    const mark = `${cur.month}:${level}`;
+    state.spend.alerted = mark; // recorded before it is sent, as monthAlert does (never sent twice)
+    const send = () => { try { return alert('brain_spend', { level }) !== false; } catch { return false; } };
     let sent = false;
-    try { sent = alert('brain_spend', { level }) !== false; } catch { sent = false; }
+    if (!team) sent = send();
+    else if (typeof team.setSettingWith === 'function') {
+      try { sent = team.setSettingWith('brain_month_alerted', mark, send, { by: 'system' }) === true; } catch { sent = false; }
+    } else {
+      sent = send();
+      if (sent) store('brain_month_alerted', mark);
+    }
     if (sent) return;
     say({ level: 'error', evt: 'brain.alert_unsent', code: 'brain_spend', alertLevel: level });
-    state.spend.alerted = was.memory;
-    if (team) store('brain_month_alerted', typeof was.marker === 'string' ? was.marker : '');
+    state.spend.alerted = was;
+  }
+  /** A spend counter as the store writes it (readSpend's shapes), or '' (none yet). */
+  const COUNTER_SHAPE = { brain_usd_day: /^\d{4}-\d{2}-\d{2}:\d{1,15}$/, brain_usd_month: /^\d{4}-\d{2}:\d{1,15}$/ };
+  /**
+   * True when a spend counter holds a value that is neither '' nor a counter (fix round 3, Codex 2: set by hand, or
+   * damaged). readSpend (main's) reads such a value as 0, and an add would write over it, so the website never reads or
+   * adds to it: its turn is refused (fail closed), the stored value stays as it is, and the owner is told once a Riyadh
+   * day (brain_meter; again the next day while it stays). A counter that cannot be read at all is readSpend's (unreadable).
+   */
+  function webMeterBad() {
+    if (!team) return false;
+    const bad = Object.entries(COUNTER_SHAPE).some(([k, shape]) => {
+      const v = readMarker(k);
+      return v !== null && v !== '' && !shape.test(v);
+    });
+    if (!bad) { webMeter.bad = false; return false; }
+    if (!webMeter.bad) say({ level: 'error', evt: 'brain.meter_failed', kind: 'value' });
+    webMeter.bad = true;
+    const day = periodsOf(now()).day;
+    if (webMeter.alerted !== day) {
+      let sent = false;
+      try { sent = alert('brain_meter', {}) !== false; } catch { sent = false; }
+      if (sent) webMeter.alerted = day;
+    }
+    return true;
   }
   /** The website's refused turn (index.mjs, at the website's spend limit) still sends a month alert that is due. */
   function webAlert() {
+    if (webMeterBad()) return;
     const cur = readSpend(now());
     if (cur.readable) webMonthAlert(cur);
   }
   /**
-   * Counts a website request at its most (`micro`) before it is sent: true when both counters took it and their new
-   * totals stay below the turn's share (`share`, when given). False, and the request is not sent, when the add was
-   * refused or threw (its outcome unknown: if it committed it stays counted, never less; the next read sees it), when
-   * the store has no atomic add (fail closed), or when the totals it returned reach the share (a stale read let
-   * shareGate pass: the request stays counted, never sent). The month alert reads the totals it returned. Without a
-   * store (a teamless brain) the totals live in memory, as WhatsApp's do.
+   * Counts a website request at its most (`micro`) before it is sent. `send`: both counters took it and their new totals
+   * stay below the turn's share (`share`, when given). Not sent when the add was refused or threw (its outcome unknown:
+   * if it committed it stays counted, never less; the next read sees it), when the store has no atomic add (fail closed),
+   * or when the totals it returned reach the share (a stale read let shareGate pass: the request stays counted, never
+   * sent). `counted`: the counters hold this request (for the journal, fix round 3, Codex 3); after a throw, when they
+   * now hold it on top of the totals read just before the add (one process, nothing runs in between). The month alert
+   * reads the totals it returned. Without a store (a teamless brain) the totals live in memory, as WhatsApp's do.
    */
   function countMost(micro, share) {
     const p = periodsOf(now());
@@ -630,7 +669,8 @@ export function createBrain(deps = {}) {
       spend(micro); // in memory; it checks the month alert
       cur = readSpend(now());
     } else {
-      if (typeof team.addBrainSpend !== 'function') return false;
+      if (typeof team.addBrainSpend !== 'function') return { send: false, counted: false };
+      const before = readSpend(now());
       try {
         const r = team.addBrainSpend({ day: p.day, month: p.month, micro, by: 'system' });
         // The add counts only when it answers both totals, each holding this request in full and below the counter's cap
@@ -643,11 +683,13 @@ export function createBrain(deps = {}) {
         // A charge that committed before the throw is in the counters: its month alert still goes out.
         const seen = readSpend(now());
         if (seen.readable) webMonthAlert(seen);
-        return false;
+        const held = before.readable && seen.readable && seen.day === before.day && seen.month === before.month
+          && seen.dayMicro >= before.dayMicro + micro && seen.monthMicro >= before.monthMicro + micro;
+        return { send: false, counted: held };
       }
       webMonthAlert(cur);
     }
-    return !(share && reachesShare(cur, share, 0));
+    return { send: !(share && reachesShare(cur, share, 0)), counted: true };
   }
 
   /* ---------------- one model call ---------------- */
@@ -682,9 +724,17 @@ export function createBrain(deps = {}) {
         say({ level: 'error', evt: 'brain.meter_failed', kind: 'price' });
         return fail('budget');
       }
+      // A spend counter it cannot read is never read as zero or written over (fix round 3, Codex 2): not sent.
+      if (webMeterBad()) return fail('budget');
       most = mostMicro(model, boundsOf(payload, body));
       if (ctx.share && shareGate(ctx.share, most)) return fail('budget');
-      if (!countMost(most, ctx.share)) return fail('budget');
+      const c = countMost(most, ctx.share);
+      if (!c.send) {
+        // Counted and not sent (a stale read let the share pass, or an add that committed and then threw): the journal
+        // still carries it, as the counters do (Codex 3).
+        if (c.counted && acc) acc.micro += most;
+        return fail('budget');
+      }
     }
     const started = now();
     const controller = new AbortController();
@@ -954,13 +1004,18 @@ export function createBrain(deps = {}) {
     const leadId = String(input.leadId ?? '');
     const logLead = LEAD_ID_RE.test(leadId) ? leadId : null;
     const started = now();
-    const end = (out) => {
+    // `counted` (micro-USD): what a failed website turn counted (fix round 3, Codex 3: its counters keep it, so its journal
+    // line says it too). WhatsApp and email journal a failed turn as main does.
+    const end = (out, counted = 0) => {
       const ms = now() - started;
-      say({ evt: 'brain.turn', leadId: logLead, model: out.ok ? out.model : null, backup: Boolean(out.ok && out.backup), rounds: out.ok ? out.rounds : 0, tools: out.ok ? out.toolCalls.length : 0, ms, usd: out.ok ? out.usd : 0, code: out.ok ? null : out.code });
+      const failedUsd = route === 'web' ? counted / 1e6 : 0;
+      say({ evt: 'brain.turn', leadId: logLead, model: out.ok ? out.model : null, backup: Boolean(out.ok && out.backup), rounds: out.ok ? out.rounds : 0, tools: out.ok ? out.toolCalls.length : 0, ms, usd: out.ok ? out.usd : failedUsd, code: out.ok ? null : out.code });
       record({ ok: out.ok, model: out.ok ? out.model : null, backup: Boolean(out.ok && out.backup), ms, code: out.ok ? null : out.code, repaired: Boolean(out.ok && out.guard?.repaired), in: out.ok ? out.usage.in : 0, cached: out.ok ? out.usage.cached : 0 });
       return out;
     };
     // Gates that make no model call: the runaway stops, `out`, the open breaker, a cooling main model without a backup.
+    // The website first checks that its spend counters can be read (fix round 3, Codex 2), before spendGate saves anything.
+    if (route === 'web' && webMeterBad()) return end(fail('budget'));
     if (spendGate()) return end(fail('budget'));
     const outCode = outBlocked(started);
     if (outCode) return end(fail(outCode));
@@ -1034,7 +1089,7 @@ export function createBrain(deps = {}) {
       // A shortened turn's timeout, or its failure before every model was tried (the backup had no time), is its own.
       const own = shortened && (res.code === 'timeout' || (BACKUP_CODES.has(res.code) && !backup && answerBackup));
       if (!res.gated) settle(res.code, wasTrial, outTrial, own);
-      return end(fail(res.code));
+      return end(fail(res.code), acc.micro);
     }
     settle(null, wasTrial, outTrial);
     state.lastTurnBackup = backup;

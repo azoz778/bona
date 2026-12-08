@@ -1483,7 +1483,12 @@ export function createApp(options = {}) {
       if (turn?.ok !== true) {
         const code = BRAIN_CODES.includes(turn?.code) ? turn.code : 'bad_response';
         log({ level: 'warn', evt: 'chat.message', sessionId: sid, turns: session.turns, engine: 'brain', code });
-        if (code !== 'guard' && code !== 'refusal') throw aiUnavailable();
+        if (code !== 'guard' && code !== 'refusal') {
+          // The visitor's message stays in the transcript (and the history) though it got no answer (fix round 3,
+          // Codex 4): this turn counted it, and a paid request may have carried it to the provider.
+          store.addHistory(sid, 'user', text);
+          throw aiUnavailable();
+        }
         const line = WEB_FALLBACK[session.locale === 'ar' ? 'ar' : 'en'];
         store.addHistory(sid, 'user', text);
         store.addHistory(sid, 'assistant', line);
