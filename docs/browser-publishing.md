@@ -53,11 +53,10 @@ Push monitors "Bona daily post — tiktok" and "Bona daily post — linkedin" (n
 
 - **up** on a publication or "already published today" (also from an `--any-time` run), and on
   every run of a day that is not a property day (`off-day`: TikTok Mon, Wed, Fri, Sat; LinkedIn
-  Mon, Wed) — unless the channel is blocked: an off-day run reads the ledger (no lock, no write)
-  and, while an earlier post is uncertain or the ledger ends in a torn record, fails `uncertain`
-  and reports **down** as on a property day, so an open incident is not cleared before it is
-  settled. A failure that only a posting attempt can see (a logged-out browser) shows on the next
-  property day;
+  Mon, Wed) — unless the channel is blocked: while an earlier post is uncertain or the ledger ends
+  in a torn record, an off-day run fails `uncertain` exactly as a property-day run does and
+  reports **down**, so an open incident is not cleared before it is settled. A failure that only
+  a posting attempt can see (a logged-out browser) shows on the next property day;
 - **down at once** while the channel is blocked by an `uncertain` post (no retry can clear it; also
   from an `--any-time` run);
 - **down when the day's last run has no post**: a run that ENDED at or after the last timer time
@@ -81,9 +80,13 @@ both channels sat blocked for 18 days with the alerts only in `<channel>/alerts.
 day (`lib/browser-daily.mjs`):
 
 - **Property days only** (owner, 2026-12-08). The property policy's `days` (`["sun","tue","thu"]`)
-  holds here too. On any other day a run stops right after the window check, before the lock,
-  the ledger and the catalogue, logs `<channel>: not a property day (Riyadh Mon); no post` and
-  returns `off-day`; there is no education fallback that day. LinkedIn also keeps its own
+  holds here too. On any other day a run stops right after the window check and one unlocked
+  read of the ledger, before the lock and the catalogue, logs
+  `<channel>: not a property day (Riyadh Mon); no post` and returns `off-day`; there is no
+  education fallback that day. If that read shows the channel blocked (an `uncertain` post, or a
+  torn last record) the run takes the lock and does exactly what a property-day run does: a torn
+  tail gets its repair marker, and the run fails `uncertain` with the usual alert, so the
+  reconciliation below applies unchanged; it still never reaches the catalogue. LinkedIn also keeps its own
   Sun–Thu rule, so it posts Sun, Tue and Thu. `--any-time` ignores the day as it ignores the window.
 - **Property on every posting day** (owner, 2026-10-21: "posting properties all the time"; until
   then property on odd days and education on even days). Education is only the fallback when no
@@ -317,10 +320,11 @@ tick retries; before `intent` nothing is written to the ledger at all. Only `sta
 alerts (exit 2) need the reconciliation above. A busy lock exits 75 from the unit's `flock` (or
 `another run holds …` from a hand run) and writes nothing. That happens before Node starts, on any
 day, so such a run reports nothing to Uptime Kuma, an off day included. Off-day runs end in
-milliseconds and hold no lock, so only a hand run (dry or `--any-time`) can be holding it; the
-channel's next timer run (TikTok three a day, LinkedIn two) reports instead, and the monitor's
-interval (TikTok 26 h, LinkedIn 76 h) is the backstop. Do not hold the lock across all of a day's
-timer times by hand.
+milliseconds, so only a hand run (dry or `--any-time`) can be holding the lock then; the channel's
+next timer run reports instead (both channels have three a day: TikTok 21:45, 22:15, 22:45;
+LinkedIn 09:30, 10:00, 10:30), and the monitor's interval (TikTok 26 h, LinkedIn 76 h) is the
+backstop. A hand run that holds the lock across all three ticks of a day silences that day, as it
+always could on any day. Do not hold the lock across a day's timer times by hand.
 
 ## Failure modes
 

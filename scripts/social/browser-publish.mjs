@@ -156,28 +156,48 @@ export async function run(channel, opts = {}, deps = null) {
   if (!win.ok && !anyTime) { log(`${channel}: ${win.why}; nothing to do`); return { status: 'not-due' }; }
   const rules = policyRules(read(path.join(root, 'marketing/daily/property-policy.json')), now);
   // Property days (policy `days`; owner 2026-12-08: Sun, Tue, Thu) hold for this channel too: an off day posts
-  // nothing, education included, and stops before the lock and the catalogue. --any-time overrides.
-  // It still READS the ledger (no lock, no write): a channel blocked by an unsettled post, or a ledger cut off
-  // mid-write, stays down on an off day instead of reporting a healthy `off-day` that would clear the alert.
+  // nothing, education included, and a healthy one stops here, before the lock and the catalogue, after one
+  // unlocked READ of the ledger. --any-time overrides. A channel that read shows blocked (an unsettled post, or a
+  // ledger cut off mid-write) is not reported as a healthy `off-day`, which would clear its alert: blockedOffDay()
+  // below re-reads it under the lock and fails exactly as a property-day run does (a torn tail gets its repair
+  // marker; both throw `uncertain` with the property-day alert text and runbook). It never reaches the catalogue.
+  let offDay = false;
   if (!anyTime && !isPostingDay(rules, now)) {
     const { rows: events, truncated } = readLedgerStrict(ledger);
-    if (truncated || channelState(events, channel, date) === 'uncertain')
-      throw Object.assign(new Error(`${channel}: not a property day, but ${truncated ? `${ledger} ends in a truncated record` : 'an earlier post is uncertain'}; check the account, then append a published or confirmed-not-published line to ${ledger} (docs/browser-publishing.md)`), { uncertain: true });
-    log(`${channel}: not a property day (Riyadh ${riyadhDayName(now)}); no post`);
-    return { status: 'off-day' };
+    if (!truncated && channelState(events, channel, date) !== 'uncertain') {
+      log(`${channel}: not a property day (Riyadh ${riyadhDayName(now)}); no post`);
+      return { status: 'off-day' };
+    }
+    offDay = true;
   }
+
+  // A crash mid-write: the last record is cut off. Newline-terminate it (appendRecord does) and
+  // mark today uncertain; a human decides what that record was. Same on property and off days.
+  const tornTail = () => {
+    if (!dry) appendRecord(ledger, { channel, date, id: entryId(channel, date), status: 'uncertain', reason: REPAIR_REASON });
+    return Object.assign(new Error(`${channel}: ${ledger} ended in a truncated record; recorded uncertain — check the account and settle it (docs/browser-publishing.md)`), { uncertain: true });
+  };
+  const uncertainPost = () => Object.assign(new Error(`${channel}: an earlier post is uncertain; check the account, then append a published or confirmed-not-published line to ${ledger} (docs/browser-publishing.md)`), { uncertain: true });
+  // A blocked off day: the locked re-read only. It returns or throws; it never renders, fetches or posts.
+  const blockedOffDay = () => {
+    const release = renderOnly ? () => {} : acquireLock(lockPath(data, channel), { env });
+    try {
+      const { rows: events, truncated } = readLedgerStrict(ledger);
+      if (truncated) throw tornTail();
+      if (channelState(events, channel, date) === 'uncertain') throw uncertainPost();
+      // Settled by hand between the unlocked read and the lock (a race no test can stage): nothing is due today.
+      log(`${channel}: not a property day (Riyadh ${riyadhDayName(now)}); no post`);
+      return { status: 'off-day' };
+    } finally { release(); }
+  };
+  if (offDay) return blockedOffDay();
 
   const operation = async () => {
     const { rows: events, truncated } = readLedgerStrict(ledger);
-    if (truncated) {
-      // A crash mid-write: the last record is cut off. Newline-terminate it (appendRecord does) and
-      // mark today uncertain; a human decides what that record was.
-      if (!dry) appendRecord(ledger, { channel, date, id: entryId(channel, date), status: 'uncertain', reason: REPAIR_REASON });
-      throw Object.assign(new Error(`${channel}: ${ledger} ended in a truncated record; recorded uncertain — check the account and settle it (docs/browser-publishing.md)`), { uncertain: true });
-    }
+    if (truncated) throw tornTail();
     const state = channelState(events, channel, date);
     if (state === 'published') { log(`${channel}: already published today (${date})`); return { status: 'already-published' }; }
-    if (state === 'uncertain') throw Object.assign(new Error(`${channel}: an earlier post is uncertain; check the account, then append a published or confirmed-not-published line to ${ledger} (docs/browser-publishing.md)`), { uncertain: true });
+    if (state === 'uncertain') throw uncertainPost();
 
     let live = null;
     try { live = await deps.catalogue(deps.fetchImpl ?? fetch, now); }

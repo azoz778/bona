@@ -14,10 +14,13 @@ run it; there is no other timer. The timers still fire every day and the policy 
   returns `off-day`; nothing is recorded and there is no education or pack fallback. The log line
   is `Not a property day (Riyadh Mon); no post` on Instagram and Facebook and
   `tiktok: not a property day (Riyadh Mon); no post` (or `linkedin: …`) on the browser channels.
-  An off day still READS (no lock, no write) the channel's journal or ledger: while an earlier post
+  An off day still READS the channel's journal or ledger before it returns: while an earlier post
   is unsettled (intent/uncertain without a published or confirmed-not-published line, an Instagram
   container still in flight, or a torn browser ledger) the run fails as on a property day, so the
-  alert stays active until someone reconciles it instead of an `off-day` up clearing it.
+  alert stays active until someone reconciles it instead of an `off-day` up clearing it. The
+  Instagram/Facebook guard itself writes nothing (the CLI creates `~/bona-data/daily/` at start,
+  on any day); a blocked browser channel takes its lock and, for a torn tail, writes the same
+  repair marker a property-day run would (`docs/browser-publishing.md`).
   `policyRules()` refuses anything but a non-empty, duplicate-free list of `sun`…`sat`, an explicit
   `null` included; only a policy without the `days` key posts every day.
 - **Ad-licence waiver (owner, 2026-10-05).** The owner instructed daily posting of current
@@ -221,7 +224,9 @@ explicit owner decision that the developer's permission is renewed.
 - `~/bona-data/daily/heartbeat-instagram.url` and `heartbeat-facebook.url` (mode 600, outside the
   repo) hold the Uptime Kuma push URLs of the monitors "Bona daily post — instagram" and
   "Bona daily post — facebook". A confirmed or already-recorded publication pushes `up`, and so
-  does every run on a day that is not a property day (`off-day`). On a property day the
+  does every run on a day that is not a property day (`off-day`), unless an earlier post is
+  still unsettled: then the off-day run fails as a property-day run would (alert line, `down` at
+  the 22:30 and 22:45 runs) until it is reconciled. On a property day the
   22:30 and 22:45 runs push `down` with the reason when the day still has no post, which reaches
   the owner's Telegram through the existing Kuma notification. The monitors also go down after
   26 hours without a push. A missing URL file or a failed push is logged and never fails a run.

@@ -2,7 +2,7 @@
 // later; Friday rests). The policy's `days` is the one cadence for Instagram, Facebook, TikTok and
 // LinkedIn: an off day stops every publisher before its lock, its journal or ledger, the catalogue
 // and any network call, and Uptime Kuma hears `up`, not a missed post — unless an earlier post is
-// still unsettled, which keeps the channel's alert active on off days too (read-only, no lock).
+// still unsettled, which fails the off-day run as a property-day run would, keeping the alert active.
 // Fixed dates and fixtures only; nothing here reads the listings, and nothing depends on the
 // committed `days` (deleting it, the documented rollback, keeps this suite green).
 import test from 'node:test';
@@ -208,30 +208,51 @@ test('browser run(): an off day posts nothing on TikTok or LinkedIn (no lock, no
   } finally { fs.rmSync(sb.dir, { recursive: true, force: true }); }
 });
 
-test('browser run(): an off day with an uncertain or torn ledger stays down (read-only: no lock, no write)', async () => {
+test('browser run(): a blocked off day fails like a property day (uncertain: down; torn tail: repaired, then settleable)', async () => {
   for (const channel of ['tiktok', 'linkedin']) {
     const sb = browserSandbox();
     try {
       const ledger = ledgerPath(sb.data, channel), now = at('2026-12-14', channel === 'tiktok' ? '21:45' : '09:30');
+      const run1 = (extra = {}) => { const { d, calls } = fakeDeps(); return run(channel, { env: sb.env, root: sb.root, now, clock: () => now, log: quiet, ...extra }, d).then(() => ({ err: null, calls }), err => ({ err, calls })); };
       fs.mkdirSync(path.dirname(ledger), { recursive: true });
       const thu = { channel, date: '2026-12-10', id: entryId(channel, '2026-12-10') };
-      for (const [what, text] of [
-        ['uncertain', JSON.stringify({ ...thu, status: 'intent', at: '2026-12-10T18:46:00Z' }) + '\n' + JSON.stringify({ ...thu, status: 'uncertain', signal: 'clicked', at: '2026-12-10T18:52:00Z' }) + '\n'],
-        ['torn', JSON.stringify({ ...thu, status: 'published', url: 'https://example.invalid/1', at: '2026-12-10T18:52:00Z' }) + '\n{"channel":"' + channel + '","sta'],
-      ]) {
-        fs.writeFileSync(ledger, text);
-        const { d, calls } = fakeDeps();
-        const err = await run(channel, { env: sb.env, root: sb.root, now, clock: () => now, log: quiet }, d).then(() => null, e => e);
-        assert.ok(err?.uncertain, `${channel} ${what}: throws uncertain`);
-        assert.match(err.message, new RegExp(`^${channel}: not a property day, but `), `${channel} ${what}`);
-        assert.deepEqual(calls, [], `${channel} ${what}: no catalogue, render or browser`);
-        assert.equal(fs.readFileSync(ledger, 'utf8'), text, `${channel} ${what}: ledger untouched`);
-        assert.equal(fs.existsSync(lockPath(sb.data, channel)), false, `${channel} ${what}: no lock`);
-        assert.deepEqual(browserBeat(channel, { error: err, now, end: now }), { status: 'down', msg: err.message.slice(0, 200) }, `${channel} ${what}: down`);
-      }
-      // Settled: the off day is healthy again.
-      fs.writeFileSync(ledger, JSON.stringify({ ...thu, status: 'intent', at: '2026-12-10T18:46:00Z' }) + '\n' + JSON.stringify({ ...thu, status: 'confirmed-not-published', evidence: 'checked', at: '2026-12-11T08:00:00Z' }) + '\n');
+
+      // 1. An uncertain post: the property-day error and runbook, nothing written, no catalogue.
+      const uncertain = JSON.stringify({ ...thu, status: 'intent', at: '2026-12-10T18:46:00Z' }) + '\n' + JSON.stringify({ ...thu, status: 'uncertain', signal: 'clicked', at: '2026-12-10T18:52:00Z' }) + '\n';
+      fs.writeFileSync(ledger, uncertain);
+      let { err, calls } = await run1();
+      assert.ok(err?.uncertain, `${channel} uncertain: throws uncertain`);
+      assert.match(err.message, new RegExp(`^${channel}: an earlier post is uncertain; check the account`));
+      assert.deepEqual(calls, [], `${channel} uncertain: no catalogue, render or browser`);
+      assert.equal(fs.readFileSync(ledger, 'utf8'), uncertain, `${channel} uncertain: ledger untouched`);
+      assert.deepEqual(browserBeat(channel, { error: err, now, end: now }), { status: 'down', msg: err.message.slice(0, 200) }, `${channel} uncertain: down`);
+
+      // 2. A torn last record: a dry run writes nothing; a live run writes the property-day repair marker.
+      const torn = JSON.stringify({ ...thu, status: 'published', url: 'https://example.invalid/1', at: '2026-12-10T18:52:00Z' }) + '\n{"channel":"' + channel + '","sta';
+      fs.writeFileSync(ledger, torn);
+      ({ err, calls } = await run1({ dry: true }));
+      assert.ok(err?.uncertain, `${channel} torn dry: uncertain`);
+      assert.equal(fs.readFileSync(ledger, 'utf8'), torn, `${channel} torn dry: nothing written`);
+      ({ err, calls } = await run1());
+      assert.ok(err?.uncertain, `${channel} torn: uncertain`);
+      assert.match(err.message, /ended in a truncated record; recorded uncertain/);
+      assert.deepEqual(calls, [], `${channel} torn: no catalogue`);
+      assert.equal(browserBeat(channel, { error: err, now, end: now }).status, 'down');
+      const repaired = fs.readFileSync(ledger, 'utf8');
+      assert.ok(repaired.startsWith(torn + '\n'), `${channel} torn: tail newline-terminated`);
+      const marker = JSON.parse(repaired.trim().split('\n').pop());
+      assert.equal(marker.status, 'uncertain');
+      assert.equal(marker.id, entryId(channel, '2026-12-14'));
+      // 3. The runbook: append the settlement line. The strict reader accepts the repaired ledger and the off day is healthy.
+      fs.appendFileSync(ledger, JSON.stringify({ channel, date: '2026-12-14', id: entryId(channel, '2026-12-14'), status: 'confirmed-not-published', evidence: 'checked the account', at: '2026-12-14T19:00:00Z' }) + '\n');
+      ({ err, calls } = await run1());
+      assert.equal(err, null, `${channel} settled: ${err?.message}`);
       assert.deepEqual(await run(channel, { env: sb.env, root: sb.root, now, clock: () => now, log: quiet }, fakeDeps().d), { status: 'off-day' }, `${channel} settled`);
+      // 4. Settled from the start (confirmed-not-published after the intent): off-day, ledger untouched.
+      const settled = JSON.stringify({ ...thu, status: 'intent', at: '2026-12-10T18:46:00Z' }) + '\n' + JSON.stringify({ ...thu, status: 'confirmed-not-published', evidence: 'checked', at: '2026-12-11T08:00:00Z' }) + '\n';
+      fs.writeFileSync(ledger, settled);
+      assert.deepEqual(await run(channel, { env: sb.env, root: sb.root, now, clock: () => now, log: quiet }, fakeDeps().d), { status: 'off-day' });
+      assert.equal(fs.readFileSync(ledger, 'utf8'), settled);
     } finally { fs.rmSync(sb.dir, { recursive: true, force: true }); }
   }
 });
