@@ -265,9 +265,10 @@ test('the notes restate cited answers, and llms.txt says when to use the site', 
 
 test('every fixed page has a search description of 100–155 characters', () => {
   // Bing Webmaster (2026-12-08) flagged 13 category, contact and journal pages as "meta description too
-  // short": they reused a one-line visible intro of 53–99 characters. Single listing pages (the same route rule
-  // as listingSkipReason: a listings.json slug that is not a reserved section) are left out because their
-  // description comes from listing data the intake writes, and a data edit must never fail a deploy. metaDescription() cuts anything over 155 characters (ending it in "…"), so this check
+  // short": they reused a one-line visible intro of 53–99 characters. Single listing pages (the route rule of
+  // listingSkipReason: a listings.json slug that is not a reserved section) are left out because their
+  // description comes from listing data the intake writes, and a data edit must never fail a deploy.
+  // metaDescription() cuts anything over 155 characters (ending it in "…"), so this check
   // catches short descriptions; over-long source copy is caught by the source test below for property indexes.
   const listingSlug = (route) => route.match(/^\/(?:ar\/)?properties\/([^/]+)\/$/)?.[1];
   const isListing = (route) => { const slug = listingSlug(route); return Boolean(slug) && listingSkipReason(slug) === null; };
@@ -279,32 +280,32 @@ test('every fixed page has a search description of 100–155 characters', () => 
   assert.deepEqual(bad, [], `descriptions outside 100–155 characters: ${bad.join(', ')}`);
 });
 
-test('every property index description is 100–155 characters, including indexes not built today', () => {
+test('every property index description is 100–155 characters, including indexes not built today', async () => {
   // /properties/buildings/ (and any other kind or category index) is built as soon as the intake publishes a
-  // listing of that kind, so its description is checked from the source copy, not only from dist/.
-  const src = readFileSync(path.join(root, 'src/lib/i18n.ts'), 'utf8');
+  // listing of that kind, so its description is checked from the copy itself, not only from dist/.
+  const { ui } = await import('../src/lib/i18n.ts');
   const page = readFileSync(path.join(root, 'src/components/pages/PropertiesPage.astro'), 'utf8');
-  const str = "'((?:[^'\\\\]|\\\\.)*)'";
   const wiring = {
     forSaleMetaDesc: 'buy', forRentMetaDesc: 'rent', offPlanMetaDesc: "'off-plan'", internationalMetaDesc: 'international',
     housesPageMetaDesc: 'house', apartmentsPageMetaDesc: 'apartment', landPageMetaDesc: 'land', buildingsPageMetaDesc: 'building',
   };
   for (const key of ['propertiesMetaDesc', ...Object.keys(wiring)]) {
-    const m = src.match(new RegExp(`^  ${key}: s\\(${str}, ${str}\\),$`, 'm'));
-    assert.ok(m, `${key} is missing from src/lib/i18n.ts`);
-    for (const [lang, text] of [['en', m[1]], ['ar', m[2]]]) {
-      const len = text.replace(/\\(.)/g, '$1').length;
-      assert.ok(len >= 100 && len <= 155, `${key} (${lang}) is ${len} chars`);
+    assert.ok(ui[key], `ui.${key} is missing from src/lib/i18n.ts`);
+    for (const lang of ['en', 'ar']) {
+      const len = ui[key][lang]?.length ?? 0;
+      assert.ok(len >= 100 && len <= 155, `ui.${key} (${lang}) is ${len} chars`);
     }
   }
   // Each index maps to its own description, and the <meta> description is built from those mappings.
+  // Whitespace is removed first, so reformatting the page never fails this check.
+  const code = page.replace(/\s+/g, '');
   for (const [key, entry] of Object.entries(wiring)) {
     const esc = entry.replace(/[-']/g, (c) => `\\${c}`);
-    assert.match(page, new RegExp(`${esc}\\s*:\\s*\\{[^}]*\\bmeta\\s*:\\s*ui\\.${key}\\s*\\}`), `${entry} does not use ui.${key} as its meta`);
+    assert.match(code, new RegExp(`${esc}:\\{[^}]*\\bmeta:ui\\.${key}\\}`), `${entry} does not use ui.${key} as its meta`);
   }
-  const code = page.replace(/\s+/g, ' ');
-  assert.ok(code.includes('const metaDesc = metaDescription(kind ? t(kindCopy[kind].meta, locale) : all ? t(ui.propertiesMetaDesc, locale) : t(copy[category!].meta, locale));'), 'PropertiesPage.astro no longer builds metaDesc from the meta keys');
-  assert.match(code, /<Base [^>]*description=\{metaDesc\}/);
+  assert.ok(code.includes('constmetaDesc=metaDescription(kind?t(kindCopy[kind].meta,locale):all?t(ui.propertiesMetaDesc,locale):t(copy[category!].meta,locale));'),
+    'PropertiesPage.astro no longer builds metaDesc from the meta keys');
+  assert.match(code, /<Base[^>]*description=\{metaDesc\}/);
 });
 
 test('the homepage meta description fits a conventional snippet and keeps the positioning', () => {

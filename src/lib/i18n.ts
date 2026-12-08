@@ -232,7 +232,7 @@ export const ui = {
   // About
   aboutTitle: s('The house', 'الدار'),
   aboutMetaTitle: s('About Bona, a private real estate boutique in Jeddah', 'عن بونا، بوتيك عقاري خاص في جدة'),
-  aboutMetaDesc: s('Bona is an independent luxury real estate boutique in Jeddah: a small, curated portfolio and principal-level handling, in Saudi Arabia and abroad.', 'بونا بوتيك عقاري فاخر مستقل في جدة، بمحفظة صغيرة منتقاة وتعامل على مستوى الشركاء، يعمل في المملكة ووجهات دولية مختارة. وساطة مرخّصة (فال 1100313556).'),
+  aboutMetaDesc: s('Bona is an independent luxury real estate boutique in Jeddah: a small, curated portfolio and principal-level handling, in Saudi Arabia and abroad.', 'بونا بوتيك عقاري فاخر مستقل في جدة، بمحفظة صغيرة منتقاة وتعامل على مستوى الشركاء، يعمل في المملكة وخارجها عبر وسيط مرخّص من الهيئة العامة للعقار.'),
 
   // Sell
   sellTitle: s('Sell with Bona', 'بِع مع بونا'),
@@ -321,7 +321,7 @@ export const ui = {
   videoLabel: s('Video {n} — {title}', 'الفيديو {n} — {title}'),
   buildingsPageTitle: s('Buildings', 'العمارات'),
   buildingsPageIntro: s('Residential and mixed-use buildings offered as whole assets.', 'عمارات سكنية ومتعددة الاستخدام تُعرض كأصول كاملة.'),
-  buildingsPageMetaDesc: s('Residential and mixed-use buildings offered as whole assets, represented by Bona in Jeddah and beyond. Enquire on WhatsApp for the details of any building.', 'عمارات سكنية ومتعددة الاستخدام تُعرض كأصول كاملة، تمثّلها بونا في جدة وخارجها. استفسر عبر واتساب عن تفاصيل أي عمارة معروضة.'),
+  buildingsPageMetaDesc: s('Residential, mixed-use and office buildings and units represented by Bona. Enquire on WhatsApp for the details and viewing times of any property here.', 'عمارات ومكاتب ووحدات سكنية وتجارية ومتعددة الاستخدام تمثّلها بونا. استفسر عبر واتساب عن تفاصيل أي عقار معروض هنا ومواعيد معاينته.'),
   viewPill: s('View', 'عرض'),
   project: s('Project', 'المشروع'),
   developer: s('Developer', 'المطوّر'),
