@@ -460,7 +460,8 @@ test('the FAL licence is credited to the founder Person, never to the Bona organ
   const fal = about.team?.[0]?.licence ?? site.advertiser?.fal ?? site.licences.fal;
   assert.ok(fal, 'no FAL number in about.json or site.json');
   for (const p of pages) {
-    for (const org of nodesOf(p, 'RealEstateAgent')) {
+    // Any organisation-typed node, not only the RealEstateAgent one (a node typed just Organization counts too).
+    for (const org of new Set([...nodesOf(p, 'RealEstateAgent'), ...nodesOf(p, 'Organization')])) {
       assert.equal(org.hasCredential, undefined, `${p.route}: the organisation carries a credential`);
       const ids = [org.identifier ?? []].flat();
       assert.ok(!ids.some((i) => /FAL/i.test(String(i?.propertyID ?? '')) || String(i?.value ?? '') === String(fal)),

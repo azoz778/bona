@@ -361,11 +361,11 @@ front-loaded, because GBP truncates at roughly 150 characters behind a "Read mor
 
 ## 9. Compliance notes (Saudi)
 
-- A property advertisement in Saudi Arabia usually needs its own **advertising licence number** tied to the
-  deed and to the broker (narrow exemptions exist, for example when the advertiser is licensed to market an
-  entire project, such as an off-plan sale). Do not post a specific property with a price to GBP until that
-  property has one.
-  "Price on request" is always safe.
+- Every post about a specific property is a property advertisement. It must show that property's REGA
+  **advertising licence number** (tied to the deed and to the broker), or, where Art. 9 applies, the
+  advertiser's valid licence to market the entire project (for example an off-plan sale), shown in the post.
+  This applies whether or not a price is shown: "Price on request" does not remove it. Do not post a specific
+  property to GBP until it has one.
 - **Never post a valuation, a market forecast, or "prices are rising" language.** Describe the home, not the
   market. Valuation is TAQEEM's regulated territory.
 - Keep name, address and phone byte-identical across GBP, the site footer, Instagram, Apple Business Connect,
