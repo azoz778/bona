@@ -7,8 +7,8 @@
   "voice": { "engine": "elevenlabs", "voiceName": "Ali", "voiceId": "MI88rOZjXbH22N8KHXUo", "model": "eleven_multilingual_v2" },
   "lines": [
     {
-      "ar": "قبل أن تتعامل مع أي وسيط عقاري، اسأله عن رقم رخصته.",
-      "en": "Before you deal with any property broker, ask for his licence number.",
+      "ar": "قبل أن تتعامل مع أي وسيط، اسأله عن رقم رخصته.",
+      "en": "Before you deal with any broker, ask for his licence number.",
       "sources": [{ "ref": "scripts/social/lib/editorial.mjs#edu-broker-licence", "quote": "اسأل عن رقم فال" }]
     },
     {
@@ -22,9 +22,9 @@
       "sources": [{ "ref": "scripts/social/lib/editorial.mjs#edu-broker-licence", "quote": "الوسيط المرخّص له رقم، ويمكن التحقق منه" }]
     },
     {
-      "ar": "تحقّق بنفسك من سجل الهيئة العامة للعقار على موقعها الرسمي: rega.gov.sa",
-      "say": "تحقّق بنفسك من سجل الهيئة العامة للعقار على موقعها الرسمي.",
-      "en": "Check it yourself on the Real Estate General Authority's register, on its official site.",
+      "ar": "تحقّق بنفسك من سجل الهيئة العامة للعقار: rega.gov.sa",
+      "say": "تحقّق بنفسك من سجل الهيئة العامة للعقار.",
+      "en": "Check it yourself on the Real Estate General Authority's register: rega.gov.sa.",
       "sources": [
         { "ref": "src/data/faq.json#licence", "quote": "يمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa" }
       ]
