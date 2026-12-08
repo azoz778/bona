@@ -13,14 +13,17 @@ import {
   captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256, spokenText, timeline,
 } from '../social/lib/video-script.mjs';
 import {
-  assertAllowed, elevenLabsEngine, loadApiKey, makeEngine, parseKeyFile, redact,
+  MAX_AUDIO_BYTES, assertAllowed, elevenLabsEngine, loadApiKey, makeEngine, parseKeyFile, readCapped, redact,
 } from '../social/lib/tts.mjs';
-import { buildApproval, fileSha256, videoEligibility } from '../social/lib/video-approval.mjs';
+import { approvalRecordProblems, buildApproval, fileSha256, loadApprovals, videoEligibility } from '../social/lib/video-approval.mjs';
 import { approve } from '../social/approve-video.mjs';
 import { PALETTE, backdrop, isolateRuns } from '../social/lib/video-cards.mjs';
-import { renderVideo, probe } from '../social/make-video.mjs';
+import { renderVideo, probe, assertNotRam } from '../social/make-video.mjs';
 import { site } from '../social/lib/listing.mjs';
 
+// Scratch space lives under the home directory: /tmp is RAM on the dev PC.
+const SCRATCH = path.join(os.homedir(), '.cache', 'bona-video-test');
+fs.mkdirSync(SCRATCH, { recursive: true });
 const policy = loadPolicy();
 const SCRIPT_A = path.join(REPO_ROOT, 'marketing/video/scripts/v-buyer-broker-licence.json');
 const SCRIPT_B = path.join(REPO_ROOT, 'marketing/video/scripts/v-district-north-obhur.json');
@@ -49,8 +52,13 @@ test('policy check names a broker phrase that lost the FAL number or the name', 
   assert.equal(policyProblems(bad, site).length, 2);
 });
 
-test('approvals.json stays empty: the owner approves after watching', () => {
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/approvals.json'), 'utf8')), {});
+test('the committed approvals register is well formed ({} is fine; a real approval must be complete)', () => {
+  const reg = loadApprovals();
+  assert.ok(reg && typeof reg === 'object' && !Array.isArray(reg));
+  for (const [id, rec] of Object.entries(reg)) assert.deepEqual(approvalRecordProblems(id, rec), [], id);
+  assert.deepEqual(Object.keys(reg).filter((id) => !fs.existsSync(path.join(REPO_ROOT, 'marketing/video/scripts', `${id}.json`))), []);
+  // the checker itself: {} passes, a hollow record does not
+  assert.deepEqual(approvalRecordProblems('v-x', { status: 'pending' }).length > 3, true);
 });
 
 test('the two committed scripts lint clean and every quote is in its source', () => {
@@ -203,7 +211,7 @@ test('lint refuses an engine the policy does not allow, and a script with no has
 
 // ---------- sources ----------
 function sourceRoot() {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-video-src-'));
+  const root = fs.mkdtempSync(path.join(SCRATCH, 'bona-video-src-'));
   for (const f of ['src/data/faq.json', 'src/data/journal.json', 'src/data/site.json', 'scripts/social/lib/editorial.mjs', 'scripts/social/make-approval-packages.mjs', 'marketing/video/policy.json']) {
     fs.mkdirSync(path.dirname(path.join(root, f)), { recursive: true });
     fs.copyFileSync(path.join(REPO_ROOT, f), path.join(root, f));
@@ -284,7 +292,7 @@ const fakeMp3 = Buffer.alloc(400, 1);
 test('ElevenLabs request: URL, voice id, model id, key header and a JSON body (fake fetch, no network)', async () => {
   const calls = [];
   const fetchImpl = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, arrayBuffer: async () => fakeMp3 }; };
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-tts-'));
+  const dir = fs.mkdtempSync(path.join(SCRATCH, 'bona-tts-'));
   try {
     const converted = [];
     const eng = elevenLabsEngine({ voiceId: A.voice.voiceId, model: A.voice.model, apiKey: KEY, fetchImpl, convert: (mp3, wav) => { converted.push([mp3, wav]); fs.writeFileSync(wav, 'wav'); } });
@@ -306,10 +314,10 @@ test('ElevenLabs request: URL, voice id, model id, key header and a JSON body (f
 test('ElevenLabs errors never carry the key, even when the API echoes it', async () => {
   const echo = async () => ({ ok: false, status: 401, text: async () => `bad key ${KEY}` });
   const eng = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: echo, convert() {} });
-  await assert.rejects(eng.synth('x', path.join(os.tmpdir(), 'never.wav')), (e) => { assert.match(e.message, /HTTP 401/); assert.equal(e.message.includes(KEY), false); return true; });
+  await assert.rejects(eng.synth('x', path.join(SCRATCH, 'never.wav')), (e) => { assert.match(e.message, /HTTP 401/); assert.equal(e.message.includes(KEY), false); return true; });
   const boom = async () => { throw new Error(`socket closed for ${KEY}`); };
   const eng2 = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: boom, convert() {} });
-  await assert.rejects(eng2.synth('x', path.join(os.tmpdir(), 'never.wav')), (e) => { assert.equal(e.message.includes(KEY), false); return true; });
+  await assert.rejects(eng2.synth('x', path.join(SCRATCH, 'never.wav')), (e) => { assert.equal(e.message.includes(KEY), false); return true; });
   assert.equal(redact(`a ${KEY} b`, KEY).includes(KEY), false);
 });
 
@@ -361,9 +369,9 @@ function approvalFixture({ now = NOW } = {}) {
   fs.writeFileSync(path.join(renders, 'video.mp4'), Buffer.from('fixture mp4 bytes'));
   const caption = composeCaption(A, policy);
   const render = {
-    id: A.id, kind: A.kind,
+    id: A.id, kind: A.kind, renderedAt: '2026-12-09T09:00:00.000Z',
     script: { path: `marketing/video/scripts/${A.id}.json`, sha256: scriptSha256(A) },
-    caption: { sha256: captionSha256(caption) },
+    caption: { sha256: captionSha256(caption), ...caption },
     tts: { engine: 'elevenlabs', voiceName: 'Ali', voiceId: A.voice.voiceId, model: A.voice.model },
     audio: { sha256: 'a'.repeat(64) }, background: { sha256: ['b'.repeat(64)] },
     video: { file: 'video.mp4', sha256: fileSha256(path.join(renders, 'video.mp4')), bytes: 17, durationSec: 23.2 },
@@ -371,7 +379,7 @@ function approvalFixture({ now = NOW } = {}) {
   fs.writeFileSync(path.join(renders, 'render.json'), JSON.stringify(render));
   return { root, approvedDir, renderFile: path.join(renders, 'render.json'), render, now };
 }
-const approveFx = (fx, extra = {}) => approve({ render: fx.renderFile, reviewer: 'Owner (watched and listened)', root: fx.root, approvedDir: fx.approvedDir, now: fx.now.toISOString(), ...extra });
+const approveFx = (fx, extra = {}) => approve({ render: fx.renderFile, mp4Sha256: fx.render.video.sha256, reviewer: 'Owner (watched and listened)', root: fx.root, approvedDir: fx.approvedDir, now: fx.now.toISOString(), ...extra });
 
 test('approve-video: writes the record, copies the MP4 by hash (mode 600), keeps approvals sorted', () => {
   const fx = approvalFixture();
@@ -490,9 +498,7 @@ function silentWav(seconds, sr = 24000) {
 
 test('smoke: render script A with a fake voice; h264 1080x1920 30 fps, aac 48 kHz, 15-30 s, no key anywhere', { skip: haveFfmpeg ? false : 'ffmpeg not installed' }, async () => {
   // Outside /tmp (RAM on the dev PC); the package is ~2 MB.
-  const base = path.join(os.homedir(), '.cache');
-  fs.mkdirSync(base, { recursive: true });
-  const out = fs.mkdtempSync(path.join(base, 'bona-video-smoke-'));
+  const out = fs.mkdtempSync(path.join(SCRATCH, 'smoke-'));
   const calls = [];
   const engine = { name: 'fake', async synth(text, wav) { calls.push(text); fs.writeFileSync(wav, silentWav([...text].length * 0.07)); return { characters: [...text].length }; } };
   try {
@@ -526,10 +532,199 @@ test('smoke: render script A with a fake voice; h264 1080x1920 30 fps, aac 48 kH
 });
 
 test('a render that would be too long is refused before any picture work, naming the line', async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-video-long-'));
+  const dir = fs.mkdtempSync(path.join(SCRATCH, 'bona-video-long-'));
   const engine = { name: 'fake', async synth(text, wav) { fs.writeFileSync(wav, silentWav(6)); return {}; } };
   try {
     if (!haveFfmpeg) return; // needs ffprobe to measure the fake WAVs
     await assert.rejects(renderVideo({ scriptFile: SCRIPT_A, outDir: dir, engine, now: NOW }), /over 30 s: shorten line/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- round-1 review fixes (PR #123) ----------
+test('approve-video binds to the video the owner watched: --mp4-sha256 is required and must match', () => {
+  const fx = approvalFixture();
+  try {
+    assert.throws(() => approveFx(fx, { mp4Sha256: undefined }), /--mp4-sha256 is required/);
+    assert.throws(() => approveFx(fx, { mp4Sha256: 'abc' }), /--mp4-sha256 is required/);
+    // the owner watched another render: a different hash than the one on disk
+    assert.throws(() => approveFx(fx, { mp4Sha256: 'f'.repeat(64) }), /not the one you watched/);
+    // the file on disk was swapped AND render.json rewritten to match: the watched hash still refuses it
+    const dir = path.dirname(fx.renderFile);
+    const watched = fx.render.video.sha256;
+    fs.writeFileSync(path.join(dir, 'video.mp4'), Buffer.from('a rerendered video!'));
+    const swapped = { ...fx.render, video: { ...fx.render.video, sha256: fileSha256(path.join(dir, 'video.mp4')), bytes: 19 } };
+    fs.writeFileSync(fx.renderFile, JSON.stringify(swapped));
+    assert.throws(() => approveFx(fx, { mp4Sha256: watched }), /not the one you watched/);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('approve-video checks the caption text stored in render.json against its digest', () => {
+  const fx = approvalFixture();
+  try {
+    const bad = clone(fx.render);
+    bad.caption.ar = `${bad.caption.ar} (edited)`;
+    fs.writeFileSync(fx.renderFile, JSON.stringify(bad));
+    assert.throws(() => approveFx(fx), /caption text does not match its own digest/);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('approve-video refuses an approval time before the render time, and --now is not a CLI flag', () => {
+  const fx = approvalFixture();
+  try {
+    assert.throws(() => approveFx(fx, { now: '2026-12-09T08:59:59Z' }), /earlier than the render time/);
+    assert.doesNotThrow(() => approveFx(fx, { now: '2026-12-09T09:00:00Z', replace: true }));
+    const r = spawnSync(process.execPath, [path.join(REPO_ROOT, 'scripts/social/approve-video.mjs'), '--render', fx.renderFile, '--reviewer', 'x', '--mp4-sha256', 'a'.repeat(64), '--now', '2020-01-01T00:00:00Z'], { encoding: 'utf8' });
+    assert.notEqual(r.status, 0);
+    assert.match(r.stderr, /unknown argument --now/);
+    const r2 = spawnSync(process.execPath, [path.join(REPO_ROOT, 'scripts/social/approve-video.mjs'), '--render', fx.renderFile, '--reviewer', 'x'], { encoding: 'utf8' });
+    assert.match(r2.stderr, /mp4-sha256/);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('a real approval record passes the register check, a hollow one does not', () => {
+  const fx = approvalFixture();
+  try {
+    const r = approveFx(fx);
+    assert.deepEqual(approvalRecordProblems(A.id, r.approval), []);
+    assert.ok(approvalRecordProblems(A.id, { ...r.approval, mp4Sha256: 'zz' }).some((x) => /mp4Sha256/.test(x)));
+    assert.ok(approvalRecordProblems(A.id, { ...r.approval, status: 'pending' }).some((x) => /status/.test(x)));
+    assert.ok(approvalRecordProblems(A.id, { ...r.approval, reviewer: '' }).some((x) => /reviewer/.test(x)));
+    assert.ok(approvalRecordProblems('bad id', r.approval).some((x) => /id must look/.test(x)));
+    assert.ok(approvalRecordProblems(A.id, null).length === 1);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('FAL claim lint: curly apostrophe, "بونا شركة مرخصة", with or without the shadda', () => {
+  const claims = ['Bona’s licence is valid', 'Bona’s license', 'بونا شركة مرخّصة', 'بونا شركة مرخصة', 'بونا مرخّصة', 'بونا مرخصة', 'بونا مؤسسة عقارية مرخصة', 'رخصة بونا', 'Bona holds a licence'];
+  for (const c of claims) {
+    const s = clone(A); s.lines[1].ar = c; s.lines[1].en = c;
+    assert.ok(has(problems(s), /claims Bona holds a licence/), c);
+  }
+  // the honest wording is not caught
+  const ok = clone(A);
+  assert.ok(!has(problems(ok), /claims Bona holds a licence/));
+});
+
+test('FAL number lint sees Arabic-Indic and Eastern Arabic-Indic digits too', () => {
+  for (const n of ['١١٠٠٣١٣٥٥٦', '۱۱۰۰۳۱۳۵۵۶']) {
+    const s = clone(A); s.caption.ar = `رقم فال ${n}`;
+    assert.ok(has(problems(s), /FAL number without the broker/), n);
+  }
+});
+
+test('the voice is pinned: policy carries it, lint refuses another voice or model, approval refuses a render made with one', () => {
+  assert.equal(policy.tts.voiceId, 'MI88rOZjXbH22N8KHXUo');
+  assert.equal(policy.tts.model, 'eleven_multilingual_v2');
+  const v = clone(A); v.voice.voiceId = 'OTHERVOICE';
+  assert.ok(has(problems(v), /voice\.voiceId must be the policy voice/));
+  const m = clone(A); m.voice.model = 'eleven_turbo_v2_5';
+  assert.ok(has(problems(m), /voice\.model must be the policy model/));
+  const badPolicy = clone(policy); delete badPolicy.tts.voiceId;
+  assert.ok(policyProblems(badPolicy, site).some((x) => /pinned voice/.test(x)));
+  const fx = approvalFixture();
+  try {
+    const other = clone(fx.render); other.tts.model = 'eleven_turbo_v2_5';
+    fs.writeFileSync(fx.renderFile, JSON.stringify(other));
+    assert.throws(() => approveFx(fx), /different voice or model/);
+    fs.writeFileSync(fx.renderFile, JSON.stringify(fx.render));
+    const r = approveFx(fx);
+    // an approval recorded with another voice is not eligible
+    const reg = loadApprovals(fx.root);
+    reg[A.id].tts.voiceId = 'OTHERVOICE';
+    const e = videoEligibility(A.id, { approvals: reg, root: fx.root, now: NOW, approvedDir: fx.approvedDir });
+    assert.ok(e.reasons.some((x) => x.code === 'voice_changed'));
+    assert.ok(r.approvedFile);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('eligibility checks the policy at run time and does not throw on a broken script file', () => {
+  const fx = approvalFixture();
+  try {
+    approveFx(fx);
+    const opts = { root: fx.root, now: NOW, approvedDir: fx.approvedDir };
+    const pf = path.join(fx.root, 'marketing/video/policy.json');
+    const pol = JSON.parse(fs.readFileSync(pf, 'utf8'));
+    fs.writeFileSync(pf, JSON.stringify({ ...pol, brokerPhrase: { ar: pol.brokerPhrase.ar, en: 'through its licensed broker' } }));
+    assert.ok(videoEligibility(A.id, opts).reasons.some((r) => r.code === 'policy_invalid'));
+    fs.writeFileSync(pf, JSON.stringify(pol));
+    fs.writeFileSync(path.join(fx.root, 'marketing/video/scripts', `${A.id}.json`), '{ not json');
+    assert.ok(videoEligibility(A.id, opts).reasons.some((r) => r.code === 'script_invalid'));
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('.mjs dotted ref: parent first, then the child inside it', () => {
+  const root = sourceRoot();
+  try {
+    const q = (s) => quoteProblems({ lines: [{ sources: [{ ref: 'scripts/social/lib/editorial.mjs#DISTRICT_NOTES.obhur', quote: 'الساحل شمال جدة' }] }] }, root).concat(s ?? []);
+    assert.deepEqual(q(), []);
+    const ed = path.join(root, 'scripts/social/lib/editorial.mjs');
+    const original = fs.readFileSync(ed, 'utf8');
+    // parent renamed: the child still exists in the file, but not under DISTRICT_NOTES
+    fs.writeFileSync(ed, original.replace('export const DISTRICT_NOTES = {', 'export const AREA_NOTES = {'));
+    assert.ok(q().some((x) => /source item missing/.test(x)));
+    // child moved to another object that follows the parent
+    const moved = original.replace(/\n  obhur: \{[^}]*\},/, '').replace(/\n};\n\nexport const (\w+)/, (m) => `\n};\n\nexport const OTHER_NOTES = {\n  obhur: { ar: 'الساحل شمال جدة', en: 'x' },\n};\n\nexport const ${m.split('export const ')[1]}`);
+    assert.notEqual(moved, original);
+    fs.writeFileSync(ed, moved);
+    assert.ok(q().length > 0, 'a child that moved to another object is not found under the parent');
+    fs.writeFileSync(ed, original);
+    assert.deepEqual(q(), []);
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('ElevenLabs reads are bounded: a 20 MB cap on audio, a 64 KB cap on error text', async () => {
+  const stream = (chunks, size) => ({ ok: true, status: 200, headers: { get: () => null }, body: new ReadableStream({ pull(c) { if (!chunks.n--) c.close(); else c.enqueue(new Uint8Array(size)); } }) });
+  await assert.rejects(readCapped(stream({ n: 25 }, 1024 * 1024), MAX_AUDIO_BYTES), /over the 20971520 byte limit/);
+  assert.equal((await readCapped(stream({ n: 3 }, 1024), MAX_AUDIO_BYTES)).length, 3072);
+  await assert.rejects(readCapped({ headers: { get: () => String(MAX_AUDIO_BYTES + 1) } }, MAX_AUDIO_BYTES), /byte limit/);
+  const big = stream({ n: 10 }, 20 * 1024);
+  assert.equal((await readCapped(big, 64 * 1024, { truncate: true })).length, 64 * 1024);
+  // through the engine: an oversize success body fails, an oversize error body is truncated
+  const eng = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: async () => stream({ n: 25 }, 1024 * 1024), convert() {} });
+  await assert.rejects(eng.synth('x', path.join(SCRATCH, 'never.wav')), /byte limit/);
+  const eng2 = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: async () => ({ ...stream({ n: 10 }, 20 * 1024), ok: false, status: 500 }), convert() {} });
+  await assert.rejects(eng2.synth('x', path.join(SCRATCH, 'never.wav')), /HTTP 500/);
+});
+
+test('the authenticated request refuses redirects', async () => {
+  let init;
+  const eng = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: async (u, i) => { init = i; return { ok: true, status: 200, arrayBuffer: async () => fakeMp3 }; }, convert: (a, b) => fs.writeFileSync(b, 'wav') });
+  const dir = fs.mkdtempSync(path.join(SCRATCH, 'redir-'));
+  try { await eng.synth('x', path.join(dir, 'a.wav')); assert.equal(init.redirect, 'error'); } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('the voice WAV appears only after a finished conversion (.part then rename)', async () => {
+  const dir = fs.mkdtempSync(path.join(SCRATCH, 'part-'));
+  const wav = path.join(dir, 'a.wav');
+  try {
+    const dying = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: async () => ({ ok: true, status: 200, arrayBuffer: async () => fakeMp3 }), convert: (a, part) => { fs.writeFileSync(part, 'half'); throw new Error('ffmpeg died'); } });
+    await assert.rejects(dying.synth('x', wav), /ffmpeg died/);
+    assert.deepEqual(fs.readdirSync(dir), [], 'no partial WAV, no .part, no mp3 left behind');
+    const ok = elevenLabsEngine({ voiceId: 'v', model: 'm', apiKey: KEY, fetchImpl: async () => ({ ok: true, status: 200, arrayBuffer: async () => fakeMp3 }), convert: (a, part) => { assert.ok(part.endsWith('.part')); fs.writeFileSync(part, 'wav'); } });
+    await ok.synth('x', wav);
+    assert.deepEqual(fs.readdirSync(dir), ['a.wav']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('renders refuse /tmp and os.tmpdir() as the output folder', async () => {
+  assert.throws(() => assertNotRam('/tmp/anything'), /is RAM here/);
+  assert.throws(() => assertNotRam('/dev/shm/x'), /is RAM here/);
+  assert.throws(() => assertNotRam(path.join(os.tmpdir(), 'x')), /is RAM here/);
+  assert.doesNotThrow(() => assertNotRam(path.join(SCRATCH, 'x')));
+  await assert.rejects(renderVideo({ scriptFile: SCRIPT_A, outDir: '/tmp/bona-video-nope', engine: { synth: async () => ({}) } }), /is RAM here/);
+});
+
+test('layout is checked before any paid voice call', async () => {
+  const dir = fs.mkdtempSync(path.join(SCRATCH, 'layout-'));
+  const calls = [];
+  const engine = { name: 'fake', async synth(t) { calls.push(t); return {}; } };
+  try {
+    const bad = clone(A);
+    bad.lines[0].ar = 'كلمة '.repeat(60); // far too long to fit in 3 lines
+    bad.lines[0].say = 'كلمة';
+    const file = path.join(dir, `${A.id}.json`);
+    fs.writeFileSync(file, JSON.stringify(bad));
+    await assert.rejects(renderVideo({ scriptFile: file, outDir: path.join(dir, 'out'), engine, now: NOW }), /shorten line 1|lines at/);
+    assert.deepEqual(calls, [], 'no voice call was made');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -8,9 +8,11 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import crypto from 'node:crypto';
 import { REPO_ROOT } from './fonts.mjs';
+import { site } from './listing.mjs';
 import {
-  KINDS, captionSha256, composeCaption, loadPolicy, loadScript, quoteProblems, scriptProblems, scriptSha256, sha256,
+  KINDS, captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256,
 } from './video-script.mjs';
 
 export const approvalsPath = (root = REPO_ROOT) => path.join(root, 'marketing', 'video', 'approvals.json');
@@ -21,11 +23,23 @@ export function loadApprovals(root = REPO_ROOT) {
   const f = approvalsPath(root);
   return fs.existsSync(f) ? JSON.parse(fs.readFileSync(f, 'utf8')) : {};
 }
-export const fileSha256 = (file) => sha256(fs.readFileSync(file));
+/** SHA-256 of a file, read in 1 MB chunks (a wrong or huge file never has to fit in memory). */
+export function fileSha256(file) {
+  const h = crypto.createHash('sha256');
+  const buf = Buffer.alloc(1024 * 1024);
+  const fd = fs.openSync(file, 'r');
+  try {
+    for (let n; (n = fs.readSync(fd, buf, 0, buf.length, null)) > 0;) h.update(buf.subarray(0, n));
+  } finally { fs.closeSync(fd); }
+  return h.digest('hex');
+}
 
 /** The approval record for one render.json (the plan's shape, section 2.2). */
 export function buildApproval({ render, reviewer, now, channels, policy }) {
   if (!String(reviewer ?? '').trim()) throw new Error('--reviewer is required: who watched AND listened');
+  if (render.tts?.engine !== 'elevenlabs' || render.tts?.voiceId !== policy.tts?.voiceId || render.tts?.model !== policy.tts?.model) {
+    throw new Error('this render was made with a different voice or model than the policy pins; render it again');
+  }
   const chosen = channels ?? policy.channels;
   const bad = chosen.filter((c) => !policy.channels.includes(c));
   if (bad.length) throw new Error(`channel not in policy: ${bad.join(', ')}`);
@@ -49,6 +63,27 @@ export function buildApproval({ render, reviewer, now, channels, policy }) {
   };
 }
 
+const HEX64 = /^[0-9a-f]{64}$/;
+/** Problems with one approval record's shape (empty = well formed). Used by the register test. */
+export function approvalRecordProblems(id, a) {
+  const p = [];
+  if (!a || typeof a !== 'object' || Array.isArray(a)) return [`${id}: record is not an object`];
+  if (!/^v-[a-z0-9-]+$/.test(id)) p.push(`${id}: id must look like v-some-name`);
+  if (a.status !== 'approved') p.push(`${id}: status must be "approved"`);
+  if (!String(a.reviewer ?? '').trim()) p.push(`${id}: reviewer missing`);
+  if (!(Date.parse(a.reviewedAt) > 0)) p.push(`${id}: reviewedAt is not a date`);
+  if (!(Number.isInteger(a.validDays) && a.validDays > 0)) p.push(`${id}: validDays must be a positive integer`);
+  if (!KINDS.includes(a.kind)) p.push(`${id}: kind must be one of ${KINDS.join(', ')}`);
+  if (a.listingId !== null) p.push(`${id}: listingId must be null`);
+  if (!Array.isArray(a.channels) || !a.channels.length) p.push(`${id}: channels missing`);
+  for (const k of ['scriptSha256', 'captionSha256', 'audioSha256', 'mp4Sha256']) if (!HEX64.test(a[k] ?? '')) p.push(`${id}: ${k} is not a sha256`);
+  if (!Array.isArray(a.backgroundSha256) || !a.backgroundSha256.length || !a.backgroundSha256.every((h) => HEX64.test(h))) p.push(`${id}: backgroundSha256 must be a list of sha256`);
+  if (!a.tts?.voiceId || !a.tts?.model || !a.tts?.engine) p.push(`${id}: tts needs engine, voiceId and model`);
+  if (!(Number.isInteger(a.mp4Bytes) && a.mp4Bytes > 0)) p.push(`${id}: mp4Bytes must be a positive integer`);
+  if (!(a.durationSec > 0)) p.push(`${id}: durationSec missing`);
+  return p;
+}
+
 /**
  * Is this video usable now? Returns { ok, reasons: [{code, detail}] }; it names every reason
  * rather than stopping at the first. Codes: not_approved, script_missing, kind_unsupported,
@@ -65,20 +100,25 @@ export function videoEligibility(id, { approvals, root = REPO_ROOT, now = new Da
   let script = null;
   if (!fs.existsSync(file)) no('script_missing', file);
   else {
-    script = loadScript(file);
+    try { script = loadScript(file); } catch (e) { no('script_invalid', `unreadable: ${e.message}`); }
+  }
+  const pp = policyProblems(policy, site);
+  if (pp.length) no('policy_invalid', pp.join(' | '));
+  if (script) {
     if (!KINDS.includes(script.kind)) no('kind_unsupported', String(script.kind));
     const lint = scriptProblems(script, { policy, root, quotes: false });
     if (lint.length) no('script_invalid', lint.join(' | '));
     const q = quoteProblems(script, root);
     if (q.length) no('quote_missing', q.join(' | '));
     if (scriptSha256(script) !== a.scriptSha256) no('script_changed');
+    if (a.tts?.voiceId !== policy.tts?.voiceId || a.tts?.model !== policy.tts?.model || a.tts?.engine !== 'elevenlabs') no('voice_changed', `${a.tts?.voiceId}/${a.tts?.model}`);
     if (!lint.length && captionSha256(composeCaption(script, policy)) !== a.captionSha256) no('caption_changed');
   }
   const expires = Date.parse(a.reviewedAt) + a.validDays * DAY_MS;
   if (!(expires > new Date(now).getTime())) no('approval_expired', `${a.reviewedAt} + ${a.validDays} days`);
 
-  const mp4 = path.join(approvedDir, `${a.mp4Sha256}.mp4`);
-  if (!fs.existsSync(mp4)) no('mp4_missing', mp4);
-  else if (fileSha256(mp4) !== a.mp4Sha256) no('mp4_changed', mp4);
+  const mp4 = path.join(approvedDir, `${HEX64.test(a.mp4Sha256 ?? '') ? a.mp4Sha256 : 'invalid'}.mp4`);
+  if (!HEX64.test(a.mp4Sha256 ?? '') || !fs.existsSync(mp4)) no('mp4_missing', mp4);
+  else if (fs.statSync(mp4).size !== a.mp4Bytes || fileSha256(mp4) !== a.mp4Sha256) no('mp4_changed', mp4);
   return { ok: reasons.length === 0, reasons, approval: a, script, mp4 };
 }

@@ -28,7 +28,7 @@ run-capped node scripts/social/make-video.mjs --script marketing/video/scripts/v
 # optional: --out <dir> (default ~/bona-data/video/renders/<id>/)  --key-file <file>  --dry-run
 ```
 
-Always inside `run-capped` (4 GB box); output goes under `~/bona-data/video/renders/`, never `/tmp`.
+The voice is pinned in `policy.tts` (voice id and model); `--out` may not be under /tmp or /dev/shm. Always inside `run-capped` (4 GB box); output goes under `~/bona-data/video/renders/`, never `/tmp`.
 
 1. **Lint** (`scriptProblems()`): no licence claim for Bona itself (the licence is the broker's), the
    FAL number only with the broker's name, no `{{...}}`, no "free valuation", no listing id, price,
@@ -65,10 +65,12 @@ script. Only `elevenlabs` is allowed (`policy.tts.allowed`); any other engine th
 The owner watches AND listens, then:
 
 ```bash
-node scripts/social/approve-video.mjs --render ~/bona-data/video/renders/<id>/render.json --reviewer "<who watched and listened>"
+sha256sum ~/bona-data/video/renders/<id>/video.mp4   # the file you watched
+node scripts/social/approve-video.mjs --render ~/bona-data/video/renders/<id>/render.json \
+  --mp4-sha256 <that sha256> --reviewer "<who watched and listened>"
 ```
 
-It re-checks the script (lint and quotes), the caption hash and the MP4 bytes, copies the MP4 to
+`--mp4-sha256` is required: if the video was re-rendered after you watched it, the hash differs and approval is refused. It re-checks the script (lint and quotes), the caption hash and the MP4 bytes, copies the MP4 to
 `~/bona-data/video/approved/<mp4Sha256>.mp4` (mode 600; back it up with the rest of `~/bona-data`),
 and writes the record to `marketing/video/approvals.json`, which goes in through a PR.
 x264 output is not byte-reproducible, so the approval binds the bytes: a re-render needs a new approval
@@ -76,7 +78,7 @@ x264 output is not byte-reproducible, so the approval binds the bytes: a re-rend
 
 `videoEligibility(id)` (used later by publication) names every reason a video cannot be used:
 `not_approved`, `script_missing`, `kind_unsupported`, `script_invalid`, `quote_missing`,
-`script_changed`, `caption_changed`, `approval_expired` (90 days), `mp4_missing`, `mp4_changed`.
+`script_changed`, `caption_changed`, `voice_changed`, `policy_invalid`, `approval_expired` (90 days), `mp4_missing`, `mp4_changed`.
 Editing a cited source (an FAQ answer, a district note) invalidates the video until it is approved again.
 
 ## Not here yet

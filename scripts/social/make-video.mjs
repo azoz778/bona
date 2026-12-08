@@ -23,11 +23,19 @@ import { REPO_ROOT } from './lib/fonts.mjs';
 import { makeEngine, DEFAULT_KEY_FILE } from './lib/tts.mjs';
 import { site } from './lib/listing.mjs';
 import {
-  GAP, LEAD, captionSha256, composeCaption, loadPolicy, loadScript, scriptProblems, scriptSha256, scriptStrings, sha256, spokenText, timeline,
+  GAP, LEAD, captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, scriptProblems, scriptSha256, scriptStrings, sha256, spokenText, timeline,
 } from './lib/video-script.mjs';
 import {
   PALETTE, assertInSafeArea, backdropPng, captionLayer, chromeLayer, endCard,
 } from './lib/video-cards.mjs';
+
+/** /tmp, /dev/shm and os.tmpdir() are RAM on the dev PC: no renders there. */
+export function assertNotRam(dir) {
+  const d = path.resolve(dir);
+  for (const ram of ['/tmp', '/dev/shm', '/run', path.resolve(os.tmpdir())]) {
+    if (d === ram || d.startsWith(`${ram}${path.sep}`)) throw new Error(`refusing to render into ${d}: ${ram} is RAM here; use a folder under your home directory`);
+  }
+}
 
 export const RENDERS_DIR = path.join(os.homedir(), 'bona-data', 'video', 'renders');
 const FPS = 30;
@@ -72,7 +80,7 @@ function buildVoice({ wavs, out, ffmpeg }) {
   if (!j) throw new Error('loudnorm measurement missing');
   const m = JSON.parse(j[0]);
   const second = `loudnorm=${LN}:measured_I=${m.input_i}:measured_TP=${m.input_tp}:measured_LRA=${m.input_lra}:measured_thresh=${m.input_thresh}:offset=${m.target_offset}:linear=true,aresample=48000`;
-  run(ffmpeg, ['-y', '-v', 'error', ...inputs, '-filter_complex', `${joined};[joined]${second}[o]`, '-map', '[o]', '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', out]);
+  run(ffmpeg, ['-y', '-v', 'error', ...inputs, '-filter_complex', `${joined};[joined]${second}[o]`, '-map', '[o]', '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 'wav', out]);
 }
 
 async function contactSheet({ frames, out }) {
@@ -112,8 +120,11 @@ export async function renderVideo({
   const script = loadScript(scriptFile);
   const problems = scriptProblems(script, { policy, root });
   if (problems.length) throw new Error(`script ${script.id ?? scriptFile} fails lint:\n- ${problems.join('\n- ')}`);
+  const pp = policyProblems(policy, site);
+  if (pp.length) throw new Error(`policy fails its checks:\n- ${pp.join('\n- ')}`);
   const caption = composeCaption(script, policy);
   const out = outDir ?? path.join(RENDERS_DIR, script.id);
+  assertNotRam(out);
   const chars = script.lines.reduce((n, l) => n + [...spokenText(l)].length, 0);
   if (dryRun) return { dryRun: true, id: script.id, lines: script.lines.length, characters: chars, outDir: out };
 
@@ -121,29 +132,8 @@ export async function renderVideo({
   const work = path.join(out, 'work');
   fs.mkdirSync(work, { recursive: true });
 
-  // ---- voice, one WAV per line, cached by (voice, model, text) so a re-render costs nothing
-  let tts = null;
-  const getTts = () => (tts ??= makeEngine({ policy, voice: script.voice, engine, env, keyFile, fetchImpl }));
-  const wavs = [];
-  let synthesized = 0, cached = 0, spent = 0;
-  for (const [i, l] of script.lines.entries()) {
-    const spoken = spokenText(l);
-    const key = sha256(`${script.voice.engine}|${script.voice.voiceId}|${script.voice.model}|${spoken}`).slice(0, 20);
-    const wav = path.join(out, 'lines', `${key}.wav`);
-    if (fs.existsSync(wav)) { cached++; }
-    else {
-      const r = await getTts().synth(spoken, wav);
-      synthesized++; spent += r?.characters ?? [...spoken].length;
-      log(`voice line ${i + 1}/${script.lines.length}: ${[...spoken].length} chars`);
-    }
-    wavs.push(wav);
-  }
-  const durations = wavs.map((w) => duration(w, ffprobe));
-  const tl = timeline(durations, { min: policy.minSeconds, max: policy.maxSeconds });
-  const voiceFile = path.join(out, 'voice.wav');
-  buildVoice({ wavs, out: voiceFile, ffmpeg });
-
-  // ---- pictures (Pango PNGs; checked against the safe area)
+  // ---- pictures (Pango PNGs; checked against the safe area). Done BEFORE any paid voice call, so a
+  // script that cannot be laid out never costs a character.
   assertRenderable([...scriptStrings(script), site.tagline.ar, site.tagline.en, site.whatsapp.display, policy.brokerPhrase.ar, policy.brokerPhrase.en]);
   const palette = PALETTE[script.background[0].palette];
   const bg = await backdropPng(script.background[0].palette, 2);
@@ -165,6 +155,29 @@ export async function renderVideo({
   assertRenderable([end.licenceLines.ar, end.licenceLines.en]);
   fs.writeFileSync(files.end, end.buffer);
 
+  // ---- voice, one WAV per line, cached by (voice, model, text) so a re-render costs nothing
+  let tts = null;
+  const getTts = () => (tts ??= makeEngine({ policy, voice: script.voice, engine, env, keyFile, fetchImpl }));
+  const wavs = [];
+  let synthesized = 0, cached = 0, spent = 0;
+  for (const [i, l] of script.lines.entries()) {
+    const spoken = spokenText(l);
+    const key = sha256(`${script.voice.engine}|${script.voice.voiceId}|${script.voice.model}|${spoken}`).slice(0, 20);
+    const wav = path.join(out, 'lines', `${key}.wav`);
+    if (fs.existsSync(wav) && fs.statSync(wav).size > 44) { cached++; }
+    else {
+      const r = await getTts().synth(spoken, wav);
+      synthesized++; spent += r?.characters ?? [...spoken].length;
+      log(`voice line ${i + 1}/${script.lines.length}: ${[...spoken].length} chars`);
+    }
+    wavs.push(wav);
+  }
+  const durations = wavs.map((w) => duration(w, ffprobe));
+  const tl = timeline(durations, { min: policy.minSeconds, max: policy.maxSeconds });
+  const voiceFile = path.join(out, 'voice.wav');
+  buildVoice({ wavs, out: `${voiceFile}.part`, ffmpeg });
+  fs.renameSync(`${voiceFile}.part`, voiceFile);
+
   // ---- one ffmpeg pass: zoom backdrop + title + timed captions, then the end card, then the voice
   // Every picture is a SINGLE decoded frame (no -loop): a looped 2x backdrop queues 30 fps x 33 MB
   // frames inside ffmpeg and blows the 4 GB box. zoompan makes the frames from the one still, and
@@ -176,7 +189,7 @@ export async function renderVideo({
   const endIdx = 2 + capFiles.length, audioIdx = endIdx + 1;
   const f = [`[0:v]zoompan=z='min(1+0.00008*on,1.08)':x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':d=${contentFrames}:s=${REEL.w}x${REEL.h}:fps=${FPS},format=yuv420p[bg]`,
     '[bg][1:v]overlay=0:0:format=auto:eof_action=repeat[v1]'];
-  tl.lines.forEach((w, i) => f.push(`[v${i + 1}][${i + 2}:v]overlay=0:0:format=auto:eof_action=repeat:enable='between(t,${w.start},${w.end})'[v${i + 2}]`));
+  tl.lines.forEach((w, i) => f.push(`[v${i + 1}][${i + 2}:v]overlay=0:0:format=auto:eof_action=repeat:enable='gte(t,${w.start})*lt(t,${w.end})'[v${i + 2}]`));
   f.push(`[v${tl.lines.length + 1}]trim=duration=${Tc.toFixed(3)},setpts=PTS-STARTPTS[content]`);
   f.push(`[${endIdx}:v]zoompan=z=1:d=${endFrames}:s=${REEL.w}x${REEL.h}:fps=${FPS},format=yuv420p,trim=duration=${(tl.total - tl.voiceEnd).toFixed(3)},setpts=PTS-STARTPTS[endc]`);
   f.push('[content][endc]concat=n=2:v=1:a=0[v]');
@@ -184,7 +197,8 @@ export async function renderVideo({
   const videoFile = path.join(out, 'video.mp4');
   run(ffmpeg, ['-y', '-v', 'error', '-nostats', ...inputs, '-filter_complex', f.join(';'), '-map', '[v]', '-map', '[a]',
     '-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', String(FPS),
-    '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-movflags', '+faststart', '-t', tl.total.toFixed(3), videoFile]);
+    '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-movflags', '+faststart', '-t', tl.total.toFixed(3), '-f', 'mp4', `${videoFile}.part`]);
+  fs.renameSync(`${videoFile}.part`, videoFile);
 
   // ---- checks
   const info = probe(videoFile, ffprobe);
@@ -194,7 +208,8 @@ export async function renderVideo({
   if (v?.codec_name !== 'h264' || v.width !== REEL.w || v.height !== REEL.h) fail.push(`video is ${v?.codec_name} ${v?.width}x${v?.height}`);
   if (!/^30\/1$/.test(v?.r_frame_rate ?? '')) fail.push(`frame rate ${v?.r_frame_rate}`);
   if (a?.codec_name !== 'aac' || Number(a.sample_rate) !== 48000) fail.push(`audio is ${a?.codec_name} ${a?.sample_rate}`);
-  if (!(dur >= policy.minSeconds && dur <= policy.maxSeconds)) fail.push(`duration ${dur.toFixed(2)} s outside ${policy.minSeconds}-${policy.maxSeconds}`);
+  const eps = 1 / FPS; // the container can be one frame longer than planned
+  if (!(dur >= policy.minSeconds - eps && dur <= policy.maxSeconds + eps)) fail.push(`duration ${dur.toFixed(2)} s outside ${policy.minSeconds}-${policy.maxSeconds}`);
   if (fail.length) throw new Error(`rendered video failed its checks: ${fail.join('; ')}`);
   const loudness = measureLoudness(videoFile, ffmpeg);
 

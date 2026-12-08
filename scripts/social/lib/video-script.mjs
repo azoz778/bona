@@ -39,12 +39,16 @@ const MONEY = /\bprice|\bprices\b|\bcost\b|السعر|سعر|أسعار|ريال
 const AREA = /م²|متر مربع|أمتار مربعة|\bm²|\bm2\b|\bsqm\b|sq\.?\s?m\b|square met/i;
 const BONA_ID = /\bBONA-[A-Z0-9]+/i;
 const AD_LICENCE_EXPLAINED = /ترخيص (?:الإعلان|إعلان)|رخصة (?:الإعلان|إعلان)|ترخيص إعلاني|رخصة إعلانية|\bad(?:vert(?:ising)?)? licen[cs]e|licen[cs]e per ad|per-ad/i;
-const FAL_CLAIM = /رخصة بونا|ترخيص بونا|بونا (?:وساطة )?مرخّصة|بونا (?:وساطة )?مرخصة|Bona'?s licen[cs]e|Bona (?:holds|is a licensed)/i;
+// Matched on flat() text: no diacritics, straight apostrophe, ASCII digits.
+const FAL_CLAIM = /رخصة بونا|ترخيص بونا|بونا (?:(?:شركة|وساطة|مكتب|منشأة|مؤسسة) )?(?:عقارية )?مرخص[ةه]|Bona'?s licen[cs]e|Bona (?:holds|is a licensed)/i;
 const FAL_NUMBER = /1100313556/;
 const BROKER_NAME = /عبدالعزيز زيدان|Abdulaziz Zaidan/;
 
 /** Strip Arabic marks and bidi controls so a phrase cannot hide behind a diacritic. */
 export const flat = (s) => String(s ?? '').normalize('NFC')
+  .replace(/[\u2018\u2019\u02BC\u2032]/g, "'")
+  .replace(/[\u0660-\u0669]/g, (d) => String(d.charCodeAt(0) - 0x660))
+  .replace(/[\u06F0-\u06F9]/g, (d) => String(d.charCodeAt(0) - 0x6F0))
   .replace(/[ً-ٰٟـ​-‏‪-‮⁦-⁩]/g, '').replace(/\s+/g, ' ').trim();
 
 /** What the voice says: `say` when present, else the on-screen line. */
@@ -98,12 +102,21 @@ export function resolveSource(ref, root = REPO_ROOT) {
     if (hit === undefined) throw new Error(`source item missing: ${ref}`);
     return strings(hit).join('\n');
   }
-  const anchor = frag.split('.').pop().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const m = new RegExp(`(?:\\bid:\\s*'${anchor}'|\\b${anchor}\\s*[:=])`).exec(body);
-  if (!m) throw new Error(`source item missing: ${ref}`);
-  const rest = body.slice(m.index);
-  const end = /\n(?: {2}\}|\];|\};)/.exec(rest);
-  return end ? rest.slice(0, end.index) : rest;
+  // A dotted ref (DISTRICT_NOTES.obhur) finds the parent block first, then the child inside it, so a
+  // renamed parent or a child that moved to another object is no longer found.
+  const segs = frag.split('.');
+  let block = body;
+  segs.forEach((seg, i) => {
+    const anchor = seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = new RegExp(`(?:\\bid:\\s*'${anchor}'|\\b${anchor}\\s*[:=])`).exec(block);
+    if (!m) throw new Error(`source item missing: ${ref}`);
+    const rest = block.slice(m.index);
+    const last = i === segs.length - 1;
+    // A parent ends at its own closing line (column 0); the last segment at the first 2-space close.
+    const end = (last ? /\n(?: {2}\}|\];|\};)/ : /\n(?:\};|\];|\})/).exec(rest);
+    block = end ? rest.slice(0, end.index) : rest;
+  });
+  return block;
 }
 
 /** One problem string per cited quote that is no longer in its source. */
@@ -126,6 +139,7 @@ export function quoteProblems(script, root = REPO_ROOT) {
 export function policyProblems(policy, site) {
   const out = [];
   if (!Array.isArray(policy.tts?.allowed) || !policy.tts.allowed.length) out.push('policy.tts.allowed must list at least one engine');
+  if (!policy.tts?.voiceId || !policy.tts?.model) out.push('policy.tts needs voiceId and model (the pinned voice)');
   if (!policy.brokerPhrase?.ar || !policy.brokerPhrase?.en) out.push('policy.brokerPhrase needs ar and en');
   else {
     for (const lang of ['ar', 'en']) {
@@ -162,7 +176,8 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
   need(Array.isArray(script.background) && script.background.length > 0, 'background must list at least one brand backdrop');
   const v = script.voice ?? {};
   if (!policy.tts?.allowed?.includes(v.engine)) p.push(`voice.engine "${v.engine}" is not allowed (policy.tts.allowed: ${(policy.tts?.allowed ?? []).join(', ')})`);
-  need(v.voiceId && v.model, 'voice needs voiceId and model');
+  if (v.voiceId !== policy.tts?.voiceId) p.push(`voice.voiceId must be the policy voice (${policy.tts?.voiceId})`);
+  if (v.model !== policy.tts?.model) p.push(`voice.model must be the policy model (${policy.tts?.model})`);
   if (!Array.isArray(script.lines)) return p;
 
   const texts = [];
