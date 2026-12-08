@@ -204,8 +204,9 @@ test('one BreadcrumbList per page, and the JSON-LD on every indexable page parse
 // engines, feeds) take the value as is. Every image-bearing key, at any depth, must be an https URL.
 
 const IMAGE_KEYS = new Set(['image', 'thumbnailUrl', 'contentUrl', 'logo']);
-/** An absolute https URL with a host ("https://" alone, "https:/x" or "/x" are not). */
-const isAbsoluteHttps = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && x.hostname.length > 0 && /^https:\/\/[^/]/.test(u); } catch { return false; } };
+/** An absolute https URL with a host, written exactly as the URL parser serialises it ("https://", "https:/x",
+ * "/x" or strings the parser would repair, such as a backslash or a tab after "https://", are not). */
+const isAbsoluteHttps = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && x.hostname !== '' && x.href === u; } catch { return false; } };
 const typesOf = (n) => (Array.isArray(n['@type']) ? n['@type'] : [n['@type']]);
 function relativeImageUrls(node, where = '', out = []) {
   if (Array.isArray(node)) { node.forEach((n, i) => relativeImageUrls(n, `${where}[${i}]`, out)); return out; }
@@ -219,9 +220,9 @@ function relativeImageUrls(node, where = '', out = []) {
 }
 
 test('self-check: the absolute-image assertion can fail', () => {
-  assert.deepEqual(relativeImageUrls([{ image: ['/listings/x/01.jpg', 'https://bona-real-estate.com/a.jpg', 'https://', 'https:///x.jpg', 'http://bona-real-estate.com/b.jpg'], thumbnailUrl: '/t.jpg',
+  assert.deepEqual(relativeImageUrls([{ image: ['/listings/x/01.jpg', 'https://bona-real-estate.com/a.jpg', 'https://', 'https:///x.jpg', 'https://\\x.jpg', 'https://\t/x.jpg', 'http://bona-real-estate.com/b.jpg'], thumbnailUrl: '/t.jpg',
     primaryImageOfPage: { '@type': 'ImageObject', url: 'og.jpg' }, logo: { '@type': ['ImageObject', 'Thing'], url: '/logo.png' }, url: '/not-an-image/' }], '/p/'),
-  ['/p/[0].image: /listings/x/01.jpg', '/p/[0].image: https://', '/p/[0].image: https:///x.jpg', '/p/[0].image: http://bona-real-estate.com/b.jpg', '/p/[0].thumbnailUrl: /t.jpg',
+  ['/p/[0].image: /listings/x/01.jpg', '/p/[0].image: https://', '/p/[0].image: https:///x.jpg', '/p/[0].image: https://\\x.jpg', '/p/[0].image: https://\t/x.jpg', '/p/[0].image: http://bona-real-estate.com/b.jpg', '/p/[0].thumbnailUrl: /t.jpg',
     '/p/[0].primaryImageOfPage.url: og.jpg', '/p/[0].logo.url: /logo.png']);
 });
 
