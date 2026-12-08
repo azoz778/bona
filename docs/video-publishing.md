@@ -62,21 +62,32 @@ script. Only `elevenlabs` is allowed (`policy.tts.allowed`); any other engine th
 
 ## Approval
 
-The owner watches AND listens, then:
+Every render writes an immutable review package, `renders/<id>/snapshots/<mp4sha12>-<manifestsha8>/`
+(`video.mp4`, `render.json`, `transcript.md`; written as `.part`, never overwritten), and then the live
+`render.json` last. The owner watches a COPY of `snapshots/<id>/video.mp4` (for example on the
+Desktop), then approves by passing that copy:
 
 ```bash
-# 1. watch a COPY of the snapshot, not the mutable video.mp4 (for example the Desktop copy of
-#    ~/bona-data/video/renders/<id>/snapshots/<sha12>.mp4)
-# 2. approve by passing the copy you watched:
 node scripts/social/approve-video.mjs --render ~/bona-data/video/renders/<id>/render.json \
   --watched <the copy you watched> --reviewer "<who watched and listened>"
+# or: --mp4-sha256 <hex>, or --snapshot <snapshots/id folder> (needed when the same MP4 is in two snapshots)
 ```
 
-`--watched <file>` (or `--mp4-sha256 <hex>`) is required. It must hash to render.json's `mp4Sha256` and to the MP4 on disk, so a re-render after you watched is refused. Every render also writes an immutable `snapshots/<sha12>.mp4`. One render at a time per folder (`render.lock`; a stale lock is deleted by hand). `render.json` is written last. It re-checks the script (lint and quotes), the caption hash and the MP4 bytes, copies the MP4 to
-`~/bona-data/video/approved/<mp4Sha256>.mp4` (mode 600; back it up with the rest of `~/bona-data`),
-and writes the record to `marketing/video/approvals.json`, which goes in through a PR.
-x264 output is not byte-reproducible, so the approval binds the bytes: a re-render needs a new approval
-(`--replace`).
+The manifest is read FROM THE SNAPSHOT, not from the live `render.json`, so the approval records the
+script, caption and audio hashes of the package that was watched. A later caption or citation edit
+(even if it yields an identical MP4) gets a new snapshot and does not ride on an old watch; the
+approval of the old package is refused because the script no longer matches, and eligibility fails on
+the script or caption hash. `--watched` refuses the live `video.mp4` and any path that resolves to it.
+One render at a time per folder (`render.lock`; a stale lock is deleted by hand).
+
+Approval re-checks the script (lint and quotes), the caption hash and the MP4 bytes, copies the MP4 to
+`~/bona-data/video/approved/<mp4Sha256>.mp4` (mode 600; back it up with the rest of `~/bona-data`), and
+writes the record to `marketing/video/approvals.json`, which goes in through a PR. x264 output is not
+byte-reproducible, so a re-render needs a new approval (`--replace`). Re-rendering from the voice cache
+adds a snapshot folder each time (about 2 MB); delete old ones by hand.
+
+Captions are limited to 3 lines (the plan said 2): the ElevenLabs voice speaks more slowly than the
+plan assumed, so lines are longer on screen, and 3 lines keeps them at a readable size.
 
 `videoEligibility(id)` (used later by publication) names every reason a video cannot be used:
 `not_approved`, `script_missing`, `kind_unsupported`, `script_invalid`, `quote_missing`,

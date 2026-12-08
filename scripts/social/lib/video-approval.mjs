@@ -11,6 +11,7 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { REPO_ROOT } from './fonts.mjs';
 import { site } from './listing.mjs';
+import { sha256 } from './video-script.mjs';
 import {
   KINDS, captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256,
 } from './video-script.mjs';
@@ -43,6 +44,36 @@ export function assertNotRam(dir) {
       if (d === ram || d.startsWith(`${ram}${path.sep}`)) throw new Error(`refusing to use ${dir}: it is in ${ram}, which is RAM here; use a folder under your home directory`);
     }
   }
+}
+
+/** `<mp4sha12>-<manifestsha8>`: the folder name of an immutable review snapshot. */
+export const snapshotDirName = (mp4Sha, manifestText) => `${mp4Sha.slice(0, 12)}-${sha256(manifestText).slice(0, 8)}`;
+
+/**
+ * Read one snapshot folder and prove it is whole: the name matches the video and manifest hashes,
+ * and the video matches the manifest. Returns { dir, render, mp4 }.
+ */
+export function readSnapshot(dir) {
+  const d = path.resolve(dir);
+  assertNotRam(d);
+  const mp4 = path.join(d, 'video.mp4'), manifestFile = path.join(d, 'render.json');
+  if (!fs.existsSync(mp4) || !fs.existsSync(manifestFile)) throw new Error(`snapshot ${d} is incomplete (video.mp4 and render.json are required)`);
+  const text = fs.readFileSync(manifestFile, 'utf8');
+  const render = JSON.parse(text);
+  const sha = fileSha256(mp4);
+  if (path.basename(d) !== snapshotDirName(sha, text)) throw new Error(`snapshot ${d} does not match its own name (video or manifest was edited)`);
+  if (render?.video?.sha256 !== sha || fs.statSync(mp4).size !== render.video.bytes) throw new Error(`snapshot ${d}: video does not match its manifest`);
+  return { dir: d, render, mp4, sha };
+}
+
+/** The one snapshot under <renderDir>/snapshots whose video has this hash. Zero or several is an error. */
+export function findSnapshot(renderDir, mp4Sha) {
+  const base = path.join(renderDir, 'snapshots');
+  const hits = fs.existsSync(base) ? fs.readdirSync(base).filter((n) => n.startsWith(`${mp4Sha.slice(0, 12)}-`) && !n.endsWith('.part')) : [];
+  const ok = hits.filter((n) => { try { return readSnapshot(path.join(base, n)).sha === mp4Sha; } catch { return false; } });
+  if (ok.length === 0) throw new Error('no snapshot of that video exists in this render folder: watch a copy of a snapshots/<id>/video.mp4, not the live video.mp4');
+  if (ok.length > 1) throw new Error(`the video you watched is in ${ok.length} snapshots (${ok.join(', ')}); pass --snapshot <dir> to say which package you reviewed`);
+  return path.join(base, ok[0]);
 }
 
 export const approvalsPath = (root = REPO_ROOT) => path.join(root, 'marketing', 'video', 'approvals.json');
@@ -132,6 +163,8 @@ export function videoEligibility(id, { approvals, root = REPO_ROOT, now = new Da
   if (!fs.existsSync(file)) no('script_missing', file);
   else {
     try { script = loadScript(file); } catch (e) { no('script_invalid', `unreadable: ${e.message}`); }
+    if (script !== null && (typeof script !== 'object' || Array.isArray(script))) { no('script_invalid', 'script is not an object'); script = null; }
+    else if (script === null && !reasons.some((r) => r.code === 'script_invalid')) no('script_invalid', 'script is null');
   }
   const pp = policyProblems(policy, site);
   if (pp.length) no('policy_invalid', pp.join(' | '));

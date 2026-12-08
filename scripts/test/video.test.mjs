@@ -15,7 +15,7 @@ import {
 import {
   MAX_AUDIO_BYTES, assertAllowed, elevenLabsEngine, loadApiKey, makeEngine, parseKeyFile, readCapped, redact,
 } from '../social/lib/tts.mjs';
-import { approvalRecordProblems, buildApproval, fileSha256, loadApprovals, videoEligibility } from '../social/lib/video-approval.mjs';
+import { approvalRecordProblems, buildApproval, fileSha256, loadApprovals, snapshotDirName, videoEligibility } from '../social/lib/video-approval.mjs';
 import { approve } from '../social/approve-video.mjs';
 import { PALETTE, backdrop, isolateRuns } from '../social/lib/video-cards.mjs';
 import { renderVideo, probe, assertNotRam } from '../social/make-video.mjs';
@@ -361,23 +361,34 @@ test('isolateRuns keeps Latin and numbers in order and the parenthetical whole',
 });
 
 // ---------- approval record and eligibility ----------
-function approvalFixture({ now = NOW } = {}) {
+function approvalFixture({ now = NOW, mutate = null, script = A } = {}) {
   const root = sourceRoot();
   const approvedDir = path.join(root, 'approved');
-  const renders = path.join(root, 'renders', A.id);
+  const renders = path.join(root, 'renders', script.id);
   fs.mkdirSync(renders, { recursive: true });
   fs.writeFileSync(path.join(renders, 'video.mp4'), Buffer.from('fixture mp4 bytes'));
-  const caption = composeCaption(A, policy);
+  const caption = composeCaption(script, policy);
   const render = {
-    id: A.id, kind: A.kind, renderedAt: '2026-12-09T09:00:00.000Z',
-    script: { path: `marketing/video/scripts/${A.id}.json`, sha256: scriptSha256(A) },
+    id: script.id, kind: script.kind, renderedAt: '2026-12-09T09:00:00.000Z',
+    script: { path: `marketing/video/scripts/${script.id}.json`, sha256: scriptSha256(script) },
     caption: { sha256: captionSha256(caption), ...caption },
-    tts: { engine: 'elevenlabs', voiceName: 'Ali', voiceId: A.voice.voiceId, model: A.voice.model },
+    tts: { engine: 'elevenlabs', voiceName: 'Ali', voiceId: script.voice.voiceId, model: script.voice.model },
     audio: { sha256: 'a'.repeat(64) }, background: { sha256: ['b'.repeat(64)] },
     video: { file: 'video.mp4', sha256: fileSha256(path.join(renders, 'video.mp4')), bytes: 17, durationSec: 23.2 },
   };
+  if (mutate) mutate(render);
+  const snapshotDir = makeSnapshot(renders, render, Buffer.from('fixture mp4 bytes'));
   fs.writeFileSync(path.join(renders, 'render.json'), JSON.stringify(render));
-  return { root, approvedDir, renderFile: path.join(renders, 'render.json'), render, now };
+  return { root, approvedDir, renders, renderFile: path.join(renders, 'render.json'), render, now, snapshotDir };
+}
+/** A review snapshot like make-video writes: video.mp4 + render.json in <sha12>-<manifest8>/. */
+function makeSnapshot(renders, render, mp4Bytes) {
+  const text = `${JSON.stringify(render, null, 2)}\n`;
+  const dir = path.join(renders, 'snapshots', snapshotDirName(render.video.sha256, text));
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, 'video.mp4'), mp4Bytes);
+  fs.writeFileSync(path.join(dir, 'render.json'), text);
+  return dir;
 }
 const approveFx = (fx, extra = {}) => approve({ render: fx.renderFile, mp4Sha256: fx.render.video.sha256, reviewer: 'Owner (watched and listened)', root: fx.root, approvedDir: fx.approvedDir, now: fx.now.toISOString(), ...extra });
 
@@ -405,14 +416,14 @@ test('approve-video: writes the record, copies the MP4 by hash (mode 600), keeps
   } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
-test('approve-video refuses: no reviewer, tampered MP4, changed script, a second approval, unknown channel', () => {
+test('approve-video refuses: no reviewer, a tampered snapshot, changed script, a second approval, unknown channel', () => {
   const fx = approvalFixture();
   try {
     assert.throws(() => approveFx(fx, { reviewer: '  ' }), /reviewer is required/);
     assert.throws(() => approveFx(fx, { channels: ['youtube'] }), /channel not in policy/);
-    fs.appendFileSync(path.join(path.dirname(fx.renderFile), 'video.mp4'), 'x');
-    assert.throws(() => approveFx(fx), /no longer matches render\.json/);
-    fs.writeFileSync(path.join(path.dirname(fx.renderFile), 'video.mp4'), Buffer.from('fixture mp4 bytes'));
+    fs.appendFileSync(path.join(fx.snapshotDir, 'video.mp4'), 'x');
+    assert.throws(() => approveFx(fx), /does not match its own name|no snapshot of that video/);
+    fs.writeFileSync(path.join(fx.snapshotDir, 'video.mp4'), Buffer.from('fixture mp4 bytes'));
     const sf = path.join(fx.root, 'marketing/video/scripts', `${A.id}.json`);
     const edited = clone(A); edited.title.en = 'Changed';
     fs.writeFileSync(sf, JSON.stringify(edited));
@@ -541,30 +552,32 @@ test('a render that would be too long is refused before any picture work, naming
 });
 
 // ---------- round-1 review fixes (PR #123) ----------
-test('approve-video binds to the video the owner watched: --mp4-sha256 is required and must match', () => {
+test('approve-video binds to the PACKAGE the owner watched: the manifest comes from the snapshot, not the live render.json', () => {
   const fx = approvalFixture();
   try {
     assert.throws(() => approveFx(fx, { mp4Sha256: undefined }), /--watched <file> or --mp4-sha256 is required/);
     assert.throws(() => approveFx(fx, { mp4Sha256: 'abc' }), /--watched <file> or --mp4-sha256 is required/);
-    // the owner watched another render: a different hash than the one on disk
-    assert.throws(() => approveFx(fx, { mp4Sha256: 'f'.repeat(64) }), /not the one you watched/);
-    // the file on disk was swapped AND render.json rewritten to match: the watched hash still refuses it
-    const dir = path.dirname(fx.renderFile);
-    const watched = fx.render.video.sha256;
-    fs.writeFileSync(path.join(dir, 'video.mp4'), Buffer.from('a rerendered video!'));
-    const swapped = { ...fx.render, video: { ...fx.render.video, sha256: fileSha256(path.join(dir, 'video.mp4')), bytes: 19 } };
+    assert.throws(() => approveFx(fx, { mp4Sha256: 'f'.repeat(64) }), /no snapshot of that video/);
+    // a re-render replaced the live video AND the live manifest after the owner watched
+    fs.writeFileSync(path.join(fx.renders, 'video.mp4'), Buffer.from('a rerendered video!'));
+    const swapped = { ...fx.render, caption: { ...fx.render.caption, ar: 'new', sha256: 'd'.repeat(64) }, video: { ...fx.render.video, sha256: fileSha256(path.join(fx.renders, 'video.mp4')), bytes: 19 } };
     fs.writeFileSync(fx.renderFile, JSON.stringify(swapped));
-    assert.throws(() => approveFx(fx, { mp4Sha256: watched }), /not the one you watched/);
+    const r = approveFx(fx);   // the watched hash resolves to the ORIGINAL snapshot and its manifest
+    assert.equal(r.approval.mp4Sha256, fx.render.video.sha256);
+    assert.equal(r.approval.captionSha256, fx.render.caption.sha256);
+    assert.equal(fileSha256(r.approvedFile), fx.render.video.sha256);
   } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
-test('approve-video checks the caption text stored in render.json against its digest', () => {
+test('approve-video refuses a snapshot whose manifest or video was edited after it was written', () => {
   const fx = approvalFixture();
   try {
-    const bad = clone(fx.render);
+    const mf = path.join(fx.snapshotDir, 'render.json');
+    const bad = JSON.parse(fs.readFileSync(mf, 'utf8'));
     bad.caption.ar = `${bad.caption.ar} (edited)`;
-    fs.writeFileSync(fx.renderFile, JSON.stringify(bad));
-    assert.throws(() => approveFx(fx), /caption text does not match its own digest/);
+    fs.writeFileSync(mf, JSON.stringify(bad, null, 2));
+    assert.throws(() => approveFx(fx), /no snapshot of that video|does not match its own name/);
+    assert.throws(() => approveFx(fx, { snapshot: fx.snapshotDir }), /does not match its own name/);
   } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -621,19 +634,15 @@ test('the voice is pinned: policy carries it, lint refuses another voice or mode
   assert.ok(has(problems(m), /voice\.model must be the policy model/));
   const badPolicy = clone(policy); delete badPolicy.tts.voiceId;
   assert.ok(policyProblems(badPolicy, site).some((x) => /pinned voice/.test(x)));
+  const other = approvalFixture({ mutate: (r) => { r.tts.model = 'eleven_turbo_v2_5'; } });
+  try { assert.throws(() => approveFx(other), /different voice or model/); } finally { fs.rmSync(other.root, { recursive: true, force: true }); }
   const fx = approvalFixture();
   try {
-    const other = clone(fx.render); other.tts.model = 'eleven_turbo_v2_5';
-    fs.writeFileSync(fx.renderFile, JSON.stringify(other));
-    assert.throws(() => approveFx(fx), /different voice or model/);
-    fs.writeFileSync(fx.renderFile, JSON.stringify(fx.render));
-    const r = approveFx(fx);
-    // an approval recorded with another voice is not eligible
+    approveFx(fx);
     const reg = loadApprovals(fx.root);
     reg[A.id].tts.voiceId = 'OTHERVOICE';
     const e = videoEligibility(A.id, { approvals: reg, root: fx.root, now: NOW, approvedDir: fx.approvedDir });
     assert.ok(e.reasons.some((x) => x.code === 'voice_changed'));
-    assert.ok(r.approvedFile);
   } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -730,24 +739,29 @@ test('layout is checked before any paid voice call', async () => {
 });
 
 // ---------- round-2 review fixes (PR #123) ----------
-test('approve-video --watched hashes the file the reviewer watched; a re-render after watching is refused', () => {
+test('approve-video --watched: a copy of the snapshot is accepted; the live video.mp4 (and any alias of it) is refused; an ambiguous video needs --snapshot', () => {
   const fx = approvalFixture();
   try {
-    const dir = path.dirname(fx.renderFile);
+    const args = { render: fx.renderFile, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() };
+    const live = path.join(fx.renders, 'video.mp4');
+    assert.throws(() => approve({ ...args, watched: live }), /live video\.mp4/);
+    const alias = path.join(SCRATCH, `alias-${process.pid}.mp4`);
+    fs.rmSync(alias, { force: true });
+    fs.symlinkSync(live, alias);
+    try { assert.throws(() => approve({ ...args, watched: alias }), /live video\.mp4/); } finally { fs.rmSync(alias, { force: true }); }
     const copy = path.join(fx.root, 'watched-copy.mp4');
-    fs.copyFileSync(path.join(dir, 'video.mp4'), copy);          // the reviewer's copy
-    // a re-render lands (video.mp4 AND render.json both describe the replacement) before approval
-    fs.writeFileSync(path.join(dir, 'video.mp4'), Buffer.from('replacement render'));
-    const swapped = { ...fx.render, video: { ...fx.render.video, sha256: fileSha256(path.join(dir, 'video.mp4')), bytes: 18 } };
-    fs.writeFileSync(fx.renderFile, JSON.stringify(swapped));
-    assert.throws(() => approve({ render: fx.renderFile, watched: copy, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() }), /not the one you watched/);
-    // with the original package, the watched copy is accepted, and the two ways must agree
-    fs.writeFileSync(path.join(dir, 'video.mp4'), Buffer.from('fixture mp4 bytes'));
-    fs.writeFileSync(fx.renderFile, JSON.stringify(fx.render));
-    assert.throws(() => approve({ render: fx.renderFile, watched: copy, mp4Sha256: 'e'.repeat(64), reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() }), /disagree/);
-    assert.throws(() => approve({ render: fx.renderFile, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() }), /--watched <file> or --mp4-sha256 is required/);
-    const r = approve({ render: fx.renderFile, watched: copy, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() });
-    assert.equal(r.approval.mp4Sha256, fx.render.video.sha256);
+    fs.copyFileSync(path.join(fx.snapshotDir, 'video.mp4'), copy);
+    assert.throws(() => approve({ ...args, watched: copy, mp4Sha256: 'e'.repeat(64) }), /disagree/);
+    // a later render with the same MP4 bytes but an edited caption makes a second snapshot
+    const edited = approvalFixture({ script: A });
+    fs.rmSync(edited.root, { recursive: true, force: true });
+    const text2 = clone(fx.render); text2.caption.ar = `${text2.caption.ar}\nextra`; text2.caption.sha256 = captionSha256({ ar: text2.caption.ar, en: text2.caption.en, hashtags: text2.caption.hashtags });
+    const second = makeSnapshot(fx.renders, text2, Buffer.from('fixture mp4 bytes'));
+    assert.throws(() => approve({ ...args, watched: copy }), /in 2 snapshots .*--snapshot/);
+    // naming the package picks it; the old package's caption no longer matches the script, so a stale one is refused
+    const r = approve({ ...args, watched: copy, snapshot: fx.snapshotDir });
+    assert.equal(r.approval.captionSha256, fx.render.caption.sha256);
+    assert.throws(() => approve({ ...args, snapshot: second, replace: true }), /caption or policy changed|caption text/);
   } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -850,11 +864,19 @@ test('smoke: a render takes render.lock, leaves an immutable snapshot, writes re
     fs.rmSync(path.join(out, 'render.lock'));
     const r = await renderVideo({ scriptFile: SCRIPT_A, outDir: out, engine, now: NOW });
     assert.equal(fs.existsSync(path.join(out, 'render.lock')), false, 'lock released');
-    const snap = path.join(out, r.video.snapshot);
-    assert.match(r.video.snapshot, /^snapshots\/[0-9a-f]{12}\.mp4$/);
-    assert.equal(fileSha256(snap), r.video.sha256);
+    assert.match(path.basename(r.snapshotDir), /^[0-9a-f]{12}-[0-9a-f]{8}$/);
+    assert.equal(path.basename(r.snapshotDir).slice(0, 12), r.video.sha256.slice(0, 12));
+    assert.deepEqual(fs.readdirSync(r.snapshotDir).sort(), ['render.json', 'transcript.md', 'video.mp4']);
+    assert.equal(fileSha256(path.join(r.snapshotDir, 'video.mp4')), r.video.sha256);
+    assert.equal(fs.readFileSync(path.join(r.snapshotDir, 'render.json'), 'utf8'), fs.readFileSync(path.join(out, 'render.json'), 'utf8'));
+    assert.equal(snapshotDirName(r.video.sha256, fs.readFileSync(path.join(out, 'render.json'), 'utf8')), path.basename(r.snapshotDir));
     assert.deepEqual(fs.readdirSync(out).filter((f) => f.endsWith('.part')), []);
     assert.deepEqual(fs.readdirSync(path.join(out, 'snapshots')).filter((f) => f.endsWith('.part')), []);
+    // the symlinked-child check: a snapshots/ link into RAM is refused before anything is written
+    const bad0 = fs.mkdtempSync(path.join(SCRATCH, 'childlink-'));
+    fs.symlinkSync(os.tmpdir(), path.join(bad0, 'snapshots'));
+    await assert.rejects(renderVideo({ scriptFile: SCRIPT_A, outDir: bad0, engine, now: NOW }), /RAM/);
+    fs.rmSync(bad0, { recursive: true, force: true });
     // an old manifest is removed while a new render runs, and the lock is released after a failure
     const bad = clone(A); bad.lines[0].ar = 'كلمة '.repeat(60); bad.lines[0].say = 'كلمة';
     const badFile = path.join(out, `${A.id}.json`);
@@ -862,4 +884,53 @@ test('smoke: a render takes render.lock, leaves an immutable snapshot, writes re
     await assert.rejects(renderVideo({ scriptFile: badFile, outDir: out, engine, now: NOW }), /lines at|shorten/);
     assert.equal(fs.existsSync(path.join(out, 'render.lock')), false, 'lock released after a failed render');
   } finally { fs.rmSync(out, { recursive: true, force: true }); }
+});
+
+
+// ---------- round-3 review fixes (PR #123) ----------
+test('a script file holding null, false, 0 or "" is never eligible (and approve refuses it)', () => {
+  const fx = approvalFixture();
+  try {
+    approveFx(fx);
+    const sf = path.join(fx.root, 'marketing/video/scripts', `${A.id}.json`);
+    for (const raw of ['null', 'false', '0', '""', '[]', '"text"']) {
+      fs.writeFileSync(sf, raw);
+      const e = videoEligibility(A.id, { root: fx.root, now: NOW, approvedDir: fx.approvedDir });
+      assert.equal(e.ok, false, raw);
+      assert.ok(e.reasons.some((r) => r.code === 'script_invalid'), `${raw}: ${JSON.stringify(e.reasons)}`);
+      assert.throws(() => approveFx(fx, { replace: true }), /not a JSON object|script changed|fails lint/, raw);
+    }
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('Arabic ownership claims are refused, the honest wording is not', () => {
+  for (const c of ['بونا حاصلة على رخصة فال', 'بونا تملك رخصة', 'لدى بونا رخصة', 'بونا لديها رخصة', 'رخصة فال الخاصة ببونا', 'تحمل بونا رخصة وساطة']) {
+    const s = clone(A); s.lines[1].ar = c; s.lines[1].en = c;
+    assert.ok(has(problems(s), /claims Bona holds a licence/), c);
+  }
+  for (const ok of ['تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان', 'وبونا تعمل عبر وسيطها المرخّص عبدالعزيز زيدان.', 'بونا عبر وسيطها المرخص']) {
+    const s = clone(A); s.lines[1].ar = ok;
+    assert.ok(!has(problems(s), /claims Bona holds a licence/), ok);
+  }
+  const badAr = clone(policy); badAr.brokerLead.ar = 'بونا حاصلة على رخصة فال وتعمل';
+  assert.ok(policyProblems(badAr, site).some((x) => /policy broker line \(ar\)/.test(x)));
+});
+
+test('a blank caption quote is refused, like a blank line quote', () => {
+  for (const quote of ['', '   ']) {
+    const s = clone(A); s.caption.sources = [{ ref: 'src/data/faq.json#licence', quote }];
+    assert.ok(has(problems(s), /caption: each source needs ref and quote/), JSON.stringify(quote));
+    assert.ok(quoteProblems(s).length > 0, 'the quote check itself also fails');
+  }
+});
+
+test('a symlinked work/, lines/ or snapshots/ child pointing into RAM is refused before any write', async () => {
+  const engine = { name: 'fake', async synth() { throw new Error('no voice call expected'); } };
+  for (const child of ['work', 'lines', 'snapshots']) {
+    const out = fs.mkdtempSync(path.join(SCRATCH, `child-${child}-`));
+    try {
+      fs.symlinkSync(os.tmpdir(), path.join(out, child));
+      await assert.rejects(renderVideo({ scriptFile: SCRIPT_A, outDir: out, engine, now: NOW }), /RAM/, child);
+    } finally { fs.rmSync(out, { recursive: true, force: true }); }
+  }
 });

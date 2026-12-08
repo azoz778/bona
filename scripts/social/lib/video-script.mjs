@@ -45,9 +45,14 @@ const AD_LICENCE_EXPLAINED = /ترخيص (?:الإعلان|إعلان)|رخصة 
 const FAL_CLAIM = new RegExp([
   'رخصة بونا', 'ترخيص بونا',
   // Arabic: "Bona (the) (real-estate) company/brokerage ... licensed", but not "Bona works through its licensed broker".
-  'بونا (?!عبر\\b)(?:(?!وسيط)\\S+ ){0,2}?(?:ال)?مرخص[ةه]',
+  'بونا (?!عبر )(?:(?!وسيط)\\S+ ){0,2}?(?:ال)?مرخص[ةه]',
   "Bona'?s (?:(?:FAL|REGA|brokerage|broker|real estate|company|agency|own) )*licen[cs]e",
   'Bona (?:holds|has|owns|carries|possesses|obtained|got)\\b[^.]{0,40}licen[cs]',
+  // Arabic ownership wording: «بونا حاصلة على رخصة», «بونا تملك رخصة», «لدى بونا رخصة», «بونا لديها رخصة», «رخصة فال الخاصة ببونا»
+  'بونا (?:\\S+ ){0,3}?(?:حاصل[ةه]|تملك|تحمل|تمتلك|لديها|عندها)(?= |$)[^.]{0,40}(?:رخص|ترخيص)',
+  '(?:تحمل|تملك|تمتلك|حاصل[ةه] على|يحمل) بونا (?:\\S+ ){0,2}?(?:رخص|ترخيص)',
+  '(?:لدى|عند) بونا (?:\\S+ ){0,2}?(?:رخص|ترخيص)',
+  '(?:رخص[ةه]|ترخيص)(?: \\S+){0,3}? (?:الخاص[ةه]|الممنوح[ةه]|التابع[ةه]) (?:ب|ل)?بونا',
   'Bona,? (?:is|are|was|being|a|an|the) (?:\\w+ ){0,2}licen[cs]ed',
 ].join('|'), 'i');
 const FAL_NUMBER = /1100313556/;
@@ -162,7 +167,7 @@ export function quoteProblems(script, root = REPO_ROOT) {
     for (const s of sources ?? []) {
       let text;
       try { text = resolveSource(s.ref, root); } catch (e) { problems.push(`${where}: ${e.message}`); continue; }
-      if (!norm(text).includes(norm(s.quote))) problems.push(`${where}: quote not found in ${s.ref}: «${String(s.quote).slice(0, 60)}»`);
+      if (!String(s.quote ?? '').trim() || !norm(text).includes(norm(s.quote))) problems.push(`${where}: quote not found in ${s.ref}: «${String(s.quote).slice(0, 60)}»`);
     }
   };
   if (Array.isArray(script.lines)) script.lines.forEach((l, i) => check(`line ${i + 1}`, Array.isArray(l?.sources) ? l.sources : []));
@@ -249,6 +254,7 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
     if ((DIGIT.test(c) || URLISH.test(c) || AUTHORITY.test(c)) && !(Array.isArray(script.caption.sources) && script.caption.sources.length)) {
       p.push('caption: has a digit, a URL or an authority name and needs sources');
     }
+    for (const s of script.caption.sources ?? []) need(s && typeof s.ref === 'string' && typeof s.quote === 'string' && s.quote.trim(), 'caption: each source needs ref and quote');
     texts.push(['caption ar', script.caption.ar], ['caption en', script.caption.en]);
   }
   if (typeof script.title?.ar === 'string' && /[()\[\]]/.test(script.title.ar)) p.push('title ar: brackets in on-screen Arabic render the wrong way round after a line wrap; use a comma');

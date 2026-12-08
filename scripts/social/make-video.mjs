@@ -22,7 +22,7 @@ import { FFMPEG, FFPROBE } from './lib/util.mjs';
 import { REPO_ROOT } from './lib/fonts.mjs';
 import { makeEngine, DEFAULT_KEY_FILE } from './lib/tts.mjs';
 import { site } from './lib/listing.mjs';
-import { assertNotRam, fileSha256 } from './lib/video-approval.mjs';
+import { assertNotRam, fileSha256, snapshotDirName } from './lib/video-approval.mjs';
 import {
   GAP, LEAD, captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, scriptProblems, scriptSha256, scriptStrings, sha256, spokenText, timeline,
 } from './lib/video-script.mjs';
@@ -150,6 +150,7 @@ async function renderLocked({
   const chars = script.lines.reduce((n, l) => n + [...spokenText(l)].length, 0);
   if (dryRun) return { dryRun: true, id: script.id, lines: script.lines.length, characters: chars, outDir: out };
 
+  for (const sub of ['lines', 'work', 'snapshots']) assertNotRam(path.join(out, sub)); // an existing child may be a symlink
   fs.mkdirSync(path.join(out, 'lines'), { recursive: true, mode: 0o700 });
   fs.rmSync(path.join(out, 'render.json'), { force: true }); // an old manifest must not sit beside the new video
   const work = path.join(out, 'work');
@@ -253,14 +254,6 @@ async function renderLocked({
   fs.writeFileSync(path.join(out, 'transcript.md'), transcript({ script, tl, policy, caption, tts: ttsInfo }));
   const mp4Sha = fileSha256(videoFile);
   const mp4Bytes = fs.statSync(videoFile).size;
-  // An immutable copy named by its hash: the reviewer watches THIS file, and a later re-render of
-  // video.mp4 cannot change what they approved. Never overwritten.
-  const snapDir = path.join(out, 'snapshots');
-  fs.mkdirSync(snapDir, { recursive: true, mode: 0o700 });
-  const snapshot = path.join(snapDir, `${mp4Sha.slice(0, 12)}.mp4`);
-  if (!fs.existsSync(snapshot)) {
-    try { fs.copyFileSync(videoFile, `${snapshot}.part`); fs.renameSync(`${snapshot}.part`, snapshot); } finally { fs.rmSync(`${snapshot}.part`, { force: true }); }
-  }
   const render = {
     version: 1,
     id: script.id,
@@ -275,16 +268,33 @@ async function renderLocked({
     captions: capInfo.map((c, i) => ({ line: i + 1, fontSize: c.size, lines: c.lines, bounds: c.bounds })),
     safeArea: SAFE,
     video: {
-      file: 'video.mp4', snapshot: `snapshots/${mp4Sha.slice(0, 12)}.mp4`, sha256: mp4Sha, bytes: mp4Bytes, durationSec: Math.round(dur * 100) / 100,
+      file: 'video.mp4', sha256: mp4Sha, bytes: mp4Bytes, durationSec: Math.round(dur * 100) / 100,
       loudness, codec: v.codec_name, width: v.width, height: v.height, fps: v.r_frame_rate, audioCodec: a.codec_name, audioRate: Number(a.sample_rate),
     },
     ffprobe: { format: { duration: info.format.duration, size: info.format.size, bit_rate: info.format.bit_rate }, streams: info.streams.map((s) => ({ codec_type: s.codec_type, codec_name: s.codec_name, profile: s.profile, width: s.width, height: s.height, r_frame_rate: s.r_frame_rate, pix_fmt: s.pix_fmt, sample_rate: s.sample_rate, channels: s.channels, bit_rate: s.bit_rate })) },
   };
   fs.rmSync(work, { recursive: true, force: true });
+  // The reviewed PACKAGE is an immutable snapshot folder named by the video hash AND the manifest
+  // hash: video.mp4, render.json and transcript.md, written as .part files and never overwritten.
+  // Approval reads the manifest from here, so a later caption or citation edit (even with an
+  // identical MP4) cannot ride on an old watch.
+  const manifestText = `${JSON.stringify(render, null, 2)}\n`;
+  const snapshotDir = path.join(out, 'snapshots', snapshotDirName(mp4Sha, manifestText));
+  if (!fs.existsSync(snapshotDir)) {
+    const staging = `${snapshotDir}.part`;
+    fs.rmSync(staging, { recursive: true, force: true });
+    try {
+      fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
+      fs.copyFileSync(videoFile, path.join(staging, 'video.mp4'));
+      fs.writeFileSync(path.join(staging, 'render.json'), manifestText);
+      fs.copyFileSync(path.join(out, 'transcript.md'), path.join(staging, 'transcript.md'));
+      fs.renameSync(staging, snapshotDir);
+    } finally { fs.rmSync(staging, { recursive: true, force: true }); }
+  }
   // render.json is written LAST (.part, then rename): its presence means the package is complete.
-  fs.writeFileSync(path.join(out, 'render.json.part'), `${JSON.stringify(render, null, 2)}\n`);
-  fs.renameSync(path.join(out, 'render.json.part'), path.join(out, 'render.json'));
-  return render;
+  const livePart = path.join(out, 'render.json.part');
+  try { fs.writeFileSync(livePart, manifestText); fs.renameSync(livePart, path.join(out, 'render.json')); } finally { fs.rmSync(livePart, { force: true }); }
+  return { ...render, snapshotDir };
 }
 
 // ---------- CLI ----------
