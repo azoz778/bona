@@ -1,7 +1,9 @@
 # Launch-day grid — 9 posts, 2026-09-09 (Wednesday)
 
-> **Record, 2026-09-09: these posts are already published; keep them as they are, but do not reuse the licence
-> wording.** Post #5 (and `marketing/captions/launch-05*.txt`) calls Bona "a REGA-licensed brokerage". FAL
+> **Archived September 2026 launch copy. Keep it as a record, but do not reuse the licence wording.** On
+> Instagram, posts #4, #5, #8 and #9 were published on 2026-09-09; #1, #2, #3, #6 and #7 were skipped (no ad
+> licence). Post #5 (and `marketing/captions/launch-05*.txt`) calls Bona "a REGA-licensed brokerage" /
+> «وساطة مرخّصة». FAL
 > 1100313556 is the personal licence of the broker, Abdulaziz Zaidan, not Bona's. In new copy say "Bona works
 > through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556)" (see `marketing/social-bios.md`).
 
