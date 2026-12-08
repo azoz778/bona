@@ -50,6 +50,9 @@ export function loadApiKey({ env = process.env, keyFile = DEFAULT_KEY_FILE, read
   return key;
 }
 
+/** Remove whatever is at `p` (a stale file, a dir, or a symlink: the link itself, never its target) before a fresh write. */
+export const clearPath = (p) => fs.rmSync(p, { recursive: true, force: true });
+
 /** mp3 -> 48 kHz mono 16-bit WAV with ffmpeg. */
 export function ffmpegToWav(mp3, wav, ffmpeg = FFMPEG) {
   const r = spawnSync(ffmpeg, ['-y', '-v', 'error', '-i', mp3, '-ar', '48000', '-ac', '1', '-c:a', 'pcm_s16le', '-f', 'wav', wav], { encoding: 'utf8' });
@@ -122,9 +125,11 @@ export function elevenLabsEngine({ voiceId, model, apiKey, fetchImpl = globalThi
       if (bytes.length < 200) throw new Error('ElevenLabs returned no audio');
       const mp3 = path.join(tmpDir ?? path.dirname(wavPath), `${path.basename(wavPath, '.wav')}.mp3`);
       fs.mkdirSync(path.dirname(mp3), { recursive: true });
-      fs.writeFileSync(mp3, bytes, { mode: 0o600 });
+      clearPath(mp3);
+      fs.writeFileSync(mp3, bytes, { mode: 0o600, flag: 'wx' });
       // Convert to <wav>.part and rename: a partial WAV must never look like a cached line.
       const part = `${wavPath}.part`;
+      clearPath(part);
       try { convert(mp3, part); fs.renameSync(part, wavPath); } finally { fs.rmSync(mp3, { force: true }); fs.rmSync(part, { force: true }); }
       return { characters: [...text].length };
     },

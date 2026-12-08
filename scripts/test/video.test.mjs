@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { REPO_ROOT } from '../social/lib/fonts.mjs';
 import { FFMPEG, FFPROBE } from '../social/lib/util.mjs';
 import {
-  captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256, spokenText, stripComments, timeline,
+  captionSha256, composeCaption, sha256, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256, spokenText, stripComments, timeline,
 } from '../social/lib/video-script.mjs';
 import {
   MAX_AUDIO_BYTES, assertAllowed, elevenLabsEngine, loadApiKey, makeEngine, parseKeyFile, readCapped, redact,
@@ -376,11 +376,13 @@ function approvalFixture({ now = NOW, mutate = null, script = A } = {}) {
     audio: { sha256: 'a'.repeat(64) }, background: { sha256: ['b'.repeat(64)] },
     video: { file: 'video.mp4', sha256: fileSha256(path.join(renders, 'video.mp4')), bytes: 17, durationSec: 23.2 },
   };
+  render.transcriptSha256 = sha256(TRANSCRIPT);
   if (mutate) mutate(render);
   const snapshotDir = makeSnapshot(renders, render, Buffer.from('fixture mp4 bytes'));
   fs.writeFileSync(path.join(renders, 'render.json'), JSON.stringify(render));
   return { root, approvedDir, renders, renderFile: path.join(renders, 'render.json'), render, now, snapshotDir };
 }
+const TRANSCRIPT = 'fixture transcript\n';
 /** A review snapshot like make-video writes: video.mp4 + render.json in <sha12>-<manifest8>/. */
 function makeSnapshot(renders, render, mp4Bytes) {
   const text = `${JSON.stringify(render, null, 2)}\n`;
@@ -388,9 +390,10 @@ function makeSnapshot(renders, render, mp4Bytes) {
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, 'video.mp4'), mp4Bytes);
   fs.writeFileSync(path.join(dir, 'render.json'), text);
+  fs.writeFileSync(path.join(dir, 'transcript.md'), TRANSCRIPT);
   return dir;
 }
-const approveFx = (fx, extra = {}) => approve({ render: fx.renderFile, mp4Sha256: fx.render.video.sha256, reviewer: 'Owner (watched and listened)', root: fx.root, approvedDir: fx.approvedDir, now: fx.now.toISOString(), ...extra });
+const approveFx = (fx, extra = {}) => approve({ render: fx.renderFile, snapshot: fx.snapshotDir, mp4Sha256: fx.render.video.sha256, reviewer: 'Owner (watched and listened)', root: fx.root, approvedDir: fx.approvedDir, now: fx.now.toISOString(), ...extra });
 
 test('approve-video: writes the record, copies the MP4 by hash (mode 600), keeps approvals sorted', () => {
   const fx = approvalFixture();
@@ -557,7 +560,7 @@ test('approve-video binds to the PACKAGE the owner watched: the manifest comes f
   try {
     assert.throws(() => approveFx(fx, { mp4Sha256: undefined }), /--watched <file> or --mp4-sha256 is required/);
     assert.throws(() => approveFx(fx, { mp4Sha256: 'abc' }), /--watched <file> or --mp4-sha256 is required/);
-    assert.throws(() => approveFx(fx, { mp4Sha256: 'f'.repeat(64) }), /no snapshot of that video/);
+    assert.throws(() => approveFx(fx, { mp4Sha256: 'f'.repeat(64) }), /not the one you watched/);
     // a re-render replaced the live video AND the live manifest after the owner watched
     fs.writeFileSync(path.join(fx.renders, 'video.mp4'), Buffer.from('a rerendered video!'));
     const swapped = { ...fx.render, caption: { ...fx.render.caption, ar: 'new', sha256: 'd'.repeat(64) }, video: { ...fx.render.video, sha256: fileSha256(path.join(fx.renders, 'video.mp4')), bytes: 19 } };
@@ -739,10 +742,10 @@ test('layout is checked before any paid voice call', async () => {
 });
 
 // ---------- round-2 review fixes (PR #123) ----------
-test('approve-video --watched: a copy of the snapshot is accepted; the live video.mp4 (and any alias of it) is refused; an ambiguous video needs --snapshot', () => {
+test('approve-video: --snapshot is mandatory; --watched must match it; the live video.mp4 and its aliases are refused', () => {
   const fx = approvalFixture();
   try {
-    const args = { render: fx.renderFile, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() };
+    const args = { snapshot: fx.snapshotDir, render: fx.renderFile, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() };
     const live = path.join(fx.renders, 'video.mp4');
     assert.throws(() => approve({ ...args, watched: live }), /live video\.mp4/);
     const alias = path.join(SCRATCH, `alias-${process.pid}.mp4`);
@@ -751,17 +754,11 @@ test('approve-video --watched: a copy of the snapshot is accepted; the live vide
     try { assert.throws(() => approve({ ...args, watched: alias }), /live video\.mp4/); } finally { fs.rmSync(alias, { force: true }); }
     const copy = path.join(fx.root, 'watched-copy.mp4');
     fs.copyFileSync(path.join(fx.snapshotDir, 'video.mp4'), copy);
+    assert.throws(() => approve({ ...args, snapshot: undefined, watched: copy }), /--snapshot <dir> is required/);
     assert.throws(() => approve({ ...args, watched: copy, mp4Sha256: 'e'.repeat(64) }), /disagree/);
-    // a later render with the same MP4 bytes but an edited caption makes a second snapshot
-    const edited = approvalFixture({ script: A });
-    fs.rmSync(edited.root, { recursive: true, force: true });
-    const text2 = clone(fx.render); text2.caption.ar = `${text2.caption.ar}\nextra`; text2.caption.sha256 = captionSha256({ ar: text2.caption.ar, en: text2.caption.en, hashtags: text2.caption.hashtags });
-    const second = makeSnapshot(fx.renders, text2, Buffer.from('fixture mp4 bytes'));
-    assert.throws(() => approve({ ...args, watched: copy }), /in 2 snapshots .*--snapshot/);
-    // naming the package picks it; the old package's caption no longer matches the script, so a stale one is refused
-    const r = approve({ ...args, watched: copy, snapshot: fx.snapshotDir });
+    assert.throws(() => approve({ ...args, watched: undefined, mp4Sha256: undefined }), /--watched <file> or --mp4-sha256 is required/);
+    const r = approve({ ...args, watched: copy });
     assert.equal(r.approval.captionSha256, fx.render.caption.sha256);
-    assert.throws(() => approve({ ...args, snapshot: second, replace: true }), /caption or policy changed|caption text/);
   } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
 });
 
@@ -821,7 +818,7 @@ test('a symlink that points into RAM is refused for the render folder and the ap
     assert.throws(() => assertNotRam(link), /RAM/);
     const fx = approvalFixture();
     try {
-      assert.throws(() => approve({ render: fx.renderFile, mp4Sha256: fx.render.video.sha256, reviewer: 'x', root: fx.root, approvedDir: path.join(link, 'approved'), now: NOW.toISOString() }), /RAM/);
+      assert.throws(() => approve({ render: fx.renderFile, snapshot: fx.snapshotDir, mp4Sha256: fx.render.video.sha256, reviewer: 'x', root: fx.root, approvedDir: path.join(link, 'approved'), now: NOW.toISOString() }), /RAM/);
     } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
     assert.doesNotThrow(() => assertNotRam(path.join(SCRATCH, 'fine', 'x')));
   } finally { fs.rmSync(link, { force: true }); }
@@ -933,4 +930,82 @@ test('a symlinked work/, lines/ or snapshots/ child pointing into RAM is refused
       await assert.rejects(renderVideo({ scriptFile: SCRIPT_A, outDir: out, engine, now: NOW }), /RAM/, child);
     } finally { fs.rmSync(out, { recursive: true, force: true }); }
   }
+});
+
+
+// ---------- round-4 review fixes (PR #123) ----------
+test('a review copy named for another snapshot or another video is refused; an unnamed copy is allowed', () => {
+  const fx = approvalFixture();
+  try {
+    const dirName = path.basename(fx.snapshotDir);
+    const args = { snapshot: fx.snapshotDir, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() };
+    const wrong = path.join(fx.root, `${A.id}--${'0'.repeat(12)}-${'1'.repeat(8)}.mp4`);
+    fs.copyFileSync(path.join(fx.snapshotDir, 'video.mp4'), wrong);
+    assert.throws(() => approve({ ...args, watched: wrong }), /review copy of snapshot 0{12}-1{8}/);
+    const otherId = path.join(fx.root, `v-other--${dirName}.mp4`);
+    fs.copyFileSync(path.join(fx.snapshotDir, 'video.mp4'), otherId);
+    assert.throws(() => approve({ ...args, watched: otherId }), /named for v-other/);
+    const right = path.join(fx.root, `${A.id}--${dirName}.mp4`);
+    fs.copyFileSync(path.join(fx.snapshotDir, 'video.mp4'), right);
+    assert.doesNotThrow(() => approve({ ...args, watched: right }));
+    const plain = path.join(fx.root, 'plain-name.mp4');
+    fs.copyFileSync(path.join(fx.snapshotDir, 'video.mp4'), plain);
+    assert.doesNotThrow(() => approve({ ...args, watched: plain, replace: true }));
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('watched snapshot A deleted, snapshot B has the same bytes and a newer caption: only an explicit --snapshot approves, and only that package', () => {
+  const fx = approvalFixture();
+  try {
+    const copyA = path.join(fx.root, `${A.id}--${path.basename(fx.snapshotDir)}.mp4`);
+    fs.copyFileSync(path.join(fx.snapshotDir, 'video.mp4'), copyA);          // what the owner watched
+    const b = clone(fx.render);
+    b.caption.ar = `${b.caption.ar}\nextra`; b.caption.sha256 = captionSha256({ ar: b.caption.ar, en: b.caption.en, hashtags: b.caption.hashtags });
+    const snapB = makeSnapshot(fx.renders, b, Buffer.from('fixture mp4 bytes'));
+    fs.rmSync(fx.snapshotDir, { recursive: true, force: true });             // A is cleaned up
+    const base = { reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString(), watched: copyA };
+    // without --snapshot nothing is approved, even though B has the very same bytes
+    assert.throws(() => approve({ ...base, render: fx.renderFile }), /--snapshot <dir> is required/);
+    // the copy's name carries A's id, so B is refused as the package it belongs to
+    assert.throws(() => approve({ ...base, snapshot: snapB }), /review copy of snapshot/);
+    assert.deepEqual(loadApprovals(fx.root), {});
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('the transcript is part of the package: edited or missing fails the snapshot, and caption sources are listed in it', () => {
+  const fx = approvalFixture();
+  try {
+    fs.appendFileSync(path.join(fx.snapshotDir, 'transcript.md'), 'tampered');
+    assert.throws(() => approveFx(fx), /transcript\.md was edited/);
+    fs.rmSync(path.join(fx.snapshotDir, 'transcript.md'));
+    assert.throws(() => approveFx(fx), /incomplete/);
+    fs.writeFileSync(path.join(fx.snapshotDir, 'transcript.md'), TRANSCRIPT);
+    assert.doesNotThrow(() => approveFx(fx));
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('an authority named only in a "say" override needs a source', () => {
+  const s = clone(A);
+  s.lines[0].say = 'تؤكد الهيئة العامة للعقار ذلك';
+  s.lines[0].sources = [];
+  assert.ok(has(problems(s), /line 1: has a digit, a URL or an authority name and needs a source/));
+});
+
+test('a pre-existing .part symlink is never followed (voice, video, manifest)', { skip: haveFfmpeg ? false : 'ffmpeg not installed' }, async () => {
+  const out = fs.mkdtempSync(path.join(SCRATCH, 'partlink-'));
+  const target = path.join(SCRATCH, `part-target-${process.pid}`);
+  fs.writeFileSync(target, 'precious');
+  const engine = { name: 'fake', async synth(text, wav) { fs.writeFileSync(wav, silentWav([...text].length * 0.07)); return {}; } };
+  try {
+    for (const f of ['voice.wav.part', 'video.mp4.part', 'render.json.part', 'transcript.md', 'sheet.jpg']) fs.symlinkSync(target, path.join(out, f));
+    const r = await renderVideo({ scriptFile: SCRIPT_A, outDir: out, engine, now: NOW });
+    assert.equal(fs.readFileSync(target, 'utf8'), 'precious', 'the link target was not written');
+    assert.equal(fs.lstatSync(path.join(out, 'video.mp4')).isSymbolicLink(), false);
+    assert.equal(r.reviewCopyName, `${A.id}--${path.basename(r.snapshotDir)}.mp4`);
+    const man = JSON.parse(fs.readFileSync(path.join(out, 'render.json'), 'utf8'));
+    assert.equal(man.transcriptSha256, fileSha256(path.join(r.snapshotDir, 'transcript.md')));
+    const tr = fs.readFileSync(path.join(r.snapshotDir, 'transcript.md'), 'utf8');
+    assert.match(tr, /## Caption sources/);
+    assert.match(tr, /src\/data\/faq\.json#licence/);
+  } finally { fs.rmSync(out, { recursive: true, force: true }); fs.rmSync(target, { force: true }); }
 });

@@ -20,7 +20,7 @@ import { C, REEL, SAFE, sharp } from './lib/brand.mjs';
 import { assertRenderable } from './lib/browser-daily.mjs';
 import { FFMPEG, FFPROBE } from './lib/util.mjs';
 import { REPO_ROOT } from './lib/fonts.mjs';
-import { makeEngine, DEFAULT_KEY_FILE } from './lib/tts.mjs';
+import { makeEngine, clearPath, DEFAULT_KEY_FILE } from './lib/tts.mjs';
 import { site } from './lib/listing.mjs';
 import { assertNotRam, fileSha256, snapshotDirName } from './lib/video-approval.mjs';
 import {
@@ -99,6 +99,10 @@ function transcript({ script, tl, policy, caption, tts }) {
     out.push(`   - gloss: ${l.en}`);
     for (const s of l.sources ?? []) out.push(`   - source: ${s.ref} «${s.quote}»`);
   });
+  if (script.caption.sources?.length) {
+    out.push('', '## Caption sources');
+    for (const x of script.caption.sources) out.push(`- ${x.ref} «${x.quote}»`);
+  }
   out.push('', '## Caption (Arabic)', '', caption.ar, '', '## Caption (English)', '', caption.en, '', `Hashtags: ${caption.hashtags.join(' ')}`, '',
     `The caption ends with the AI-voice line: ${policy.disclosure.ar} / ${policy.disclosure.en}`, '');
   return out.join('\n');
@@ -154,6 +158,7 @@ async function renderLocked({
   fs.mkdirSync(path.join(out, 'lines'), { recursive: true, mode: 0o700 });
   fs.rmSync(path.join(out, 'render.json'), { force: true }); // an old manifest must not sit beside the new video
   const work = path.join(out, 'work');
+  clearPath(work); // a leftover work/ (or a file or link in its place) is never reused
   fs.mkdirSync(work, { recursive: true });
 
   // ---- pictures (Pango PNGs; checked against the safe area). Done BEFORE any paid voice call, so a
@@ -199,6 +204,7 @@ async function renderLocked({
   const durations = wavs.map((w) => duration(w, ffprobe));
   const tl = timeline(durations, { min: policy.minSeconds, max: policy.maxSeconds });
   const voiceFile = path.join(out, 'voice.wav');
+  clearPath(`${voiceFile}.part`);
   try { buildVoice({ wavs, out: `${voiceFile}.part`, ffmpeg }); fs.renameSync(`${voiceFile}.part`, voiceFile); } finally { fs.rmSync(`${voiceFile}.part`, { force: true }); }
 
   // ---- one ffmpeg pass: zoom backdrop + title + timed captions, then the end card, then the voice
@@ -218,6 +224,7 @@ async function renderLocked({
   f.push('[content][endc]concat=n=2:v=1:a=0[v]');
   f.push(`[${audioIdx}:a]aresample=48000,apad=whole_dur=${tl.total.toFixed(3)},atrim=0:${tl.total.toFixed(3)},aformat=channel_layouts=stereo[a]`);
   const videoFile = path.join(out, 'video.mp4');
+  clearPath(`${videoFile}.part`);
   try {
   run(ffmpeg, ['-y', '-v', 'error', '-nostats', ...inputs, '-filter_complex', f.join(';'), '-map', '[v]', '-map', '[a]',
     '-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', String(FPS),
@@ -248,9 +255,11 @@ async function renderLocked({
   const endFr = path.join(work, 'frame-end.png');
   run(ffmpeg, ['-y', '-v', 'error', '-ss', (tl.endCardStart + 1).toFixed(3), '-i', videoFile, '-frames:v', '1', endFr]);
   frameFiles.push(endFr);
+  clearPath(path.join(out, 'sheet.jpg'));
   await contactSheet({ frames: frameFiles, out: path.join(out, 'sheet.jpg') });
 
   const ttsInfo = { engine: script.voice.engine, voiceName: script.voice.voiceName ?? null, voiceId: script.voice.voiceId, model: script.voice.model, characters: chars, charactersSent: spent, linesSynthesized: synthesized, linesCached: cached };
+  clearPath(path.join(out, 'transcript.md'));
   fs.writeFileSync(path.join(out, 'transcript.md'), transcript({ script, tl, policy, caption, tts: ttsInfo }));
   const mp4Sha = fileSha256(videoFile);
   const mp4Bytes = fs.statSync(videoFile).size;
@@ -262,6 +271,7 @@ async function renderLocked({
     script: { path: path.relative(root, path.resolve(scriptFile)).split(path.sep).join('/'), sha256: scriptSha256(script) },
     caption: { sha256: captionSha256(caption), ...caption },
     tts: ttsInfo,
+    transcriptSha256: fileSha256(path.join(out, 'transcript.md')),
     audio: { file: 'voice.wav', sha256: fileSha256(voiceFile), loudness: measureLoudness(voiceFile, ffmpeg) },
     background: { sha256: [sha(bg)] },
     timeline: tl,
@@ -282,7 +292,7 @@ async function renderLocked({
   const snapshotDir = path.join(out, 'snapshots', snapshotDirName(mp4Sha, manifestText));
   if (!fs.existsSync(snapshotDir)) {
     const staging = `${snapshotDir}.part`;
-    fs.rmSync(staging, { recursive: true, force: true });
+    clearPath(staging);
     try {
       fs.mkdirSync(staging, { recursive: true, mode: 0o700 });
       fs.copyFileSync(videoFile, path.join(staging, 'video.mp4'));
@@ -293,8 +303,9 @@ async function renderLocked({
   }
   // render.json is written LAST (.part, then rename): its presence means the package is complete.
   const livePart = path.join(out, 'render.json.part');
+  clearPath(livePart);
   try { fs.writeFileSync(livePart, manifestText); fs.renameSync(livePart, path.join(out, 'render.json')); } finally { fs.rmSync(livePart, { force: true }); }
-  return { ...render, snapshotDir };
+  return { ...render, snapshotDir, reviewCopyName: `${script.id}--${path.basename(snapshotDir)}.mp4` };
 }
 
 // ---------- CLI ----------
@@ -320,7 +331,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       dryRun: o.dryRun, log: (m) => process.stderr.write(`[video] ${m}\n`),
     });
     if (r.dryRun) console.log(JSON.stringify(r, null, 2));
-    else console.log(JSON.stringify({ id: r.id, out: path.join(o.out ? path.resolve(o.out) : path.join(RENDERS_DIR, r.id)), durationSec: r.video.durationSec, loudness: r.video.loudness, mp4Sha256: r.video.sha256, bytes: r.video.bytes, charactersSent: r.tts.charactersSent }, null, 2));
+    else console.log(JSON.stringify({ id: r.id, snapshotDir: r.snapshotDir, reviewCopyName: r.reviewCopyName, out: path.join(o.out ? path.resolve(o.out) : path.join(RENDERS_DIR, r.id)), durationSec: r.video.durationSec, loudness: r.video.loudness, mp4Sha256: r.video.sha256, bytes: r.video.bytes, charactersSent: r.tts.charactersSent }, null, 2));
   } catch (e) {
     console.error(`make-video: ${e.message}`);
     process.exit(1);

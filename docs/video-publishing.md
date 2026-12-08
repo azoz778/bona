@@ -63,15 +63,25 @@ script. Only `elevenlabs` is allowed (`policy.tts.allowed`); any other engine th
 ## Approval
 
 Every render writes an immutable review package, `renders/<id>/snapshots/<mp4sha12>-<manifestsha8>/`
-(`video.mp4`, `render.json`, `transcript.md`; written as `.part`, never overwritten), and then the live
-`render.json` last. The owner watches a COPY of `snapshots/<id>/video.mp4` (for example on the
-Desktop), then approves by passing that copy:
+(`video.mp4`, `render.json`, `transcript.md`; `.part` staging, never overwritten), and then the live
+`render.json` last. `make-video` prints the snapshot folder and a ready review-copy name,
+`<id>--<mp4sha12>-<manifestsha8>.mp4`. The manifest records the transcript's hash, and the transcript
+lists the caption citations.
+
+1. Copy `snapshots/<dir>/video.mp4` to the Desktop under the printed review-copy name.
+2. The owner watches and listens to that copy.
+3. Approve, naming the snapshot AND the copy:
 
 ```bash
-node scripts/social/approve-video.mjs --render ~/bona-data/video/renders/<id>/render.json \
+node scripts/social/approve-video.mjs --snapshot ~/bona-data/video/renders/<id>/snapshots/<dir> \
   --watched <the copy you watched> --reviewer "<who watched and listened>"
-# or: --mp4-sha256 <hex>, or --snapshot <snapshots/id folder> (needed when the same MP4 is in two snapshots)
+# --mp4-sha256 <hex> may replace --watched. --snapshot is always required.
 ```
+
+`--snapshot` is mandatory: a hash alone could match a newer package that has the same MP4 bytes but a
+newer caption. `--watched` must hash to that snapshot's video, and a copy whose name carries another
+snapshot id (or another video id) is refused. `--watched` also refuses the live `video.mp4` and any path
+that resolves to it.
 
 The manifest is read FROM THE SNAPSHOT, not from the live `render.json`, so the approval records the
 script, caption and audio hashes of the package that was watched. A later caption or citation edit

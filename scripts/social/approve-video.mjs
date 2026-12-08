@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Record the owner's approval of one rendered video. Run it AFTER watching and listening:
 //
-//   node scripts/social/approve-video.mjs --render ~/bona-data/video/renders/<id>/render.json \
-//        --watched <the video file you actually watched> --reviewer "<who watched AND listened>"
+//   node scripts/social/approve-video.mjs --snapshot ~/bona-data/video/renders/<id>/snapshots/<dir> \
+//        --watched <the review copy you actually watched> --reviewer "<who watched AND listened>"
 //
 // It re-checks the script (lint and every cited quote), the caption hash and the MP4 bytes,
 // copies the approved MP4 to ~/bona-data/video/approved/<mp4Sha256>.mp4 (mode 600) and writes the
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './lib/fonts.mjs';
 import {
-  APPROVED_DIR, approvalsPath, assertNotRam, buildApproval, fileSha256, findSnapshot, loadApprovals, readSnapshot,
+  APPROVED_DIR, approvalsPath, assertNotRam, buildApproval, fileSha256, loadApprovals, readSnapshot,
 } from './lib/video-approval.mjs';
 import {
   captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, scriptProblems, scriptSha256,
@@ -37,7 +37,7 @@ function parseArgs(argv) {
     else if (a === '--snapshot') o.snapshot = argv[++i];
     else throw new Error(`unknown argument ${a}`);
   }
-  if (!(o.render || o.snapshot) || !o.reviewer || !(o.mp4Sha256 || o.watched || o.snapshot)) throw new Error('usage: approve-video.mjs --render <render.json> (--watched <the copy you watched> | --mp4-sha256 <its sha256> | --snapshot <snapshots/id>) --reviewer "<name>" [--channels instagram,facebook,tiktok] [--replace]');
+  if (!o.snapshot || !o.reviewer || !(o.mp4Sha256 || o.watched)) throw new Error('usage: approve-video.mjs --snapshot <snapshots/id> (--watched <the copy you watched> | --mp4-sha256 <its sha256>) --reviewer "<name>" [--channels instagram,facebook,tiktok] [--replace]');
   return o;
 }
 
@@ -50,25 +50,31 @@ export function approve(o) {
   const policy = loadPolicy(root);
   const pp = policyProblems(policy, site);
   if (pp.length) throw new Error(`policy fails its checks:\n- ${pp.join('\n- ')}`);
-  // The reviewed PACKAGE is a snapshot folder (video.mp4 + render.json + transcript.md). The manifest
-  // comes from THERE, never from the live render.json, so a later render cannot supply new hashes.
-  const renderFile = o.render ? path.resolve(o.render) : null;
-  const renderDir = renderFile ? path.dirname(renderFile) : path.dirname(path.dirname(path.resolve(o.snapshot)));
+  // The reviewed PACKAGE is a snapshot folder (video.mp4 + render.json + transcript.md), and --snapshot
+  // is MANDATORY: a hash alone can match a newer package with the same MP4 bytes but a newer caption.
+  // The manifest comes from the snapshot, never from the live render.json.
+  if (!o.snapshot) throw new Error('--snapshot <dir> is required: the snapshots/<id> folder whose video you watched (make-video prints it)');
+  const snapDir = path.resolve(o.snapshot);
+  const renderDir = path.dirname(path.dirname(snapDir));
+  const renderFile = o.render ? path.resolve(o.render) : path.join(renderDir, 'render.json');
   let watched = o.mp4Sha256 ?? null;
   if (o.watched) {
     const wp = path.resolve(o.watched);
-    const live = [path.join(renderDir, 'video.mp4'), ...(renderFile && fs.existsSync(renderFile) ? [path.join(renderDir, String(safeVideoFile(renderFile)))] : [])];
+    const live = [path.join(renderDir, 'video.mp4'), path.join(renderDir, String(safeVideoFile(renderFile)))];
     const real = (f) => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } };
     if (live.some((l) => real(l) === real(wp))) throw new Error('--watched is the live video.mp4, which a re-render can replace; watch a copy of snapshots/<id>/video.mp4 and pass that copy');
+    // A review copy named <id>--<snapshot id>.mp4 must name THIS snapshot.
+    const m = /^(.+)--([0-9a-f]{12}-[0-9a-f]{8})\.mp4$/.exec(path.basename(wp));
+    if (m && m[2] !== path.basename(snapDir)) throw new Error(`the file you watched is the review copy of snapshot ${m[2]}, not ${path.basename(snapDir)}; watch the copy of the snapshot you approve`);
     const w = fileSha256(wp);
     if (watched && watched !== w) throw new Error('--watched and --mp4-sha256 disagree');
     watched = w;
   }
-  if (!watched && !o.snapshot) throw new Error('--watched <file> or --mp4-sha256 is required: the video you watched');
-  if (watched && !/^[0-9a-f]{64}$/.test(watched)) throw new Error('--watched <file> or --mp4-sha256 is required: the video you watched');
-  const snap = readSnapshot(o.snapshot ? path.resolve(o.snapshot) : findSnapshot(renderDir, watched));
-  watched ??= snap.sha;
+  if (!/^[0-9a-f]{64}$/.test(watched ?? '')) throw new Error('--watched <file> or --mp4-sha256 is required: the video you watched');
+  const snap = readSnapshot(snapDir);
   if (snap.sha !== watched) throw new Error('that snapshot is not the one you watched (the hash differs); review it again');
+  const m2 = /^(.+)--/.exec(o.watched ? path.basename(o.watched) : '');
+  if (m2 && m2[1] !== snap.render.id) throw new Error(`the review copy is named for ${m2[1]}, but the snapshot is ${snap.render.id}`);
   const render = snap.render;
   const mp4 = snap.mp4;
   const now = new Date(o.now ?? Date.now());

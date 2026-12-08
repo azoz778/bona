@@ -239,7 +239,7 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
     if (DIGIT.test(speech)) p.push(`line ${n}: the voice text has a digit; write the number in Arabic words in "say"`);
     if (URLISH.test(speech)) p.push(`line ${n}: the voice text has a URL; the voice never speaks one (use "say")`);
     if (/[A-Za-z]/.test(speech)) p.push(`line ${n}: the voice text has Latin letters (a URL, id or name); use "say"`);
-    const shown = `${l.ar}\n${l.en ?? ''}`;
+    const shown = `${l.ar}\n${l.say ?? ''}\n${l.en ?? ''}`;
     if ((DIGIT.test(shown) || URLISH.test(shown) || AUTHORITY.test(shown)) && !(Array.isArray(l.sources) && l.sources.length)) {
       p.push(`line ${n}: has a digit, a URL or an authority name and needs a source`);
     }

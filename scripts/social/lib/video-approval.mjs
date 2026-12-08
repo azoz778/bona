@@ -57,23 +57,15 @@ export function readSnapshot(dir) {
   const d = path.resolve(dir);
   assertNotRam(d);
   const mp4 = path.join(d, 'video.mp4'), manifestFile = path.join(d, 'render.json');
-  if (!fs.existsSync(mp4) || !fs.existsSync(manifestFile)) throw new Error(`snapshot ${d} is incomplete (video.mp4 and render.json are required)`);
+  const tfile = path.join(d, 'transcript.md');
+  if (!fs.existsSync(mp4) || !fs.existsSync(manifestFile) || !fs.existsSync(tfile)) throw new Error(`snapshot ${d} is incomplete (video.mp4, render.json and transcript.md are required)`);
   const text = fs.readFileSync(manifestFile, 'utf8');
   const render = JSON.parse(text);
   const sha = fileSha256(mp4);
   if (path.basename(d) !== snapshotDirName(sha, text)) throw new Error(`snapshot ${d} does not match its own name (video or manifest was edited)`);
+  if (!/^[0-9a-f]{64}$/.test(render?.transcriptSha256 ?? '') || fileSha256(tfile) !== render.transcriptSha256) throw new Error(`snapshot ${d}: transcript.md was edited or does not match its manifest`);
   if (render?.video?.sha256 !== sha || fs.statSync(mp4).size !== render.video.bytes) throw new Error(`snapshot ${d}: video does not match its manifest`);
   return { dir: d, render, mp4, sha };
-}
-
-/** The one snapshot under <renderDir>/snapshots whose video has this hash. Zero or several is an error. */
-export function findSnapshot(renderDir, mp4Sha) {
-  const base = path.join(renderDir, 'snapshots');
-  const hits = fs.existsSync(base) ? fs.readdirSync(base).filter((n) => n.startsWith(`${mp4Sha.slice(0, 12)}-`) && !n.endsWith('.part')) : [];
-  const ok = hits.filter((n) => { try { return readSnapshot(path.join(base, n)).sha === mp4Sha; } catch { return false; } });
-  if (ok.length === 0) throw new Error('no snapshot of that video exists in this render folder: watch a copy of a snapshots/<id>/video.mp4, not the live video.mp4');
-  if (ok.length > 1) throw new Error(`the video you watched is in ${ok.length} snapshots (${ok.join(', ')}); pass --snapshot <dir> to say which package you reviewed`);
-  return path.join(base, ok[0]);
 }
 
 export const approvalsPath = (root = REPO_ROOT) => path.join(root, 'marketing', 'video', 'approvals.json');
