@@ -111,6 +111,21 @@ test('lint refuses the FAL number without the broker name', () => {
   assert.ok(!has(problems(ok), /FAL number without the broker/));
 });
 
+test('lint refuses brackets in on-screen Arabic (Pango flips a bracket that opens a wrapped line)', () => {
+  const s = clone(A);
+  const i = s.lines.findIndex((l) => /1100313556/.test(l.ar));
+  assert.ok(i >= 0, 'script A shows the FAL number on screen');
+  assert.ok(!/[()\[\]]/.test(s.lines[i].ar), 'the committed line uses no brackets');
+  s.lines[i].ar = 'وبونا تعمل عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556).';
+  assert.ok(has(problems(s), new RegExp(`line ${i + 1}: brackets in on-screen Arabic`)));
+  const t = clone(A);
+  t.title.ar = 'كيف تتحقق (من الرخصة)؟';
+  assert.ok(has(problems(t), /title ar: brackets/));
+  const ok = clone(A);
+  ok.lines[0].en = 'An English gloss (brackets are fine here).';
+  assert.ok(!has(problems(ok), /brackets/));
+});
+
 test('lint refuses the licence placeholder and the free-valuation phrase', () => {
   const s = clone(A);
   s.lines[0].ar = 'رقم الترخيص {{AD_LICENCE}}';
@@ -331,6 +346,10 @@ test('isolateRuns keeps Latin and numbers in order and the parenthetical whole',
   const s = isolateRuns('موقع rega.gov.sa (رخصة فال 1100313556)');
   assert.match(s, /⁦rega\.gov\.sa⁩/);
   assert.match(s, /⁧\(رخصة فال ⁦1100313556⁩\)⁩/);
+  // Sentence punctuation stays outside the isolate (it belongs to the Arabic line).
+  assert.equal(isolateRuns('رخصة فال 1100313556.'), 'رخصة فال \u20661100313556\u2069.');
+  assert.equal(isolateRuns('للعقار: rega.gov.sa.'), 'للعقار: \u2066rega.gov.sa\u2069.');
+  assert.equal(isolateRuns('رقم 7'), 'رقم \u20667\u2069');
 });
 
 // ---------- approval record and eligibility ----------

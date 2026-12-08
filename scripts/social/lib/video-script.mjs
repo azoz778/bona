@@ -180,6 +180,9 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
       p.push(`line ${n}: has a digit, a URL or an authority name and needs a source`);
     }
     for (const s of l.sources ?? []) need(s && typeof s.ref === 'string' && typeof s.quote === 'string' && s.quote.trim(), `line ${n}: each source needs ref and quote`);
+    // Pango mis-mirrors a bracket that opens a wrapped Arabic line (seen in the 2026-12-09 render:
+    // the opening bracket faced away from its text). On-screen Arabic uses commas instead.
+    if (/[()\[\]]/.test(l.ar)) p.push(`line ${n}: brackets in on-screen Arabic render the wrong way round after a line wrap; use a comma`);
     texts.push([`line ${n}`, l.ar], [`line ${n} say`, l.say], [`line ${n} en`, l.en]);
   });
   if (script.caption) {
@@ -189,6 +192,7 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
     }
     texts.push(['caption ar', script.caption.ar], ['caption en', script.caption.en]);
   }
+  if (typeof script.title?.ar === 'string' && /[()\[\]]/.test(script.title.ar)) p.push('title ar: brackets in on-screen Arabic render the wrong way round after a line wrap; use a comma');
   texts.push(['title ar', script.title?.ar], ['title en', script.title?.en]);
 
   for (const [where, t] of texts) {

@@ -40,11 +40,13 @@ const USABLE_W = REEL.w - SAFE.left - SAFE.right; // 800 px
 const inSafeX = (child) => Math.round(SAFE.left + (USABLE_W - child.width) / 2);
 
 /** Wrap Latin/number runs so bidi keeps them in order inside Arabic ("rega.gov.sa", "1100313556"). */
-const LATIN_RUN = /[A-Za-z0-9][A-Za-z0-9.:/_+-]*/g;
+// A run ends on a letter or digit: sentence punctuation after it ("1100313556.") stays outside the
+// isolate, so bidi puts the full stop at the left end of the Arabic line, not after the number.
+const LATIN_RUN = /[A-Za-z0-9](?:[A-Za-z0-9.:/_+-]*[A-Za-z0-9])?/g;
 const isoLatin = (s) => String(s).replace(LATIN_RUN, (m) => iso(m));
 /** A parenthetical with Arabic in it is isolated as a whole, or bidi flips its brackets around the number. */
 export const isolateRuns = (s) => String(s).replace(
-  /\(([^()]*[\u0600-\u06FF][^()]*)\)|[A-Za-z0-9][A-Za-z0-9.:/_+-]*/g,
+  /\(([^()]*[\u0600-\u06FF][^()]*)\)|[A-Za-z0-9](?:[A-Za-z0-9.:/_+-]*[A-Za-z0-9])?/g,
   (m, inner) => (inner === undefined ? iso(m) : riso(`(${isoLatin(inner).replace(/ /g, '\u00A0')})`)),
 );
 
