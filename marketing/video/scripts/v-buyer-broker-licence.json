@@ -1,0 +1,57 @@
+{
+  "version": 1,
+  "id": "v-buyer-broker-licence",
+  "kind": "buyer-answer",
+  "listingId": null,
+  "title": { "ar": "كيف تتحقق من رخصة الوسيط العقاري؟", "en": "How to check a property broker's licence" },
+  "voice": { "engine": "elevenlabs", "voiceName": "Ali", "voiceId": "MI88rOZjXbH22N8KHXUo", "model": "eleven_multilingual_v2" },
+  "lines": [
+    {
+      "ar": "قبل أن تتعامل مع أي وسيط، اسأله عن رقم رخصته.",
+      "en": "Before you deal with any broker, ask for his licence number.",
+      "sources": [{ "ref": "scripts/social/lib/editorial.mjs#edu-broker-licence", "quote": "اسأل عن رقم فال" }]
+    },
+    {
+      "ar": "رخصة الوساطة العقارية في السعودية اسمها «فال».",
+      "en": "Saudi Arabia's brokerage licence is called FAL.",
+      "sources": [{ "ref": "scripts/social/lib/editorial.mjs#edu-broker-licence", "quote": "هو ترخيص مزاولة الوساطة العقارية في السعودية" }]
+    },
+    {
+      "ar": "ولكل وسيط مرخّص رقم، ويمكن التحقق منه.",
+      "en": "Every licensed broker has a number, and it can be checked.",
+      "sources": [{ "ref": "scripts/social/lib/editorial.mjs#edu-broker-licence", "quote": "الوسيط المرخّص له رقم، ويمكن التحقق منه" }]
+    },
+    {
+      "ar": "تحقّق بنفسك من سجل الهيئة العامة للعقار: rega.gov.sa",
+      "say": "تحقّق بنفسك من سجل الهيئة العامة للعقار.",
+      "en": "Check it yourself on the Real Estate General Authority's register: rega.gov.sa.",
+      "sources": [
+        { "ref": "src/data/faq.json#licence", "quote": "يمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa" }
+      ]
+    },
+    {
+      "ar": "وبونا تعمل عبر وسيطها المرخّص عبدالعزيز زيدان، رخصة فال 1100313556.",
+      "say": "وبونا تعمل عبر وسيطها المرخّص عبدالعزيز زيدان.",
+      "en": "Bona works through its licensed broker Abdulaziz Zaidan (FAL 1100313556).",
+      "sources": [
+        { "ref": "src/data/site.json#advertiser", "quote": "عبدالعزيز زيدان" },
+        { "ref": "src/data/journal.json#licensed-brokerage", "quote": "تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)" }
+      ]
+    },
+    {
+      "ar": "لأي سؤال عقاري، راسلنا على واتساب.",
+      "en": "Any property question? Message us on WhatsApp.",
+      "sources": [{ "ref": "src/data/faq.json#contact", "quote": "واتساب أسرع وسيلة" }]
+    }
+  ],
+  "background": [{ "kind": "brand", "palette": "north" }],
+  "caption": {
+    "ar": "كيف تتحقق من رخصة الوسيط العقاري؟ اسأل عن رقم «فال» وتحقّق منه بنفسك في سجل الهيئة العامة للعقار على rega.gov.sa.",
+    "en": "How do you check a property broker's licence? Ask for the FAL number and check it yourself on the Real Estate General Authority's register at rega.gov.sa.",
+    "sources": [
+      { "ref": "src/data/faq.json#licence", "quote": "سجل الهيئة العامة للعقار على rega.gov.sa" },
+      { "ref": "src/data/faq.json#licence", "quote": "on the Real Estate General Authority's register at rega.gov.sa" }
+    ],
+    "hashtags": ["#بونا", "#عقارات_جدة", "#جدة", "#نصائح_عقارية"]
+  }
+}

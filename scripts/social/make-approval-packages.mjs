@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { C, centred, fitText, iso, renderedContentBounds, riso, rule, sharp, text, wordmark } from './lib/brand.mjs';
 import { savePair } from './lib/util.mjs';
+import { PALETTE, backdrop } from './lib/video-cards.mjs'; // moved there: the video renderer shares the backdrop
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const OUT = path.join(ROOT, 'marketing', 'approval', '2026-09-23');
@@ -15,26 +16,6 @@ const FFMPEG = process.env.BONA_FFMPEG_BIN || 'ffmpeg';
 const mkdir = (p) => fs.mkdirSync(p, { recursive: true });
 const rel = (p) => path.relative(ROOT, p).split(path.sep).join('/');
 const clamp = (n) => Math.max(0, Math.round(n));
-
-const PALETTE = {
-  north: { bg: '#0f1214', bg2: '#183139', fg: '#f5f1ea', accent: '#c8a96a', muted: '#d9d0c1' },
-  national: { bg: '#07583a', bg2: '#063c2a', fg: '#fffaf0', accent: '#e2c98f', muted: '#e9e2d5' },
-};
-
-function backdrop(w, h, p, variant = 0) {
-  const step = Math.round(Math.min(w, h) / 9);
-  const lines = Array.from({ length: 14 }, (_, i) => {
-    const y = (i * step + variant * 37) % (h + step) - step;
-    return `<path d="M -80 ${y} C ${w * .28} ${y - 90}, ${w * .66} ${y + 100}, ${w + 80} ${y - 20}" fill="none" stroke="${p.accent}" stroke-opacity=".10" stroke-width="2"/>`;
-  }).join('');
-  const archW = Math.round(w * .58), archX = Math.round((w - archW) / 2), archTop = Math.round(h * .18);
-  return Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${w}" height="${h}">
-    <defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${p.bg}"/><stop offset="1" stop-color="${p.bg2}"/></linearGradient></defs>
-    <rect width="${w}" height="${h}" fill="url(#g)"/>${lines}
-    <path d="M ${archX} ${h * .82} V ${archTop + archW / 2} A ${archW / 2} ${archW / 2} 0 0 1 ${archX + archW} ${archTop + archW / 2} V ${h * .82}" fill="none" stroke="${p.accent}" stroke-opacity=".16" stroke-width="5"/>
-    <circle cx="${w * .82}" cy="${h * .17}" r="${Math.round(w * .12)}" fill="none" stroke="${p.fg}" stroke-opacity=".07" stroke-width="2"/>
-  </svg>`);
-}
 
 async function card({ w, h, palette, eyebrow, ar, en, number, footer, variant = 0, safe }) {
   const p = palette;
