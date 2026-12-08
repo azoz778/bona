@@ -18,6 +18,10 @@
         "en": "FAL brokerage licence 1100313556 is not the same thing as the advertising licence a Saudi property advert must carry.",
         "ar": "رخصة فال للوساطة رقم 1100313556 ليست هي ترخيص الإعلان الذي يجب أن يحمله كل إعلان عقاري في السعودية."
       },
+      "metaDescription": {
+        "en": "Bona holds REGA brokerage licence FAL 1100313556. Every Saudi property advert also needs its own advertising licence. How to check both yourself.",
+        "ar": "تحمل بونا رخصة الوساطة فال 1100313556 من الهيئة العامة للعقار، ويحتاج كل إعلان عقاري في السعودية ترخيص إعلان خاصاً به. هكذا تتحقق من الاثنين قبل أن تمضي."
+      },
       "body": {
         "en": [
           "Yes. Bona holds REGA brokerage licence (FAL) number 1100313556 and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.",
@@ -43,6 +47,10 @@
         "en": "The non-Saudi ownership law has been in force since 22 January 2026. The zone map, not a broker's summary, decides a specific home.",
         "ar": "نظام تملّك غير السعوديين للعقار نافذ منذ 22 يناير 2026. خريطة النطاقات، لا ملخص الوسيط، هي التي تحسم أمر منزل بعينه."
       },
+      "metaDescription": {
+        "en": "The non-Saudi ownership law has been in force since 22 January 2026. The zone map, not a broker's summary, decides a specific home.",
+        "ar": "نظام تملّك غير السعوديين للعقار نافذ منذ 22 يناير 2026، وجدة من المدن المشمولة. خريطة النطاقات الرسمية، لا ملخص الوسيط، هي التي تحسم أمر منزل بعينه."
+      },
       "body": {
         "en": [
           "Yes, within designated geographic zones. The Law of Real Estate Ownership by Non-Saudis entered into force on 22 January 2026, and Jeddah is one of the cities it covers. Ownership is permitted inside zones approved by the Council of Ministers, not everywhere in the city.",
@@ -67,6 +75,10 @@
       "description": {
         "en": "Bona does not value homes. Valuation in Saudi Arabia belongs to a TAQEEM-accredited valuer, not a brokerage.",
         "ar": "بونا لا تقيّم المنازل. تقييم العقار في السعودية لمقيّم معتمد من تقييم، لا للوساطة."
+      },
+      "metaDescription": {
+        "en": "Every price on this site is the seller's asking price. Bona does not value homes: valuation in Saudi Arabia belongs to a TAQEEM-accredited valuer.",
+        "ar": "كل سعر في هذا الموقع هو السعر الذي يطلبه البائع. بونا لا تقيّم المنازل، فتقييم العقار في السعودية مهنة مستقلة لمقيّم معتمد من الهيئة السعودية للمقيّمين."
       },
       "body": {
         "en": [

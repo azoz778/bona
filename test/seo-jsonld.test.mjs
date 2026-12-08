@@ -263,6 +263,23 @@ test('the notes restate cited answers, and llms.txt says when to use the site', 
   assert.equal(line.match(/^- \[([^\]]+)\]\(/)?.[1], article.h1);
 });
 
+test('every fixed page has a search description of 100–160 characters', () => {
+  // Bing Webmaster (2026-12-08) flagged 13 category, contact and journal pages as "meta description too
+  // short": they reused a one-line visible intro of 53–99 characters. Listing pages are left out here because
+  // their description comes from listing data the intake writes, and a data edit must never fail a deploy.
+  const sections = new Set(['for-sale', 'for-rent', 'off-plan', 'international', 'houses', 'apartments', 'land', 'buildings']);
+  const isListing = (route) => {
+    const m = route.match(/^\/(?:ar\/)?properties\/([^/]+)\/$/);
+    return Boolean(m) && !sections.has(m[1]);
+  };
+  const fixed = indexable.filter((p) => !isListing(p.route));
+  assert.ok(fixed.length >= 30, `expected at least 30 fixed pages, found ${fixed.length}`);
+  const bad = fixed
+    .filter((p) => !p.description || p.description.length < 100 || p.description.length > 160)
+    .map((p) => `${p.route} (${p.description?.length ?? 0} chars)`);
+  assert.deepEqual(bad, [], `descriptions outside 100–160 characters: ${bad.join(', ')}`);
+});
+
 test('the homepage meta description fits a conventional snippet and keeps the positioning', () => {
   const en = page('/');
   const ar = page('/ar/');

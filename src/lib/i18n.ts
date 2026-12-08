@@ -136,6 +136,7 @@ export const ui = {
   // Properties
   properties: s('Properties', 'العقارات'),
   propertiesIntro: s('Every residence Bona currently represents, in Jeddah, Riyadh and a few places further afield.', 'كل المساكن التي تمثّلها بونا حالياً، في جدة والرياض ووجهات أبعد قليلاً.'),
+  propertiesMetaDesc: s('Villas, penthouses, apartments and land represented by Bona in Jeddah and Riyadh, plus a small selection abroad. Photos and full details for every home.', 'فلل وبنتهاوس وشقق وأراضٍ تمثّلها بونا في جدة والرياض، ومجموعة صغيرة خارج المملكة. صور وتفاصيل كاملة لكل عقار، وتواصل مباشر عبر واتساب.'),
   all: s('All', 'الكل'),
   allTypes: s('All types', 'كل الأنواع'),
   type: s('Type', 'النوع'),
@@ -149,14 +150,18 @@ export const ui = {
   clearFilters: s('Clear filters', 'مسح الخيارات'),
   forSaleTitle: s('Homes for sale', 'عقارات للبيع'),
   forSaleIntro: s('Villas, penthouses and apartments for sale in Jeddah and Riyadh, represented by Bona.', 'فلل وبنتهاوس وشقق للبيع في جدة والرياض، تمثّلها بونا.'),
+  forSaleMetaDesc: s('Villas, penthouses and apartments for sale in Jeddah and Riyadh, represented by Bona. See photos, sizes and asking prices, and enquire on WhatsApp.', 'فلل وبنتهاوس وشقق للبيع في جدة والرياض تمثّلها بونا. شاهد الصور والمساحات والأسعار المطلوبة لكل عقار، وتواصل معنا مباشرة عبر واتساب.'),
   forRentTitle: s('Homes for rent', 'عقارات للإيجار'),
   forRentIntro: s('Furnished and unfurnished residences to rent, chosen with the same care as the homes we sell.', 'مساكن للإيجار، مفروشة وغير مفروشة، اخترناها بالعناية نفسها التي نختار بها ما نبيعه.'),
+  forRentMetaDesc: s('Furnished and unfurnished residences to rent, chosen with the same care as the homes Bona sells. See photos and details, and enquire directly on WhatsApp.', 'مساكن للإيجار، مفروشة وغير مفروشة، اخترناها بالعناية نفسها التي نختار بها ما نبيعه. صور وتفاصيل كل عقار، وتواصل مباشر مع بونا عبر واتساب.'),
   // EN names what the page's own intro is about — branded residences — which is also the query it
   // ranks ~22 for (Search Console, 2026-09-24). The Arabic title is untouched: its queries are project names.
   offPlanTitle: s('Off-plan and branded residences', 'مشاريع على الخارطة'),
   offPlanIntro: s('Branded residences and new developments from developers we know and trust.', 'مساكن بعلامات عالمية ومشاريع جديدة من مطوّرين نعرفهم ونثق بهم.'),
+  offPlanMetaDesc: s('Off-plan apartments and villas in branded residences and new developments, from developers Bona knows and trusts. Compare projects and unit types with us.', 'شقق وفلل على الخارطة في مساكن بعلامات عالمية ومشاريع جديدة من مطوّرين نعرفهم ونثق بهم. قارن المشاريع وأنواع الوحدات، واسأل بونا عبر واتساب.'),
   internationalTitle: s('International', 'عقارات دولية'),
   internationalIntro: s('A small selection abroad: Dubai, the Côte d’Azur, the Costa del Sol and Oman, through partners we have worked with for years.', 'مجموعة صغيرة خارج المملكة: دبي والريفييرا الفرنسية وكوستا ديل سول وعُمان، عبر شركاء نعمل معهم منذ سنوات.'),
+  internationalMetaDesc: s('A small selection abroad: Dubai, the Côte d’Azur, the Costa del Sol and Oman, through partners we have worked with for years.', 'مجموعة صغيرة من العقارات خارج المملكة: دبي والريفييرا الفرنسية وكوستا ديل سول وعُمان، عبر شركاء نعمل معهم منذ سنوات. صور وتفاصيل كل عقار.'),
 
   // Listing detail
   reference: s('Reference', 'الرقم المرجعي'),
@@ -227,19 +232,19 @@ export const ui = {
   // About
   aboutTitle: s('The house', 'الدار'),
   aboutMetaTitle: s('About Bona, a private real estate boutique in Jeddah', 'عن بونا، بوتيك عقاري خاص في جدة'),
-  aboutMetaDesc: s('Bona is an independent luxury real estate boutique in Jeddah with a small, curated portfolio and principal-level handling, working across Saudi Arabia and select international markets.', 'بونا بوتيك عقاري فاخر مستقل في جدة، بمحفظة صغيرة منتقاة وتعامل على مستوى الشركاء، يعمل في المملكة ووجهات دولية مختارة.'),
+  aboutMetaDesc: s('Bona is an independent luxury real estate boutique in Jeddah: a small, curated portfolio and principal-level handling, in Saudi Arabia and abroad.', 'بونا بوتيك عقاري فاخر مستقل في جدة، بمحفظة صغيرة منتقاة وتعامل على مستوى الشركاء، يعمل في المملكة ووجهات دولية مختارة. وساطة مرخّصة برخصة فال.'),
 
   // Sell
   sellTitle: s('Sell with Bona', 'بِع مع بونا'),
   sellMetaTitle: s('Sell your home with Bona, Jeddah', 'بِع منزلك مع بونا، جدة'),
-  sellMetaDesc: s('Discreet marketing, qualified buyers, an off-market network and one point of contact. List your villa, penthouse or apartment with Bona in Jeddah.', 'تسويق بتحفّظ ومشترون جادّون وشبكة خارج السوق وجهة تواصل واحدة. اعرض فيلتك أو البنتهاوس أو شقتك مع بونا في جدة.'),
+  sellMetaDesc: s('Discreet marketing, qualified buyers, an off-market network and one point of contact. List your villa, penthouse or apartment with Bona in Jeddah.', 'تسويق بتحفّظ ومشترون جادّون وشبكة خارج السوق وجهة تواصل واحدة. اعرض فيلتك أو البنتهاوس أو شقتك مع بونا في جدة، وسنتواصل معك شخصياً.'),
   howItWorks: s('How it works', 'كيف نعمل'),
   sellerEnquiry: s('Tell us about your property', 'أخبرنا عن عقارك'),
 
   // Contact
   contactTitle: s('Contact', 'تواصل معنا'),
   contactMetaTitle: s('Contact Bona, Jeddah', 'تواصل مع بونا، جدة'),
-  contactMetaDesc: s('Reach Bona on WhatsApp or by phone, or visit us in Al Rawdah, Jeddah. Every private enquiry is followed up personally.', 'تواصل مع بونا عبر واتساب أو الهاتف، أو زرنا في حي الروضة بجدة. ونتابع كل استفسار خاص بأنفسنا.'),
+  contactMetaDesc: s('Reach Bona on WhatsApp or by phone, Sunday to Thursday 10:00–19:00. Viewings and meetings in Jeddah by appointment; every enquiry gets a personal reply.', 'تواصل مع بونا عبر واتساب أو الهاتف، من الأحد إلى الخميس 10:00–19:00. المعاينات واللقاءات في جدة بموعد مسبق، ونردّ على كل استفسار خاص بأنفسنا.'),
   contactIntro: s('Write to us the way you would write to a friend who happens to know every good house in Jeddah.', 'راسلنا كما تراسل صديقاً يعرف كل بيت جيد في جدة.'),
   phone: s('Phone', 'الهاتف'),
   email: s('Email', 'البريد الإلكتروني'),
@@ -297,10 +302,13 @@ export const ui = {
   // Properties — kind pages
   housesPageTitle: s('Houses', 'المنازل'),
   housesPageIntro: s('Villas, mansions, duplexes and private houses represented by Bona: for sale, for rent and off-plan.', 'فلل وقصور ودوبلكس ومنازل خاصة تمثّلها بونا: للبيع وللإيجار وعلى الخارطة.'),
+  housesPageMetaDesc: s('Villas, mansions, duplexes and private houses represented by Bona, for sale, for rent and off-plan. See photos, sizes and details, and enquire on WhatsApp.', 'فلل وقصور ودوبلكس ومنازل خاصة تمثّلها بونا، للبيع وللإيجار وعلى الخارطة. شاهد الصور والمساحات وتفاصيل كل منزل، وتواصل معنا عبر واتساب.'),
   apartmentsPageTitle: s('Apartments', 'الشقق'),
   apartmentsPageIntro: s('Apartments, penthouses and units in branded developments, in Jeddah, Riyadh and abroad.', 'شقق وبنتهاوس ووحدات في مشاريع بعلامات عالمية، في جدة والرياض وخارج المملكة.'),
+  apartmentsPageMetaDesc: s('Apartments, penthouses and units in branded developments in Jeddah, Riyadh and abroad, represented by Bona. See photos, sizes and details for every unit.', 'شقق وبنتهاوس ووحدات في مشاريع بعلامات عالمية في جدة والرياض وخارج المملكة، تمثّلها بونا. صور ومساحات وتفاصيل كل وحدة، وتواصل عبر واتساب.'),
   landPageTitle: s('Land & Plots for Sale in Jeddah', 'أراضٍ وقطع للبيع في جدة'),
   landPageIntro: s('Plots for private houses and development projects in Jeddah, with aerial views and location maps.', 'قطع أراضٍ للمنازل الخاصة ومشاريع التطوير في جدة، مع صور جوية وخرائط للموقع.'),
+  landPageMetaDesc: s('Residential plots and development land for sale in Jeddah, represented by Bona, with aerial views and location maps for every plot. Ask us for details.', 'قطع أراضٍ سكنية وأراضٍ للتطوير في جدة تمثّلها بونا، مع صور جوية وخرائط للموقع ومساحة كل قطعة. اطلب التفاصيل الكاملة عبر واتساب.'),
   landOffMarketTitle: s('Beyond what is listed', 'أراضٍ خارج السوق'),
   landOffMarketText: s(
     'Bona also holds a further selection of larger land, kept off-market out of respect for its owners. Write to us and a principal will share what is available, in confidence.',
@@ -340,7 +348,7 @@ export const ui = {
   toursTitle: s('Virtual tours', 'جولات افتراضية'),
   toursIntro: s('Walk through these residences in 3D before you visit. New tours are added as homes are scanned.', 'تجوّل في هذه المساكن بتقنية ثلاثية الأبعاد قبل زيارتها. تُضاف جولات جديدة كلما صُوّر منزل.'),
   toursMetaTitle: s('Virtual 3D tours of homes in Jeddah', 'جولات افتراضية ثلاثية الأبعاد لمنازل في جدة'),
-  toursMetaDesc: s('Matterport 3D walkthroughs of villas, apartments and residences represented by Bona in Jeddah. Explore room by room before you visit.', 'جولات ماتربورت ثلاثية الأبعاد في فلل وشقق ومساكن تمثّلها بونا في جدة. استكشف غرفةً غرفة قبل الزيارة.'),
+  toursMetaDesc: s('Matterport 3D walkthroughs of villas, apartments and residences represented by Bona in Jeddah. Explore room by room before you visit.', 'جولات ماتربورت ثلاثية الأبعاد في فلل وشقق ومساكن تمثّلها بونا في جدة. تنقّل بين الغرف واستكشف كل مسكن من هاتفك قبل أن تحجز موعد المعاينة.'),
   toursEmpty: s('No virtual tours are available at the moment. New scans are added regularly.', 'لا تتوفر جولات افتراضية حالياً. تُضاف جولات جديدة بانتظام.'),
 
   // FAQ

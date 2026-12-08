@@ -10,13 +10,15 @@ interface Post {
   faqId: string;
   title: { en: string; ar: string };
   description: { en: string; ar: string };
+  /** Optional search description when the visible one is short; falls back to description. */
+  metaDescription?: { en: string; ar: string };
   body: { en: string[]; ar: string[] };
 }
 interface Props { locale: Locale; post: Post }
 const { locale, post } = Astro.props;
 const path = localePath(locale, `/journal/${post.slug}/`);
 const title = t(post.title, locale);
-const description = metaDescription(t(post.description, locale));
+const description = metaDescription(t(post.metaDescription ?? post.description, locale));
 const notes = t(journal.title, locale);
 const crumbs = [
   { name: t(ui.home, locale), path: localePath(locale, '/') },
