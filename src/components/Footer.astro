@@ -2,12 +2,15 @@
 import Logo from './Logo.astro';
 import Icon from './Icon.astro';
 import site from '../data/site.json';
-import { localePath, t, ui, waLink, type Locale } from '../lib/i18n';
+import { fill, localePath, t, ui, waLink, type Locale } from '../lib/i18n';
 import { kindsPresent, kindSlug, kindLabelPlural , hasCategory } from '../lib/listings';
 interface Props { locale: Locale }
 const { locale } = Astro.props;
 const year = new Date().getFullYear();
 const addr = site.address[locale];
+// FAL 1100313556 is the broker's personal licence (site.json → advertiser), so the footer names him; same fallback as RegaBlock.
+const advertiser = (site as { advertiser?: { name: { en: string; ar: string }; fal: string } }).advertiser;
+const fal = advertiser?.fal ?? site.licences.fal;
 const wa = waLink(site.whatsapp.wa, t(ui.formGreeting, locale));
 const extraKinds = kindsPresent().filter(k => k === 'land' || k === 'building');
 const row = (href: string, label: string): [string, string] => [href, label];
@@ -60,7 +63,9 @@ const nav: [string, string][] = [
     <span class="rule-long mt-14"></span>
     <div class="mt-6 flex flex-col gap-3 text-xs text-ivory/55 md:flex-row md:items-center md:justify-between">
       <p>
-        {t(ui.regaLicence, locale)} <span dir="ltr">{site.licences.fal}</span>
+        {advertiser
+          ? <>{fill(t(ui.footerBroker, locale), { name: t(advertiser.name, locale) })} ({t(ui.regaLicence, locale)} <span dir="ltr">{fal}</span>)</>
+          : <>{t(ui.regaLicence, locale)} <span dir="ltr">{fal}</span></>}
         {site.licences.cr && <span> · {t(ui.crNumber, locale)} <span dir="ltr">{site.licences.cr}</span></span>}
         <span class="mx-2 opacity-60" aria-hidden="true">·</span>
         <a href={localePath(locale, '/privacy/')} class="link hover:text-ivory">{t(ui.navPrivacy, locale)}</a>

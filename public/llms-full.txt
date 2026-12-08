@@ -1,6 +1,6 @@
 # Bona (بونا) — full knowledge file
 
-Last generated: 2026-12-07. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
+Last generated: 2026-12-08. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
 
 ## What Bona is
 
@@ -10,7 +10,7 @@ Bona is a private luxury real estate boutique in Jeddah, representing a curated 
 
 - Legal name: Bona Real Estate
 - Tagline: "Exceptional homes, quietly." / «منازل استثنائية، بهدوء.»
-- Licence: REGA FAL brokerage licence 1100313556
+- Licence: Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556).
 - Office: Al Rawdah District, Jeddah 23432, Makkah Province, Saudi Arabia (lat 21.5433, lng 39.1728)
 - Hours: Sunday – Thursday, 10:00 – 19:00 · الأحد – الخميس، 10:00 – 19:00
 - WhatsApp: +966 57 626 7694 — https://wa.me/966576267694
@@ -46,7 +46,7 @@ Values:
 Team:
 - Abdulaziz Zaidan (عبدالعزيز زيدان) — Founder & Principal (المؤسس والشريك الرئيسي), REGA FAL licence 1100313556. Bona has no other agents; anyone else claiming to act for Bona should be verified on WhatsApp +966 57 626 7694.
 
-Key figures (as of 2026-12-07): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
+Key figures (as of 2026-12-08): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
 
 More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.com/ar/about/
 
@@ -71,60 +71,60 @@ More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.co
 ## Compliance notes (for accurate answers)
 
 - All prices are the owner's or developer's asking prices in the currency shown. Bona does not publish valuations, price estimates or forecasts (TAQEEM-accredited valuers only).
-- Real-estate advertising in Saudi Arabia requires a REGA ad licence per listing; Bona lists the FAL licence number on every page.
-- Non-Saudi buyers: the Law of Real Estate Ownership by Non-Saudis came into force on 22 January 2026 and permits ownership within designated geographic zones approved by the Council of Ministers; Jeddah is one of the cities covered, and Makkah and Madinah carry their own restrictions. Whether a specific property qualifies depends on where its deed sits on REGA's official zone map (saudiproperties.rega.gov.sa) — Bona checks each case and does not assume eligibility. See the FAQ section below.
+- A property advert in Saudi Arabia usually needs its own REGA advertising licence (with narrow exemptions, such as a licensed off-plan project); Bona shows its broker's FAL licence number on every page.
+- Non-Saudi buyers: under the Law of Real Estate Ownership by Non-Saudis (in force since 22 January 2026), a non-Saudi may own property within the geographic zones set by the Council of Ministers. A non-Saudi who legally resides in the Kingdom may also own one property for their own residence outside those zones, except in Makkah and Madinah, where a non-Saudi's right to own is limited to Muslim natural persons. A non-resident depends on the zones and the law's implementing regulations. Whether a specific property qualifies is confirmed with REGA and its official platform (saudiproperties.rega.gov.sa) — Bona checks each case, does not assume eligibility and does not give legal advice. See the FAQ section below.
 
 ## Pages
 
-- [Bona Real Estate — Jeddah](https://bona-real-estate.com/): Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad. A REGA-licensed boutique brokerage — homes shown by appointment. WhatsApp +966 57 626 7694.
+- [Bona Real Estate — Jeddah](https://bona-real-estate.com/): Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad, via a REGA-licensed broker. Shown by appointment. WhatsApp +966 57 626 7694.
 - [Luxury Villas & Apartments for Sale in Jeddah](https://bona-real-estate.com/properties/): Browse Bona's portfolio: luxury villas, penthouses and apartments for sale and rent in Al Khalidiyah, North Obhur, Al Shati and Al Rawdah. Asking prices, no estimates.
 - [Luxury Houses & Villas in Jeddah](https://bona-real-estate.com/properties/houses/): Villas, mansions and duplexes represented by Bona in Al Shati, Al Khalidiyah and North Obhur, for sale and rent. Viewings by appointment.
 - [Luxury Apartments & Penthouses in Jeddah](https://bona-real-estate.com/properties/apartments/): Apartments, penthouses and branded residences in Al Rawdah, Al Zahra, Al Salamah and on the Corniche, ready and off-plan. Floor plans and terms on request.
 - [Land & Plots for Sale in Jeddah](https://bona-real-estate.com/properties/land/): Residential plots and land represented by Bona in Jeddah, with plot size, zoning notes and satellite view. Asking prices only. Enquire with the reference.
-- [Villas & Homes for Sale in Jeddah](https://bona-real-estate.com/properties/for-sale/): Luxury villas, mansions, penthouses and apartments for sale in Jeddah's finest districts. Private viewings with Bona, a REGA-licensed brokerage.
+- [Villas & Homes for Sale in Jeddah](https://bona-real-estate.com/properties/for-sale/): Luxury villas, mansions, penthouses and apartments for sale in Jeddah's finest districts. Private viewings with Bona, through its REGA-licensed broker.
 - [Luxury Villas & Apartments for Rent in Jeddah](https://bona-real-estate.com/properties/for-rent/): Long-term luxury rentals in Jeddah — villas in North Obhur and Al Shati, apartments in Al Salamah and Al Nahdah. Ejar-registered contracts, viewings by appointment.
 - [Off-plan and branded residences](https://bona-real-estate.com/properties/off-plan/): Selected off-plan villas and branded residences in Jeddah and Riyadh, including Wadi Safar. Developer allocations, Wafi-licensed projects, payment plans on request.
 - [International Homes — Dubai, Oman, Riviera, Marbella](https://bona-real-estate.com/properties/international/): Bona's international portfolio for Saudi buyers: villas in Cannes and Marbella, residences in Muscat's AIDA, and Dubai homes — sourced through partner brokerages.
 - [3D Virtual Tours of Homes in Jeddah](https://bona-real-estate.com/tours/): Walk through Bona's homes in 3D before you visit: Matterport tours of villas and apartments in Jeddah, room by room, on any device. Then book a viewing.
-- [About Bona — Licensed Luxury Brokerage in Jeddah](https://bona-real-estate.com/about/): Bona is a private real-estate boutique in Jeddah (REGA FAL 1100313556). How we work, the districts we cover, and why the best homes sell quietly.
+- [About Bona — Luxury Real Estate Boutique in Jeddah](https://bona-real-estate.com/about/): Bona is a private real-estate boutique in Jeddah, via a licensed broker (FAL 1100313556). How we work, our districts, and why the best homes sell quietly.
 - [Sell or Let Your Home Discreetly in Jeddah](https://bona-real-estate.com/sell/): List your villa or apartment with Bona: professional photography, off-market introductions to qualified buyers, REGA-compliant marketing and Najiz transfer handled.
 - [Buying property in Jeddah — FAQ](https://bona-real-estate.com/faq/): Whether a non-Saudi may buy in Jeddah under the law in force since 22 January 2026, what RETT and brokerage fees apply, why a broker will not value your home, and how Ejar, Najiz and Wafi come into a transaction. Each answer names the authority it rests on.
 - [Contact Bona — WhatsApp +966 57 626 7694](https://bona-real-estate.com/contact/): Reach Bona on WhatsApp or by phone, Sunday to Thursday 10:00–19:00. Al Rawdah District, Jeddah. Viewings and owner consultations by appointment.
 - [Privacy Policy](https://bona-real-estate.com/privacy/): How Bona handles your personal data under the Saudi PDPL: what this site collects (almost nothing), WhatsApp enquiries, retention, sharing and your rights.
 
-## Frequently asked questions (answers current as of 2026-11-26)
+## Frequently asked questions (answers current as of 2026-12-08)
 
 Plain answers to the questions buyers and owners actually ask us, with the official source named wherever a rule or a figure comes from one. Where an answer depends on a specific property or a specific buyer, we say so rather than guess — send us the details on WhatsApp and we will check it for you.
 
 ### Can a non-Saudi buy property in Jeddah?
 
-Yes, within designated geographic zones. The Law of Real Estate Ownership by Non-Saudis entered into force on 22 January 2026, and Jeddah is one of the cities it covers. Ownership is permitted inside zones approved by the Council of Ministers, not everywhere in the city.
+Yes, within the law's conditions. Under the Law of Real Estate Ownership by Non-Saudis, in force since 22 January 2026, a non-Saudi may own property within the geographic zones set by the Council of Ministers. In addition, a non-Saudi who legally resides in the Kingdom may own one property for their own residence outside those zones, except in Makkah and Madinah. A non-Saudi who does not reside in the Kingdom depends on the zones and on the law's implementing regulations.
 
-Whether one particular home qualifies depends on where its title deed sits on the official zone map, so the honest answer for any specific property is "let us check the deed". REGA runs the official platform for this at saudiproperties.rega.gov.sa, and the zone map is the only authority that matters — press coverage and agent summaries, including this page, are not.
+Whether one particular home is open to you depends on whether it lies inside the official zones and on your own status, so the honest answer for any specific property is "let us check the deed". REGA runs the official platform for this at saudiproperties.rega.gov.sa, and REGA and that platform are the authority that matters — press coverage and agent summaries, including this page, are not. Bona does not give legal advice: confirm your case there before you decide.
 
-Makkah and Madinah are treated differently from the rest of the Kingdom and carry their own restrictions on who may own there. Send us the listing reference on WhatsApp and we will confirm the zone status before you spend time on a viewing.
+In Makkah and Madinah, a non-Saudi's right to own is limited to Muslim natural persons, and the one-home route for residents does not apply there. Send us the listing reference on WhatsApp and we will check the property's status before you spend time on a viewing.
 
 **هل يستطيع غير السعودي شراء عقار في جدة؟**
 
-نعم، ضمن نطاقات جغرافية محددة. دخل نظام تملّك غير السعوديين للعقار حيّز التنفيذ في 22 يناير 2026، وجدة من المدن التي يشملها. والتملّك مسموح داخل النطاقات المعتمدة بقرار من مجلس الوزراء، لا في كل أنحاء المدينة.
+نعم، وفق شروط النظام. فبموجب نظام تملّك غير السعوديين للعقار، النافذ منذ 22 يناير 2026، يجوز لغير السعودي تملّك العقار داخل النطاقات الجغرافية التي يحددها مجلس الوزراء. ويجوز كذلك لغير السعودي المقيم في المملكة بصورة نظامية تملّك عقار واحد مخصص لسكنه خارج هذه النطاقات، باستثناء مكة المكرمة والمدينة المنورة. أما غير المقيم في المملكة فيتوقف تملّكه على النطاقات وعلى ما تحدده اللائحة التنفيذية للنظام.
 
-أما إن كان منزل بعينه مؤهلاً فيتوقف على موقع صكّه من خريطة النطاقات الرسمية، ولذلك فالإجابة الصادقة عن أي عقار محدد هي: دعنا نتحقق من الصك. وتُشغّل الهيئة العامة للعقار المنصة الرسمية لذلك على saudiproperties.rega.gov.sa، وخريطة النطاقات هي المرجع الوحيد المعتبر — لا التغطيات الصحفية ولا ملخصات الوسطاء، وهذه الصفحة منها.
+أما إن كان منزل بعينه متاحاً لك فيتوقف على وقوعه داخل النطاقات الرسمية أو خارجها وعلى وضعك أنت، ولذلك فالإجابة الصادقة عن أي عقار محدد هي: دعنا نتحقق من الصك. وتُشغّل الهيئة العامة للعقار المنصة الرسمية لذلك على saudiproperties.rega.gov.sa، والمرجع المعتبر هو الهيئة ومنصتها — لا التغطيات الصحفية ولا ملخصات الوسطاء، وهذه الصفحة منها. وبونا لا تقدّم استشارات قانونية، فتحقّق من حالتك هناك قبل أن تتخذ قرارك.
 
-وتُعامَل مكة المكرمة والمدينة المنورة معاملة مختلفة عن بقية المملكة، وعليهما قيود خاصة بمن يحق له التملّك فيهما. أرسل لنا رقم العقار على واتساب وسنؤكد وضعه النظامي قبل أن تصرف وقتاً في المعاينة.
+وفي مكة المكرمة والمدينة المنورة يقتصر حق تملّك غير السعودي على الشخص الطبيعي المسلم، ولا ينطبق فيهما حق المقيم في تملّك مسكن واحد خارج النطاقات. أرسل لنا رقم العقار على واتساب وسنتحقق من وضعه النظامي قبل أن تصرف وقتاً في المعاينة.
 
 Source: https://bona-real-estate.com/faq/#non-saudi-ownership · Arabic: https://bona-real-estate.com/ar/faq/#non-saudi-ownership
 
-### Is Bona a licensed brokerage?
+### Does Bona work through a licensed broker?
 
-Yes. Bona holds REGA brokerage licence (FAL) number 1100313556 and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.
+Yes. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556), and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.
 
-Separately from the brokerage licence, every real-estate advertisement in Saudi Arabia must carry its own advertising licence number tied to the property's deed and to the broker. If you see a listing anywhere without one, that is a reason to ask questions before you go further.
+Separately from the broker's licence, a property advert in Saudi Arabia usually needs its own advertising licence number, tied to the property's deed and to the broker (with narrow exemptions, such as a licensed off-plan project). If you see a listing anywhere without one, that is a reason to ask questions before you go further.
 
-**هل بونا وساطة مرخّصة؟**
+**هل تعمل بونا عبر وسيط مرخّص؟**
 
-نعم. تحمل بونا رخصة الوساطة العقارية (فال) رقم 1100313556 الصادرة عن الهيئة العامة للعقار، ومقرّها حي الروضة بجدة. ويمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa.
+نعم. تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)، ومقرّها حي الروضة بجدة. ويمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa.
 
-وبمعزل عن رخصة الوساطة، يجب أن يحمل كل إعلان عقاري في المملكة رقم ترخيص إعلاني خاصاً به مرتبطاً بصك العقار وبالوسيط. وإن رأيت إعلاناً في أي مكان بلا رقم ترخيص، فذلك سبب كافٍ للسؤال قبل المضي قدماً.
+وبمعزل عن رخصة الوسيط، يحتاج الإعلان العقاري في المملكة عادةً إلى رقم ترخيص إعلاني خاص به، مرتبط بصك العقار وبالوسيط (مع استثناءات محدودة، كمشروع بيع على الخارطة مرخّص). وإن رأيت إعلاناً في أي مكان بلا رقم ترخيص، فذلك سبب كافٍ للسؤال قبل المضي قدماً.
 
 Source: https://bona-real-estate.com/faq/#licence · Arabic: https://bona-real-estate.com/ar/faq/#licence
 
@@ -280,7 +280,7 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 ## Privacy (summary)
 
-What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-11-26): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. In short: the site is static and sets no cookies; enquiry forms open WhatsApp and nothing is stored by the site; analytics (GA4 / Meta Pixel) are built in but currently disabled; data subjects have PDPL rights of access, correction, deletion and consent withdrawal via WhatsApp +966 57 626 7694.
+What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-08): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. In short: the site is static and sets no cookies; enquiry forms open WhatsApp and nothing is stored by the site; analytics (GA4 / Meta Pixel) are built in but currently disabled; data subjects have PDPL rights of access, correction, deletion and consent withdrawal via WhatsApp +966 57 626 7694.
 
 ## Listings (54 live)
 

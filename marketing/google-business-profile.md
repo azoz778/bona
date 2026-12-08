@@ -22,7 +22,7 @@ complete** — Google requires a real person with a Saudi phone, and increasingl
 | Website | **https://bona-real-estate.com** |
 | Address | Al Rawdah District, Jeddah 23432 |
 | Hours | Sunday–Thursday 10:00–19:00; Friday & Saturday closed |
-| Licence | REGA FAL **1100313556** |
+| Licence | Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL **1100313556**). The FAL is his personal licence, not Bona's. |
 | Logo file | `public/icon-512.png` |
 | Cover file | `public/og-default.png` |
 
@@ -69,14 +69,14 @@ Google ranks complete profiles above incomplete ones.
 
 > Bona is a private luxury real-estate boutique in Jeddah. We represent a curated portfolio of villas,
 > penthouses, waterfront residences and off-market homes across Jeddah, Riyadh and select international
-> destinations, and act for owners who want their home marketed discreetly. REGA-licensed brokerage
-> (FAL 1100313556). Consultations by appointment, in English and Arabic.
+> destinations, and act for owners who want their home marketed discreetly. Bona works through its licensed
+> broker, Abdulaziz Zaidan (REGA FAL 1100313556). Consultations by appointment, in English and Arabic.
 
 Arabic (add as a second-language edit after the first save):
 
 > بونا بوتيك عقاري فاخر في جدة. نمثّل محفظة منتقاة من الفلل والبنتهاوس والمساكن الواجهية والعقارات خارج
 > السوق في جدة والرياض ووجهات عالمية مختارة، ونعمل لصالح المُلّاك الذين يفضّلون تسويق منازلهم بخصوصية.
-> وساطة مرخّصة من الهيئة العامة للعقار (رخصة فال 1100313556). الاستشارات بموعد مسبق، بالعربية والإنجليزية.
+> تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556). الاستشارات بموعد مسبق، بالعربية والإنجليزية.
 
 **Attributes**: Appointment required — yes · Online appointments — yes · Language assistance — Arabic, English.
 
@@ -149,10 +149,12 @@ Google lets the owner post and answer questions, and an empty Q&A gets filled in
 these from a second Google account, then answer from the business account. Short and factual — `/faq/` on the
 site is the deep version.
 
-1. *Is Bona licensed?* → Yes, REGA FAL licence 1100313556, verifiable on rega.gov.sa.
-2. *Can a non-Saudi buy through you in Jeddah?* → Yes, within the designated zones under the law in force
-   since 22 January 2026. Whether a specific property qualifies depends on its deed — send the reference and
-   we will check it.
+1. *Is Bona licensed?* → Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556),
+   verifiable on rega.gov.sa.
+2. *Can a non-Saudi buy through you in Jeddah?* → Under the law in force since 22 January 2026, a non-Saudi
+   may own within the zones set by the Council of Ministers, and a legal resident may also own one home for
+   their own residence outside them (not in Makkah or Madinah). Whether a specific property qualifies depends
+   on its deed — send the reference and we will check it. We do not give legal advice; confirm with REGA.
 3. *Do you charge for a viewing?* → No. Viewings are by appointment, Sunday–Thursday.
 4. *Do you value properties?* → No. Valuation is a TAQEEM-accredited profession; we refer you to an
    accredited valuer.
@@ -189,13 +191,13 @@ front-loaded, because GBP truncates at roughly 150 characters behind a "Read mor
 
 **EN**
 > Bona is a private real-estate boutique in Jeddah, working with a deliberately small portfolio: villas,
-> penthouses, waterfront homes and land in Al Shati, Al Khalidiyah, Al Rawdah and Durrat Al Arous. Licensed by
-> the Real Estate General Authority under FAL 1100313556. Every enquiry is answered by the principal, not
-> passed down a call centre.
+> penthouses, waterfront homes and land in Al Shati, Al Khalidiyah, Al Rawdah and Durrat Al Arous. Bona works
+> through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556). Every enquiry is answered by the
+> principal, not passed down a call centre.
 
 **AR**
 > بونا بوتيك عقاري خاص في جدة، يعمل بمحفظة صغيرة عن قصد: فلل وبنتهاوس ومنازل على الواجهة البحرية وأراضٍ في
-> الشاطئ والخالدية والروضة ودرة العروس. مرخّص من الهيئة العامة للعقار برقم فال 1100313556. ويردّ على كل
+> الشاطئ والخالدية والروضة ودرة العروس. وتعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556). ويردّ على كل
 > استفسار الشريك المسؤول، لا مركز اتصال.
 
 ---
@@ -301,16 +303,18 @@ front-loaded, because GBP truncates at roughly 150 characters behind a "Read mor
 **CTA:** Learn more → `https://bona-real-estate.com/faq/` · **Photo:** Al Khalidiyah contemporary villa exterior
 
 **EN**
-> Can a non-Saudi buy in Jeddah? Since 22 January 2026, yes — within the geographic zones designated under the
-> Law of Real Estate Ownership by Non-Saudis, and Jeddah is one of the cities covered. Whether one particular
-> home qualifies depends on where its deed sits on the official REGA zone map, so the honest answer for any
-> specific property is that we will check it for you before you spend an afternoon on it.
+> Can a non-Saudi buy in Jeddah? Since 22 January 2026, the Law of Real Estate Ownership by Non-Saudis lets a
+> non-Saudi own within the geographic zones set by the Council of Ministers, and lets a legal resident own one
+> home for their own residence outside them (Makkah and Madinah excepted). Whether one particular home
+> qualifies depends on the official zones and on the buyer, so for any specific property we will check it for
+> you before you spend an afternoon on it. We do not give legal advice: confirm with REGA before you decide.
 
 **AR**
-> هل يستطيع غير السعودي الشراء في جدة؟ منذ 22 يناير 2026، نعم — ضمن النطاقات الجغرافية المحددة بموجب نظام
-> تملّك غير السعوديين للعقار، وجدة من المدن التي يشملها. أما إن كان منزل بعينه مؤهلاً فيتوقف على موقع صكّه من
-> خريطة النطاقات الرسمية لدى الهيئة العامة للعقار، ولذلك فالإجابة الصادقة عن أي عقار محدد هي أننا نتحقق منه
-> لك قبل أن تصرف فيه بعد ظهر يوم.
+> هل يستطيع غير السعودي الشراء في جدة؟ منذ 22 يناير 2026 يجيز نظام تملّك غير السعوديين للعقار لغير السعودي
+> التملّك داخل النطاقات الجغرافية التي يحددها مجلس الوزراء، ويجيز للمقيم نظاماً تملّك عقار واحد لسكنه خارجها
+> (باستثناء مكة المكرمة والمدينة المنورة). أما إن كان منزل بعينه مؤهلاً فيتوقف على النطاقات الرسمية وعلى وضع
+> المشتري، ولذلك نتحقق منه لك قبل أن تصرف فيه بعد ظهر يوم. ولا نقدّم استشارات قانونية، فتحقّق لدى الهيئة العامة
+> للعقار قبل أن تقرر.
 
 > **Never** state a blanket yes or no on an individual case, and never name a zone from memory. REGA's
 > Saudi Properties portal (`saudiproperties.rega.gov.sa`) is the only authority.

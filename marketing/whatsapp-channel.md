@@ -33,10 +33,11 @@ WhatsApp, it is the shortest possible distance between "saw the home" and "asked
 4. **Description** — paste both languages, Arabic first:
 
    > عقارات فاخرة في جدة — فلل وبنتهاوس ومنازل على الواجهة البحرية وأراضٍ، تُعرض بموعد مسبق.
-   > وساطة مرخّصة من الهيئة العامة للعقار، رخصة فال 1100313556. للاستفسار: wa.me/966593296933
+   > تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556). للاستفسار: wa.me/966593296933
    >
    > Private luxury real estate in Jeddah — villas, penthouses, waterfront homes and land, shown by
-   > appointment. REGA-licensed, FAL 1100313556. Enquiries: wa.me/966593296933
+   > appointment. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556).
+   > Enquiries: wa.me/966593296933
 
 5. **Create.** Then open the channel → name → **Copy link**. It looks like
    `https://whatsapp.com/channel/XXXXXXXXXXXXXXXXXX`.
@@ -69,7 +70,7 @@ to two to four lines — a broadcast that has to be scrolled is one nobody reads
 
 > قناة بونا للعقارات الفاخرة في جدة.
 > فلل، وبنتهاوس، ومنازل على الواجهة البحرية، وأراضٍ — تُعرض بموعد مسبق.
-> وساطة مرخّصة، فال 1100313556.
+> عبر وسيط مرخّص، فال 1100313556.
 >
 > Bona — private luxury real estate in Jeddah. New homes here first.
 > bona-real-estate.com

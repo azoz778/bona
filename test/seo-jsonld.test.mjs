@@ -249,7 +249,8 @@ test('the notes restate cited answers, and llms.txt says when to use the site', 
   assert.equal(index.h1, 'Notes');
   assert.match(index.html, /\/journal\/licensed-brokerage\//);
   const article = page('/journal/licensed-brokerage/');
-  assert.match(article.h1, /licensed brokerage/);
+  // FAL 1100313556 is the broker's licence, not Bona's (owner 2026-12-08): the note says Bona works through him.
+  assert.match(article.h1, /licensed broker\b/);
   assert.match(article.html, /1100313556/);
   assert.match(article.html, /href="\/faq\/#licence"/);
   const ar = page('/ar/journal/non-saudi-ownership-jeddah/');
@@ -292,16 +293,18 @@ test('every property index description is 100–155 characters, including indexe
   for (const key of ['propertiesMetaDesc', ...Object.keys(wiring)]) {
     assert.ok(ui[key], `ui.${key} is missing from src/lib/i18n.ts`);
     for (const lang of ['en', 'ar']) {
-      const len = ui[key][lang]?.length ?? 0;
+      // Measured the way metaDescription() renders it: whitespace runs collapsed, ends trimmed.
+      const len = (ui[key][lang] ?? '').replace(/\s+/g, ' ').trim().length;
       assert.ok(len >= 100 && len <= 155, `ui.${key} (${lang}) is ${len} chars`);
     }
   }
   // Each index maps to its own description, and the <meta> description is built from those mappings.
-  // Whitespace is removed first, so reformatting the page never fails this check.
+  // Whitespace is removed first, so reformatting the page never fails this check; a trailing comma after the
+  // meta entry (`meta: ui.x, }`) is allowed too.
   const code = page.replace(/\s+/g, '');
   for (const [key, entry] of Object.entries(wiring)) {
     const esc = entry.replace(/[-']/g, (c) => `\\${c}`);
-    assert.match(code, new RegExp(`${esc}:\\{[^}]*\\bmeta:ui\\.${key}\\}`), `${entry} does not use ui.${key} as its meta`);
+    assert.match(code, new RegExp(`${esc}:\\{[^}]*\\bmeta:ui\\.${key},?\\}`), `${entry} does not use ui.${key} as its meta`);
   }
   assert.ok(code.includes('constmetaDesc=metaDescription(kind?t(kindCopy[kind].meta,locale):all?t(ui.propertiesMetaDesc,locale):t(copy[category!].meta,locale));'),
     'PropertiesPage.astro no longer builds metaDesc from the meta keys');
