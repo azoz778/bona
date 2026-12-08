@@ -463,9 +463,12 @@ test('the FAL licence is credited to the founder Person, never to the Bona organ
     // Any organisation-typed node, not only the RealEstateAgent one (a node typed just Organization counts too).
     for (const org of new Set([...nodesOf(p, 'RealEstateAgent'), ...nodesOf(p, 'Organization')])) {
       assert.equal(org.hasCredential, undefined, `${p.route}: the organisation carries a credential`);
-      const ids = [org.identifier ?? []].flat();
-      assert.ok(!ids.some((i) => /FAL/i.test(String(i?.propertyID ?? '')) || String(i?.value ?? '') === String(fal)),
-        `${p.route}: the organisation carries the FAL number as an identifier`);
+      // schema.org identifier may be a PropertyValue, a plain string or number, or an array of either.
+      const ids = [org.identifier ?? []].flat(Infinity);
+      const isFal = (i) => (i !== null && typeof i === 'object')
+        ? /FAL/i.test(String(i.propertyID ?? '')) || String(i.value ?? '').includes(String(fal))
+        : String(i).includes(String(fal));
+      assert.ok(!ids.some(isFal), `${p.route}: the organisation carries the FAL number as an identifier`);
     }
   }
   for (const route of ['/', '/ar/']) {

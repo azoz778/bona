@@ -223,6 +223,9 @@ front-loaded, because GBP truncates at roughly 150 characters behind a "Read mor
 ### Post 3 — A featured home · Week 3
 **CTA:** Learn more → `https://bona-real-estate.com/properties/classic-mansion-al-shati-6/` · **Photo:** the pool shot
 
+**Example only, not ready to post.** Post it only for a property listed on the site now, with that listing's own
+figures and CTA link, and add its verified REGA advertising licence details (see §9).
+
 **EN**
 > A classic mansion in Al Shati 6, on a plot of 2,227.5 square metres, arranged around a garden with a pool.
 > Four bedrooms, eight bathrooms, 2,300 square metres built. Asking SAR 18,000,000. Shown by appointment, to
@@ -269,6 +272,9 @@ front-loaded, because GBP truncates at roughly 150 characters behind a "Read mor
 
 ### Post 6 — Waterfront · Week 6
 **CTA:** Learn more → `https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/` · **Photo:** beach frontage
+
+**Example only, not ready to post.** Post it only for a property listed on the site now, with that listing's own
+figures and CTA link, and add its verified REGA advertising licence details (see §9).
 
 **EN**
 > A villa at Durrat Al Arous that opens directly onto its own stretch of beach, with a pool facing the water.
