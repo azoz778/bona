@@ -263,7 +263,12 @@ from the attempt that was cut off: settle the marker AND every earlier `intent`/
 still open (step 2 records a live post against the original attempt's `id` and `date`; step 3
 settles each remaining id), or the channel stays blocked.
 
-**To unblock `uncertain`** (exit 2, `systemctl --user --failed` shows it):
+**To unblock `uncertain`** (exit 2, `systemctl --user --failed` shows it). Run every step in the
+same shell; `L` is the channel's ledger:
+
+```bash
+L=~/bona-data/tiktok/published.jsonl     # or ~/bona-data/linkedin/published.jsonl
+```
 
 1. Look at the account: TikTok Studio → Posts (`https://www.tiktok.com/tiktokstudio/content`) or
    the LinkedIn Page → Page posts. Check the screenshots in `~/bona-data/<channel>/shots/`. Bona
@@ -275,22 +280,33 @@ settles each remaining id), or the channel stays blocked.
    visit. A round visits the admin list and then the public page and waits 15 s; rounds repeat
    until the 4-minute confirm timeout, so one run can leave many visits, often to the same post.
    Settle with one only after it
-   shows the Page as author, today's full caption with the listing id, and an id time after the run
-   started (`id >> 22` = epoch ms).
-   Before appending by hand, make sure the file ends in a newline (a last record can be complete
-   but unterminated, and `>>` would glue the new line onto it):
+   shows the Page as author, the full caption of the attempt being settled (its listing id), and an
+   id time after that attempt's run started (`id >> 22` = epoch ms).
+   Then make the file safe to append to. Never add a bare newline after a torn record: that turns
+   it into a malformed middle line, which stops every run. If the last line has no newline, check
+   whether it is a complete record; if it is not (a torn tail), add the same repair marker the
+   publisher writes, which the strict reader accepts after a torn line, and settle the marker's id
+   too (one line per open id, below):
    ```bash
-   L=~/bona-data/tiktok/published.jsonl; [ -n "$(tail -c1 "$L")" ] && echo >> "$L"
+   if [ -n "$(tail -c1 "$L")" ]; then
+     if tail -n1 "$L" | node -e 'JSON.parse(require("fs").readFileSync(0,"utf8"))' 2>/dev/null
+     then echo >> "$L"   # a complete record, only its newline is missing
+     else D=$(TZ=Asia/Riyadh date +%F); C=$(basename "$(dirname "$L")")
+          printf '\n{"channel":"%s","date":"%s","id":"bona-%s-%s","status":"uncertain","reason":"truncated final ledger line repaired","manual":true}\n' "$C" "$D" "$C" "$D" >> "$L"
+     fi
+   fi
    ```
-2. If the post **is live**, append the URL so it is never posted again:
+2. If the post **is live**, append the URL against the original attempt's `id` and `date`, so it is
+   never posted again:
    ```bash
    echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","kind":"property","itemId":"BONA-001","listingId":"BONA-001","status":"published","url":"https://www.tiktok.com/@bonarealestatesa/video/…","manual":true,"at":"'$(date -u +%FT%TZ)'"}' >> "$L"
    ```
-3. If it is **not** live (and no half-posted draft is processing), append:
+3. For every other open id (the attempt if it is **not** live, and no half-posted draft is
+   processing; any repair marker), append:
    ```bash
    echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","status":"confirmed-not-published","evidence":"checked Studio by hand","at":"'$(date -u +%FT%TZ)'"}' >> "$L"
    ```
-   Use the same `id` and `date` as the blocking line (one line per open id). The next tick inside
+   Use the same `id` and `date` as each blocking line (one line per open id). The next tick inside
    the window on a property day posts again; on an off day it reports `off-day`.
 
 ## Voyager fields relied on
