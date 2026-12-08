@@ -522,6 +522,9 @@ uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf python 
 # unit tests — note the glob: node v24.19.0 on this box does not accept a bare directory
 node --test 'services/intake/test/*.test.mjs'
 
+# every deterministic check in the repo, incl. an offline smoke of the parsers (docs/validation-baseline.md)
+npm run validate -- --quick
+
 # the video path on one local clip: which listing does it think this is, and what would be
 # committed? Writes nothing to the repo and takes no lock.
 node --input-type=module -e '

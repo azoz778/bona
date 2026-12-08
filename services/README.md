@@ -614,6 +614,9 @@ BONA_RETELL_MOCK=1 node api/index.mjs      # no Retell traffic at all
 cd ~/bona/services && node --test api/test/*.test.mjs
 ```
 
+The whole repo in one go, the same list the PR check runs, with the offline concierge and intake smoke:
+`npm run validate` from the repo root (`docs/validation-baseline.md`).
+
 477 tests, no network, no Retell and no WhatsApp: search and Card formatting in EN and AR, price
 parsing ("4.5m", "٤ ملايين"), token buckets and the trusted-proxy rules for client IPs,
 the CORS allowlist and the origin refusal, tool authentication (header, bearer, and the
