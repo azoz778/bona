@@ -53,7 +53,11 @@ Push monitors "Bona daily post — tiktok" and "Bona daily post — linkedin" (n
 
 - **up** on a publication or "already published today" (also from an `--any-time` run), and on
   every run of a day that is not a property day (`off-day`: TikTok Mon, Wed, Fri, Sat; LinkedIn
-  Mon, Wed);
+  Mon, Wed) — unless the channel is blocked: an off-day run reads the ledger (no lock, no write)
+  and, while an earlier post is uncertain or the ledger ends in a torn record, fails `uncertain`
+  and reports **down** as on a property day, so an open incident is not cleared before it is
+  settled. A failure that only a posting attempt can see (a logged-out browser) shows on the next
+  property day;
 - **down at once** while the channel is blocked by an `uncertain` post (no retry can clear it; also
   from an `--any-time` run);
 - **down when the day's last run has no post**: a run that ENDED at or after the last timer time
@@ -311,7 +315,12 @@ If the refusal came after `intent` (the pre-click checks), the ledger also gets
 `{"status":"confirmed-not-published","evidence":"failed before Post was clicked: …"}` and the next
 tick retries; before `intent` nothing is written to the ledger at all. Only `status:"uncertain"`
 alerts (exit 2) need the reconciliation above. A busy lock exits 75 from the unit's `flock` (or
-`another run holds …` from a hand run) and writes nothing.
+`another run holds …` from a hand run) and writes nothing. That happens before Node starts, on any
+day, so such a run reports nothing to Uptime Kuma, an off day included. Off-day runs end in
+milliseconds and hold no lock, so only a hand run (dry or `--any-time`) can be holding it; the
+channel's next timer run (TikTok three a day, LinkedIn two) reports instead, and the monitor's
+interval (TikTok 26 h, LinkedIn 76 h) is the backstop. Do not hold the lock across all of a day's
+timer times by hand.
 
 ## Failure modes
 

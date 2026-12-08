@@ -163,14 +163,21 @@ export async function propertyDaily(channel,{dry=false,now=new Date(),root=ROOT,
   const rules=policyRules(policy,now);
   const {date,time}=ksaNow(now);
   if(time<'20:30'||time>='23:00'){console.log('Outside daily slot; no catch-up or off-schedule post');return {status:'not-due'};}
-  // Property days (policy `days`; owner 2026-12-08: Sun, Tue, Thu). An off day stops here, before the lock, the
-  // journal, the catalogue or any network call; the heartbeat reports it up (lib/heartbeat.mjs).
-  if(!isPostingDay(rules,now)){console.log(`Not a property day (Riyadh ${riyadhDayName(now)}); no post`);return {status:'off-day'};}
   // One absolute data directory (~ expanded) for the journal, both Facebook ledgers, the assets and the locks.
   const data=dataDir(env),dir=path.join(data,'daily'),journal=path.join(dir,'property.jsonl');
   // The Instagram ledger exactly as publish.mjs run() resolves it (~ expanded, absolute), so every
   // read here, the not-sent proof included, sees the file run() appends to.
   const igLedger=resolveLedgerPath(path.join(data,'ig/published.jsonl'));
+  // Property days (policy `days`; owner 2026-12-08: Sun, Tue, Thu). An off day stops here, before the lock, the
+  // catalogue or any network call, and writes nothing; the heartbeat reports it up (lib/heartbeat.mjs). It still
+  // READS the journal and the Instagram ledger: an unsettled earlier post keeps failing (alert, 22:30 down) on an
+  // off day too, instead of an `off-day` up that would clear the incident before anyone reconciled it.
+  if(!isPostingDay(rules,now)){
+    const history=rows(journal);
+    if(unsettled(history,channel))throw new Error('Earlier property publication remains uncertain; reconcile it before retrying (not a property day; nothing was posted)');
+    if(channel==='instagram')assertNoPendingInstagram(rows(igLedger));
+    console.log(`Not a property day (Riyadh ${riyadhDayName(now)}); no post`);return {status:'off-day'};
+  }
   const operation=async()=>{
     const history=rows(journal),state=dayState(history,channel,date);
     const legacy=legacyDayState(channel==='instagram'?rows(igLedger):[...rows(path.join(dir,'facebook.jsonl')),...rows(path.join(data,'fb/published.jsonl'))],date);

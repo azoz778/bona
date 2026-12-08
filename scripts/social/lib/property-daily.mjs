@@ -111,8 +111,9 @@ export function policyRules(policy = {}, now = new Date()) {
   if (!Number.isInteger(reviewValidDays) || reviewValidDays < 1 || reviewValidDays > 180) throw new Error('Invalid reviewValidDays in the property policy');
   const repeatDays = policy.repeatDays ?? STRICT_RULES.repeatDays;
   if (!Number.isInteger(repeatDays) || repeatDays < REPEAT_DAYS_MIN || repeatDays > REPEAT_DAYS_MAX) throw new Error('Invalid repeatDays in the property policy');
-  // days (owner 2026-12-08: sun, tue, thu): the Riyadh weekdays property posts go out on, on every channel. Missing = every day.
-  const days = policy.days ?? WEEKDAYS;
+  // days (owner 2026-12-08: sun, tue, thu): the Riyadh weekdays property posts go out on, on every channel. Only an
+  // ABSENT key means every day; an explicit null (or any other non-list) is refused, never read as "every day".
+  const days = Object.hasOwn(policy, 'days') ? policy.days : WEEKDAYS;
   if (!Array.isArray(days) || !days.length || new Set(days).size !== days.length || days.some(d => !WEEKDAYS.includes(d))) throw new Error('Invalid days in the property policy');
   return Object.freeze({ licenceRequired: licence.requirement === 'required', countries: Object.freeze([...countries]), categories: Object.freeze([...categories]), renders, cards, satellite, reviewValidDays, repeatDays,
     days: Object.freeze(days.map(d => WEEKDAYS.indexOf(d)).sort((a, b) => a - b)) });

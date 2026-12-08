@@ -1,8 +1,10 @@
 // Property posts three a week (owner 2026-12-08: Sun, Tue, Thu Riyadh; videos take Mon, Wed, Sat
 // later; Friday rests). The policy's `days` is the one cadence for Instagram, Facebook, TikTok and
 // LinkedIn: an off day stops every publisher before its lock, its journal or ledger, the catalogue
-// and any network call, and Uptime Kuma hears `up`, not a missed post. Fixed dates and fixtures
-// only; nothing here reads the listings.
+// and any network call, and Uptime Kuma hears `up`, not a missed post — unless an earlier post is
+// still unsettled, which keeps the channel's alert active on off days too (read-only, no lock).
+// Fixed dates and fixtures only; nothing here reads the listings, and nothing depends on the
+// committed `days` (deleting it, the documented rollback, keeps this suite green).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -13,7 +15,7 @@ import { ROOT } from '../social/lib/daily-pack.mjs';
 import { policyRules, STRICT_RULES, WEEKDAYS, riyadhWeekday, riyadhDayName, isPostingDay } from '../social/lib/property-daily.mjs';
 import { propertyDaily } from '../social/property-publish.mjs';
 import { heartbeatFor } from '../social/lib/heartbeat.mjs';
-import { ledgerPath, lockPath } from '../social/lib/browser-daily.mjs';
+import { ledgerPath, lockPath, entryId } from '../social/lib/browser-daily.mjs';
 import { run, browserBeat } from '../social/browser-publish.mjs';
 
 const SUN = new Date('2026-12-13T17:30:00Z'); // 20:30 Riyadh, Sunday
@@ -32,8 +34,10 @@ test('policyRules(): `days` is a non-empty, duplicate-free subset of sun…sat; 
   assert.deepEqual([...policyRules({ days: ['thu', 'sun', 'tue'] }, SUN).days], [0, 2, 4], 'order does not matter');
   assert.deepEqual([...policyRules({ days: [...WEEKDAYS] }, SUN).days], [0, 1, 2, 3, 4, 5, 6]);
   assert.ok(Object.isFrozen(policyRules({ days: DAYS }, SUN).days));
-  for (const days of [[], ['sunday'], ['Sun'], ['sun', 'sun'], ['sun', 'tue', 'sun'], 'sun,tue,thu', 'sun', 3, { sun: true }, [0, 2, 4], [null]])
-    assert.throws(() => policyRules({ days }, SUN), /Invalid days in the property policy/, JSON.stringify(days));
+  // Only an absent key means every day: an explicit null (a half-deleted key) is refused, not read as all seven.
+  for (const days of [null, undefined, [], ['sunday'], ['Sun'], ['sun', 'sun'], ['sun', 'tue', 'sun'], 'sun,tue,thu', 'sun', 3, { sun: true }, [0, 2, 4], [null]])
+    assert.throws(() => policyRules({ days }, SUN), /Invalid days in the property policy/, String(JSON.stringify(days)));
+  assert.throws(() => policyRules(JSON.parse('{"days":null}'), SUN), /Invalid days in the property policy/, 'JSON null');
 });
 
 test('riyadhWeekday(): the weekday of the Riyadh date, turning at Riyadh midnight (21:00Z)', () => {
@@ -47,11 +51,13 @@ test('riyadhWeekday(): the weekday of the Riyadh date, turning at Riyadh midnigh
   assert.equal(isPostingDay(policyRules({}, SUN), MON), true, 'no `days`: every day');
 });
 
-test('the committed policy posts properties on Sun, Tue and Thu, with the owner decision beside it', () => {
+// The committed policy's days are the owner's to change: only their validity and the recorded decision are checked.
+test('the committed policy: `days` (if present) is valid and carries the owner decision in daysNote', () => {
   const policy = JSON.parse(fs.readFileSync(path.join(ROOT, 'marketing/daily/property-policy.json'), 'utf8'));
-  assert.deepEqual(policy.days, DAYS);
-  assert.match(policy.daysNote, /^Owner 2026-12-08: .*Sun, Tue, Thu.*Friday rests/);
-  assert.deepEqual([...policyRules(policy, SUN).days], [0, 2, 4]);
+  const rules = policyRules(policy, SUN);
+  if (!Object.hasOwn(policy, 'days')) { assert.deepEqual([...rules.days], [0, 1, 2, 3, 4, 5, 6]); return; }
+  assert.equal(rules.days.length, policy.days.length);
+  assert.match(String(policy.daysNote), /^Owner \d{4}-\d{2}-\d{2}: /, 'a `days` change records who decided it and when');
 });
 
 // ------------------------------------------------------------------ Instagram / Facebook: propertyDaily()
@@ -97,6 +103,42 @@ test('propertyDaily(): a property day reaches the catalogue as before; a policy 
       assert.deepEqual(fetched, ['https://bona-real-estate.com/social-catalogue.json']);
     } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
   }
+});
+
+test('propertyDaily(): an off day with an unsettled earlier post still fails (read-only), so the alert is not cleared', async t => {
+  t.mock.method(console, 'log', () => {});
+  const fetchImpl = async () => { throw new Error('no network on an off day'); };
+  for (const channel of ['instagram', 'facebook']) {
+    const f = dailyRoot();
+    try {
+      const journal = path.join(f.data, 'daily', 'property.jsonl');
+      fs.mkdirSync(path.dirname(journal), { recursive: true });
+      const thu = { channel, date: '2026-12-10', id: `property-${channel}-2026-12-10`, listingId: 'BONA-999' };
+      fs.writeFileSync(journal, JSON.stringify({ ...thu, status: 'intent', at: '2026-12-10T17:31:00Z' }) + '\n');
+      const before = fs.readFileSync(journal, 'utf8');
+      await assert.rejects(propertyDaily(channel, { now: MON, clock: () => MON, root: f.root, env: f.env, fetchImpl,
+        legacyTimersDisabled: () => { throw new Error('not reached'); } }), /Earlier property publication remains uncertain/, channel);
+      assert.equal(fs.readFileSync(journal, 'utf8'), before, `${channel}: nothing written`);
+      assert.deepEqual(fs.readdirSync(path.dirname(journal)), ['property.jsonl'], `${channel}: no lock, no other file`);
+      // daily-publish.mjs reports that error as down at the 22:30 run, quiet before it (heartbeatFor() unchanged).
+      const e = new Error('Earlier property publication remains uncertain');
+      assert.equal(heartbeatFor({ error: e, now: at('2026-12-14', '20:30') }), null);
+      assert.equal(heartbeatFor({ error: e, now: at('2026-12-14', '22:30') }).status, 'down');
+      // Once settled (confirmed-not-published after the intent) the off day is healthy again.
+      fs.appendFileSync(journal, JSON.stringify({ ...thu, status: 'confirmed-not-published', at: '2026-12-11T08:00:00Z' }) + '\n');
+      assert.deepEqual(await propertyDaily(channel, { now: MON, clock: () => MON, root: f.root, env: f.env, fetchImpl,
+        legacyTimersDisabled: () => { throw new Error('not reached'); } }), { status: 'off-day' }, `${channel} settled`);
+    } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
+  }
+  // Instagram: a pending container in its own ledger counts too.
+  const f = dailyRoot();
+  try {
+    const ig = path.join(f.data, 'ig', 'published.jsonl');
+    fs.mkdirSync(path.dirname(ig), { recursive: true });
+    fs.writeFileSync(ig, JSON.stringify({ id: 'property-instagram-2026-12-10', status: 'publishing', containerId: '1', at: '2026-12-10T17:31:00Z' }) + '\n');
+    await assert.rejects(propertyDaily('instagram', { now: MON, clock: () => MON, root: f.root, env: f.env, fetchImpl }), /Earlier Instagram container is unsettled/);
+    assert.deepEqual(await propertyDaily('facebook', { now: MON, clock: () => MON, root: f.root, env: f.env, fetchImpl }), { status: 'off-day' }, 'Facebook does not read the Instagram ledger');
+  } finally { fs.rmSync(f.dir, { recursive: true, force: true }); }
 });
 
 // ------------------------------------------------------------------ Uptime Kuma
@@ -166,6 +208,34 @@ test('browser run(): an off day posts nothing on TikTok or LinkedIn (no lock, no
   } finally { fs.rmSync(sb.dir, { recursive: true, force: true }); }
 });
 
+test('browser run(): an off day with an uncertain or torn ledger stays down (read-only: no lock, no write)', async () => {
+  for (const channel of ['tiktok', 'linkedin']) {
+    const sb = browserSandbox();
+    try {
+      const ledger = ledgerPath(sb.data, channel), now = at('2026-12-14', channel === 'tiktok' ? '21:45' : '09:30');
+      fs.mkdirSync(path.dirname(ledger), { recursive: true });
+      const thu = { channel, date: '2026-12-10', id: entryId(channel, '2026-12-10') };
+      for (const [what, text] of [
+        ['uncertain', JSON.stringify({ ...thu, status: 'intent', at: '2026-12-10T18:46:00Z' }) + '\n' + JSON.stringify({ ...thu, status: 'uncertain', signal: 'clicked', at: '2026-12-10T18:52:00Z' }) + '\n'],
+        ['torn', JSON.stringify({ ...thu, status: 'published', url: 'https://example.invalid/1', at: '2026-12-10T18:52:00Z' }) + '\n{"channel":"' + channel + '","sta'],
+      ]) {
+        fs.writeFileSync(ledger, text);
+        const { d, calls } = fakeDeps();
+        const err = await run(channel, { env: sb.env, root: sb.root, now, clock: () => now, log: quiet }, d).then(() => null, e => e);
+        assert.ok(err?.uncertain, `${channel} ${what}: throws uncertain`);
+        assert.match(err.message, new RegExp(`^${channel}: not a property day, but `), `${channel} ${what}`);
+        assert.deepEqual(calls, [], `${channel} ${what}: no catalogue, render or browser`);
+        assert.equal(fs.readFileSync(ledger, 'utf8'), text, `${channel} ${what}: ledger untouched`);
+        assert.equal(fs.existsSync(lockPath(sb.data, channel)), false, `${channel} ${what}: no lock`);
+        assert.deepEqual(browserBeat(channel, { error: err, now, end: now }), { status: 'down', msg: err.message.slice(0, 200) }, `${channel} ${what}: down`);
+      }
+      // Settled: the off day is healthy again.
+      fs.writeFileSync(ledger, JSON.stringify({ ...thu, status: 'intent', at: '2026-12-10T18:46:00Z' }) + '\n' + JSON.stringify({ ...thu, status: 'confirmed-not-published', evidence: 'checked', at: '2026-12-11T08:00:00Z' }) + '\n');
+      assert.deepEqual(await run(channel, { env: sb.env, root: sb.root, now, clock: () => now, log: quiet }, fakeDeps().d), { status: 'off-day' }, `${channel} settled`);
+    } finally { fs.rmSync(sb.dir, { recursive: true, force: true }); }
+  }
+});
+
 test('browser run(): Sun, Tue and Thu are property days on both channels, as before', async () => {
   const sb = browserSandbox();
   try {
@@ -180,16 +250,21 @@ test('browser run(): Sun, Tue and Thu are property days on both channels, as bef
 });
 
 // ------------------------------------------------------------------ daily-publish.mjs, as the timer runs it
-test('daily-publish.mjs on an off day (committed policy): "Not a property day", exit 0, no network call', () => {
+test('daily-publish.mjs on an off day of the committed policy: "Not a property day", exit 0, no network call', t => {
+  // The first off day of the week 13–19 Dec 2026 under whatever `days` is committed; none (a policy without
+  // `days`, the documented rollback) skips this check instead of failing it.
+  const rules = policyRules(JSON.parse(fs.readFileSync(path.join(ROOT, 'marketing/daily/property-policy.json'), 'utf8')), SUN);
+  const off = ['13', '14', '15', '16', '17', '18', '19'].map(d => new Date(`2026-12-${d}T17:30:00Z`)).find(d => !isPostingDay(rules, d));
+  if (!off) { t.skip('the committed policy posts every day'); return; }
   const home = tmp('bona-cadence-home-');
   // Any fetch in the child process (catalogue, Graph, heartbeat) ends it with status 9.
   const noNetwork = 'data:text/javascript,globalThis.fetch=async()=>{process.stderr.write("NETWORK CALL\\n");process.exit(9)}';
   try {
     for (const channel of ['instagram', 'facebook']) {
       const r = spawnSync(process.execPath, ['--import', noNetwork, path.join(ROOT, 'scripts/social/daily-publish.mjs'), channel, '--dry-run'],
-        { cwd: home, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, BONA_DATA: path.join(home, 'data'), BONA_DAILY_TEST_NOW: '2026-12-14T17:30:00Z' } });
+        { cwd: home, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, BONA_DATA: path.join(home, 'data'), BONA_DAILY_TEST_NOW: off.toISOString() } });
       assert.equal(r.status, 0, `${channel}: ${r.stderr}`);
-      assert.match(r.stdout, /^Not a property day \(Riyadh Mon\); no post$/m, channel);
+      assert.match(r.stdout, new RegExp(`^Not a property day \\(Riyadh ${riyadhDayName(off)}\\); no post$`, 'm'), channel);
       assert.doesNotMatch(r.stdout + r.stderr, /NETWORK CALL|reviewed daily pack|Ready after/, channel);
     }
     assert.deepEqual(fs.readdirSync(path.join(home, 'data', 'daily')), [], 'nothing recorded');

@@ -10,10 +10,16 @@ run it; there is no other timer. The timers still fire every day and the policy 
 - **Property days:** `days: ["sun","tue","thu"]` (owner, 2026-12-08: property posts three a week;
   videos will take Mon, Wed and Sat; Friday rests; `daysNote` records it). The weekday is the
   Riyadh date's. On any other day every channel (Instagram, Facebook, TikTok, LinkedIn) stops
-  right after its slot or window check, before the lock, the journal, the catalogue or any
-  network call, logs `Not a property day (Riyadh Mon); no post` and returns `off-day`; nothing is
-  recorded and there is no education or pack fallback. `policyRules()` refuses anything but a non-empty,
-  duplicate-free list of `sun`…`sat`; a policy without `days` posts every day.
+  right after its slot or window check, before the lock, the catalogue or any network call, and
+  returns `off-day`; nothing is recorded and there is no education or pack fallback. The log line
+  is `Not a property day (Riyadh Mon); no post` on Instagram and Facebook and
+  `tiktok: not a property day (Riyadh Mon); no post` (or `linkedin: …`) on the browser channels.
+  An off day still READS (no lock, no write) the channel's journal or ledger: while an earlier post
+  is unsettled (intent/uncertain without a published or confirmed-not-published line, an Instagram
+  container still in flight, or a torn browser ledger) the run fails as on a property day, so the
+  alert stays active until someone reconciles it instead of an `off-day` up clearing it.
+  `policyRules()` refuses anything but a non-empty, duplicate-free list of `sun`…`sat`, an explicit
+  `null` included; only a policy without the `days` key posts every day.
 - **Ad-licence waiver (owner, 2026-10-05).** The owner instructed daily posting of current
   Saudi website properties without per-listing REGA ad-licence numbers and accepted the stated
   exposure. `adLicence.requirement` is `"waived"` with `by` and `on`; a waiver missing either,
@@ -249,8 +255,10 @@ Runtime evidence: `~/bona-data/daily/property.jsonl`, `~/bona-data/ig/published.
 Set `adLicence.requirement` to `"required"` (or revert the waiver commit). The register is inert
 under a licence requirement. Published posts and ledgers are untouched.
 
-Back to a property post every day: delete `days` (and `daysNote`) from the policy. From the next
-merged commit every channel posts on all seven days again.
+Back to a property post every day: delete the `days` key (and `daysNote`) from the policy; do not
+set it to `null`, which stops every run. From the next merged commit Instagram, Facebook and TikTok
+post on all seven days again, and LinkedIn on its own Sun–Thu days. The tests do not depend on
+the committed `days`, so this config-only change passes CI.
 
 Regulatory note: Articles 3, 5 and 6 of https://www.uqn.gov.sa/decisions-and-regulations/authorities/4000857
 (checked 2 October 2026) are why the licence gate was built; the waiver above is the owner's

@@ -156,8 +156,16 @@ export async function run(channel, opts = {}, deps = null) {
   if (!win.ok && !anyTime) { log(`${channel}: ${win.why}; nothing to do`); return { status: 'not-due' }; }
   const rules = policyRules(read(path.join(root, 'marketing/daily/property-policy.json')), now);
   // Property days (policy `days`; owner 2026-12-08: Sun, Tue, Thu) hold for this channel too: an off day posts
-  // nothing, education included, and stops before the lock, the ledger and the catalogue. --any-time overrides.
-  if (!anyTime && !isPostingDay(rules, now)) { log(`${channel}: not a property day (Riyadh ${riyadhDayName(now)}); no post`); return { status: 'off-day' }; }
+  // nothing, education included, and stops before the lock and the catalogue. --any-time overrides.
+  // It still READS the ledger (no lock, no write): a channel blocked by an unsettled post, or a ledger cut off
+  // mid-write, stays down on an off day instead of reporting a healthy `off-day` that would clear the alert.
+  if (!anyTime && !isPostingDay(rules, now)) {
+    const { rows: events, truncated } = readLedgerStrict(ledger);
+    if (truncated || channelState(events, channel, date) === 'uncertain')
+      throw Object.assign(new Error(`${channel}: not a property day, but ${truncated ? `${ledger} ends in a truncated record` : 'an earlier post is uncertain'}; check the account, then append a published or confirmed-not-published line to ${ledger} (docs/browser-publishing.md)`), { uncertain: true });
+    log(`${channel}: not a property day (Riyadh ${riyadhDayName(now)}); no post`);
+    return { status: 'off-day' };
+  }
 
   const operation = async () => {
     const { rows: events, truncated } = readLedgerStrict(ledger);
