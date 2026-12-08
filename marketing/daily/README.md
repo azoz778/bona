@@ -5,8 +5,12 @@ review/implementation/deployment, and activation. No paid ads, new property clai
 posting permission is inferred. This release is the first reserve, Sept 28–Oct 4.
 
 ## Schedule and continuation
-- One IG post and one FB post per day at 20:30 Asia/Riyadh. Retry checks at quarter-hour
-  intervals until 22:45. At/after 23:00 no new post, no backfill, no date shifting.
+- At most one IG post and one FB post per posting day at 20:30 Asia/Riyadh. Retry checks at
+  quarter-hour intervals until 22:45. At/after 23:00 no new post, no backfill, no date shifting.
+- Since 2026-12-08 (owner): property posts three a week, Sun, Tue and Thu
+  (`property-policy.json` `days`, on every channel); videos will take Mon, Wed and Sat; Friday
+  rests. On the other days the timers still fire, each run logs `Not a property day …; no post`,
+  pushes the heartbeat `up` and exits 0; this reviewed pack is not used on those days either.
 - Only `marketing/daily/instagram.json` and `facebook.json` are read. No legacy source flags.
 - New `bona-daily@instagram.timer` and `bona-daily@facebook.timer` own daily dispatch.
   Old bona-ig-publish.timer / bona-fb-publish.timer must stay masked AND inactive; runner
@@ -16,9 +20,9 @@ posting permission is inferred. This release is the first reserve, Sept 28–Oct
   is due.
 - Codex app automations, outside this repo, inspect and replenish this pipeline:
   `bona-weekly-social-replenishment` (Thursdays 10:00 Riyadh) and `bona-daily-publishing-checks`
-  (20:45, 21:45, 22:45 Riyadh). They report into their Codex chat; they are not evidence that a
-  post is live. Alerting to the owner's phone is the Uptime Kuma heartbeat described in
-  `docs/daily-property-publishing.md`.
+  (20:45, 21:45, 22:45 Riyadh; since 2026-12-08 it must expect posts on Sun, Tue and Thu only).
+  They report into their Codex chat; they are not evidence that a post is live. Alerting to the
+  owner's phone is the Uptime Kuma heartbeat described in `docs/daily-property-publishing.md`.
 
 ## Exact-release approval
 `build-daily.mjs` creates 24 original typographic JPEGs and seven posts per channel. No

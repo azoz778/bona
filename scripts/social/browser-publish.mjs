@@ -9,11 +9,13 @@
 // LinkedIn's posting API needs partner approval, so the owner approved posting through the
 // browser that is already logged in to both accounts (2026-10-20). docs/browser-publishing.md.
 //
-// One post per channel per Riyadh day. The ledger <dataDir>/<channel>/published.jsonl is the
-// record: `intent` is written immediately before Post is clicked; `published` (with the post URL)
-// once the new post is seen on the account; `uncertain` when the click went through but the post
-// could not be confirmed — that blocks the channel until a human appends `confirmed-not-published`
-// or `published` (same rule as the Instagram/Facebook journal). A failure before the click is
+// At most one post per channel per Riyadh day, and only on the property policy's `days` (owner
+// 2026-12-08: Sun, Tue, Thu; LinkedIn also keeps its own Sun–Thu rule). The ledger
+// <dataDir>/<channel>/published.jsonl is the record: `intent` is written immediately before Post
+// is clicked; `published` (with the post URL) once the new post is seen on the account;
+// `uncertain` when the click went through but the post could not be confirmed — that blocks the
+// channel until a human appends `confirmed-not-published` or `published` (same rule as the
+// Instagram/Facebook journal). A failure before the click is
 // `confirmed-not-published` and the next timer tick retries.
 //
 // --dry-run goes all the way: renders the media, opens our own tab, uploads, fills the caption,
@@ -27,7 +29,7 @@ import { fileURLToPath } from 'node:url';
 import { ROOT, ksaNow } from './lib/daily-pack.mjs';
 import { dataDir } from './lib/ledger.mjs';
 import { heartbeatFor, pushHeartbeat } from './lib/heartbeat.mjs';
-import { fingerprint, eligibility, policyRules, PAD_FIT } from './lib/property-daily.mjs';
+import { fingerprint, eligibility, policyRules, isPostingDay, riyadhDayName, PAD_FIT } from './lib/property-daily.mjs';
 import { catalogue, photos as downloadReviewedPhotos, MEDIA_FALLBACK_CANDIDATES } from './property-publish.mjs';
 import {
   CHANNELS, acquireLock, appendRecord, assertRenderable, captionFor, channelState, chooseToday, educationPool, entryId, inWindow,
@@ -152,6 +154,10 @@ export async function run(channel, opts = {}, deps = null) {
   const shots = shotsOpt ?? path.join(data, channel, 'shots');
   const win = inWindow(channel, now);
   if (!win.ok && !anyTime) { log(`${channel}: ${win.why}; nothing to do`); return { status: 'not-due' }; }
+  const rules = policyRules(read(path.join(root, 'marketing/daily/property-policy.json')), now);
+  // Property days (policy `days`; owner 2026-12-08: Sun, Tue, Thu) hold for this channel too: an off day posts
+  // nothing, education included, and stops before the lock, the ledger and the catalogue. --any-time overrides.
+  if (!anyTime && !isPostingDay(rules, now)) { log(`${channel}: not a property day (Riyadh ${riyadhDayName(now)}); no post`); return { status: 'off-day' }; }
 
   const operation = async () => {
     const { rows: events, truncated } = readLedgerStrict(ledger);
@@ -165,8 +171,6 @@ export async function run(channel, opts = {}, deps = null) {
     if (state === 'published') { log(`${channel}: already published today (${date})`); return { status: 'already-published' }; }
     if (state === 'uncertain') throw Object.assign(new Error(`${channel}: an earlier post is uncertain; check the account, then append a published or confirmed-not-published line to ${ledger} (docs/browser-publishing.md)`), { uncertain: true });
 
-    const policy = read(path.join(root, 'marketing/daily/property-policy.json'));
-    const rules = policyRules(policy, now);
     let live = null;
     try { live = await deps.catalogue(deps.fetchImpl ?? fetch, now); }
     catch (e) { log(`${channel}: live catalogue unavailable (${redact(e)}); property posts are off for this run`); }
@@ -264,8 +268,9 @@ export async function run(channel, opts = {}, deps = null) {
 }
 
 /**
- * What Uptime Kuma should hear about a live run: up on a publication; down at once while the channel
- * is blocked by an uncertain post (both also for an --any-time run outside the window); otherwise,
+ * What Uptime Kuma should hear about a live run: up on a publication, and on an off day (policy
+ * `days`: nothing was due); down at once while the channel is blocked by an uncertain post (both
+ * also for an --any-time run outside the window); otherwise,
  * for a run started inside the channel's window and days, down when it was the day's last run — it
  * ENDED at or after the last timer time (`lastRun`; a run still going then absorbs that timer's
  * start) — and the day still has no post. `now` = run start, `end` = when it finished. The monitors'
@@ -275,7 +280,7 @@ export function browserBeat(channel, { result = null, error = null, now = new Da
   const c = CHANNELS[channel];
   if (!c || dry) return null;
   const status = result?.status ?? null, uncertain = Boolean(error?.uncertain);
-  if (uncertain || status === 'published' || status === 'already-published') return heartbeatFor({ status, error, now, uncertain });
+  if (uncertain || status === 'published' || status === 'already-published' || status === 'off-day') return heartbeatFor({ status, error, now, uncertain });
   if (!inWindow(channel, now).ok) return null;
   const start = ksaNow(now), fin = ksaNow(end);
   return heartbeatFor({ status, error, now, last: fin.date !== start.date || fin.time >= c.lastRun });

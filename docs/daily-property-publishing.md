@@ -1,11 +1,19 @@
 # Daily property posts
 
-One Instagram post and one Facebook post a day at 20:30 Asia/Riyadh, each a carousel of three
-to six reviewed images of one current website property. The existing `bona-daily@instagram`
-and `bona-daily@facebook` timers run it; there is no other timer.
+One Instagram post and one Facebook post at 20:30 Asia/Riyadh on each property day (Sunday,
+Tuesday and Thursday since 2026-12-08), each a carousel of three to six reviewed images of one
+current website property. The existing `bona-daily@instagram` and `bona-daily@facebook` timers
+run it; there is no other timer. The timers still fire every day and the policy decides.
 
 ## Policy (`marketing/daily/property-policy.json`)
 
+- **Property days:** `days: ["sun","tue","thu"]` (owner, 2026-12-08: property posts three a week;
+  videos will take Mon, Wed and Sat; Friday rests; `daysNote` records it). The weekday is the
+  Riyadh date's. On any other day every channel (Instagram, Facebook, TikTok, LinkedIn) stops
+  right after its slot or window check, before the lock, the journal, the catalogue or any
+  network call, logs `Not a property day (Riyadh Mon); no post` and returns `off-day`; nothing is
+  recorded and there is no education or pack fallback. `policyRules()` refuses anything but a non-empty,
+  duplicate-free list of `sun`…`sat`; a policy without `days` posts every day.
 - **Ad-licence waiver (owner, 2026-10-05).** The owner instructed daily posting of current
   Saudi website properties without per-listing REGA ad-licence numbers and accepted the stated
   exposure. `adLicence.requirement` is `"waived"` with `by` and `on`; a waiver missing either,
@@ -56,10 +64,10 @@ and `bona-daily@facebook` timers run it; there is no other timer.
   tries the next candidate, up to three. Nothing falls back once the intent record is written.
 - **Reviews** stay valid for `reviewValidDays` (90) while the listing facts, the advertiser and
   the caption are unchanged; any change invalidates a review at once.
-- **Rotation:** one property per channel per day. Never-posted listings go first (a newly approved
-  listing is next on every channel), then the one posted least recently on that channel. A listing
-  repeats on a channel after `repeatDays` (14) Riyadh calendar days: posted on the 6th, it may
-  return on the 20th. `repeatDays` is the one interval for Instagram, Facebook, TikTok and LinkedIn;
+- **Rotation:** one property per channel per property day. Never-posted listings go first (a newly
+  approved listing is next on every channel), then the one posted least recently on that channel.
+  A listing repeats on a channel after `repeatDays` (14) Riyadh calendar days: posted on the 6th,
+  it may return on the 20th. `repeatDays` is the one interval for Instagram, Facebook, TikTok and LinkedIn;
   `policyRules()` refuses a value outside 14–90 (14 is the Instagram publisher's duplicate window).
 - **Repeats look different.** A repeat carries the same reviewed caption (its `captionSha256` still
   binds it) and the same approved frames, under another cover and in another order: the reviewed
@@ -206,13 +214,15 @@ explicit owner decision that the developer's permission is renewed.
 
 - `~/bona-data/daily/heartbeat-instagram.url` and `heartbeat-facebook.url` (mode 600, outside the
   repo) hold the Uptime Kuma push URLs of the monitors "Bona daily post — instagram" and
-  "Bona daily post — facebook". A confirmed or already-recorded publication pushes `up`. The
+  "Bona daily post — facebook". A confirmed or already-recorded publication pushes `up`, and so
+  does every run on a day that is not a property day (`off-day`). On a property day the
   22:30 and 22:45 runs push `down` with the reason when the day still has no post, which reaches
   the owner's Telegram through the existing Kuma notification. The monitors also go down after
   26 hours without a push. A missing URL file or a failed push is logged and never fails a run.
 - The Codex app automations `bona-daily-publishing-checks` (20:45, 21:45, 22:45) and
   `bona-weekly-social-replenishment` (Thursdays 10:00) also inspect this pipeline and report into
-  their Codex chat. They are not part of this repository.
+  their Codex chat. They are not part of this repository. Since 2026-12-08 the daily check must
+  expect property posts on Sun, Tue and Thu only; on the other days no post is the normal result.
 
 ## Verification
 
@@ -227,6 +237,8 @@ that will post prints `Ready after read-only preflight: <entry id>, <listing id>
 normal: `Daily slot already published` once today's post is recorded, or, with no eligible
 property, the skip JSON, then `No eligible property today; checking the reviewed daily pack.` and
 `No daily content due …` (on a pack day, the pack's `Validated …; no publish` line instead).
+On a day that is not a property day (Mon, Wed, Fri, Sat) it prints
+`Not a property day (Riyadh Mon); no post` (with that day's name) and exits 0.
 Anything else means the slot would not post.
 
 Runtime evidence: `~/bona-data/daily/property.jsonl`, `~/bona-data/ig/published.jsonl`,
@@ -236,6 +248,9 @@ Runtime evidence: `~/bona-data/daily/property.jsonl`, `~/bona-data/ig/published.
 
 Set `adLicence.requirement` to `"required"` (or revert the waiver commit). The register is inert
 under a licence requirement. Published posts and ledgers are untouched.
+
+Back to a property post every day: delete `days` (and `daysNote`) from the policy. From the next
+merged commit every channel posts on all seven days again.
 
 Regulatory note: Articles 3, 5 and 6 of https://www.uqn.gov.sa/decisions-and-regulations/authorities/4000857
 (checked 2 October 2026) are why the licence gate was built; the waiver above is the owner's

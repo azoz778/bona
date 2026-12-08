@@ -78,8 +78,10 @@ export const showsLicence = l => /^\d{8,15}$/.test(l?.adNumber ?? '') && realDat
 /** Whether the caption prints a price: a SAR amount that is not "on request". disclosuresFor() follows the same test. */
 export const showsPrice = p => Boolean(p?.price?.amount && p.price.currency === 'SAR' && !p.price.onRequest);
 const CATEGORIES = ['buy', 'rent', 'off-plan'];
-/** What a policy without the 2026-10-05 fields means: licensed Saudi sale/rent stock, real photographs, 30-day reviews, 30-day repeats. */
-export const STRICT_RULES = Object.freeze({ licenceRequired: true, countries: Object.freeze(['SA']), categories: Object.freeze(['buy', 'rent']), renders: 'none', cards: 'none', satellite: true, reviewValidDays: 30, repeatDays: 30 });
+/** The policy's weekday keys, in Date#getUTCDay() order: index 0 is Sunday. */
+export const WEEKDAYS = Object.freeze(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
+/** What a policy without the 2026-10-05 fields means: licensed Saudi sale/rent stock, real photographs, 30-day reviews, 30-day repeats, every day. */
+export const STRICT_RULES = Object.freeze({ licenceRequired: true, countries: Object.freeze(['SA']), categories: Object.freeze(['buy', 'rent']), renders: 'none', cards: 'none', satellite: true, reviewValidDays: 30, repeatDays: 30, days: Object.freeze([0, 1, 2, 3, 4, 5, 6]) });
 /**
  * Bounds of the policy's repeatDays, the one repeat interval every daily channel reads (Instagram,
  * Facebook, TikTok, LinkedIn). What makes a repeat safe is its changed frame order (pickFrames()):
@@ -109,8 +111,18 @@ export function policyRules(policy = {}, now = new Date()) {
   if (!Number.isInteger(reviewValidDays) || reviewValidDays < 1 || reviewValidDays > 180) throw new Error('Invalid reviewValidDays in the property policy');
   const repeatDays = policy.repeatDays ?? STRICT_RULES.repeatDays;
   if (!Number.isInteger(repeatDays) || repeatDays < REPEAT_DAYS_MIN || repeatDays > REPEAT_DAYS_MAX) throw new Error('Invalid repeatDays in the property policy');
-  return Object.freeze({ licenceRequired: licence.requirement === 'required', countries: Object.freeze([...countries]), categories: Object.freeze([...categories]), renders, cards, satellite, reviewValidDays, repeatDays });
+  // days (owner 2026-12-08: sun, tue, thu): the Riyadh weekdays property posts go out on, on every channel. Missing = every day.
+  const days = policy.days ?? WEEKDAYS;
+  if (!Array.isArray(days) || !days.length || new Set(days).size !== days.length || days.some(d => !WEEKDAYS.includes(d))) throw new Error('Invalid days in the property policy');
+  return Object.freeze({ licenceRequired: licence.requirement === 'required', countries: Object.freeze([...countries]), categories: Object.freeze([...categories]), renders, cards, satellite, reviewValidDays, repeatDays,
+    days: Object.freeze(days.map(d => WEEKDAYS.indexOf(d)).sort((a, b) => a - b)) });
 }
+/** The Riyadh weekday of an instant (0 = Sunday): the weekday of its Riyadh calendar date, taken at 12:00Z, as browser-daily inWindow() does. */
+export const riyadhWeekday = (now = new Date()) => new Date(`${ksaNow(now).date}T12:00:00Z`).getUTCDay();
+/** 'Mon', 'Tue' …: the Riyadh weekday of an instant, for logs. */
+export const riyadhDayName = (now = new Date()) => { const d = WEEKDAYS[riyadhWeekday(now)]; return d[0].toUpperCase() + d.slice(1); };
+/** True when property posts go out on this instant's Riyadh weekday (policyRules().days). */
+export const isPostingDay = (rules, now = new Date()) => (rules?.days ?? STRICT_RULES.days).includes(riyadhWeekday(now));
 /**
  * The withdrawal that keeps this listing off every channel, or null: its own review-register entry
  * flagged `withdrawnAdvertising` (or status "withdrawn"), a permanent record in rules.mjs

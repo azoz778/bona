@@ -3,6 +3,8 @@
   "mode": "property-photography",
   "time": "20:30",
   "timezone": "Asia/Riyadh",
+  "days": ["sun", "tue", "thu"],
+  "daysNote": "Owner 2026-12-08: property posts three a week (Sun, Tue, Thu); videos Mon, Wed, Sat; Friday rests.",
   "repeatDays": 14,
   "catalogueUrl": "https://bona-real-estate.com/social-catalogue.json",
   "channels": ["instagram", "facebook"],

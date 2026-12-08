@@ -173,6 +173,20 @@ The FAL brokerage licence (`1100313556`) is a real, separate number and appears 
 All times are **Asia/Riyadh**. The Saudi week runs Sunday–Thursday; Friday and Saturday are
 the weekend.
 
+**What the live publishers post (owner, 2026-12-08).** Property posts go out three a week, on
+the days in `marketing/daily/property-policy.json` `days` (`["sun","tue","thu"]`), on every
+channel; the timers still fire daily and the policy decides. Videos will take Mon, Wed and Sat
+(not built yet); Friday rests.
+
+| Riyadh | Instagram 20:30 | Facebook 20:30 | TikTok 21:45 | LinkedIn 09:30 |
+|---|---|---|---|---|
+| Sun, Tue, Thu | property carousel | property carousel | property reel (silent) | property images |
+| Mon, Wed, Sat | – (video later) | – (video later) | – (video later) | – (Mon, Wed off; Sat not a LinkedIn day) |
+| Fri | rest | rest | rest | – |
+
+Details: `docs/daily-property-publishing.md` and `docs/browser-publishing.md`. The table below is
+the older `queue.mjs` slot plan for the legacy calendar, not what the timers post.
+
 | Platform | Cadence | Slots |
 |---|---|---|
 | Instagram | reel Sun/Tue/Thu, carousel Mon/Wed, post Sat, 1–2 stories daily | 21:30 · 20:45 · 13:30 / 21:05 |

@@ -1,14 +1,16 @@
 # Daily TikTok and LinkedIn posts (browser publisher)
 
-One TikTok video a day and one LinkedIn Page post each working day, fully automatic, posted
-through Bona's own Windows Chrome (CDP `:9230`), which is logged in to both accounts. Owner decision
-2026-10-20: same approved Saudi property register as Instagram/Facebook (under the 2026-10-05
-ad-licence waiver), no per-post approval. Since 2026-10-21 a property every day, with
-licence-free education only when no property is eligible.
+One TikTok video and one LinkedIn Page post on each property day (Sunday, Tuesday and Thursday
+since 2026-12-08), fully automatic, posted through Bona's own Windows Chrome (CDP `:9230`), which
+is logged in to both accounts. Owner decision 2026-10-20: same approved Saudi property register as
+Instagram/Facebook (under the 2026-10-05 ad-licence waiver), no per-post approval. Since
+2026-10-21 a property on every posting day, with licence-free education only when no property is
+eligible. Owner decision 2026-12-08: property posts three a week on every channel (the property
+policy's `days`); videos will take Mon, Wed and Sat; Friday rests.
 
 | | TikTok `@bonarealestatesa` | LinkedIn Page "Bona \| بونا" (company 145349037) |
 |---|---|---|
-| When (Riyadh) | daily 21:45, retries 22:15, 22:45 (window 21:30–23:30, after Isha) | Sun–Thu 09:30, retries 10:00, 10:30 (window 09:00–12:00) |
+| When (Riyadh) | Sun, Tue, Thu 21:45, retries 22:15, 22:45 (window 21:30–23:30, after Isha); the timer fires daily | Sun, Tue, Thu 09:30, retries 10:00, 10:30 (window 09:00–12:00); the timer fires Sun–Thu |
 | Media | a 9:16 silent reel rendered for TikTok | its own JPEGs (never the Instagram/Facebook files) |
 | Caption | Arabic-led, one short English line, hashtags incl. `#عقارات_جدة #جدة #بونا` (≤ 2,200) | English-led, Arabic title and advertiser line, ≤ 5 hashtags (≤ 3,000) |
 | Ledger | `~/bona-data/tiktok/published.jsonl` | `~/bona-data/linkedin/published.jsonl` |
@@ -49,7 +51,9 @@ Push monitors "Bona daily post — tiktok" and "Bona daily post — linkedin" (n
 `~/bona-data/daily/heartbeat-<channel>.url` (0600, never logged). Each live run reports
 (`browserBeat()` in `browser-publish.mjs`, same rules as `heartbeatFor()`):
 
-- **up** on a publication or "already published today" (also from an `--any-time` run);
+- **up** on a publication or "already published today" (also from an `--any-time` run), and on
+  every run of a day that is not a property day (`off-day`: TikTok Mon, Wed, Fri, Sat; LinkedIn
+  Mon, Wed);
 - **down at once** while the channel is blocked by an `uncertain` post (no retry can clear it; also
   from an `--any-time` run);
 - **down when the day's last run has no post**: a run that ENDED at or after the last timer time
@@ -69,12 +73,18 @@ both channels sat blocked for 18 days with the alerts only in `<channel>/alerts.
 
 ## What gets posted
 
-`scripts/social/browser-publish.mjs <tiktok|linkedin>` picks one item per channel per day
-(`lib/browser-daily.mjs`):
+`scripts/social/browser-publish.mjs <tiktok|linkedin>` picks one item per channel per property
+day (`lib/browser-daily.mjs`):
 
-- **Property every day** (owner, 2026-10-21: "posting properties all the time"; until then property
-  on odd days and education on even days). Education is only the fallback when no property is
-  eligible; if neither has anything, the run records `skipped-nothing-eligible` once and exits 0.
+- **Property days only** (owner, 2026-12-08). The property policy's `days` (`["sun","tue","thu"]`)
+  holds here too. On any other day a run stops right after the window check, before the lock,
+  the ledger and the catalogue, logs `<channel>: not a property day (Riyadh Mon); no post` and
+  returns `off-day`; there is no education fallback that day. LinkedIn also keeps its own
+  Sun–Thu rule, so it posts Sun, Tue and Thu. `--any-time` ignores the day as it ignores the window.
+- **Property on every posting day** (owner, 2026-10-21: "posting properties all the time"; until
+  then property on odd days and education on even days). Education is only the fallback when no
+  property is eligible; if neither has anything, the run records `skipped-nothing-eligible` once
+  and exits 0.
 - **Property:** the live `social-catalogue.json` and `marketing/daily/property-reviews.json`
   through the same `chooseProperty()` / `eligibility()` as the Instagram/Facebook daily posts:
   fingerprinted listing facts, the advertiser fingerprint, approved frames, the review's
@@ -363,9 +373,9 @@ node scripts/social/browser-publish.mjs linkedin --dry-run --any-time --kind edu
 node scripts/social/browser-publish.mjs tiktok                               # live (inside the window)
 ```
 
-`--dry-run` writes nothing to the ledger. `--any-time` ignores the window (a live run with it
-posts now). `--kind property|education` forces a kind (no fallback). `BONA_DATA` moves the data
-directory; `BONA_CDP_URL`, `BONA_UPLOAD_DIR_WSL` / `BONA_UPLOAD_DIR_WIN` override the browser
+`--dry-run` writes nothing to the ledger. `--any-time` ignores the window and the property days
+(a live run with it posts now). `--kind property|education` forces a kind (no fallback).
+`BONA_DATA` moves the data directory; `BONA_CDP_URL`, `BONA_UPLOAD_DIR_WSL` / `BONA_UPLOAD_DIR_WIN` override the browser
 endpoint and the staging folder (defaults: Bona's own Chrome `http://localhost:9230`, started by
 `ops/systemd/bona-chrome.sh` of the same checkout).
 
