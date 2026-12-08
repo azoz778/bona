@@ -18,6 +18,10 @@
         "en": "FAL brokerage licence 1100313556 is not the same thing as the advertising licence a Saudi property advert must carry.",
         "ar": "رخصة فال للوساطة رقم 1100313556 ليست هي ترخيص الإعلان الذي يجب أن يحمله كل إعلان عقاري في السعودية."
       },
+      "metaDescription": {
+        "en": "Bona works through its REGA-licensed broker, Abdulaziz Zaidan (FAL 1100313556). A property advert may also need its own advertising licence. How to check.",
+        "ar": "تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (فال 1100313556)، وقد يحتاج الإعلان العقاري أيضاً ترخيص إعلان مستقلاً. تعرّف على طريقة التحقق من رخصة الوسيط."
+      },
       "body": {
         "en": [
           "Yes. Bona holds REGA brokerage licence (FAL) number 1100313556 and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.",
@@ -67,6 +71,10 @@
       "description": {
         "en": "Bona does not value homes. Valuation in Saudi Arabia belongs to a TAQEEM-accredited valuer, not a brokerage.",
         "ar": "بونا لا تقيّم المنازل. تقييم العقار في السعودية لمقيّم معتمد من تقييم، لا للوساطة."
+      },
+      "metaDescription": {
+        "en": "Every sale price on this site is the seller's asking price. Bona does not value homes: valuation in Saudi Arabia belongs to a TAQEEM-accredited valuer.",
+        "ar": "كل سعر بيع في هذا الموقع هو السعر الذي يطلبه البائع. بونا لا تقيّم المنازل، فالتقييم في السعودية لمقيّم معتمد من الهيئة السعودية للمقيّمين المعتمدين."
       },
       "body": {
         "en": [
