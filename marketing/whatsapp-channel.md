@@ -160,7 +160,7 @@ to two to four lines — a broadcast that has to be scrolled is one nobody reads
 > الترخيص يعني أن دفعاتك تذهب إلى حساب ضمان مرتبط بنسب الإنجاز، لا إلى المطوّر مباشرة.
 > ونُطلعك على الترخيص لكل مشروع نمثّله.
 >
-> Off-plan: always ask for the Wafi licence. We show you ours.
+> Off-plan: always ask for the Wafi licence. We show you the project's licence.
 
 ---
 

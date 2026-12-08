@@ -255,7 +255,11 @@ test('the notes restate cited answers, and llms.txt says when to use the site', 
   assert.match(article.html, /href="\/faq\/#licence"/);
   const ar = page('/ar/journal/non-saudi-ownership-jeddah/');
   assert.equal(ar.dir, 'rtl');
-  assert.match(ar.h1, /النطاقات الرسمية/);
+  assert.match(ar.h1, /غير السعودي/);
+  // The note once said a non-Saudi could buy "only" inside the zones; Art. 2(3) gives a legal resident one home
+  // outside them (owner 2026-12-08), so neither title may say "only" again.
+  assert.doesNotMatch(ar.h1, /فقط/);
+  assert.doesNotMatch(page('/journal/non-saudi-ownership-jeddah/').h1, /\bonly\b/i);
   const llms = readFileSync(path.join(dist, 'llms.txt'), 'utf8');
   assert.match(llms, /## When to use Bona/);
   assert.match(llms, /Do not use this site for a valuation/);
@@ -445,6 +449,29 @@ test('Organization sameAs lists only verified, live profiles', () => {
   assert.ok(Array.isArray(org.sameAs) && org.sameAs.includes('https://www.instagram.com/bonarealestatesa/'));
   for (const u of org.sameAs) {
     assert.ok(/^https:\/\/(www\.instagram\.com\/bonarealestatesa\/|www\.tiktok\.com\/@bonarealestatesa|www\.linkedin\.com\/company\/bonarealestate\/|www\.facebook\.com\/1245646955305748|wa\.me\/966576267694)$/.test(u), `unverified profile in sameAs: ${u}`);
+  }
+});
+
+// The FAL brokerage licence is the founder's personal licence, not Bona's (owner 2026-12-08): the graph must
+// not credit it to the organisation on any page, and the founder Person keeps it.
+test('the FAL licence is credited to the founder Person, never to the Bona organisation', () => {
+  const site = JSON.parse(readFileSync(path.join(root, 'src', 'data', 'site.json'), 'utf8'));
+  const about = JSON.parse(readFileSync(path.join(root, 'src', 'data', 'about.json'), 'utf8'));
+  const fal = about.team?.[0]?.licence ?? site.advertiser?.fal ?? site.licences.fal;
+  assert.ok(fal, 'no FAL number in about.json or site.json');
+  for (const p of pages) {
+    for (const org of nodesOf(p, 'RealEstateAgent')) {
+      assert.equal(org.hasCredential, undefined, `${p.route}: the organisation carries a credential`);
+      const ids = [org.identifier ?? []].flat();
+      assert.ok(!ids.some((i) => /FAL/i.test(String(i?.propertyID ?? '')) || String(i?.value ?? '') === String(fal)),
+        `${p.route}: the organisation carries the FAL number as an identifier`);
+    }
+  }
+  for (const route of ['/', '/ar/']) {
+    const [person] = nodesOf(page(route), 'Person');
+    assert.ok(person, `${route}: no founder Person node`);
+    assert.equal(person.hasCredential?.identifier, String(fal), `${route}: the founder Person lost the FAL credential`);
+    assert.equal(person.hasCredential?.credentialCategory, 'license');
   }
 });
 

@@ -152,9 +152,11 @@ site is the deep version.
 1. *Is Bona licensed?* → Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556),
    verifiable on rega.gov.sa.
 2. *Can a non-Saudi buy through you in Jeddah?* → Under the law in force since 22 January 2026, a non-Saudi
-   may own within the zones set by the Council of Ministers, and a legal resident may also own one home for
-   their own residence outside them (not in Makkah or Madinah). Whether a specific property qualifies depends
-   on its deed — send the reference and we will check it. We do not give legal advice; confirm with REGA.
+   may own within the zones set by the Council of Ministers, and a non-Saudi individual legally resident in the
+   Kingdom may also own one home for their own residence outside them, as the implementing regulations specify
+   (not in Makkah or Madinah, where ownership through the zone route is limited to Muslim individuals). Whether
+   a specific property qualifies depends on its deed — send the reference and we will check it. We do not give
+   legal advice; confirm with REGA.
 3. *Do you charge for a viewing?* → No. Viewings are by appointment, Sunday–Thursday.
 4. *Do you value properties?* → No. Valuation is a TAQEEM-accredited profession; we refer you to an
    accredited valuer.
@@ -304,15 +306,18 @@ front-loaded, because GBP truncates at roughly 150 characters behind a "Read mor
 
 **EN**
 > Can a non-Saudi buy in Jeddah? Since 22 January 2026, the Law of Real Estate Ownership by Non-Saudis lets a
-> non-Saudi own within the geographic zones set by the Council of Ministers, and lets a legal resident own one
-> home for their own residence outside them (Makkah and Madinah excepted). Whether one particular home
+> non-Saudi own within the geographic zones set by the Council of Ministers, and lets an individual legally
+> resident in the Kingdom own one home for their own residence outside them, as the implementing regulations
+> specify. In Makkah and Madinah the one-home route does not apply, and ownership through the zone route is
+> limited to Muslim individuals. Whether one particular home
 > qualifies depends on the official zones and on the buyer, so for any specific property we will check it for
 > you before you spend an afternoon on it. We do not give legal advice: confirm with REGA before you decide.
 
 **AR**
 > هل يستطيع غير السعودي الشراء في جدة؟ منذ 22 يناير 2026 يجيز نظام تملّك غير السعوديين للعقار لغير السعودي
-> التملّك داخل النطاقات الجغرافية التي يحددها مجلس الوزراء، ويجيز للمقيم نظاماً تملّك عقار واحد لسكنه خارجها
-> (باستثناء مكة المكرمة والمدينة المنورة). أما إن كان منزل بعينه مؤهلاً فيتوقف على النطاقات الرسمية وعلى وضع
+> التملّك داخل النطاقات الجغرافية التي يحددها مجلس الوزراء، ويجيز للفرد المقيم في المملكة إقامة نظامية تملّك عقار
+> واحد لسكنه خارجها وفق ما تحدده اللائحة التنفيذية. ولا ينطبق ذلك في مكة المكرمة والمدينة المنورة، حيث يقتصر
+> التملّك عبر مسار النطاقات على الأفراد المسلمين. أما إن كان منزل بعينه مؤهلاً فيتوقف على النطاقات الرسمية وعلى وضع
 > المشتري، ولذلك نتحقق منه لك قبل أن تصرف فيه بعد ظهر يوم. ولا نقدّم استشارات قانونية، فتحقّق لدى الهيئة العامة
 > للعقار قبل أن تقرر.
 
@@ -356,8 +361,10 @@ front-loaded, because GBP truncates at roughly 150 characters behind a "Read mor
 
 ## 9. Compliance notes (Saudi)
 
-- Every property advertisement in Saudi Arabia needs its own **advertising licence number** tied to the deed
-  and to the broker. Do not post a specific property with a price to GBP until that property has one.
+- A property advertisement in Saudi Arabia usually needs its own **advertising licence number** tied to the
+  deed and to the broker (narrow exemptions exist, for example when the advertiser is licensed to market an
+  entire project, such as an off-plan sale). Do not post a specific property with a price to GBP until that
+  property has one.
   "Price on request" is always safe.
 - **Never post a valuation, a market forecast, or "prices are rising" language.** Describe the home, not the
   market. Valuation is TAQEEM's regulated territory.

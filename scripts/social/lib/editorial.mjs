@@ -82,11 +82,11 @@ export const EDITORIAL = [
   {
     id: 'edu-ad-licence', pillar: 'education', format: 'story-card',
     title: { ar: 'ترخيص الإعلان العقاري', en: 'The advertising licence' },
-    ar: 'كل إعلان عقاري نظامي\nيحمل رقم ترخيص',
-    en: 'Every lawful property ad\ncarries a licence number',
+    ar: 'الإعلان العقاري النظامي\nيحمل عادةً رقم ترخيص',
+    en: 'A lawful property ad usually\ncarries a licence number',
     caption: {
-      ar: 'في السعودية، الإعلان عن عقار للبيع أو للإيجار يحتاج ترخيص إعلان عقاري صادر عن الهيئة العامة للعقار، ويُذكر رقمه في الإعلان نفسه.\n\nقبل أن تتواصل مع أي إعلان: ابحث عن الرقم. وجوده يعني أن العقار موثّق وأن المعلن معروف للجهة المنظّمة.\n\nنعمل عبر وسيط مرخّص — رقم فال في البايو — وكل إعلان عقار لدينا يحمل رقم ترخيصه.',
-      en: 'In Saudi Arabia, advertising a property for sale or rent requires an advertising licence from the Real Estate General Authority (REGA), and the licence number must appear in the advert itself.\n\nBefore you contact any listing: look for the number. Its presence means the property is documented and the advertiser is known to the regulator.\n\nWe work through a licensed broker — FAL number in bio — and every property advert we publish carries its licence number.',
+      ar: 'في السعودية، يحتاج الإعلان عن عقار للبيع أو للإيجار عادةً إلى ترخيص إعلان عقاري صادر عن الهيئة العامة للعقار، ويُذكر رقمه في الإعلان نفسه. وثمة استثناءات محدودة، كأن يكون المعلن مرخّصاً بتسويق المشروع العقاري كاملاً، مثل البيع على الخارطة.\n\nقبل أن تتواصل مع أي إعلان: ابحث عن الرقم. وجوده يعني أن العقار موثّق وأن المعلن معروف للجهة المنظّمة.\n\nنعمل عبر وسيط مرخّص — رقم فال في البايو — وكل إعلان عقار لدينا يحمل رقم ترخيصه.',
+      en: 'In Saudi Arabia, an advert for a property for sale or rent usually needs an advertising licence from the Real Estate General Authority (REGA), and its number then appears in the advert itself. There are narrow exemptions, for example when the advertiser is licensed to market an entire project, such as an off-plan sale.\n\nBefore you contact any listing: look for the number. Its presence means the property is documented and the advertiser is known to the regulator.\n\nWe work through a licensed broker — FAL number in bio — and every property advert we publish carries its licence number.',
     },
     tags: 'edu',
   },
