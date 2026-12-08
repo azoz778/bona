@@ -263,21 +263,34 @@ test('the notes restate cited answers, and llms.txt says when to use the site', 
   assert.equal(line.match(/^- \[([^\]]+)\]\(/)?.[1], article.h1);
 });
 
-test('every fixed page has a search description of 100–160 characters', () => {
+test('every fixed page has a search description of 100–155 characters', () => {
   // Bing Webmaster (2026-12-08) flagged 13 category, contact and journal pages as "meta description too
-  // short": they reused a one-line visible intro of 53–99 characters. Listing pages are left out here because
-  // their description comes from listing data the intake writes, and a data edit must never fail a deploy.
-  const sections = new Set(['for-sale', 'for-rent', 'off-plan', 'international', 'houses', 'apartments', 'land', 'buildings']);
-  const isListing = (route) => {
-    const m = route.match(/^\/(?:ar\/)?properties\/([^/]+)\/$/);
-    return Boolean(m) && !sections.has(m[1]);
-  };
-  const fixed = indexable.filter((p) => !isListing(p.route));
+  // short": they reused a one-line visible intro of 53–99 characters. Single listing pages (<body data-listing>)
+  // are left out because their description comes from listing data the intake writes, and a data edit must
+  // never fail a deploy. 155 is the cap metaDescription() cuts at, so a longer string would ship with "…".
+  const fixed = indexable.filter((p) => !/<body[^>]*\sdata-listing="/.test(p.html));
   assert.ok(fixed.length >= 30, `expected at least 30 fixed pages, found ${fixed.length}`);
   const bad = fixed
-    .filter((p) => !p.description || p.description.length < 100 || p.description.length > 160)
+    .filter((p) => !p.description || p.description.length < 100 || p.description.length > 155)
     .map((p) => `${p.route} (${p.description?.length ?? 0} chars)`);
-  assert.deepEqual(bad, [], `descriptions outside 100–160 characters: ${bad.join(', ')}`);
+  assert.deepEqual(bad, [], `descriptions outside 100–155 characters: ${bad.join(', ')}`);
+});
+
+test('every property index description is 100–155 characters, including indexes not built today', () => {
+  // /properties/buildings/ (and any other kind or category index) is built as soon as the intake publishes a
+  // listing of that kind, so its description is checked from the source copy, not only from dist/.
+  const src = readFileSync(path.join(root, 'src/lib/i18n.ts'), 'utf8');
+  const keys = ['propertiesMetaDesc', 'forSaleMetaDesc', 'forRentMetaDesc', 'offPlanMetaDesc', 'internationalMetaDesc',
+    'housesPageMetaDesc', 'apartmentsPageMetaDesc', 'landPageMetaDesc', 'buildingsPageMetaDesc'];
+  const page = readFileSync(path.join(root, 'src/components/pages/PropertiesPage.astro'), 'utf8');
+  for (const key of keys) {
+    const m = src.match(new RegExp(`^  ${key}: s\\('([^']*)', '([^']*)'\\),$`, 'm'));
+    assert.ok(m, `${key} is missing from src/lib/i18n.ts`);
+    for (const [lang, text] of [['en', m[1]], ['ar', m[2]]]) {
+      assert.ok(text.length >= 100 && text.length <= 155, `${key} (${lang}) is ${text.length} chars`);
+    }
+    assert.ok(page.includes(`ui.${key}`), `PropertiesPage.astro does not use ui.${key}`);
+  }
 });
 
 test('the homepage meta description fits a conventional snippet and keeps the positioning', () => {

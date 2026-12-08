@@ -20,7 +20,7 @@ const copy = {
 } as const;
 const kindCopy = {
   house: { title: ui.housesPageTitle, intro: ui.housesPageIntro, meta: ui.housesPageMetaDesc }, apartment: { title: ui.apartmentsPageTitle, intro: ui.apartmentsPageIntro, meta: ui.apartmentsPageMetaDesc },
-  land: { title: ui.landPageTitle, intro: ui.landPageIntro, meta: ui.landPageMetaDesc }, building: { title: ui.buildingsPageTitle, intro: ui.buildingsPageIntro, meta: ui.buildingsPageIntro },
+  land: { title: ui.landPageTitle, intro: ui.landPageIntro, meta: ui.landPageMetaDesc }, building: { title: ui.buildingsPageTitle, intro: ui.buildingsPageIntro, meta: ui.buildingsPageMetaDesc },
 } as const;
 const title = kind ? t(kindCopy[kind].title, locale) : all ? t(ui.properties, locale) : t(copy[category!].title, locale);
 const intro = kind ? t(kindCopy[kind].intro, locale) : all ? t(ui.propertiesIntro, locale) : t(copy[category!].intro, locale);
