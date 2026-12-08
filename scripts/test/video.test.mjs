@@ -10,7 +10,7 @@ import { spawnSync } from 'node:child_process';
 import { REPO_ROOT } from '../social/lib/fonts.mjs';
 import { FFMPEG, FFPROBE } from '../social/lib/util.mjs';
 import {
-  captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256, spokenText, timeline,
+  captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256, spokenText, stripComments, timeline,
 } from '../social/lib/video-script.mjs';
 import {
   MAX_AUDIO_BYTES, assertAllowed, elevenLabsEngine, loadApiKey, makeEngine, parseKeyFile, readCapped, redact,
@@ -544,8 +544,8 @@ test('a render that would be too long is refused before any picture work, naming
 test('approve-video binds to the video the owner watched: --mp4-sha256 is required and must match', () => {
   const fx = approvalFixture();
   try {
-    assert.throws(() => approveFx(fx, { mp4Sha256: undefined }), /--mp4-sha256 is required/);
-    assert.throws(() => approveFx(fx, { mp4Sha256: 'abc' }), /--mp4-sha256 is required/);
+    assert.throws(() => approveFx(fx, { mp4Sha256: undefined }), /--watched <file> or --mp4-sha256 is required/);
+    assert.throws(() => approveFx(fx, { mp4Sha256: 'abc' }), /--watched <file> or --mp4-sha256 is required/);
     // the owner watched another render: a different hash than the one on disk
     assert.throws(() => approveFx(fx, { mp4Sha256: 'f'.repeat(64) }), /not the one you watched/);
     // the file on disk was swapped AND render.json rewritten to match: the watched hash still refuses it
@@ -727,4 +727,139 @@ test('layout is checked before any paid voice call', async () => {
     await assert.rejects(renderVideo({ scriptFile: file, outDir: path.join(dir, 'out'), engine, now: NOW }), /shorten line 1|lines at/);
     assert.deepEqual(calls, [], 'no voice call was made');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- round-2 review fixes (PR #123) ----------
+test('approve-video --watched hashes the file the reviewer watched; a re-render after watching is refused', () => {
+  const fx = approvalFixture();
+  try {
+    const dir = path.dirname(fx.renderFile);
+    const copy = path.join(fx.root, 'watched-copy.mp4');
+    fs.copyFileSync(path.join(dir, 'video.mp4'), copy);          // the reviewer's copy
+    // a re-render lands (video.mp4 AND render.json both describe the replacement) before approval
+    fs.writeFileSync(path.join(dir, 'video.mp4'), Buffer.from('replacement render'));
+    const swapped = { ...fx.render, video: { ...fx.render.video, sha256: fileSha256(path.join(dir, 'video.mp4')), bytes: 18 } };
+    fs.writeFileSync(fx.renderFile, JSON.stringify(swapped));
+    assert.throws(() => approve({ render: fx.renderFile, watched: copy, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() }), /not the one you watched/);
+    // with the original package, the watched copy is accepted, and the two ways must agree
+    fs.writeFileSync(path.join(dir, 'video.mp4'), Buffer.from('fixture mp4 bytes'));
+    fs.writeFileSync(fx.renderFile, JSON.stringify(fx.render));
+    assert.throws(() => approve({ render: fx.renderFile, watched: copy, mp4Sha256: 'e'.repeat(64), reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() }), /disagree/);
+    assert.throws(() => approve({ render: fx.renderFile, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() }), /--watched <file> or --mp4-sha256 is required/);
+    const r = approve({ render: fx.renderFile, watched: copy, reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir, now: NOW.toISOString() });
+    assert.equal(r.approval.mp4Sha256, fx.render.video.sha256);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('--channels with nothing in it is refused, and buildApproval refuses an empty list', () => {
+  const fx = approvalFixture();
+  try {
+    const r = spawnSync(process.execPath, [path.join(REPO_ROOT, 'scripts/social/approve-video.mjs'), '--render', fx.renderFile, '--reviewer', 'x', '--mp4-sha256', 'a'.repeat(64), '--channels', ','], { encoding: 'utf8' });
+    assert.match(r.stderr, /--channels needs at least one channel/);
+    assert.throws(() => buildApproval({ render: fx.render, reviewer: 'x', now: NOW, channels: [], policy }), /at least one channel/);
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('FAL claim lint, round 2: possessives with FAL/REGA, holds/has/is licensed, الشركة المرخصة, and the honest wording stays clean', () => {
+  const claims = ['Bona’s FAL licence', "Bona's REGA licence", 'Bona holds the FAL licence', 'Bona has a licence', 'Bona is licensed', 'Bona is a licensed brokerage', 'بونا الشركة المرخصة', 'رخصة بونا العقارية'];
+  for (const c of claims) {
+    const s = clone(A); s.lines[1].ar = c; s.lines[1].en = c;
+    assert.ok(has(problems(s), /claims Bona holds a licence/), c);
+  }
+  for (const ok of ['Bona works through its licensed broker Abdulaziz Zaidan (FAL 1100313556)', 'تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان']) {
+    const s = clone(A); s.lines[1].en = ok; s.lines[1].ar = 'رخصة الوساطة العقارية في السعودية اسمها «فال».';
+    assert.ok(!has(problems(s), /claims Bona holds a licence/), ok);
+  }
+  // the policy's own broker line and the composed caption are checked too
+  const badLead = clone(policy); badLead.brokerLead.en = 'Bona holds the FAL licence. Bona works';
+  assert.ok(policyProblems(badLead, site).some((x) => /claims Bona holds a licence/.test(x)));
+  assert.ok(scriptProblems(A, { policy: badLead, quotes: false }).some((x) => /composed caption en: claims/.test(x)));
+  const badAr = clone(policy); badAr.brokerLead.ar = 'بونا الشركة المرخصة وتعمل';
+  assert.ok(policyProblems(badAr, site).some((x) => /policy broker line \(ar\)/.test(x)));
+  assert.deepEqual(policyProblems(policy, site), []);
+});
+
+test('a cited .mjs entry that was commented out no longer validates', () => {
+  const root = sourceRoot();
+  try {
+    const ref = { ref: 'scripts/social/lib/editorial.mjs#DISTRICT_NOTES.obhur', quote: 'الساحل شمال جدة' };
+    const q = () => quoteProblems({ lines: [{ sources: [ref] }] }, root);
+    assert.deepEqual(q(), []);
+    const ed = path.join(root, 'scripts/social/lib/editorial.mjs');
+    const original = fs.readFileSync(ed, 'utf8');
+    const m = /\n  obhur: \{[^}]*\},/.exec(original);
+    assert.ok(m);
+    fs.writeFileSync(ed, original.replace(m[0], m[0].split('\n').map((l) => (l ? `  // ${l.trim()}` : l)).join('\n')));
+    assert.ok(q().length > 0, 'line-commented entry');
+    fs.writeFileSync(ed, original.replace(m[0], `\n  /* ${m[0].trim()} */`));
+    assert.ok(q().length > 0, 'block-commented entry');
+    // comment markers inside string literals are left alone
+    assert.equal(stripComments("const a = 'http://x'; // gone\nconst b = \"/* keep */\";").trim(), "const a = 'http://x'; \nconst b = \"/* keep */\";");
+  } finally { fs.rmSync(root, { recursive: true, force: true }); }
+});
+
+test('a symlink that points into RAM is refused for the render folder and the approved folder', () => {
+  const link = path.join(SCRATCH, `ramlink-${process.pid}`);
+  fs.rmSync(link, { force: true });
+  fs.symlinkSync(os.tmpdir(), link);
+  try {
+    assert.throws(() => assertNotRam(path.join(link, 'sub', 'deeper')), /is RAM here|RAM here/);
+    assert.throws(() => assertNotRam(link), /RAM/);
+    const fx = approvalFixture();
+    try {
+      assert.throws(() => approve({ render: fx.renderFile, mp4Sha256: fx.render.video.sha256, reviewer: 'x', root: fx.root, approvedDir: path.join(link, 'approved'), now: NOW.toISOString() }), /RAM/);
+    } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+    assert.doesNotThrow(() => assertNotRam(path.join(SCRATCH, 'fine', 'x')));
+  } finally { fs.rmSync(link, { force: true }); }
+});
+
+test('eligibility returns a reason (never throws) for valid JSON with a bad shape', () => {
+  const fx = approvalFixture();
+  try {
+    approveFx(fx);
+    const sf = path.join(fx.root, 'marketing/video/scripts', `${A.id}.json`);
+    for (const bad of [{ ...A, lines: {} }, { ...A, lines: [null] }, { ...A, caption: 5 }, []]) {
+      fs.writeFileSync(sf, JSON.stringify(bad));
+      const e = videoEligibility(A.id, { root: fx.root, now: NOW, approvedDir: fx.approvedDir });
+      assert.equal(e.ok, false);
+      assert.ok(e.reasons.some((r) => r.code === 'script_invalid' || r.code === 'quote_missing'), JSON.stringify(e.reasons));
+    }
+  } finally { fs.rmSync(fx.root, { recursive: true, force: true }); }
+});
+
+test('speech lint folds full-width letters and digits; hashtag lint refuses ids, price-like numbers and the FAL number', () => {
+  const s = clone(A); s.lines[0].say = 'ＢＯＮＡ يعمل';
+  assert.ok(has(problems(s), /Latin letters/));
+  const d = clone(A); d.lines[0].say = 'الرقم １１００';
+  assert.ok(has(problems(d), /digit/));
+  for (const tag of ['#BONA-W022', '#1100313556', '#٢٠٠٠٠٠٠ريال', '#2000000', '#2m']) {
+    const h = clone(A); h.caption.hashtags = ['#بونا', tag];
+    assert.ok(has(problems(h), /hashtag/), tag);
+  }
+  const ok = clone(A);
+  assert.ok(!has(problems(ok), /hashtag/));
+});
+
+test('smoke: a render takes render.lock, leaves an immutable snapshot, writes render.json last and cleans .part files', { skip: haveFfmpeg ? false : 'ffmpeg not installed' }, async () => {
+  const out = fs.mkdtempSync(path.join(SCRATCH, 'lock-'));
+  const engine = { name: 'fake', async synth(text, wav) { fs.writeFileSync(wav, silentWav([...text].length * 0.07)); return {}; } };
+  try {
+    // a held lock refuses a second render and names the holder
+    fs.writeFileSync(path.join(out, 'render.lock'), JSON.stringify({ pid: 4242, startedAt: new Date(Date.now() - 5000).toISOString() }));
+    await assert.rejects(renderVideo({ scriptFile: SCRIPT_A, outDir: out, engine, now: NOW }), /another render holds .*render\.lock: pid 4242, started .* s ago\)\. .*by hand/);
+    fs.rmSync(path.join(out, 'render.lock'));
+    const r = await renderVideo({ scriptFile: SCRIPT_A, outDir: out, engine, now: NOW });
+    assert.equal(fs.existsSync(path.join(out, 'render.lock')), false, 'lock released');
+    const snap = path.join(out, r.video.snapshot);
+    assert.match(r.video.snapshot, /^snapshots\/[0-9a-f]{12}\.mp4$/);
+    assert.equal(fileSha256(snap), r.video.sha256);
+    assert.deepEqual(fs.readdirSync(out).filter((f) => f.endsWith('.part')), []);
+    assert.deepEqual(fs.readdirSync(path.join(out, 'snapshots')).filter((f) => f.endsWith('.part')), []);
+    // an old manifest is removed while a new render runs, and the lock is released after a failure
+    const bad = clone(A); bad.lines[0].ar = 'كلمة '.repeat(60); bad.lines[0].say = 'كلمة';
+    const badFile = path.join(out, `${A.id}.json`);
+    fs.writeFileSync(badFile, JSON.stringify(bad));
+    await assert.rejects(renderVideo({ scriptFile: badFile, outDir: out, engine, now: NOW }), /lines at|shorten/);
+    assert.equal(fs.existsSync(path.join(out, 'render.lock')), false, 'lock released after a failed render');
+  } finally { fs.rmSync(out, { recursive: true, force: true }); }
 });

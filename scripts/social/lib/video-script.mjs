@@ -39,8 +39,17 @@ const MONEY = /\bprice|\bprices\b|\bcost\b|السعر|سعر|أسعار|ريال
 const AREA = /م²|متر مربع|أمتار مربعة|\bm²|\bm2\b|\bsqm\b|sq\.?\s?m\b|square met/i;
 const BONA_ID = /\bBONA-[A-Z0-9]+/i;
 const AD_LICENCE_EXPLAINED = /ترخيص (?:الإعلان|إعلان)|رخصة (?:الإعلان|إعلان)|ترخيص إعلاني|رخصة إعلانية|\bad(?:vert(?:ising)?)? licen[cs]e|licen[cs]e per ad|per-ad/i;
-// Matched on flat() text: no diacritics, straight apostrophe, ASCII digits.
-const FAL_CLAIM = /رخصة بونا|ترخيص بونا|بونا (?:(?:شركة|وساطة|مكتب|منشأة|مؤسسة) )?(?:عقارية )?مرخص[ةه]|Bona'?s licen[cs]e|Bona (?:holds|is a licensed)/i;
+// Matched on flat() text: no diacritics, straight apostrophe, ASCII digits. A blocklist: the owner's
+// watch-and-listen review is the real gate. The honest wording ("works through its licensed broker ...")
+// must never match.
+const FAL_CLAIM = new RegExp([
+  'رخصة بونا', 'ترخيص بونا',
+  // Arabic: "Bona (the) (real-estate) company/brokerage ... licensed", but not "Bona works through its licensed broker".
+  'بونا (?!عبر\\b)(?:(?!وسيط)\\S+ ){0,2}?(?:ال)?مرخص[ةه]',
+  "Bona'?s (?:(?:FAL|REGA|brokerage|broker|real estate|company|agency|own) )*licen[cs]e",
+  'Bona (?:holds|has|owns|carries|possesses|obtained|got)\\b[^.]{0,40}licen[cs]',
+  'Bona,? (?:is|are|was|being|a|an|the) (?:\\w+ ){0,2}licen[cs]ed',
+].join('|'), 'i');
 const FAL_NUMBER = /1100313556/;
 const BROKER_NAME = /عبدالعزيز زيدان|Abdulaziz Zaidan/;
 
@@ -86,6 +95,33 @@ function findJson(node, frag) {
 }
 
 /**
+ * Source text with JS comments removed (string literals are kept intact), so a cited entry that was
+ * commented out no longer counts as present.
+ */
+export function stripComments(src) {
+  let out = '', i = 0, q = null;
+  while (i < src.length) {
+    const c = src[i], n = src[i + 1];
+    if (q) {
+      out += c;
+      if (c === '\\') { out += n ?? ''; i += 2; continue; }
+      if (c === q) q = null;
+      i++;
+    } else if (c === '/' && n === '/') {
+      while (i < src.length && src[i] !== '\n') i++;
+    } else if (c === '/' && n === '*') {
+      const e = src.indexOf('*/', i + 2);
+      i = e < 0 ? src.length : e + 2;
+      out += ' ';
+    } else {
+      if (c === "'" || c === '"' || c === '`') q = c;
+      out += c; i++;
+    }
+  }
+  return out;
+}
+
+/**
  * The text a `ref` points at. `file#fragment`: a JSON item (by dotted key, `id` or `slug`) or, in a
  * .mjs file, the block that starts at `id: 'fragment'`, `fragment:` or `const fragment =`. A quote
  * must sit inside that block, so an edit to the cited item (not just anywhere in the file) breaks it.
@@ -105,7 +141,7 @@ export function resolveSource(ref, root = REPO_ROOT) {
   // A dotted ref (DISTRICT_NOTES.obhur) finds the parent block first, then the child inside it, so a
   // renamed parent or a child that moved to another object is no longer found.
   const segs = frag.split('.');
-  let block = body;
+  let block = stripComments(body);
   segs.forEach((seg, i) => {
     const anchor = seg.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const m = new RegExp(`(?:\\bid:\\s*'${anchor}'|\\b${anchor}\\s*[:=])`).exec(block);
@@ -129,8 +165,8 @@ export function quoteProblems(script, root = REPO_ROOT) {
       if (!norm(text).includes(norm(s.quote))) problems.push(`${where}: quote not found in ${s.ref}: «${String(s.quote).slice(0, 60)}»`);
     }
   };
-  (script.lines ?? []).forEach((l, i) => check(`line ${i + 1}`, l.sources));
-  check('caption', script.caption?.sources);
+  if (Array.isArray(script.lines)) script.lines.forEach((l, i) => check(`line ${i + 1}`, Array.isArray(l?.sources) ? l.sources : []));
+  check('caption', Array.isArray(script.caption?.sources) ? script.caption.sources : []);
   return problems;
 }
 
@@ -147,6 +183,10 @@ export function policyProblems(policy, site) {
       if (!p.includes(site.licences.fal)) out.push(`policy.brokerPhrase.${lang} must carry the FAL number`);
       if (!p.includes(site.advertiser.name[lang])) out.push(`policy.brokerPhrase.${lang} must name the broker (${site.advertiser.name[lang]})`);
     }
+  }
+  for (const lang of ['ar', 'en']) {
+    const line = flat(`${policy.brokerLead?.[lang] ?? ''} ${policy.brokerPhrase?.[lang] ?? ''}.`);
+    if (FAL_CLAIM.test(line)) out.push(`policy broker line (${lang}) claims Bona holds a licence`);
   }
   if (!policy.disclosure?.ar || !policy.disclosure?.en) out.push('policy.disclosure needs ar and en');
   return out;
@@ -173,6 +213,10 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
   need(Array.isArray(script.lines) && script.lines.length >= 3 && script.lines.length <= 10, 'lines: 3 to 10 lines expected');
   need(script.caption?.ar && script.caption?.en, 'caption needs ar and en');
   need(Array.isArray(script.caption?.hashtags) && script.caption.hashtags.length > 0 && script.caption.hashtags.every((h) => /^#\S+$/.test(h)), 'caption.hashtags must be a non-empty list of #tags');
+  for (const h of script.caption?.hashtags ?? []) {
+    const f = flat(String(h).normalize('NFKC'));
+    if (BONA_ID.test(f.replace(/^#/, '')) || FAL_NUMBER.test(f) || /\d{3,}|\d+[km]\b/i.test(f) || MONEY.test(f)) p.push(`hashtag ${h}: an id, a price-like number or the FAL number`);
+  }
   need(Array.isArray(script.background) && script.background.length > 0, 'background must list at least one brand backdrop');
   const v = script.voice ?? {};
   if (!policy.tts?.allowed?.includes(v.engine)) p.push(`voice.engine "${v.engine}" is not allowed (policy.tts.allowed: ${(policy.tts?.allowed ?? []).join(', ')})`);
@@ -186,7 +230,7 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
     need(typeof l.ar === 'string' && l.ar.trim(), `line ${n}: ar is empty`);
     need(typeof l.en === 'string' && l.en.trim(), `line ${n}: en gloss is empty`);
     if (typeof l.ar !== 'string') return;
-    const speech = spokenText(l);
+    const speech = spokenText(l).normalize('NFKC');
     if (DIGIT.test(speech)) p.push(`line ${n}: the voice text has a digit; write the number in Arabic words in "say"`);
     if (URLISH.test(speech)) p.push(`line ${n}: the voice text has a URL; the voice never speaks one (use "say")`);
     if (/[A-Za-z]/.test(speech)) p.push(`line ${n}: the voice text has Latin letters (a URL, id or name); use "say"`);
@@ -222,6 +266,16 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
     if (MONEY.test(f)) p.push(`${where}: price or currency; this kind carries none`);
     if (AREA.test(f)) p.push(`${where}: a floor-area figure; this kind carries none`);
     if (AD_LICENCE_EXPLAINED.test(f)) p.push(`${where}: explains per-advert licences; that contradicts the owner's waiver (2026-10-05)`);
+  }
+  if (p.length === 0 || script.caption?.ar) {
+    try {
+      const c = composeCaption(script, policy);
+      for (const lang of ['ar', 'en']) {
+        const f = flat(c[lang]);
+        if (FAL_CLAIM.test(f)) p.push(`composed caption ${lang}: claims Bona holds a licence`);
+        if (FAL_NUMBER.test(f) && !BROKER_NAME.test(f)) p.push(`composed caption ${lang}: names the FAL number without the broker's name`);
+      }
+    } catch { /* a malformed policy is reported by policyProblems */ }
   }
   if (quotes) p.push(...quoteProblems(script, root));
   return p;

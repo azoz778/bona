@@ -15,6 +15,36 @@ import {
   KINDS, captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256,
 } from './video-script.mjs';
 
+/** The real path of `p`, resolving symlinks in the nearest existing ancestor (the rest does not exist yet). */
+export function realPathish(p) {
+  let cur = path.resolve(p);
+  const rest = [];
+  for (;;) {
+    let exists = true;
+    try { fs.lstatSync(cur); } catch { exists = false; }
+    if (exists) break;
+    rest.unshift(path.basename(cur));
+    const up = path.dirname(cur);
+    if (up === cur) break;
+    cur = up;
+  }
+  let real;
+  try { real = fs.realpathSync(cur); } catch { throw new Error(`cannot resolve ${cur} (a dangling symlink?)`); }
+  return path.join(real, ...rest);
+}
+
+/** /tmp, /dev/shm and os.tmpdir() are RAM on the dev PC: no renders or approved copies there, even through a symlink. */
+export function assertNotRam(dir) {
+  const candidates = [path.resolve(dir), realPathish(dir)];
+  const rams = new Set(['/tmp', '/dev/shm', '/run', path.resolve(os.tmpdir())]);
+  for (const r of [...rams]) { try { rams.add(fs.realpathSync(r)); } catch { /* absent */ } }
+  for (const d of candidates) {
+    for (const ram of rams) {
+      if (d === ram || d.startsWith(`${ram}${path.sep}`)) throw new Error(`refusing to use ${dir}: it is in ${ram}, which is RAM here; use a folder under your home directory`);
+    }
+  }
+}
+
 export const approvalsPath = (root = REPO_ROOT) => path.join(root, 'marketing', 'video', 'approvals.json');
 export const APPROVED_DIR = path.join(os.homedir(), 'bona-data', 'video', 'approved');
 export const DAY_MS = 86_400_000;
@@ -41,6 +71,7 @@ export function buildApproval({ render, reviewer, now, channels, policy }) {
     throw new Error('this render was made with a different voice or model than the policy pins; render it again');
   }
   const chosen = channels ?? policy.channels;
+  if (!Array.isArray(chosen) || chosen.length === 0) throw new Error('at least one channel is required');
   const bad = chosen.filter((c) => !policy.channels.includes(c));
   if (bad.length) throw new Error(`channel not in policy: ${bad.join(', ')}`);
   return {
@@ -106,13 +137,19 @@ export function videoEligibility(id, { approvals, root = REPO_ROOT, now = new Da
   if (pp.length) no('policy_invalid', pp.join(' | '));
   if (script) {
     if (!KINDS.includes(script.kind)) no('kind_unsupported', String(script.kind));
-    const lint = scriptProblems(script, { policy, root, quotes: false });
+    let lint = [];
+    try { lint = scriptProblems(script, { policy, root, quotes: false }); } catch (e) { lint = [`script has a bad shape: ${e.message}`]; }
     if (lint.length) no('script_invalid', lint.join(' | '));
-    const q = quoteProblems(script, root);
+    let q = [];
+    try { q = quoteProblems(script, root); } catch (e) { q = [`quotes could not be checked: ${e.message}`]; }
     if (q.length) no('quote_missing', q.join(' | '));
     if (scriptSha256(script) !== a.scriptSha256) no('script_changed');
     if (a.tts?.voiceId !== policy.tts?.voiceId || a.tts?.model !== policy.tts?.model || a.tts?.engine !== 'elevenlabs') no('voice_changed', `${a.tts?.voiceId}/${a.tts?.model}`);
-    if (!lint.length && captionSha256(composeCaption(script, policy)) !== a.captionSha256) no('caption_changed');
+    if (!lint.length) {
+      let cs = null;
+      try { cs = captionSha256(composeCaption(script, policy)); } catch { /* shape */ }
+      if (cs !== a.captionSha256) no('caption_changed');
+    }
   }
   const expires = Date.parse(a.reviewedAt) + a.validDays * DAY_MS;
   if (!(expires > new Date(now).getTime())) no('approval_expired', `${a.reviewedAt} + ${a.validDays} days`);

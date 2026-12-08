@@ -22,6 +22,7 @@ import { FFMPEG, FFPROBE } from './lib/util.mjs';
 import { REPO_ROOT } from './lib/fonts.mjs';
 import { makeEngine, DEFAULT_KEY_FILE } from './lib/tts.mjs';
 import { site } from './lib/listing.mjs';
+import { assertNotRam, fileSha256 } from './lib/video-approval.mjs';
 import {
   GAP, LEAD, captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, scriptProblems, scriptSha256, scriptStrings, sha256, spokenText, timeline,
 } from './lib/video-script.mjs';
@@ -29,13 +30,7 @@ import {
   PALETTE, assertInSafeArea, backdropPng, captionLayer, chromeLayer, endCard,
 } from './lib/video-cards.mjs';
 
-/** /tmp, /dev/shm and os.tmpdir() are RAM on the dev PC: no renders there. */
-export function assertNotRam(dir) {
-  const d = path.resolve(dir);
-  for (const ram of ['/tmp', '/dev/shm', '/run', path.resolve(os.tmpdir())]) {
-    if (d === ram || d.startsWith(`${ram}${path.sep}`)) throw new Error(`refusing to render into ${d}: ${ram} is RAM here; use a folder under your home directory`);
-  }
-}
+export { assertNotRam };
 
 export const RENDERS_DIR = path.join(os.homedir(), 'bona-data', 'video', 'renders');
 const FPS = 30;
@@ -113,7 +108,34 @@ function transcript({ script, tl, policy, caption, tts }) {
  * Render a script. Returns the render.json object (also written to outDir).
  * Test hooks: `engine` (fake TTS), `fetchImpl`, `ffmpeg`/`ffprobe`, `now`.
  */
-export async function renderVideo({
+/** One render at a time per output folder. Creates render.lock (O_EXCL); a second render refuses and says who holds it. */
+function takeLock(out) {
+  const file = path.join(out, 'render.lock');
+  try {
+    const fd = fs.openSync(file, 'wx', 0o600);
+    fs.writeSync(fd, JSON.stringify({ pid: process.pid, startedAt: new Date().toISOString() }));
+    fs.closeSync(fd);
+  } catch (e) {
+    if (e.code !== 'EEXIST') throw e;
+    let who = 'unknown';
+    try { const l = JSON.parse(fs.readFileSync(file, 'utf8')); who = `pid ${l.pid}, started ${l.startedAt} (${Math.round((Date.now() - Date.parse(l.startedAt)) / 1000)} s ago)`; } catch { /* unreadable */ }
+    throw new Error(`another render holds ${file}: ${who}. If that process is gone, delete the lock file by hand.`);
+  }
+  return () => fs.rmSync(file, { force: true });
+}
+
+export async function renderVideo(opts) {
+  const { scriptFile, outDir = null, root = REPO_ROOT, dryRun = false } = opts;
+  if (dryRun) return renderLocked(opts);
+  const script = loadScript(scriptFile);
+  const out = outDir ?? path.join(RENDERS_DIR, String(script.id));
+  assertNotRam(out);
+  fs.mkdirSync(out, { recursive: true, mode: 0o700 });
+  const release = takeLock(out);
+  try { return await renderLocked(opts); } finally { release(); }
+}
+
+async function renderLocked({
   scriptFile, outDir = null, root = REPO_ROOT, policy = loadPolicy(root), engine = null, env = process.env, keyFile = DEFAULT_KEY_FILE,
   fetchImpl, ffmpeg = FFMPEG, ffprobe = FFPROBE, now = new Date(), log = () => {}, dryRun = false,
 }) {
@@ -129,6 +151,7 @@ export async function renderVideo({
   if (dryRun) return { dryRun: true, id: script.id, lines: script.lines.length, characters: chars, outDir: out };
 
   fs.mkdirSync(path.join(out, 'lines'), { recursive: true, mode: 0o700 });
+  fs.rmSync(path.join(out, 'render.json'), { force: true }); // an old manifest must not sit beside the new video
   const work = path.join(out, 'work');
   fs.mkdirSync(work, { recursive: true });
 
@@ -175,8 +198,7 @@ export async function renderVideo({
   const durations = wavs.map((w) => duration(w, ffprobe));
   const tl = timeline(durations, { min: policy.minSeconds, max: policy.maxSeconds });
   const voiceFile = path.join(out, 'voice.wav');
-  buildVoice({ wavs, out: `${voiceFile}.part`, ffmpeg });
-  fs.renameSync(`${voiceFile}.part`, voiceFile);
+  try { buildVoice({ wavs, out: `${voiceFile}.part`, ffmpeg }); fs.renameSync(`${voiceFile}.part`, voiceFile); } finally { fs.rmSync(`${voiceFile}.part`, { force: true }); }
 
   // ---- one ffmpeg pass: zoom backdrop + title + timed captions, then the end card, then the voice
   // Every picture is a SINGLE decoded frame (no -loop): a looped 2x backdrop queues 30 fps x 33 MB
@@ -195,10 +217,12 @@ export async function renderVideo({
   f.push('[content][endc]concat=n=2:v=1:a=0[v]');
   f.push(`[${audioIdx}:a]aresample=48000,apad=whole_dur=${tl.total.toFixed(3)},atrim=0:${tl.total.toFixed(3)},aformat=channel_layouts=stereo[a]`);
   const videoFile = path.join(out, 'video.mp4');
+  try {
   run(ffmpeg, ['-y', '-v', 'error', '-nostats', ...inputs, '-filter_complex', f.join(';'), '-map', '[v]', '-map', '[a]',
     '-c:v', 'libx264', '-preset', 'slow', '-crf', '20', '-profile:v', 'high', '-pix_fmt', 'yuv420p', '-r', String(FPS),
     '-c:a', 'aac', '-b:a', '128k', '-ar', '48000', '-movflags', '+faststart', '-t', tl.total.toFixed(3), '-f', 'mp4', `${videoFile}.part`]);
   fs.renameSync(`${videoFile}.part`, videoFile);
+  } finally { fs.rmSync(`${videoFile}.part`, { force: true }); }
 
   // ---- checks
   const info = probe(videoFile, ffprobe);
@@ -227,7 +251,16 @@ export async function renderVideo({
 
   const ttsInfo = { engine: script.voice.engine, voiceName: script.voice.voiceName ?? null, voiceId: script.voice.voiceId, model: script.voice.model, characters: chars, charactersSent: spent, linesSynthesized: synthesized, linesCached: cached };
   fs.writeFileSync(path.join(out, 'transcript.md'), transcript({ script, tl, policy, caption, tts: ttsInfo }));
-  const bytes = fs.readFileSync(videoFile);
+  const mp4Sha = fileSha256(videoFile);
+  const mp4Bytes = fs.statSync(videoFile).size;
+  // An immutable copy named by its hash: the reviewer watches THIS file, and a later re-render of
+  // video.mp4 cannot change what they approved. Never overwritten.
+  const snapDir = path.join(out, 'snapshots');
+  fs.mkdirSync(snapDir, { recursive: true, mode: 0o700 });
+  const snapshot = path.join(snapDir, `${mp4Sha.slice(0, 12)}.mp4`);
+  if (!fs.existsSync(snapshot)) {
+    try { fs.copyFileSync(videoFile, `${snapshot}.part`); fs.renameSync(`${snapshot}.part`, snapshot); } finally { fs.rmSync(`${snapshot}.part`, { force: true }); }
+  }
   const render = {
     version: 1,
     id: script.id,
@@ -236,19 +269,21 @@ export async function renderVideo({
     script: { path: path.relative(root, path.resolve(scriptFile)).split(path.sep).join('/'), sha256: scriptSha256(script) },
     caption: { sha256: captionSha256(caption), ...caption },
     tts: ttsInfo,
-    audio: { file: 'voice.wav', sha256: sha(fs.readFileSync(voiceFile)), loudness: measureLoudness(voiceFile, ffmpeg) },
+    audio: { file: 'voice.wav', sha256: fileSha256(voiceFile), loudness: measureLoudness(voiceFile, ffmpeg) },
     background: { sha256: [sha(bg)] },
     timeline: tl,
     captions: capInfo.map((c, i) => ({ line: i + 1, fontSize: c.size, lines: c.lines, bounds: c.bounds })),
     safeArea: SAFE,
     video: {
-      file: 'video.mp4', sha256: sha(bytes), bytes: bytes.length, durationSec: Math.round(dur * 100) / 100,
+      file: 'video.mp4', snapshot: `snapshots/${mp4Sha.slice(0, 12)}.mp4`, sha256: mp4Sha, bytes: mp4Bytes, durationSec: Math.round(dur * 100) / 100,
       loudness, codec: v.codec_name, width: v.width, height: v.height, fps: v.r_frame_rate, audioCodec: a.codec_name, audioRate: Number(a.sample_rate),
     },
     ffprobe: { format: { duration: info.format.duration, size: info.format.size, bit_rate: info.format.bit_rate }, streams: info.streams.map((s) => ({ codec_type: s.codec_type, codec_name: s.codec_name, profile: s.profile, width: s.width, height: s.height, r_frame_rate: s.r_frame_rate, pix_fmt: s.pix_fmt, sample_rate: s.sample_rate, channels: s.channels, bit_rate: s.bit_rate })) },
   };
-  fs.writeFileSync(path.join(out, 'render.json'), `${JSON.stringify(render, null, 2)}\n`);
   fs.rmSync(work, { recursive: true, force: true });
+  // render.json is written LAST (.part, then rename): its presence means the package is complete.
+  fs.writeFileSync(path.join(out, 'render.json.part'), `${JSON.stringify(render, null, 2)}\n`);
+  fs.renameSync(path.join(out, 'render.json.part'), path.join(out, 'render.json'));
   return render;
 }
 

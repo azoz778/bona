@@ -2,7 +2,7 @@
 // Record the owner's approval of one rendered video. Run it AFTER watching and listening:
 //
 //   node scripts/social/approve-video.mjs --render ~/bona-data/video/renders/<id>/render.json \
-//        --mp4-sha256 <sha256 of the video.mp4 you watched> --reviewer "<who watched AND listened>"
+//        --watched <the video file you actually watched> --reviewer "<who watched AND listened>"
 //
 // It re-checks the script (lint and every cited quote), the caption hash and the MP4 bytes,
 // copies the approved MP4 to ~/bona-data/video/approved/<mp4Sha256>.mp4 (mode 600) and writes the
@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './lib/fonts.mjs';
 import {
-  APPROVED_DIR, approvalsPath, buildApproval, fileSha256, loadApprovals,
+  APPROVED_DIR, approvalsPath, assertNotRam, buildApproval, fileSha256, loadApprovals,
 } from './lib/video-approval.mjs';
 import {
   captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, scriptProblems, scriptSha256,
@@ -25,14 +25,18 @@ function parseArgs(argv) {
     const a = argv[i];
     if (a === '--render') o.render = argv[++i];
     else if (a === '--reviewer') o.reviewer = argv[++i];
-    else if (a === '--channels') o.channels = argv[++i].split(',').map((x) => x.trim()).filter(Boolean);
+    else if (a === '--channels') {
+      o.channels = argv[++i].split(',').map((x) => x.trim()).filter(Boolean);
+      if (!o.channels.length) throw new Error('--channels needs at least one channel');
+    }
     else if (a === '--replace') o.replace = true;
     else if (a === '--root') o.root = argv[++i];
     else if (a === '--approved-dir') o.approvedDir = argv[++i];
     else if (a === '--mp4-sha256') o.mp4Sha256 = argv[++i];
+    else if (a === '--watched') o.watched = argv[++i];
     else throw new Error(`unknown argument ${a}`);
   }
-  if (!o.render || !o.reviewer || !o.mp4Sha256) throw new Error('usage: approve-video.mjs --render <render.json> --mp4-sha256 <sha of the video you watched> --reviewer "<name>" [--channels instagram,facebook,tiktok] [--replace]');
+  if (!o.render || !o.reviewer || !(o.mp4Sha256 || o.watched)) throw new Error('usage: approve-video.mjs --render <render.json> (--watched <the file you watched> | --mp4-sha256 <its sha256>) --reviewer "<name>" [--channels instagram,facebook,tiktok] [--replace]');
   return o;
 }
 
@@ -41,7 +45,14 @@ export function approve(o) {
   const policy = loadPolicy(root);
   const pp = policyProblems(policy, site);
   if (pp.length) throw new Error(`policy fails its checks:\n- ${pp.join('\n- ')}`);
-  if (!/^[0-9a-f]{64}$/.test(o.mp4Sha256 ?? '')) throw new Error('--mp4-sha256 is required: the sha256 of the video.mp4 you watched');
+  // The hash of the file the reviewer actually watched: hashed from --watched (a stable copy), or given.
+  let watched = o.mp4Sha256 ?? null;
+  if (o.watched) {
+    const w = fileSha256(path.resolve(o.watched));
+    if (watched && watched !== w) throw new Error('--watched and --mp4-sha256 disagree');
+    watched = w;
+  }
+  if (!/^[0-9a-f]{64}$/.test(watched ?? '')) throw new Error('--watched <file> or --mp4-sha256 is required: the video you watched');
   const renderFile = path.resolve(o.render);
   const render = JSON.parse(fs.readFileSync(renderFile, 'utf8'));
   const dir = path.dirname(renderFile);
@@ -49,7 +60,7 @@ export function approve(o) {
   if (!fs.existsSync(mp4)) throw new Error(`video missing: ${mp4}`);
   if (fs.statSync(mp4).size !== render.video.bytes) throw new Error('video.mp4 size no longer matches render.json (re-rendered or edited); review the new render');
   const onDisk = fileSha256(mp4);
-  if (onDisk !== o.mp4Sha256) throw new Error('video.mp4 on disk is not the one you watched (--mp4-sha256 differs); it was re-rendered, review it again');
+  if (onDisk !== watched) throw new Error('video.mp4 on disk is not the one you watched (the hash differs); it was re-rendered, review it again');
   if (onDisk !== render.video.sha256) throw new Error('video.mp4 no longer matches render.json (re-rendered or edited); review the new render');
   const now = new Date(o.now ?? Date.now());
   if (!(Date.parse(render.renderedAt) > 0)) throw new Error('render.json has no render time');
@@ -71,6 +82,7 @@ export function approve(o) {
   const approval = buildApproval({ render, reviewer: o.reviewer, now, channels: o.channels, policy });
 
   const approvedDir = o.approvedDir ?? APPROVED_DIR;
+  assertNotRam(approvedDir);
   fs.mkdirSync(approvedDir, { recursive: true, mode: 0o700 });
   const dest = path.join(approvedDir, `${approval.mp4Sha256}.mp4`);
   fs.copyFileSync(mp4, dest);

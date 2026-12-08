@@ -65,12 +65,14 @@ script. Only `elevenlabs` is allowed (`policy.tts.allowed`); any other engine th
 The owner watches AND listens, then:
 
 ```bash
-sha256sum ~/bona-data/video/renders/<id>/video.mp4   # the file you watched
+# 1. watch a COPY of the snapshot, not the mutable video.mp4 (for example the Desktop copy of
+#    ~/bona-data/video/renders/<id>/snapshots/<sha12>.mp4)
+# 2. approve by passing the copy you watched:
 node scripts/social/approve-video.mjs --render ~/bona-data/video/renders/<id>/render.json \
-  --mp4-sha256 <that sha256> --reviewer "<who watched and listened>"
+  --watched <the copy you watched> --reviewer "<who watched and listened>"
 ```
 
-`--mp4-sha256` is required: if the video was re-rendered after you watched it, the hash differs and approval is refused. It re-checks the script (lint and quotes), the caption hash and the MP4 bytes, copies the MP4 to
+`--watched <file>` (or `--mp4-sha256 <hex>`) is required. It must hash to render.json's `mp4Sha256` and to the MP4 on disk, so a re-render after you watched is refused. Every render also writes an immutable `snapshots/<sha12>.mp4`. One render at a time per folder (`render.lock`; a stale lock is deleted by hand). `render.json` is written last. It re-checks the script (lint and quotes), the caption hash and the MP4 bytes, copies the MP4 to
 `~/bona-data/video/approved/<mp4Sha256>.mp4` (mode 600; back it up with the rest of `~/bona-data`),
 and writes the record to `marketing/video/approvals.json`, which goes in through a PR.
 x264 output is not byte-reproducible, so the approval binds the bytes: a re-render needs a new approval
