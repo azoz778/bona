@@ -33,16 +33,16 @@ Exceptional homes in Jeddah, quietly.
 FAL 1100313556 · WhatsApp ↓
 ```
 
-**Option 3 — service-led (EN 141 / AR 122)**
+**Option 3 — service-led (EN 142 / AR 124)**
 ```
 Buy · Sell · Let — Jeddah, Riyadh & abroad
 Curated villas & residences, shown by appointment
-Licensed brokerage · FAL 1100313556
+Via licensed broker · FAL 1100313556
 ```
 ```
 شراء · بيع · تأجير — جدة والرياض والخارج
 فلل ومساكن منتقاة، المعاينة بموعد
-وساطة مرخّصة · فال 1100313556
+عبر وسيط مرخّص · فال 1100313556
 ```
 
 Pick 1 or 2 for launch. Emoji-free on purpose — luxury accounts in KSA (Elite Homes, Sotheby's Dubai, Knight Frank KSA) read cleaner without them.

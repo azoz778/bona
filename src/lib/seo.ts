@@ -165,7 +165,7 @@ function falCredential(locale: Locale, id: string | null | undefined) {
 export function orgJsonLd(locale: Locale): object {
   const l = L(locale);
   const ar = l === 'ar';
-  const licences = site.licences as { fal: string | null; cr: string | null };
+  const licences = site.licences as { cr: string | null };
   const founded = ((about as unknown as { founded?: string }).founded) ?? ((about.stats ?? []).find((s) => /^\d{4}$/.test(String(s.value)))?.value);
   return compact({
     '@context': 'https://schema.org',
@@ -211,11 +211,11 @@ export function orgJsonLd(locale: Locale): object {
     foundingDate: founded ?? undefined,
     foundingLocation: { '@type': 'Place', name: site.address[l].city, address: { '@type': 'PostalAddress', addressLocality: site.address.en.city, addressCountry: 'SA' } },
     founder: about.team?.length ? { '@id': FOUNDER_ID } : undefined,
+    // No FAL identifier or credential here: FAL 1100313556 is the founder's personal brokerage licence, not
+    // Bona's (owner 2026-12-08), so it lives on the Person node only (personJsonLd → hasCredential).
     identifier: [
-      licences.fal ? { '@type': 'PropertyValue', propertyID: 'REGA FAL', name: ar ? 'رخصة فال' : 'REGA FAL licence', value: licences.fal } : undefined,
       licences.cr ? { '@type': 'PropertyValue', propertyID: 'CR', name: ar ? 'السجل التجاري' : 'Commercial Registration', value: licences.cr } : undefined,
     ],
-    hasCredential: falCredential(locale, licences.fal),
   });
 }
 
