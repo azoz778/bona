@@ -2,10 +2,11 @@
 // (scripts/ci/smoke-paths.mjs). Nothing here spawns a real step: the runner takes a fake `run`.
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { STEPS, parseArgs, plan, preflight, describe, main, MIN_NODE_MAJOR } from '../ci/validate-baseline.mjs';
+import { ROOT, STEPS, parseArgs, plan, preflight, describe, childEnv, main, MIN_NODE_MAJOR } from '../ci/validate-baseline.mjs';
 import { guardFetch, createReport, smokeIntake, smokeWebsite, fakeRetell } from '../ci/smoke-paths.mjs';
 
 const CI_YML = fs.readFileSync(new URL('../../.github/workflows/ci.yml', import.meta.url), 'utf8');
@@ -107,10 +108,54 @@ test('main: --list prints the plan and runs nothing; a failing step stops the ru
   assert.equal(env.BONA_BRAIN_EVAL, undefined);
   assert.ok(Object.keys(env).every((k) => !k.startsWith('BONA_')));
   assert.equal(ran[0][2].stdio, 'inherit');
+  // ...and run in a home of the runner's own, not the caller's; it is gone once main returns.
+  assert.notEqual(env.HOME, process.env.HOME);
+  assert.equal(env.USERPROFILE, env.HOME);
+  assert.ok(!fs.existsSync(env.HOME), 'the temporary home is deleted at the end');
 
   ran.length = 0;
   assert.equal(await main(['--only', 'smoke'], { run: ok, ...io }), 0);
   assert.match(out.at(-1), /PASS: 1 step\(s\)/);
+});
+
+test('childEnv: drops the live knobs and points HOME and USERPROFILE at the given directory', () => {
+  const env = childEnv({ PATH: '/bin', HOME: '/home/dev', USERPROFILE: 'C:\\\\dev', BONA_BRAIN_EVAL: '1', BONA_CLAUDE_MODEL: 'x', TERM: 'xterm' }, '/tmp/h');
+  assert.deepEqual(env, { PATH: '/bin', TERM: 'xterm', HOME: '/tmp/h', USERPROFILE: '/tmp/h' });
+});
+
+test('main: a secret file in the caller\'s home cannot reach a step (Codex review of PR #114)', async (t) => {
+  // The caller's PC has ~/.secrets/bona-services.env with a knob the intake tests assert on. Through the
+  // runner, the intake's own loader must not see it; straight from that home, it does (so the probe is real).
+  const callerHome = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-validate-caller-'));
+  t.after(() => fs.rmSync(callerHome, { recursive: true, force: true }));
+  fs.mkdirSync(path.join(callerHome, '.secrets'));
+  fs.writeFileSync(path.join(callerHome, '.secrets', 'bona-services.env'), 'BONA_CLAUDE_FALLBACK_MODEL=opus\n');
+  const parentEnv = { ...process.env, HOME: callerHome, USERPROFILE: callerHome, BONA_CLAUDE_FALLBACK_MODEL: 'opus' };
+
+  let childHome = null;
+  let hadSecrets = null;
+  const capture = (cmd, args, opts) => {
+    childHome = opts.env.HOME;
+    hadSecrets = fs.existsSync(path.join(childHome, '.secrets'));
+    return { status: 0 };
+  };
+  assert.equal(await main(['--only', 'intake-tests'], { run: capture, out: () => {}, err: () => {}, parentEnv }), 0);
+  assert.ok(childHome && childHome !== callerHome, 'the step ran in a home of its own');
+  assert.equal(hadSecrets, false, 'that home had no .secrets while the step ran');
+  assert.ok(!fs.existsSync(childHome), 'and it is deleted afterwards');
+
+  // The same probe the failing intake test makes, run as a child with each environment.
+  const probe = (env) => {
+    const r = spawnSync(process.execPath, ['--input-type=module', '-e',
+      "import { loadConfig } from './services/intake/lib/env.mjs'; process.stdout.write(loadConfig().claudeFallbackModel);"],
+    { cwd: ROOT, env, encoding: 'utf8' });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout;
+  };
+  const emptyHome = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-validate-home-'));
+  t.after(() => fs.rmSync(emptyHome, { recursive: true, force: true }));
+  assert.equal(probe(parentEnv), 'opus', 'the planted file is effective when a child inherits the caller\'s home');
+  assert.equal(probe(childEnv(parentEnv, emptyHome)), 'sonnet', 'and not through the runner\'s env');
 });
 
 test('smoke: guardFetch lets the loopback through and refuses every other host', async () => {
@@ -122,6 +167,9 @@ test('smoke: guardFetch lets the loopback through and refuses every other host',
   assert.throws(() => f('https://api.retellai.com/v2/create-chat'), /refused network call to api\.retellai\.com/);
   assert.throws(() => f('https://api.openai.com/v1/responses'), /refused/);
   assert.throws(() => f(new Request('https://wa-api.azoz.uk/x')), /refused/);
+  assert.throws(() => f(new URL('https://graph.facebook.com/v20.0/events')), /refused network call to graph\.facebook\.com/);
+  await f(new URL('http://[::1]:4120/health'));
+  assert.equal(seen.length, 3);
 });
 
 test('smoke: createReport counts failures and prints one line per check', () => {

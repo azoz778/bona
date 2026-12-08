@@ -27,7 +27,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '.
 /** Only the in-process server may be reached; anything else is a bug in an "offline" path. */
 export function guardFetch(realFetch) {
   return (input, init) => {
-    const url = new URL(typeof input === 'string' ? input : input.url);
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url);
     if (!['127.0.0.1', 'localhost', '[::1]'].includes(url.hostname)) {
       throw new Error(`smoke: refused network call to ${url.hostname} (offline run)`);
     }
@@ -194,7 +194,7 @@ export function smokeWebsite(report, distDir = path.join(ROOT, 'dist'), listings
   exists('ar/properties');
 
   const listings = JSON.parse(fs.readFileSync(listingsFile, 'utf8'));
-  const live = listings.find((l) => l.status !== 'sold' && !l.hidden && typeof l.slug === 'string');
+  const live = listings.find((l) => l.status !== 'sold' && typeof l.slug === 'string');
   if (!live) {
     report.check('website: listings.json has a live listing to check', false);
     return;

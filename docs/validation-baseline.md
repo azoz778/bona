@@ -12,8 +12,10 @@ npm run validate    # the full baseline, exit 0 = green (about 4-6 minutes on a 
 
 `npm run validate` is `scripts/ci/validate-baseline.mjs`. It runs the same checks as the PR check
 (`.github/workflows/ci.yml`) and the deploy's build job, in the same order, plus an offline smoke of one path per
-boundary. It needs Node 24+, `npm ci` done, and `python3` on PATH; it reads no `~/.secrets/*.env`, opens no
-account, and writes nothing outside the checkout except temp directories it deletes.
+boundary. It needs Node 24+, `npm ci` done, and `python3` on PATH. Every step runs with `HOME` pointed at an
+empty temporary directory of the runner's own (deleted at the end) and without the caller's `BONA_*` variables, so
+no `~/.secrets/*.env` is readable even on a PC that has them and the result is the one a clean machine gets; it
+opens no account and writes nothing outside the checkout except temp directories it deletes.
 
 | Step | Boundary | What it proves |
 |---|---|---|
@@ -39,12 +41,13 @@ npm run validate -- --only api-tests,smoke  # a subset, in CI order
 Exit codes: `0` every step passed; `1` a step failed (its output is on the terminal and the last line names the
 `--only` that re-runs it); `2` a preflight problem (Node below 24, `npm ci` not run, `python3` missing) or a bad option.
 
-Baseline recorded 2026-12-08 on this branch rebased on `main` at `7cb1839`, Node v24.19.0, `uv` on PATH, run with
-`HOME` pointed at an empty directory so no secret file was readable: every step exit 0, 296 s in all.
+Baseline recorded 2026-12-08 on this branch rebased on `main` at `7cb1839`, Node v24.19.0, `uv` on PATH, run from a
+shell whose real home has secret files (the runner's own empty `HOME` keeps them out; the same run with a planted
+`~/.secrets/bona-services.env` in the caller's home gives the same result): every step exit 0, 292 s in all.
 
 | Suite | Tests |
 |---|---|
-| `scripts/test` | 521 |
+| `scripts/test` | 523 |
 | `services/intake/test` | 1270 |
 | `services/api/test` | 2542 |
 | `scripts/ci` (python) | 31 |

@@ -15,9 +15,14 @@
  *
  * What it never does: `npm ci` (the one network step, done once by hand), the TK listings sync
  * (`npm run sync`: network, edits listings.json), the brain eval against a provider, anything on the VPS.
+ *
+ * Every step runs with HOME pointed at an empty temporary directory (deleted at the end), so the services'
+ * env loaders (services/intake/lib/env.mjs, services/api/lib/env.mjs) find no ~/.secrets/*.env even on the
+ * developer's own PC: the result is the same as on a clean machine, whatever the caller's shell carries.
  */
 import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -90,7 +95,22 @@ export function describe(steps) {
   return steps.map((s, i) => `${String(i + 1).padStart(2)}. ${s.id.padEnd(13)} [${s.scope}] ${s.title}`).join('\n');
 }
 
-export async function main(argv = process.argv.slice(2), { run = spawnSync, out = console.log, err = console.error } = {}) {
+/**
+ * The environment every child gets: the caller's, minus anything that would turn a live path on (the brain
+ * eval flag, the BONA_* knobs a developer's shell may carry), and with HOME (USERPROFILE on Windows: both are
+ * what `os.homedir()` reads) pointed at `home`, an empty directory of the runner's own. The services read
+ * their secret files from `~/.secrets`, so an empty home is what makes the run independent of the caller's
+ * real one: a `~/.secrets/bona-services.env` on this PC changes the intake's configured models, and a test
+ * that passed or failed because of it would say nothing about the checkout.
+ */
+export function childEnv(parentEnv, home) {
+  const env = Object.fromEntries(Object.entries(parentEnv).filter(([k]) => k !== 'BONA_BRAIN_EVAL' && !k.startsWith('BONA_')));
+  env.HOME = home;
+  env.USERPROFILE = home;
+  return env;
+}
+
+export async function main(argv = process.argv.slice(2), { run = spawnSync, out = console.log, err = console.error, parentEnv = process.env } = {}) {
   let opts;
   try {
     opts = parseArgs(argv);
@@ -113,24 +133,29 @@ export async function main(argv = process.argv.slice(2), { run = spawnSync, out 
     return 2;
   }
   const started = Date.now();
-  // The children get the parent's environment minus anything that would turn a live path on:
-  // the brain eval flag, and the BONA_* knobs a developer's shell may carry.
-  const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => k !== 'BONA_BRAIN_EVAL' && !k.startsWith('BONA_')));
-  for (const [i, step] of steps.entries()) {
-    const cmd = step.cmd();
-    out(`\n[${i + 1}/${steps.length}] ${step.id}: ${step.title}\n$ ${cmd.join(' ').replace(/(\S+\.test\.mjs\s*){3,}/, (m) => `${m.trim().split(/\s+/).length} test files`)}`);
-    const t = Date.now();
-    const res = run(cmd[0], cmd.slice(1), { cwd: ROOT, stdio: 'inherit', env });
-    const secs = ((Date.now() - t) / 1000).toFixed(0);
-    if (res.error || res.status !== 0) {
-      err(`\nFAIL ${step.id} after ${secs}s${res.error ? `: ${res.error.message}` : ` (exit ${res.status})`}`);
-      err(`Re-run just this step: npm run validate -- --only ${step.id}`);
-      return 1;
+  // An empty home of the runner's own, for every child (see childEnv); removed however the run ends.
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-validate-home-'));
+  const env = childEnv(parentEnv, home);
+  out(`HOME for every step: ${home} (empty; no ~/.secrets is readable; deleted at the end)`);
+  try {
+    for (const [i, step] of steps.entries()) {
+      const cmd = step.cmd();
+      out(`\n[${i + 1}/${steps.length}] ${step.id}: ${step.title}\n$ ${cmd.join(' ').replace(/(\S+\.test\.mjs\s*){3,}/, (m) => `${m.trim().split(/\s+/).length} test files`)}`);
+      const t = Date.now();
+      const res = run(cmd[0], cmd.slice(1), { cwd: ROOT, stdio: 'inherit', env });
+      const secs = ((Date.now() - t) / 1000).toFixed(0);
+      if (res.error || res.status !== 0) {
+        err(`\nFAIL ${step.id} after ${secs}s${res.error ? `: ${res.error.message}` : ` (exit ${res.status})`}`);
+        err(`Re-run just this step: npm run validate -- --only ${step.id}`);
+        return 1;
+      }
+      out(`ok ${step.id} (${secs}s)`);
     }
-    out(`ok ${step.id} (${secs}s)`);
+    out(`\nPASS: ${steps.length} step(s) in ${((Date.now() - started) / 1000).toFixed(0)}s — ${opts.quick ? 'quick baseline (no build)' : 'full baseline'}`);
+    return 0;
+  } finally {
+    fs.rmSync(home, { recursive: true, force: true });
   }
-  out(`\nPASS: ${steps.length} step(s) in ${((Date.now() - started) / 1000).toFixed(0)}s — ${opts.quick ? 'quick baseline (no build)' : 'full baseline'}`);
-  return 0;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
