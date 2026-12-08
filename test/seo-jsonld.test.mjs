@@ -265,11 +265,13 @@ test('the notes restate cited answers, and llms.txt says when to use the site', 
 
 test('every fixed page has a search description of 100–155 characters', () => {
   // Bing Webmaster (2026-12-08) flagged 13 category, contact and journal pages as "meta description too
-  // short": they reused a one-line visible intro of 53–99 characters. Single listing pages (<body data-listing>)
-  // are left out because their description comes from listing data the intake writes, and a data edit must
-  // never fail a deploy. metaDescription() cuts anything over 155 characters (ending it in "…"), so this check
+  // short": they reused a one-line visible intro of 53–99 characters. Single listing pages (the same route rule
+  // as listingSkipReason: a listings.json slug that is not a reserved section) are left out because their
+  // description comes from listing data the intake writes, and a data edit must never fail a deploy. metaDescription() cuts anything over 155 characters (ending it in "…"), so this check
   // catches short descriptions; over-long source copy is caught by the source test below for property indexes.
-  const fixed = indexable.filter((p) => !/<body[^>]*\sdata-listing="/.test(p.html));
+  const listingSlug = (route) => route.match(/^\/(?:ar\/)?properties\/([^/]+)\/$/)?.[1];
+  const isListing = (route) => { const slug = listingSlug(route); return Boolean(slug) && listingSkipReason(slug) === null; };
+  const fixed = indexable.filter((p) => !isListing(p.route));
   assert.ok(fixed.length >= 30, `expected at least 30 fixed pages, found ${fixed.length}`);
   const bad = fixed
     .filter((p) => !p.description || p.description.length < 100 || p.description.length > 155)
@@ -298,10 +300,11 @@ test('every property index description is 100–155 characters, including indexe
   // Each index maps to its own description, and the <meta> description is built from those mappings.
   for (const [key, entry] of Object.entries(wiring)) {
     const esc = entry.replace(/[-']/g, (c) => `\\${c}`);
-    assert.match(page, new RegExp(`${esc}: \\{[^}]*\\bmeta: ui\\.${key} \\}`), `${entry} does not use ui.${key} as its meta`);
+    assert.match(page, new RegExp(`${esc}\\s*:\\s*\\{[^}]*\\bmeta\\s*:\\s*ui\\.${key}\\s*\\}`), `${entry} does not use ui.${key} as its meta`);
   }
-  assert.match(page, /const metaDesc = metaDescription\(kind \? t\(kindCopy\[kind\]\.meta, locale\) : all \? t\(ui\.propertiesMetaDesc, locale\) : t\(copy\[category!\]\.meta, locale\)\);/);
-  assert.match(page, /<Base [^>]*description=\{metaDesc\}/);
+  const code = page.replace(/\s+/g, ' ');
+  assert.ok(code.includes('const metaDesc = metaDescription(kind ? t(kindCopy[kind].meta, locale) : all ? t(ui.propertiesMetaDesc, locale) : t(copy[category!].meta, locale));'), 'PropertiesPage.astro no longer builds metaDesc from the meta keys');
+  assert.match(code, /<Base [^>]*description=\{metaDesc\}/);
 });
 
 test('the homepage meta description fits a conventional snippet and keeps the positioning', () => {

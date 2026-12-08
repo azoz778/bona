@@ -153,7 +153,7 @@ export const ui = {
   forSaleMetaDesc: s('Villas, apartments and land for sale in Jeddah, represented by Bona. Browse the homes and plots on offer and enquire about any of them on WhatsApp.', 'فلل وشقق وأراضٍ للبيع في جدة تمثّلها بونا. تصفّح العقارات المعروضة واستفسر عن أي منها مباشرة عبر واتساب أو الهاتف.'),
   forRentTitle: s('Homes for rent', 'عقارات للإيجار'),
   forRentIntro: s('Furnished and unfurnished residences to rent, chosen with the same care as the homes we sell.', 'مساكن للإيجار، مفروشة وغير مفروشة، اخترناها بالعناية نفسها التي نختار بها ما نبيعه.'),
-  forRentMetaDesc: s('Homes to rent, chosen with the same care as the homes Bona sells. Tell us on WhatsApp what you are looking for in Jeddah and when you plan to move in.', 'مساكن للإيجار نختارها بالعناية نفسها التي نختار بها ما نبيعه. أخبرنا عبر واتساب بما تبحث عنه في جدة وبموعد انتقالك المتوقع.'),
+  forRentMetaDesc: s('Looking to rent a home in Jeddah? Tell Bona on WhatsApp what you need, the districts you prefer and when you plan to move in.', 'تبحث عن منزل للإيجار في جدة؟ أخبر بونا عبر واتساب بما تحتاجه والأحياء التي تفضّلها وموعد انتقالك المتوقع.'),
   // EN names what the page's own intro is about — branded residences — which is also the query it
   // ranks ~22 for (Search Console, 2026-09-24). The Arabic title is untouched: its queries are project names.
   offPlanTitle: s('Off-plan and branded residences', 'مشاريع على الخارطة'),
