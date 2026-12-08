@@ -1,5 +1,10 @@
 # Launch-day grid — 9 posts, 2026-09-09 (Wednesday)
 
+> **Record, 2026-09-09: these posts are already published; keep them as they are, but do not reuse the licence
+> wording.** Post #5 (and `marketing/captions/launch-05*.txt`) calls Bona "a REGA-licensed brokerage". FAL
+> 1100313556 is the personal licence of the broker, Abdulaziz Zaidan, not Bona's. In new copy say "Bona works
+> through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556)" (see `marketing/social-bios.md`).
+
 Post in order #1 → #9 (20 minutes apart, 17:30 → 20:10 KSA) so the grid reads top-left = #9. Then pin #5 (manifesto), #9 (welcome) and #8 (sell). Generated from `src/data/listings.json` by `node scripts/og/gen-social.mjs`.
 
 **Before publishing listing posts (#1, #2, #3, #6, #7):** obtain the REGA advertising licence number for each property (منصة الإعلانات العقارية / عقار) and replace the `[add number before publishing]` line. Image URLs must be JPEG for the Graph API; the site's hero images are JPEG unless noted.

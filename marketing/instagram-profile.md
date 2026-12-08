@@ -13,7 +13,7 @@
 
 ## Bio options (≤150 characters incl. line breaks — counts shown)
 
-**Option 1 — editorial (EN 128 / AR 111)**
+**Option 1 — editorial (EN 128 / AR 116)**
 ```
 Private luxury real estate · Jeddah
 Villas, penthouses, waterfront & off-market homes
@@ -22,7 +22,7 @@ Broker Abdulaziz Zaidan · FAL 1100313556 ↓
 ```
 عقارات فاخرة خاصة · جدة
 فلل، بنتهاوس، واجهات بحرية وعقارات خارج السوق
-الوسيط عبدالعزيز زيدان · فال 1100313556 ↓
+الوسيط عبدالعزيز زيدان · رخصة فال 1100313556 ↓
 ```
 
 **Option 2 — bilingual single bio (134)** — recommended if you want one bio serving both audiences (the live bio; the
@@ -34,16 +34,16 @@ Exceptional homes in Jeddah, quietly.
 Broker Abdulaziz Zaidan · FAL 1100313556 · WhatsApp ↓
 ```
 
-**Option 3 — service-led (EN 142 / AR 124)**
+**Option 3 — service-led (EN 133 / AR 119)**
 ```
 Buy · Sell · Let — Jeddah, Riyadh & abroad
 Curated villas & residences, shown by appointment
-Via licensed broker · FAL 1100313556
+Broker Abdulaziz Zaidan · FAL 1100313556
 ```
 ```
 شراء · بيع · تأجير — جدة والرياض والخارج
 فلل ومساكن منتقاة، المعاينة بموعد
-عبر وسيط مرخّص · فال 1100313556
+الوسيط عبدالعزيز زيدان · رخصة فال 1100313556
 ```
 
 Pick 1 or 2 for launch. Emoji-free on purpose — luxury accounts in KSA (Elite Homes, Sotheby's Dubai, Knight Frank KSA) read cleaner without them.
