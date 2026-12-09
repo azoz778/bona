@@ -286,7 +286,10 @@ test('timeline refuses 14.9 s and 30.1 s, accepts 15.0 s and 30.0 s, and names t
 });
 
 // ---------- ElevenLabs ----------
-const KEY = 'sk_test_0123456789abcdef0123456789abcdef';
+// A made-up key for the fake-fetch tests, built at run time so no credential-shaped literal sits in
+// this public repo (a `sk_test_...` literal here was flagged as a Stripe token: ATO-127 / ATO-130).
+// It keeps the `sk_` prefix the redactor looks for and uses no `_test_`/`_live_` segment.
+const KEY = `sk_${'fake'.repeat(8)}`;
 const fakeMp3 = Buffer.alloc(400, 1);
 
 test('ElevenLabs request: URL, voice id, model id, key header and a JSON body (fake fetch, no network)', async () => {
@@ -334,6 +337,8 @@ test('a disallowed TTS engine throws; the allowed one needs a key', () => {
 });
 
 test('key loading: env first, then a key file; comments and quotes are handled', () => {
+  assert.match(KEY, /^sk_[A-Za-z0-9]{8,}$/, 'the fixture is shaped like a key, so the redactor tests mean something');
+  assert.doesNotMatch(KEY, /^(?:sk|rk)_(?:test|live|prod)_/i, 'but not like a real Stripe token, which secret scanners flag');
   assert.equal(parseKeyFile(`# note\nELEVENLABS_API_KEY="${KEY}"\n`), KEY);
   assert.equal(parseKeyFile(`export ELEVENLABS_API_KEY=${KEY}\r\n`), KEY);
   assert.equal(parseKeyFile('OTHER=1\n'), null);
