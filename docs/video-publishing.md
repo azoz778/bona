@@ -100,9 +100,10 @@ One render at a time per folder (`render.lock`; a stale lock is deleted by hand)
 refuses while that folder's `render.lock` exists.
 
 Approval re-checks the script (lint and quotes), the caption hash and the MP4 bytes, copies the MP4 to
-`~/bona-data/video/approved/<mp4Sha256>.mp4` (mode 600, through a fresh `.part` file and a rename, so
-a link or stale file already at that path is replaced, never written through; back it up with the
-rest of `~/bona-data`), and
+`~/bona-data/video/approved/<mp4Sha256>.mp4` (`$BONA_DATA/video/approved` when `BONA_DATA` is set, the
+folder the publishers read; mode 600, through a fresh `.part` file renamed over the path in one
+step, so a link or stale file already there is replaced, never written through, and a running
+publisher never sees the file missing; back it up with the rest of `~/bona-data`), and
 writes the record to `marketing/video/approvals.json`, which goes in through a PR. x264 output is not
 byte-reproducible, so a re-render needs a new approval (`--replace`). Re-rendering from the voice cache
 adds a snapshot folder each time (about 2 MB); delete old ones by hand.
@@ -131,7 +132,7 @@ also a video day. On a video day no channel posts a property.
 
 Which channels post automatically is the policy's `autoPublish` (`["facebook","tiktok"]`). A
 channel in `channels` but not in `autoPublish` posts nothing on a video day and reports
-`video-manual`. No `autoPublish` key means nothing is automatic. Only `facebook` and `tiktok` are
+`video-manual`; a hand run with `--kind video` (even with `--any-time`) is refused on it. No `autoPublish` key means nothing is automatic. Only `facebook` and `tiktok` are
 accepted; anything else stops every run of every channel with "Invalid autoPublish".
 
 **The choice.** Of the approvals that list the channel and were not yet published on it, the
@@ -189,7 +190,13 @@ The binding evidence the confirmation must see is the Arabic title. The confirma
 TikTok Studio for up to 10 minutes; for a property it is 6. The ledger is the usual
 `~/bona-data/tiktok/published.jsonl`, `kind:"video"`, with `itemId` and `mp4Sha256`. Everything
 else (intent, uncertain, the strict ledger, the runbook) is as in `docs/browser-publishing.md`.
-`--kind video` is for TikTok only.
+`--kind video` is for TikTok only. A hand run whose `--kind` does not fit the day (`--kind video` on
+a day that is not a video day, `--kind property` or `education` on a video day) posts nothing and
+returns `not-due`, which sends no heartbeat; `--any-time` overrides the day. Just before Post is
+clicked (after the upload, which can take minutes) the approval, the MP4 hash and the caption are
+checked once more; if the approval ended or changed meanwhile, the draft is discarded and nothing is
+recorded (`not-due`). Dry and render-only runs copy the MP4 under `~/bona-data/tiktok/dry/` and
+remove it when the run ends.
 
 **Blocking.** An `intent` or `uncertain` with nothing settling it blocks the channel on every day:
 
@@ -198,7 +205,13 @@ else (intent, uncertain, the strict ledger, the runbook) is as in `docs/browser-
 - An open Facebook or Instagram property post blocks that channel's video day.
 - TikTok has one ledger for property and video, so either one blocks both.
 
-While a channel is blocked, its heartbeat is down.
+While a channel is blocked by an open video attempt, or on TikTok by any open post, its heartbeat
+is down at once. When an open property post blocks a Facebook or Instagram video day, the run fails
+as on a property day and the heartbeat goes down from 22:30 only (the property rule).
+
+A `published` line names its video by its own `itemId` or by the `itemId` of the `intent` with the
+same `id`. A published video line that names no video either way stops that channel's video days
+(`uncertain`, "names no video") until its `itemId` is added, so the same video cannot go out twice.
 
 ### Instagram by hand (until PR-3b)
 
@@ -237,6 +250,9 @@ video is not posted again on TikTok.
 - **One channel:** remove it from `autoPublish` in `marketing/video/policy.json` (a PR). From the next
   deployed commit its video days post nothing and report `video-manual` (heartbeat up). Settle any
   open attempt first, because a blocked channel stays blocked.
-- **Everything:** `git revert` the PR-3a commits. Video days then become the property policy's off
-  days again (`off-day`, nothing posted). Property days, the ledgers and the approvals are
-  untouched. `video.jsonl` stays as a record, and nothing reads it after the revert.
+- **Everything:** first settle any open video attempt (above): after the revert nothing reads
+  `video.jsonl`, so an open Facebook video would stop blocking and alerting without being settled.
+  Then `git revert` the PR-3a commits (1a4c237 to 4dfd1a9 and the review fixes on top; 935341d holds
+  the PR #123 follow-ups and stays). Video days then become the property policy's off days again
+  (`off-day`, nothing posted). Property days, the ledgers and the approvals are untouched.
+  `video.jsonl` stays as a record.
