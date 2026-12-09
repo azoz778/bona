@@ -37,8 +37,8 @@ import {
   CHANNELS, acquireLock, appendRecord, assertRenderable, captionFor, channelState, chooseToday, educationPool, entryId, inWindow,
   ledgerPath, lockPath, readLedgerStrict, reelLicenceLines, REPAIR_REASON, renderedStrings,
 } from './lib/browser-daily.mjs';
-import { VIDEO_CONFIRM_MS, checkVideo, pickVideo, videoLane } from './lib/video-daily.mjs';
-import { fileSha256 } from './lib/video-approval.mjs';
+import { VIDEO_CONFIRM_MS, checkVideo, loadVideoRules, pickVideo, videoLane } from './lib/video-daily.mjs';
+import { approvedDirFor, fileSha256 } from './lib/video-approval.mjs';
 import { loadPolicy } from './lib/video-script.mjs';
 
 // IPv6 to Cloudflare from this WSL host resets ~1 in 4 connections (ops/systemd ipv4first drop-in);
@@ -180,13 +180,23 @@ export async function run(channel, opts = {}, deps = null) {
   // policy's `autoPublish` posts the oldest approved video (`video`), never a property; one listed only in its
   // `channels` posts nothing that day (`video-manual`, same quiet path as an off day). `--kind video` asks for the
   // video choice: on a video day, or on any day with --any-time; `--kind property|education` keeps the property path.
+  // A hand run whose explicit --kind does not fit the day (--kind video on a day that is not a video day, --kind
+  // property|education on a video day) posts nothing and returns `not-due`, which reports nothing: an `off-day`
+  // (up) would clear the alert about the day's real post. --any-time overrides the day, never `autoPublish`.
   if (kind === 'video' && channel !== 'tiktok') throw new Error(`--kind video: ${channel} posts no videos (TikTok only; Facebook posts them from daily-publish.mjs)`);
   const day = riyadhDayName(now);
-  const vlane = kind === null || kind === 'video' ? videoLane(channel, now, root) : null;
-  const video = vlane === 'auto' || (kind === 'video' && anyTime);
+  const vlane = videoLane(channel, now, root);
+  if (kind === 'video' && !loadVideoRules(root)?.autoPublish.includes(channel)) {
+    log(`${channel}: --kind video refused: ${channel} is not in the video policy's autoPublish (marketing/video/policy.json); no post`);
+    return { status: 'not-due' };
+  }
+  if (!anyTime && ((kind === 'video' && vlane !== 'auto') || (kind !== null && kind !== 'video' && vlane))) {
+    log(`${channel}: --kind ${kind} does not fit today (Riyadh ${day}, ${vlane ? 'a video day' : 'not a video day'}); no post (--any-time overrides the day)`);
+    return { status: 'not-due' };
+  }
+  const video = kind === 'video' || (kind === null && vlane === 'auto');
   let quiet = null;
-  if (!video && vlane === 'manual') quiet = { status: 'video-manual', msg: `${channel}: video day (Riyadh ${day}); videos go out by hand on this channel (docs/video-publishing.md); no post` };
-  else if (!video && kind === 'video') quiet = { status: 'off-day', msg: `${channel}: not a video day (Riyadh ${day}); no post` };
+  if (!video && kind === null && vlane === 'manual') quiet = { status: 'video-manual', msg: `${channel}: video day (Riyadh ${day}); videos go out by hand on this channel (docs/video-publishing.md); no post` };
   else if (!video && !anyTime && !isPostingDay(rules, now)) quiet = { status: 'off-day', msg: `${channel}: not a property day (Riyadh ${day}); no post` };
   let offDay = false;
   if (quiet) {
@@ -219,6 +229,9 @@ export async function run(channel, opts = {}, deps = null) {
   };
   if (offDay) return blockedOffDay();
 
+  // A dry or render-only video run's copy of the MP4 (<dataDir>/<channel>/dry/<date>-*/): removed however the run ends.
+  let dryVideoRoot = null;
+  const removeDryVideo = () => { if (dryVideoRoot) fs.rmSync(dryVideoRoot, { recursive: true, force: true }); };
   const operation = async () => {
     const { rows: events, truncated } = readLedgerStrict(ledger);
     if (truncated) throw tornTail();
@@ -229,7 +242,7 @@ export async function run(channel, opts = {}, deps = null) {
     let choice, itemId, caption, evidence, files, workRoot;
     // A video day: the oldest approved video not yet published on this channel that passes checkVideo() (approval,
     // validDays, channel, kind, script and caption hashes, MP4 bytes and size), with no render and no catalogue.
-    const approvedDir = path.join(data, 'video', 'approved');
+    const approvedDir = approvedDirFor(data);
     if (video) {
       const { pick, refused } = pickVideo(channel, { root, now, approvedDir, events, policy: loadPolicy(root) });
       for (const r of refused) log(`${channel}: video ${r.id} is not usable (${r.reasons.join(', ')}); passed over`);
@@ -245,7 +258,10 @@ export async function run(channel, opts = {}, deps = null) {
       evidence = pick.script.title.ar.trim();
       if (!caption.includes(evidence)) throw new Error(`${channel}: caption does not carry its binding evidence "${evidence}"`);
       log(`${channel}: ${date} → video ${itemId} (approved ${pick.approval.reviewedAt}; ${caption.length} chars)`);
-      workRoot = dry ? fs.mkdtempSync(path.join(os.tmpdir(), `bona-${channel}-dry-`)) : candidateWorkRoot(data, channel, date, itemId);
+      // A dry or render-only run copies the MP4 under <dataDir>/<channel>/dry/ (never the RAM-backed /tmp) and
+      // removes that copy on every way out of this run (removeDryVideo() in run()'s finally, and on SIGTERM).
+      if (dry || renderOnly) { fs.mkdirSync(path.join(data, channel, 'dry'), { recursive: true }); workRoot = dryVideoRoot = fs.mkdtempSync(path.join(data, channel, 'dry', `${date}-`)); }
+      else workRoot = candidateWorkRoot(data, channel, date, itemId);
       files = [videoMedia(channel, pick, workRoot)];
     }
     // Otherwise a property (education only as the fallback), as before.
@@ -289,13 +305,19 @@ export async function run(channel, opts = {}, deps = null) {
     log(`${channel}: media ${files.map(f => path.basename(f)).join(', ')}`);
     if (renderOnly) return { status: 'rendered', choice: { kind: choice.kind, itemId, frameOrder: choice.frameOrder }, caption, files };
 
+    // A video's approval at instant `t`, from the files as they are now (approvals.json, the script, the policy, the
+    // approved MP4): null while it still holds with the same MP4 and caption, else why not.
+    const videoChanged = t => {
+      const again = checkVideo(itemId, { channel, root, now: t, approvedDir, policy: loadPolicy(root) });
+      if (!again.ok || again.approval.mp4Sha256 !== choice.video.approval.mp4Sha256 || captionFor(channel, { kind: 'video', video: again }, {}) !== caption)
+        return `${itemId} changed (${again.reasons.map(r => r.code).join(', ') || 'MP4 or caption'})`;
+      return null;
+    };
     const recheck = async () => {
       if (choice.kind === 'video') {
-        // On the real clock, from the files as they are now: approvals.json, the script, the policy, the approved MP4.
-        const again = checkVideo(itemId, { channel, root, now: clock(), approvedDir, policy: loadPolicy(root) });
-        if (!again.ok || again.approval.mp4Sha256 !== choice.video.approval.mp4Sha256 || captionFor(channel, { kind: 'video', video: again }, {}) !== caption)
-          throw new Error(`${itemId} changed during preflight (${again.reasons.map(r => r.code).join(', ') || 'MP4 or caption'}); nothing recorded or sent`);
-        if (fileSha256(files[0]) !== again.approval.mp4Sha256) throw new Error(`${itemId}: the work copy of the MP4 changed during preflight`);
+        const why = videoChanged(clock());
+        if (why) throw new Error(`${why} during preflight; nothing recorded or sent`);
+        if (fileSha256(files[0]) !== choice.video.approval.mp4Sha256) throw new Error(`${itemId}: the work copy of the MP4 changed during preflight`);
         return;
       }
       if (choice.kind !== 'property') return;
@@ -317,8 +339,14 @@ export async function run(channel, opts = {}, deps = null) {
     cleanups.add(closeOpenTab);
     let intent = false;
     const commit = async () => {
-      const at = inWindow(channel, clock());
+      const t = clock(), at = inWindow(channel, t);
       if (!anyTime && (!at.ok || at.date !== date)) return at.why ?? 'day changed';
+      // A video upload can take minutes: its approval must still hold when Post is about to be clicked.
+      if (choice.kind === 'video') {
+        let why;
+        try { why = videoChanged(t); } catch (e) { why = `${itemId}: ${e.message}`; }
+        if (why) { log(`${channel}: ${why} during the upload; not posted, nothing recorded`); return `${why} during the upload`; }
+      }
       appendRecord(ledger, { ...base, status: 'intent', caption, ...(choice.passedOver?.length ? { passedOver: choice.passedOver } : {}) });
       intent = true;
       return true;
@@ -354,11 +382,11 @@ export async function run(channel, opts = {}, deps = null) {
       if (dry) fs.rmSync(workRoot, { recursive: true, force: true });
     }
   };
-  if (renderOnly) return operation();
+  if (renderOnly) { cleanups.add(removeDryVideo); try { return await operation(); } finally { removeDryVideo(); cleanups.delete(removeDryVideo); } }
   // Dry runs take the same lock: they discard drafts, so they must never overlap a live run.
   const release = acquireLock(lockPath(data, channel), { env });
-  cleanups.add(release);
-  try { return await operation(); } finally { release(); cleanups.delete(release); }
+  cleanups.add(release); cleanups.add(removeDryVideo);
+  try { return await operation(); } finally { removeDryVideo(); cleanups.delete(removeDryVideo); release(); cleanups.delete(release); }
 }
 
 /**
@@ -374,6 +402,7 @@ export function browserBeat(channel, { result = null, error = null, now = new Da
   const c = CHANNELS[channel];
   if (!c || dry) return null;
   const status = result?.status ?? null, uncertain = Boolean(error?.uncertain);
+  if (status === 'not-due') return null; // outside the window, or a hand run whose --kind does not fit the day
   if (uncertain || ['published', 'already-published', 'off-day', 'video-manual'].includes(status)) return heartbeatFor({ status, error, now, uncertain });
   if (!inWindow(channel, now).ok) return null;
   const start = ksaNow(now), fin = ksaNow(end);

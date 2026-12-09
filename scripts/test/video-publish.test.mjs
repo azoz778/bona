@@ -409,8 +409,8 @@ test('TikTok: property days and rest days behave as before with a video policy p
     // LinkedIn is untouched: Monday is still its off day, and it posts no videos.
     assert.deepEqual(await run('linkedin', ttOpts(fx, at(MON, '09:30')), tiktokDeps(fx).d), { status: 'off-day' });
     await assert.rejects(run('linkedin', ttOpts(fx, at(MON, '09:30'), { kind: 'video', anyTime: true, dry: true }), tiktokDeps(fx).d), /TikTok only/);
-    // --kind video on a property day needs --any-time; a dry run fills and discards, writes nothing.
-    assert.deepEqual(await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video' }), tiktokDeps(fx).d), { status: 'off-day' });
+    // --kind video on a property day needs --any-time (without it: not-due, no heartbeat); a dry run fills and discards, writes nothing.
+    assert.deepEqual(await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video' }), tiktokDeps(fx).d), { status: 'not-due' });
     const dry = tiktokDeps(fx);
     const r = await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video', anyTime: true, dry: true }), dry.d);
     assert.equal(r.status, 'dry-run-filled');
