@@ -286,7 +286,10 @@ test('timeline refuses 14.9 s and 30.1 s, accepts 15.0 s and 30.0 s, and names t
 });
 
 // ---------- ElevenLabs ----------
-const KEY = 'sk_test_0123456789abcdef0123456789abcdef';
+// A fake key for the stubbed ElevenLabs calls below (no network). Built at runtime from a constant so no
+// key-shaped literal is committed: it keeps the `sk_` prefix redact() looks for but cannot match a real
+// Stripe/ElevenLabs key (gitleaks `stripe-access-token` needs `sk_(test|live)_` + 10 alphanumerics).
+const KEY = `sk_fake_elevenlabs_${'0'.repeat(24)}`;
 const fakeMp3 = Buffer.alloc(400, 1);
 
 test('ElevenLabs request: URL, voice id, model id, key header and a JSON body (fake fetch, no network)', async () => {
