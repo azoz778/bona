@@ -245,6 +245,10 @@ export function unstage(runId, { wslDir = UPLOAD_DIR_WSL } = {}) {
   const sub = String(runId).replace(/[^\w.-]+/g, '-');
   fs.rmSync(path.join(wslDir, sub), { recursive: true, force: true });
 }
+/** The WSL path of one staged copy (what the Windows Chrome will read), so a caller can check its bytes. */
+export function stagedFile(runId, file, { wslDir = UPLOAD_DIR_WSL } = {}) {
+  return path.join(wslDir, String(runId).replace(/[^\w.-]+/g, '-'), path.basename(file));
+}
 
 /** Open our own tab, run fn(session), always close the tab — also when connecting fails. `onOpen(target)` lets a caller close it on SIGTERM. */
 export async function withTab(url, fn, opts = {}) {

@@ -2,7 +2,7 @@
 // Daily TikTok / LinkedIn publisher, through Bona's own logged-in Windows Chrome (CDP :9230,
 // ops/systemd/bona-chrome.sh; the unit sets BONA_CDP_URL). Each live run reports to Uptime Kuma.
 //
-//   node scripts/social/browser-publish.mjs tiktok   [--dry-run] [--any-time] [--kind property|education] [--shots DIR] [--render-only]
+//   node scripts/social/browser-publish.mjs tiktok   [--dry-run] [--any-time] [--kind property|education|video] [--shots DIR] [--render-only]
 //   node scripts/social/browser-publish.mjs linkedin [--dry-run] ...
 //
 // Why the browser: TikTok's Content Posting API posts private-only until an app audit, and
@@ -10,7 +10,9 @@
 // browser that is already logged in to both accounts (2026-10-20). docs/browser-publishing.md.
 //
 // At most one post per channel per Riyadh day, and only on the property policy's `days` (owner
-// 2026-12-08: Sun, Tue, Thu; LinkedIn also keeps its own Sun–Thu rule). The ledger
+// 2026-12-08: Sun, Tue, Thu; LinkedIn also keeps its own Sun–Thu rule). On a video day
+// (marketing/video/policy.json `days`: Mon, Wed, Sat) a channel in the video policy's `autoPublish`
+// (TikTok) posts the oldest approved voiced video instead (docs/video-publishing.md). The ledger
 // <dataDir>/<channel>/published.jsonl is the record: `intent` is written immediately before Post
 // is clicked; `published` (with the post URL) once the new post is seen on the account;
 // `uncertain` when the click went through but the post could not be confirmed — that blocks the
@@ -35,6 +37,9 @@ import {
   CHANNELS, acquireLock, appendRecord, assertRenderable, captionFor, channelState, chooseToday, educationPool, entryId, inWindow,
   ledgerPath, lockPath, readLedgerStrict, reelLicenceLines, REPAIR_REASON, renderedStrings,
 } from './lib/browser-daily.mjs';
+import { VIDEO_CONFIRM_MS, checkVideo, pickVideo, videoLane } from './lib/video-daily.mjs';
+import { fileSha256 } from './lib/video-approval.mjs';
+import { loadPolicy } from './lib/video-script.mjs';
 
 // IPv6 to Cloudflare from this WSL host resets ~1 in 4 connections (ops/systemd ipv4first drop-in);
 // a hand run gets the same preference as the unit.
@@ -94,8 +99,18 @@ async function renderMedia(channel, choice, dir, deps, advertiser) {
   return media.linkedinEducationImages(choice.item, path.join(dir, 'linkedin'));
 }
 
+/** TikTok, video day: no render. The approved MP4 is copied into the run's work directory as <channel>-<id>.mp4 and must be byte-identical. */
+export function videoMedia(channel, pick, dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  const out = path.join(dir, `${channel}-${pick.id}.mp4`);
+  fs.rmSync(out, { force: true });
+  fs.copyFileSync(pick.mp4, out, fs.constants.COPYFILE_EXCL);
+  if (fs.statSync(out).size !== pick.approval.mp4Bytes || fileSha256(out) !== pick.approval.mp4Sha256) throw new Error(`${pick.id}: the copy of the approved MP4 does not match its approval`);
+  return out;
+}
+
 /** Drive the page. `commit(stage)` is called right before the irreversible click and must record intent. */
-async function drive(channel, s, winFiles, caption, { dry, shots, date, commit, sites, evidence }) {
+async function drive(channel, s, winFiles, caption, { dry, shots, date, commit, sites, evidence, confirmMs = null }) {
   const c = CHANNELS[channel];
   // Nothing created before this run can be its post (ids carry their creation time; 10 min of clock slack).
   const notBefore = Date.now() - 10 * 60_000;
@@ -138,7 +153,7 @@ async function drive(channel, s, winFiles, caption, { dry, shots, date, commit, 
   await shot('after-post');
   const report = { blocked: null };
   const url = channel === 'tiktok'
-    ? await sites.tiktokConfirm(s, c.handle, before, { caption, evidence, report, notBefore })
+    ? await sites.tiktokConfirm(s, c.handle, before, { caption, evidence, report, notBefore, ...(confirmMs ? { timeoutMs: confirmMs } : {}) })
     : await sites.linkedinConfirm(s, c.companyId, before, { toast: signal, caption, evidence, report, notBefore });
   await shot('confirm');
   return { status: url ? 'published' : 'unconfirmed', url, signal, blocked: url ? null : report.blocked, studio: url ? report.studio ?? null : null };
@@ -161,12 +176,24 @@ export async function run(channel, opts = {}, deps = null) {
   // ledger cut off mid-write) is not reported as a healthy `off-day`, which would clear its alert: blockedOffDay()
   // below re-reads it under the lock and fails exactly as a property-day run does (a torn tail gets its repair
   // marker; both throw `uncertain` with the property-day alert text and runbook). It never reaches the catalogue.
+  // Video days (marketing/video/policy.json `days`; owner 2026-12-08: Mon, Wed, Sat) come first: a channel in the video
+  // policy's `autoPublish` posts the oldest approved video (`video`), never a property; one listed only in its
+  // `channels` posts nothing that day (`video-manual`, same quiet path as an off day). `--kind video` asks for the
+  // video choice: on a video day, or on any day with --any-time; `--kind property|education` keeps the property path.
+  if (kind === 'video' && channel !== 'tiktok') throw new Error(`--kind video: ${channel} posts no videos (TikTok only; Facebook posts them from daily-publish.mjs)`);
+  const day = riyadhDayName(now);
+  const vlane = kind === null || kind === 'video' ? videoLane(channel, now, root) : null;
+  const video = vlane === 'auto' || (kind === 'video' && anyTime);
+  let quiet = null;
+  if (!video && vlane === 'manual') quiet = { status: 'video-manual', msg: `${channel}: video day (Riyadh ${day}); videos go out by hand on this channel (docs/video-publishing.md); no post` };
+  else if (!video && kind === 'video') quiet = { status: 'off-day', msg: `${channel}: not a video day (Riyadh ${day}); no post` };
+  else if (!video && !anyTime && !isPostingDay(rules, now)) quiet = { status: 'off-day', msg: `${channel}: not a property day (Riyadh ${day}); no post` };
   let offDay = false;
-  if (!anyTime && !isPostingDay(rules, now)) {
+  if (quiet) {
     const { rows: events, truncated } = readLedgerStrict(ledger);
     if (!truncated && channelState(events, channel, date) !== 'uncertain') {
-      log(`${channel}: not a property day (Riyadh ${riyadhDayName(now)}); no post`);
-      return { status: 'off-day' };
+      log(quiet.msg);
+      return { status: quiet.status };
     }
     offDay = true;
   }
@@ -186,8 +213,8 @@ export async function run(channel, opts = {}, deps = null) {
       if (truncated) throw tornTail();
       if (channelState(events, channel, date) === 'uncertain') throw uncertainPost();
       // Settled by hand between the unlocked read and the lock (a race no test can stage): nothing is due today.
-      log(`${channel}: not a property day (Riyadh ${riyadhDayName(now)}); no post`);
-      return { status: 'off-day' };
+      log(quiet.msg);
+      return { status: quiet.status };
     } finally { release(); }
   };
   if (offDay) return blockedOffDay();
@@ -199,46 +226,78 @@ export async function run(channel, opts = {}, deps = null) {
     if (state === 'published') { log(`${channel}: already published today (${date})`); return { status: 'already-published' }; }
     if (state === 'uncertain') throw uncertainPost();
 
-    let live = null;
-    try { live = await deps.catalogue(deps.fetchImpl ?? fetch, now); }
-    catch (e) { log(`${channel}: live catalogue unavailable (${redact(e)}); property posts are off for this run`); }
-    const reviews = read(path.join(root, 'marketing/daily/property-reviews.json'));
-    const pool = educationPool(read(path.join(root, 'marketing/daily/content.json')));
-    // Media fallback (before any intent record only): a property whose reviewed media is unavailable or changed
-    // is logged and alerted and the next candidate is tried, up to MEDIA_FALLBACK_CANDIDATES properties.
-    const skip = new Set();
     let choice, itemId, caption, evidence, files, workRoot;
-    for (let attempt = 0; ; attempt++) {
-      choice = chooseToday({ channel, date, now, listings: (live?.listings ?? []).filter(l => !skip.has(l.id)), reviews, advertiser: live?.advertiser, events, pool, repeatDays: rules.repeatDays, rules, only: kind });
-      if (!choice) {
-        if (skip.size) throw new Error(`${channel}: no candidate's reviewed media is usable (${[...skip].join(', ')}); nothing recorded or sent`);
-        const row = { channel, date, id: entryId(channel, date), status: 'skipped-nothing-eligible' };
+    // A video day: the oldest approved video not yet published on this channel that passes checkVideo() (approval,
+    // validDays, channel, kind, script and caption hashes, MP4 bytes and size), with no render and no catalogue.
+    const approvedDir = path.join(data, 'video', 'approved');
+    if (video) {
+      const { pick, refused } = pickVideo(channel, { root, now, approvedDir, events, policy: loadPolicy(root) });
+      for (const r of refused) log(`${channel}: video ${r.id} is not usable (${r.reasons.join(', ')}); passed over`);
+      if (!pick) {
+        const row = { channel, date, id: entryId(channel, date), status: 'skipped-no-approved-video', refused };
         if (!dry && !events.some(e => e.channel === channel && e.date === date && e.status === row.status)) appendRecord(ledger, row);
-        log(`${channel}: nothing eligible today`); return row;
+        log(`${channel}: no approved video to post today`); return row;
       }
-      itemId = choice.kind === 'property' ? choice.listing.id : choice.item.id;
-      // Everything burned into the pixels gets the caption's refusal too.
-      assertRenderable(renderedStrings(choice, live?.advertiser));
-      caption = captionFor(channel, choice, { advertiser: live?.advertiser, fal: live?.advertiser?.fal ?? deps.fal });
-      // What a confirmed post must also show besides the full caption: the listing id, or the topic line.
-      evidence = choice.kind === 'property' ? choice.listing.id : (channel === 'tiktok' ? choice.item.topic.ar : choice.item.topic.en);
+      choice = { kind: 'video', video: pick, passedOver: refused };
+      itemId = pick.id;
+      caption = captionFor(channel, choice, {});
+      // The binding evidence: the video's Arabic title line (tiktokVideoCaption() leads with it when the caption lacks it).
+      evidence = pick.script.title.ar.trim();
       if (!caption.includes(evidence)) throw new Error(`${channel}: caption does not carry its binding evidence "${evidence}"`);
-      log(`${channel}: ${date} → ${choice.kind} ${itemId}${choice.frameOrder ? ` frames ${choice.frameOrder.join(',')}` : ''} (${caption.length} chars)`);
-      // Each candidate renders into its own directory; a failed candidate's files are removed before the next.
+      log(`${channel}: ${date} → video ${itemId} (approved ${pick.approval.reviewedAt}; ${caption.length} chars)`);
       workRoot = dry ? fs.mkdtempSync(path.join(os.tmpdir(), `bona-${channel}-dry-`)) : candidateWorkRoot(data, channel, date, itemId);
-      try { files = await renderMedia(channel, choice, workRoot, deps, live?.advertiser); break; }
-      catch (e) {
-        if (choice.kind !== 'property' || e?.media !== true || attempt + 1 >= MEDIA_FALLBACK_CANDIDATES) throw e;
-        log(`${channel}: media for ${itemId} unusable (${redact(e)}); trying the next candidate`);
-        if (!dry) appendRecord(path.join(data, channel, 'alerts.jsonl'), { channel, date, status: 'media-fallback', listingId: itemId, reason: redact(e) });
-        fs.rmSync(workRoot, { recursive: true, force: true });
-        skip.add(itemId);
+      files = [videoMedia(channel, pick, workRoot)];
+    }
+    // Otherwise a property (education only as the fallback), as before.
+    if (!video) {
+      let live = null;
+      try { live = await deps.catalogue(deps.fetchImpl ?? fetch, now); }
+      catch (e) { log(`${channel}: live catalogue unavailable (${redact(e)}); property posts are off for this run`); }
+      const reviews = read(path.join(root, 'marketing/daily/property-reviews.json'));
+      const pool = educationPool(read(path.join(root, 'marketing/daily/content.json')));
+      // Media fallback (before any intent record only): a property whose reviewed media is unavailable or changed
+      // is logged and alerted and the next candidate is tried, up to MEDIA_FALLBACK_CANDIDATES properties.
+      const skip = new Set();
+      for (let attempt = 0; ; attempt++) {
+        choice = chooseToday({ channel, date, now, listings: (live?.listings ?? []).filter(l => !skip.has(l.id)), reviews, advertiser: live?.advertiser, events, pool, repeatDays: rules.repeatDays, rules, only: kind });
+        if (!choice) {
+          if (skip.size) throw new Error(`${channel}: no candidate's reviewed media is usable (${[...skip].join(', ')}); nothing recorded or sent`);
+          const row = { channel, date, id: entryId(channel, date), status: 'skipped-nothing-eligible' };
+          if (!dry && !events.some(e => e.channel === channel && e.date === date && e.status === row.status)) appendRecord(ledger, row);
+          log(`${channel}: nothing eligible today`); return row;
+        }
+        itemId = choice.kind === 'property' ? choice.listing.id : choice.item.id;
+        // Everything burned into the pixels gets the caption's refusal too.
+        assertRenderable(renderedStrings(choice, live?.advertiser));
+        caption = captionFor(channel, choice, { advertiser: live?.advertiser, fal: live?.advertiser?.fal ?? deps.fal });
+        // What a confirmed post must also show besides the full caption: the listing id, or the topic line.
+        evidence = choice.kind === 'property' ? choice.listing.id : (channel === 'tiktok' ? choice.item.topic.ar : choice.item.topic.en);
+        if (!caption.includes(evidence)) throw new Error(`${channel}: caption does not carry its binding evidence "${evidence}"`);
+        log(`${channel}: ${date} → ${choice.kind} ${itemId}${choice.frameOrder ? ` frames ${choice.frameOrder.join(',')}` : ''} (${caption.length} chars)`);
+        // Each candidate renders into its own directory; a failed candidate's files are removed before the next.
+        workRoot = dry ? fs.mkdtempSync(path.join(os.tmpdir(), `bona-${channel}-dry-`)) : candidateWorkRoot(data, channel, date, itemId);
+        try { files = await renderMedia(channel, choice, workRoot, deps, live?.advertiser); break; }
+        catch (e) {
+          if (choice.kind !== 'property' || e?.media !== true || attempt + 1 >= MEDIA_FALLBACK_CANDIDATES) throw e;
+          log(`${channel}: media for ${itemId} unusable (${redact(e)}); trying the next candidate`);
+          if (!dry) appendRecord(path.join(data, channel, 'alerts.jsonl'), { channel, date, status: 'media-fallback', listingId: itemId, reason: redact(e) });
+          fs.rmSync(workRoot, { recursive: true, force: true });
+          skip.add(itemId);
+        }
       }
     }
     log(`${channel}: media ${files.map(f => path.basename(f)).join(', ')}`);
     if (renderOnly) return { status: 'rendered', choice: { kind: choice.kind, itemId, frameOrder: choice.frameOrder }, caption, files };
 
     const recheck = async () => {
+      if (choice.kind === 'video') {
+        // On the real clock, from the files as they are now: approvals.json, the script, the policy, the approved MP4.
+        const again = checkVideo(itemId, { channel, root, now: clock(), approvedDir, policy: loadPolicy(root) });
+        if (!again.ok || again.approval.mp4Sha256 !== choice.video.approval.mp4Sha256 || captionFor(channel, { kind: 'video', video: again }, {}) !== caption)
+          throw new Error(`${itemId} changed during preflight (${again.reasons.map(r => r.code).join(', ') || 'MP4 or caption'}); nothing recorded or sent`);
+        if (fileSha256(files[0]) !== again.approval.mp4Sha256) throw new Error(`${itemId}: the work copy of the MP4 changed during preflight`);
+        return;
+      }
       if (choice.kind !== 'property') return;
       // Changed facts, withdrawn stock or a changed advertiser stop the run before anything is uploaded.
       const current = await deps.catalogue(deps.fetchImpl ?? fetch, now);
@@ -247,7 +306,8 @@ export async function run(channel, opts = {}, deps = null) {
         throw Object.assign(new Error(`${choice.listing.id} changed during preflight`), { beforeClick: true });
     };
     await recheck();
-    const base = { channel, date, id: entryId(channel, date), kind: choice.kind, itemId, ...(choice.kind === 'property' ? { listingId: itemId, frameOrder: choice.frameOrder, images: choice.images } : {}) };
+    const base = { channel, date, id: entryId(channel, date), kind: choice.kind, itemId, ...(choice.kind === 'property' ? { listingId: itemId, frameOrder: choice.frameOrder, images: choice.images } : {}),
+      ...(choice.kind === 'video' ? { mp4Sha256: choice.video.approval.mp4Sha256 } : {}) };
     const runId = `${channel}-${date}-${process.pid}`;
     const winFiles = deps.cdp.stageForUpload(files, runId);
     const unstageNow = () => deps.cdp.unstage(runId);
@@ -259,12 +319,18 @@ export async function run(channel, opts = {}, deps = null) {
     const commit = async () => {
       const at = inWindow(channel, clock());
       if (!anyTime && (!at.ok || at.date !== date)) return at.why ?? 'day changed';
-      appendRecord(ledger, { ...base, status: 'intent', caption });
+      appendRecord(ledger, { ...base, status: 'intent', caption, ...(choice.passedOver?.length ? { passedOver: choice.passedOver } : {}) });
       intent = true;
       return true;
     };
     try {
-      const result = await deps.cdp.withTab('about:blank', s => drive(channel, s, winFiles, caption, { dry, shots, date, commit, sites: deps.sites, evidence }),
+      // A video goes up byte for byte: the staged copy the Windows Chrome reads must hash to the approval.
+      if (choice.kind === 'video') {
+        const staged = deps.cdp.stagedFile?.(runId, files[0]);
+        if (!staged || !fs.existsSync(staged) || fileSha256(staged) !== choice.video.approval.mp4Sha256) throw new Error(`${itemId}: the staged upload copy does not match the approved MP4; nothing recorded or sent`);
+      }
+      const result = await deps.cdp.withTab('about:blank', s => drive(channel, s, winFiles, caption, { dry, shots, date, commit, sites: deps.sites, evidence,
+        confirmMs: choice.kind === 'video' ? VIDEO_CONFIRM_MS : null }),
         { onOpen: t => { tab = t; }, onClose: () => { tab = null; } });
       if (result.status === 'published') {
         // TikTok: the Studio row's status words (privacy, processing / under review …) as seen when it was bound.
@@ -297,7 +363,7 @@ export async function run(channel, opts = {}, deps = null) {
 
 /**
  * What Uptime Kuma should hear about a live run: up on a publication, and on an off day (policy
- * `days`: nothing was due); down at once while the channel is blocked by an uncertain post (both
+ * `days`: nothing was due) or a `video-manual` day; down at once while the channel is blocked by an uncertain post (both
  * also for an --any-time run outside the window); otherwise,
  * for a run started inside the channel's window and days, down when it was the day's last run — it
  * ENDED at or after the last timer time (`lastRun`; a run still going then absorbs that timer's
@@ -308,7 +374,7 @@ export function browserBeat(channel, { result = null, error = null, now = new Da
   const c = CHANNELS[channel];
   if (!c || dry) return null;
   const status = result?.status ?? null, uncertain = Boolean(error?.uncertain);
-  if (uncertain || status === 'published' || status === 'already-published' || status === 'off-day') return heartbeatFor({ status, error, now, uncertain });
+  if (uncertain || ['published', 'already-published', 'off-day', 'video-manual'].includes(status)) return heartbeatFor({ status, error, now, uncertain });
   if (!inWindow(channel, now).ok) return null;
   const start = ksaNow(now), fin = ksaNow(end);
   return heartbeatFor({ status, error, now, last: fin.date !== start.date || fin.time >= c.lastRun });
@@ -323,7 +389,7 @@ if (isMain) {
   const channel = positionals[0];
   const dry = a['dry-run'] || a['render-only'];
   const now = dry && process.env.BONA_BROWSER_TEST_NOW ? new Date(process.env.BONA_BROWSER_TEST_NOW) : new Date();
-  if (a.kind && !['property', 'education'].includes(a.kind)) { console.error('--kind property|education'); process.exit(1); }
+  if (a.kind && !['property', 'education', 'video'].includes(a.kind)) { console.error('--kind property|education|video'); process.exit(1); }
   for (const sig of ['SIGTERM', 'SIGINT']) process.once(sig, async () => {
     console.error(`browser-publish ${channel}: ${sig}; closing the tab, removing staged files, releasing the lock`);
     await runCleanups();

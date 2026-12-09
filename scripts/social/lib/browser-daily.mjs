@@ -236,7 +236,28 @@ function finish(parts, max) {
   if (text.length > max) throw new Error(`caption is ${text.length} characters, over ${max}`);
   return text;
 }
+/**
+ * TikTok, video (PR-3a): the approved caption exactly as approved (the Arabic block, then the English
+ * one, each ending with the broker line and the AI-voice line), led by the video's Arabic title line
+ * when the caption does not already carry it (the title is the binding evidence), then the TikTok
+ * core tags and the video's own tags (trimmed first if the 2,200 limit needs it, then the English).
+ */
+export function tiktokVideoCaption(video, { max = CHANNELS.tiktok.maxCaption } = {}) {
+  const { caption } = video;
+  const title = String(video.script?.title?.ar ?? '').trim();
+  if (!title) throw new Error(`${video.id}: the video has no Arabic title line`);
+  const ar = caption.ar.includes(title) ? caption.ar : `${title}\n${caption.ar}`;
+  let tags = dedupe([...TIKTOK_CORE_TAGS, ...caption.hashtags]).slice(0, 10);
+  let parts = [ar, caption.en, tags.join(' ')];
+  while (!fit(parts, max) && tags.length > TIKTOK_CORE_TAGS.length) { tags = tags.slice(0, -1); parts = [ar, caption.en, tags.join(' ')]; }
+  if (!fit(parts, max)) parts = [ar, tags.join(' ')];
+  return finish(parts, max);
+}
 export function captionFor(channel, choice, { advertiser, fal }) {
+  if (choice.kind === 'video') {
+    if (channel !== 'tiktok') throw new Error(`no video caption for ${channel}`);
+    return tiktokVideoCaption(choice.video);
+  }
   if (choice.kind === 'property') return channel === 'tiktok'
     ? tiktokPropertyCaption(choice.listing, advertiser, choice.review)
     : linkedinPropertyCaption(choice.listing, advertiser, choice.review);
