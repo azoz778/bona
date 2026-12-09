@@ -1,0 +1,519 @@
+// PR-3a: approved voiced videos go out automatically on Facebook (Graph /videos, from daily-publish.mjs)
+// and TikTok (browser upload, browser-publish.mjs) on the video days (Mon, Wed, Sat; owner 2026-12-08).
+// Instagram stays manual until PR-3b. Fixed dates and fixtures only: no network (Graph and the browser
+// are fakes), no listing data, nothing that depends on today's register. New file on purpose:
+// video.test.mjs is changed by other open PRs.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { ROOT } from '../social/lib/daily-pack.mjs';
+import { ACCOUNT, WEEKDAYS, policyRules, isPostingDay, riyadhDayName } from '../social/lib/property-daily.mjs';
+import { composeCaption, loadPolicy, sha256 } from '../social/lib/video-script.mjs';
+import { fileSha256 } from '../social/lib/video-approval.mjs';
+import { VIDEO_CONFIRM_MS, isVideoDay, loadVideoRules, videoLane, videoRules } from '../social/lib/video-daily.mjs';
+import { videoDaily, assertVideoSettled, videoJournal } from '../social/video-publish.mjs';
+import { heartbeatFor, DAILY_LAST_RUN } from '../social/lib/heartbeat.mjs';
+import { CHANNELS, TIKTOK_CORE_TAGS, ledgerPath, lockPath, readLedger, tiktokVideoCaption } from '../social/lib/browser-daily.mjs';
+import { run, browserBeat } from '../social/browser-publish.mjs';
+import { COMMITTED_POLICY, ONE, TWO, approveFixture, repoFixture, scratchRoot } from './video-fixture.mjs';
+
+const SCRATCH = scratchRoot('video-publish-test');
+test.after(() => fs.rmSync(SCRATCH, { recursive: true, force: true }));
+const at = (date, hhmm) => new Date(`${date}T${hhmm}:00+03:00`); // Riyadh wall clock
+const SUN = '2026-12-13', MON = '2026-12-14', WED = '2026-12-16', FRI = '2026-12-18', SAT = '2026-12-19';
+const quiet = () => {};
+const rows = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x)) : []);
+const withFixture = async (opts, fn) => { const fx = repoFixture(SCRATCH, opts); try { return await fn(fx); } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); } };
+
+// ------------------------------------------------------------------ the committed policies
+test('the committed video days and property days do not overlap; only Facebook and TikTok post videos automatically', () => {
+  const video = loadVideoRules(ROOT);
+  assert.ok(video, 'marketing/video/policy.json exists');
+  const property = policyRules(JSON.parse(fs.readFileSync(path.join(ROOT, 'marketing/daily/property-policy.json'), 'utf8')), at(SUN, '20:30'));
+  assert.deepEqual(video.days.filter(d => property.days.includes(d)).map(d => WEEKDAYS[d]), [], 'no weekday is both a video day and a property day');
+  for (const c of video.autoPublish) assert.ok(['facebook', 'tiktok'].includes(c), c);
+  assert.ok(!video.autoPublish.includes('instagram'), 'Instagram waits for PR-3b');
+  assert.match(String(COMMITTED_POLICY.daysNote), /^Owner \d{4}-\d{2}-\d{2}: /);
+});
+
+test('videoRules(): days, channels, autoPublish and kinds are checked; no autoPublish key means nothing automatic', () => {
+  const base = { days: ['mon', 'wed', 'sat'], channels: ['instagram', 'facebook', 'tiktok'], kinds: ['buyer-answer'] };
+  const r = videoRules({ ...base, autoPublish: ['tiktok', 'facebook'] });
+  assert.deepEqual([...r.days], [1, 3, 6]);
+  assert.deepEqual([...r.autoPublish], ['tiktok', 'facebook']);
+  assert.deepEqual([...videoRules(base).autoPublish], [], 'absent: nothing automatic');
+  for (const days of [[], ['monday'], ['mon', 'mon'], null, 'mon']) assert.throws(() => videoRules({ ...base, days }), /Invalid days in the video policy/, JSON.stringify(days));
+  for (const autoPublish of [['instagram'], ['linkedin'], ['facebook', 'facebook'], null, 'facebook']) assert.throws(() => videoRules({ ...base, autoPublish }), /Invalid autoPublish/, JSON.stringify(autoPublish));
+  assert.throws(() => videoRules({ ...base, channels: ['instagram'], autoPublish: ['facebook'] }), /Invalid autoPublish/, 'an automatic channel must be one of its channels');
+  assert.throws(() => videoRules({ ...base, kinds: ['walkthrough'] }), /Invalid kinds/);
+  // The Riyadh weekday rule of the property days: Monday starts at 21:00Z on Sunday.
+  assert.equal(isVideoDay(r, new Date('2026-12-13T20:59:59Z')), false);
+  assert.equal(isVideoDay(r, new Date('2026-12-13T21:00:00Z')), true);
+});
+
+test('videoLane(): auto on a video day for an autoPublish channel, manual for a listed one, null otherwise or without a policy', async () => {
+  await withFixture({ video: { autoPublish: ['facebook', 'tiktok'] } }, fx => {
+    assert.equal(videoLane('facebook', at(MON, '20:30'), fx.root), 'auto');
+    assert.equal(videoLane('tiktok', at(WED, '21:45'), fx.root), 'auto');
+    assert.equal(videoLane('instagram', at(SAT, '20:30'), fx.root), 'manual');
+    assert.equal(videoLane('linkedin', at(MON, '09:30'), fx.root), null);
+    for (const d of [SUN, FRI]) assert.equal(videoLane('facebook', at(d, '20:30'), fx.root), null, d);
+    fs.rmSync(path.join(fx.root, 'marketing/video/policy.json'));
+    assert.equal(videoLane('facebook', at(MON, '20:30'), fx.root), null, 'no video policy: no video days');
+  });
+});
+
+// ------------------------------------------------------------------ Facebook (videoDaily)
+const ENV = fx => ({ ...fx.env, META_ACCESS_TOKEN: 'EAAfixtureTokenNotReal0000000000', FB_PAGE_ID: ACCOUNT.facebook });
+/** A fake Graph API: the identity and Page-token reads, and the /videos upload (`videos` decides its answer). */
+function graphFake({ videos = async () => Response.json({ id: 'fbv-1' }), onIdentity = null } = {}) {
+  const calls = [];
+  const fetchImpl = async (url, opts = {}) => {
+    const u = new URL(url), method = opts.method ?? 'GET';
+    calls.push({ method, path: u.pathname, fields: u.searchParams.get('fields'), body: opts.body, auth: opts.headers?.Authorization });
+    if (u.pathname === '/v23.0/me') { onIdentity?.(); return Response.json({ id: 'system-user', name: 'bona-poster' }); }
+    if (u.pathname === `/v23.0/${ACCOUNT.facebook}` && u.searchParams.get('fields') === 'id,name,access_token') return Response.json({ id: ACCOUNT.facebook, name: 'Bona Real Estate', access_token: 'PAGE-TOKEN' });
+    if (u.pathname === `/v23.0/${ACCOUNT.facebook}`) return Response.json({ id: ACCOUNT.facebook, name: 'Bona Real Estate', link: 'https://www.facebook.com/bona', fan_count: 0, is_published: true });
+    if (u.pathname === `/v23.0/${ACCOUNT.facebook}/videos` && method === 'POST') return videos(opts);
+    throw new Error(`unexpected request ${method} ${u.pathname}`);
+  };
+  return { calls, fetchImpl, posts: () => calls.filter(c => c.method === 'POST') };
+}
+const fbOpts = (fx, when, g, extra = {}) => ({ now: when, clock: () => when, root: fx.root, env: ENV(fx), fetchImpl: g.fetchImpl, legacyTimersDisabled: () => true, log: quiet, ...extra });
+
+test('Facebook: the oldest approved video goes out as a Page video with the approved caption and the exact approved bytes', async () => {
+  await withFixture({}, async fx => {
+    const two = approveFixture(fx, TWO, { reviewedAt: '2026-12-09T08:00:00Z' });   // older: first
+    const one = approveFixture(fx, ONE, { reviewedAt: '2026-12-10T08:00:00Z' });
+    const g = graphFake();
+    const r = await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g));
+    assert.equal(r.status, 'published');
+    const journal = rows(videoJournal(fx.data));
+    assert.deepEqual(journal.map(x => x.status), ['intent', 'published']);
+    for (const x of journal) assert.deepEqual([x.channel, x.date, x.id, x.kind, x.itemId, x.mp4Sha256], ['facebook', MON, `bona-video-fb-${MON}`, 'video', TWO.id, two.sha]);
+    assert.equal(journal[1].fbVideoId, 'fbv-1');
+    const ledger = rows(path.join(fx.data, 'fb/published.jsonl'));
+    assert.equal(ledger.length, 1);
+    assert.deepEqual([ledger[0].kind, ledger[0].itemId, ledger[0].status, ledger[0].fbVideoId], ['video', TWO.id, 'published', 'fbv-1']);
+    // Identity first (me, Page token, Page info), the Page token again, then ONE upload with the Page token.
+    assert.deepEqual(g.calls.map(c => `${c.method} ${c.path}`), ['GET /v23.0/me', `GET /v23.0/${ACCOUNT.facebook}`, `GET /v23.0/${ACCOUNT.facebook}`, `GET /v23.0/${ACCOUNT.facebook}`, `POST /v23.0/${ACCOUNT.facebook}/videos`]);
+    const post = g.posts()[0];
+    assert.equal(post.auth, 'Bearer PAGE-TOKEN');
+    const sent = Buffer.from(await post.body.get('source').arrayBuffer());
+    assert.equal(sha256(sent), two.sha, 'the uploaded bytes are the approved MP4');
+    const description = post.body.get('description');
+    assert.equal(description, [two.caption.ar, two.caption.en, two.caption.hashtags.join(' ')].join('\n\n'), 'the approved caption, verbatim, then its tags');
+    for (const line of [COMMITTED_POLICY.brokerPhrase.ar, COMMITTED_POLICY.brokerPhrase.en, COMMITTED_POLICY.disclosure.ar, COMMITTED_POLICY.disclosure.en]) assert.ok(description.includes(line), line);
+    assert.equal(post.body.get('title'), TWO.title.ar);
+    assert.equal(fs.existsSync(path.join(fx.data, 'daily', '.video-facebook.lock')), false, 'lock released');
+
+    // Same day again: already published, no request at all.
+    const again = graphFake();
+    assert.equal((await videoDaily('facebook', fbOpts(fx, at(MON, '20:45'), again))).status, 'already-published');
+    assert.deepEqual(again.calls, []);
+    // Next video day: the other one. Never the same one twice.
+    const wed = graphFake({ videos: async () => Response.json({ id: 'fbv-2' }) });
+    assert.equal((await videoDaily('facebook', fbOpts(fx, at(WED, '20:30'), wed))).status, 'published');
+    assert.equal(sha256(Buffer.from(await wed.posts()[0].body.get('source').arrayBuffer())), one.sha);
+    assert.deepEqual(rows(videoJournal(fx.data)).filter(x => x.status === 'published').map(x => x.itemId), [TWO.id, ONE.id]);
+    // Saturday: both published here, nothing left. Recorded once, no request.
+    for (const hhmm of ['20:30', '20:45']) {
+      const sat = graphFake();
+      const s = await videoDaily('facebook', fbOpts(fx, at(SAT, hhmm), sat));
+      assert.equal(s.status, 'skipped-no-approved-video');
+      assert.deepEqual(sat.calls, []);
+    }
+    assert.equal(rows(videoJournal(fx.data)).filter(x => x.status === 'skipped-no-approved-video').length, 1);
+  });
+});
+
+test('Facebook: a failure before the /videos request is confirmed-not-published, and the next run retries', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    const g = graphFake();
+    const failing = async () => { throw new Error('could not build the upload'); }; // never calls fetch
+    await assert.rejects(videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g, { postVideoImpl: failing })),
+      e => /not sent .*recorded confirmed-not-published, the next run retries/.test(e.message) && !e.uncertain);
+    const j = rows(videoJournal(fx.data));
+    assert.deepEqual(j.map(x => x.status), ['intent', 'confirmed-not-published']);
+    assert.match(j[1].evidence, /^failed before the Graph \/videos request was sent: could not build the upload/);
+    assert.deepEqual(g.posts(), []);
+    assert.doesNotThrow(() => assertVideoSettled('facebook', { env: fx.env }));
+    // The 20:45 run posts it.
+    const next = graphFake();
+    assert.equal((await videoDaily('facebook', fbOpts(fx, at(MON, '20:45'), next))).status, 'published');
+    assert.deepEqual(rows(videoJournal(fx.data)).map(x => x.status), ['intent', 'confirmed-not-published', 'intent', 'published']);
+  });
+});
+
+test('Facebook: a failure after the request is sent is uncertain and blocks the channel (both lanes) until a human settles it', async () => {
+  for (const [label, videos] of [['network reset', async () => { throw new TypeError('fetch failed: socket hang up'); }],
+    ['HTTP 500', async () => new Response(JSON.stringify({ error: { message: 'An unknown error occurred', code: 1 } }), { status: 500 })]]) {
+    await withFixture({}, async fx => {
+      approveFixture(fx, ONE);
+      const g = graphFake({ videos });
+      const err = await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g)).then(() => null, e => e);
+      assert.ok(err?.uncertain, `${label}: uncertain`);
+      assert.match(err.message, /unconfirmed .*recorded uncertain/);
+      assert.doesNotMatch(err.message, /EAAfixture|PAGE-TOKEN/, 'no token in the error');
+      assert.deepEqual(rows(videoJournal(fx.data)).map(x => x.status), ['intent', 'uncertain'], label);
+      assert.equal(heartbeatFor({ error: err, uncertain: true, now: at(MON, '20:30') }).status, 'down', 'down at once');
+      // Blocked: later runs (that day and the next video day) make no request and write nothing.
+      const before = fs.readFileSync(videoJournal(fx.data), 'utf8');
+      for (const when of [at(MON, '20:45'), at(WED, '20:30')]) {
+        const next = graphFake();
+        await assert.rejects(videoDaily('facebook', fbOpts(fx, when, next)), e => e.uncertain && /remains uncertain/.test(e.message));
+        assert.deepEqual(next.calls, []);
+      }
+      assert.equal(fs.readFileSync(videoJournal(fx.data), 'utf8'), before);
+      // The property lane on this channel is blocked too (daily-publish runs this before the property path); Instagram is not.
+      assert.throws(() => assertVideoSettled('facebook', { env: fx.env }), e => e.uncertain === true);
+      assert.doesNotThrow(() => assertVideoSettled('instagram', { env: fx.env }));
+      // A human checked the Page: not there. The next run posts it.
+      fs.appendFileSync(videoJournal(fx.data), JSON.stringify({ channel: 'facebook', date: MON, id: `bona-video-fb-${MON}`, itemId: ONE.id, status: 'confirmed-not-published', evidence: 'checked the Page videos by hand', at: '2026-12-15T08:00:00Z' }) + '\n');
+      assert.equal((await videoDaily('facebook', fbOpts(fx, at(WED, '20:30'), graphFake()))).status, 'published', label);
+    });
+  }
+});
+
+test('Facebook: expired, wrong-channel, changed-script, changed-caption and changed-MP4 approvals are refused before any request or intent', async () => {
+  const cases = [
+    ['expired', fx => approveFixture(fx, ONE, { reviewedAt: '2026-09-01T08:00:00Z' }), ['approval_expired']],
+    ['wrong channel', fx => approveFixture(fx, ONE, { channels: ['instagram', 'tiktok'] }), null],
+    ['script changed', fx => { approveFixture(fx, ONE); const s = JSON.parse(JSON.stringify(ONE)); s.title.en = 'Edited after approval'; fs.writeFileSync(path.join(fx.root, `marketing/video/scripts/${ONE.id}.json`), JSON.stringify(s)); }, ['script_changed']],
+    ['caption changed (policy disclosure)', fx => { approveFixture(fx, ONE); const pf = path.join(fx.root, 'marketing/video/policy.json'); const p = JSON.parse(fs.readFileSync(pf, 'utf8')); fs.writeFileSync(pf, JSON.stringify({ ...p, disclosure: { ar: 'صوت آلي.', en: p.disclosure.en } })); }, ['caption_changed']],
+    ['MP4 grew', fx => fs.appendFileSync(approveFixture(fx, ONE).mp4, 'x'), ['mp4_changed']],
+    ['MP4 same size, other bytes', fx => { const a = approveFixture(fx, ONE); fs.writeFileSync(a.mp4, Buffer.alloc(fs.statSync(a.mp4).size, 7)); }, ['mp4_changed']],
+    ['MP4 missing', fx => fs.rmSync(approveFixture(fx, ONE).mp4), ['mp4_missing']],
+  ];
+  for (const [label, arrange, codes] of cases) {
+    await withFixture({}, async fx => {
+      arrange(fx);
+      const g = graphFake();
+      const r = await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g));
+      assert.equal(r.status, 'skipped-no-approved-video', label);
+      assert.deepEqual(r.refused, codes ? [{ id: ONE.id, reasons: codes }] : [], label);
+      assert.deepEqual(g.calls, [], `${label}: no request, not even identity`);
+      assert.deepEqual(rows(videoJournal(fx.data)).map(x => x.status), ['skipped-no-approved-video'], `${label}: no intent`);
+      assert.equal(heartbeatFor({ status: r.status, now: at(MON, '20:30') }), null, `${label}: quiet before the last run`);
+    });
+  }
+});
+
+test('Facebook: an older refused video is passed over (and named on the intent); one that changes during preflight stops the run before intent', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, TWO, { reviewedAt: '2026-09-01T08:00:00Z' });   // older but expired
+    approveFixture(fx, ONE, { reviewedAt: '2026-12-10T08:00:00Z' });
+    const r = await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), graphFake()));
+    assert.equal(r.status, 'published');
+    const intent = rows(videoJournal(fx.data))[0];
+    assert.equal(intent.itemId, ONE.id);
+    assert.deepEqual(intent.passedOver, [{ id: TWO.id, reasons: ['approval_expired'] }]);
+  });
+  await withFixture({}, async fx => {
+    const a = approveFixture(fx, ONE);
+    const g = graphFake({ onIdentity: () => fs.appendFileSync(a.mp4, 'tampered') });   // changes while identity is read
+    await assert.rejects(videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g)), /changed during preflight \(mp4_changed\); nothing recorded or sent/);
+    assert.deepEqual(rows(videoJournal(fx.data)), []);
+    assert.deepEqual(g.posts(), []);
+  });
+});
+
+test('Facebook: the slot, the day and the lane decide before anything is read or sent', async () => {
+  await withFixture({ video: { autoPublish: ['tiktok'] } }, async fx => {
+    approveFixture(fx, ONE);
+    const g = graphFake();
+    assert.deepEqual(await videoDaily('facebook', fbOpts(fx, at(MON, '10:00'), g)), { status: 'not-due' });
+    assert.deepEqual(await videoDaily('facebook', fbOpts(fx, at(MON, '23:00'), g)), { status: 'not-due' });
+    assert.deepEqual(await videoDaily('facebook', fbOpts(fx, at(SUN, '20:30'), g)), { status: 'off-day' }, 'not a video day');
+    assert.deepEqual(await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g)), { status: 'video-manual' }, 'facebook taken out of autoPublish: the rollback');
+    assert.deepEqual(g.calls, []);
+    assert.equal(fs.existsSync(path.join(fx.data, 'daily')), false, 'nothing written');
+  });
+});
+
+test('Instagram on a video day posts nothing (video-manual) and stays up, unless the channel is blocked', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    const g = graphFake(), lines = [];
+    const r = await videoDaily('instagram', { ...fbOpts(fx, at(MON, '20:30'), g), log: s => lines.push(s) });
+    assert.deepEqual(r, { status: 'video-manual' });
+    assert.deepEqual(g.calls, []);
+    assert.equal(fs.existsSync(path.join(fx.data, 'daily')), false, 'nothing written');
+    assert.deepEqual(lines, ['Not a property day (Riyadh Mon); no post', 'Video day (Riyadh Mon): instagram videos are posted by hand from the approved MP4 (docs/video-publishing.md); no automatic post']);
+    for (const hhmm of ['20:30', '22:30', '22:45']) assert.deepEqual(heartbeatFor({ status: 'video-manual', now: at(MON, hhmm) }), { status: 'up', msg: 'video-manual' }, hhmm);
+    // An unsettled property post or Instagram container still blocks the channel (as on a property off day).
+    const journal = path.join(fx.data, 'daily', 'property.jsonl');
+    fs.mkdirSync(path.dirname(journal), { recursive: true });
+    fs.writeFileSync(journal, JSON.stringify({ channel: 'instagram', date: '2026-12-10', id: 'bona-daily-ig-2026-12-10', listingId: 'BONA-999', status: 'intent', at: '2026-12-10T17:31:00Z' }) + '\n');
+    await assert.rejects(videoDaily('instagram', fbOpts(fx, at(MON, '20:30'), g)), /Earlier property publication remains uncertain/);
+    // ... but only that channel: Facebook still reaches its (dry-run) preflight.
+    assert.equal((await videoDaily('facebook', { ...fbOpts(fx, at(MON, '20:30'), graphFake()), dry: true })).status, 'ready');
+    fs.rmSync(journal);
+    const ig = path.join(fx.data, 'ig', 'published.jsonl');
+    fs.mkdirSync(path.dirname(ig), { recursive: true });
+    fs.writeFileSync(ig, JSON.stringify({ id: 'bona-daily-ig-2026-12-10', status: 'publishing', containerId: '1', at: '2026-12-10T17:31:00Z' }) + '\n');
+    await assert.rejects(videoDaily('instagram', fbOpts(fx, at(MON, '20:30'), g)), /Earlier Instagram container is unsettled/);
+    assert.deepEqual(g.calls, []);
+  });
+});
+
+test('Facebook on a video day: an unsettled property post on Facebook blocks the video too', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    const journal = path.join(fx.data, 'daily', 'property.jsonl');
+    fs.mkdirSync(path.dirname(journal), { recursive: true });
+    fs.writeFileSync(journal, JSON.stringify({ channel: 'facebook', date: '2026-12-10', id: 'bona-daily-fb-2026-12-10', listingId: 'BONA-999', status: 'uncertain', at: '2026-12-10T17:31:00Z' }) + '\n');
+    const g = graphFake();
+    await assert.rejects(videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g)), /Earlier property publication remains uncertain.*\(a video day; nothing was posted\)/);
+    assert.deepEqual(g.calls, []);
+    assert.equal(fs.existsSync(videoJournal(fx.data)), false);
+  });
+});
+
+// ------------------------------------------------------------------ Uptime Kuma
+test('heartbeat: no approved video is down only on the day\'s last run; video-manual is up', () => {
+  for (const hhmm of ['20:30', '22:15', '22:30']) assert.equal(heartbeatFor({ status: 'skipped-no-approved-video', now: at(MON, hhmm) }), null, hhmm);
+  for (const hhmm of ['22:45', '22:59']) assert.deepEqual(heartbeatFor({ status: 'skipped-no-approved-video', now: at(MON, hhmm) }), { status: 'down', msg: 'skipped-no-approved-video' }, hhmm);
+  assert.equal(heartbeatFor({ status: 'skipped-no-approved-video', now: at(MON, '23:00') }), null);
+  assert.equal(heartbeatFor({ status: 'skipped-no-approved-video', now: at(MON, '22:45'), dry: true }), null);
+  // The property rule is unchanged: down from 22:30.
+  assert.equal(heartbeatFor({ status: 'skipped-no-eligible-property', now: at(SUN, '22:30') }).status, 'down');
+  // DAILY_LAST_RUN is the last OnCalendar of bona-daily@.timer (20:30, 20:45, then 21,22:00/15 → 22:45).
+  const timer = fs.readFileSync(path.join(ROOT, 'ops/systemd/bona-daily@.timer'), 'utf8');
+  assert.match(timer, /^OnCalendar=\*-\*-\* 21,22:00\/15 Asia\/Riyadh$/m);
+  assert.equal(DAILY_LAST_RUN, '22:45');
+  // TikTok: the last run by its end time (CHANNELS.tiktok.lastRun), as for an empty property day.
+  assert.equal(browserBeat('tiktok', { result: { status: 'skipped-no-approved-video' }, now: at(MON, '21:45'), end: at(MON, '21:46') }), null);
+  assert.equal(browserBeat('tiktok', { result: { status: 'skipped-no-approved-video' }, now: at(MON, '22:45'), end: at(MON, '22:46') }).status, 'down');
+  assert.deepEqual(browserBeat('tiktok', { result: { status: 'video-manual' }, now: at(MON, '21:45'), end: at(MON, '21:46') }), { status: 'up', msg: 'video-manual' });
+});
+
+// ------------------------------------------------------------------ TikTok (browser-publish run())
+/** Fake browser deps: staging copies into a scratch "upload" folder (kept, so the test can hash it); render, catalogue and LinkedIn must not run. */
+function tiktokDeps(fx, { stage = (f, out) => fs.copyFileSync(f, out), confirm = 'https://www.tiktok.com/@bonarealestatesa/video/7', listings = null } = {}) {
+  const calls = [], upload = path.join(fx.dir, 'upload');
+  const never = name => () => { calls.push(name); throw new Error(`${name} must not run`); };
+  return { calls, upload, d: {
+    fal: '1100313556',
+    catalogue: async () => { calls.push('catalogue'); if (listings) return { listings, advertiser: { name: { ar: 'م', en: 'A' }, fal: '1100000000', phone: '+966500000000' } }; throw new Error('no catalogue on a video day'); },
+    downloadReviewedPhotos: never('download'),
+    media: { propertyReel: never('reel'), linkedinPropertyImages: never('li-encode'), educationReel: never('edu-reel'), linkedinEducationImages: never('li-edu') },
+    cdp: {
+      stageForUpload: (files, runId) => files.map(f => { const dir = path.join(upload, runId); fs.mkdirSync(dir, { recursive: true }); stage(f, path.join(dir, path.basename(f))); calls.push(['stage', path.basename(f)]); return `C:\\up\\${runId}\\${path.basename(f)}`; }),
+      stagedFile: (runId, f) => path.join(upload, runId, path.basename(f)),
+      unstage: () => calls.push('unstage'),
+      withTab: async (_u, fn) => { calls.push('tab'); return fn({ screenshot: async f => f, ev: async () => null }); },
+    },
+    sites: {
+      tiktokSession: async () => { calls.push('session'); return ['1']; },
+      tiktokFill: async (_s, win, caption) => { calls.push(['fill', win, caption]); },
+      tiktokPreClick: async () => {},
+      tiktokPost: async () => { calls.push('POST'); return 'redirected-to-content'; },
+      tiktokConfirm: async (_s, _h, _b, o) => { calls.push(['confirm', o.evidence, o.timeoutMs]); return confirm; },
+      tiktokDiscard: async () => { calls.push('discard'); return true; },
+    },
+  } };
+}
+const ttOpts = (fx, when, extra = {}) => ({ env: fx.env, root: fx.root, now: when, clock: () => when, log: quiet, ...extra });
+const named = (calls, name) => calls.filter(c => Array.isArray(c) && c[0] === name);
+
+test('TikTok on a video day: the approved MP4 goes up byte for byte (no render, no catalogue) with the approved caption, the title as evidence and a longer confirm window', async () => {
+  await withFixture({}, async fx => {
+    const two = approveFixture(fx, TWO, { reviewedAt: '2026-12-09T08:00:00Z' });
+    const one = approveFixture(fx, ONE, { reviewedAt: '2026-12-10T08:00:00Z' });
+    const { d, calls, upload } = tiktokDeps(fx);
+    const r = await run('tiktok', ttOpts(fx, at(MON, '21:45')), d);
+    assert.equal(r.status, 'published');
+    assert.deepEqual(r.choice, { kind: 'video', itemId: TWO.id, frameOrder: undefined });
+    assert.ok(!calls.includes('catalogue') && !calls.includes('reel'), 'no catalogue, no render');
+    // Caption: the approved caption verbatim (each block ends with its AI-voice line), led by the title line, then the tags.
+    const caption = r.caption, approved = composeCaption(TWO, loadPolicy(fx.root));
+    assert.ok(caption.length <= CHANNELS.tiktok.maxCaption);
+    assert.ok(caption.startsWith(`${TWO.title.ar}\n${approved.ar}`) || caption.startsWith(approved.ar), 'title line, then the approved Arabic block');
+    assert.ok(caption.includes(approved.ar) && caption.includes(approved.en));
+    for (const tag of TIKTOK_CORE_TAGS) assert.ok(caption.includes(tag), tag);
+    for (const line of [COMMITTED_POLICY.brokerPhrase.ar, COMMITTED_POLICY.disclosure.ar, COMMITTED_POLICY.disclosure.en]) assert.ok(caption.includes(line), line);
+    assert.deepEqual(named(calls, 'fill')[0].slice(1), [`C:\\up\\tiktok-${MON}-${process.pid}\\tiktok-${TWO.id}.mp4`, caption]);
+    assert.deepEqual(named(calls, 'confirm')[0].slice(1), [TWO.title.ar, VIDEO_CONFIRM_MS], 'evidence = the Arabic title; 10-minute confirm window');
+    // The staged copy (what Chrome uploads) and the work copy are byte-identical to the approved MP4.
+    assert.equal(fileSha256(path.join(upload, `tiktok-${MON}-${process.pid}`, `tiktok-${TWO.id}.mp4`)), two.sha);
+    assert.equal(fileSha256(path.join(fx.data, 'tiktok', 'assets', MON, TWO.id, `tiktok-${TWO.id}.mp4`)), two.sha);
+    const ledger = readLedger(ledgerPath(fx.data, 'tiktok'));
+    assert.deepEqual(ledger.map(x => x.status), ['intent', 'published']);
+    for (const x of ledger) assert.deepEqual([x.kind, x.itemId, x.mp4Sha256, x.id], ['video', TWO.id, two.sha, `bona-tiktok-${MON}`]);
+    assert.equal(ledger[0].caption, caption);
+
+    // Same day: already published. Next video day: the other one. Then nothing left (recorded once; down only on the last run).
+    assert.equal((await run('tiktok', ttOpts(fx, at(MON, '22:15')), tiktokDeps(fx).d)).status, 'already-published');
+    const wed = tiktokDeps(fx);
+    assert.equal((await run('tiktok', ttOpts(fx, at(WED, '21:45')), wed.d)).choice.itemId, ONE.id);
+    assert.equal(fileSha256(path.join(wed.upload, `tiktok-${WED}-${process.pid}`, `tiktok-${ONE.id}.mp4`)), one.sha);
+    for (const hhmm of ['21:45', '22:45']) {
+      const sat = tiktokDeps(fx);
+      const s = await run('tiktok', ttOpts(fx, at(SAT, hhmm)), sat.d);
+      assert.equal(s.status, 'skipped-no-approved-video');
+      assert.deepEqual(sat.calls, []);
+    }
+    assert.equal(readLedger(ledgerPath(fx.data, 'tiktok')).filter(x => x.status === 'skipped-no-approved-video').length, 1);
+    assert.equal(readLedger(ledgerPath(fx.data, 'tiktok')).filter(x => x.status === 'published').length, 2, 'a published video never repeats');
+  });
+});
+
+test('TikTok: a staged copy that differs from the approved MP4 stops the run before the tab, the intent or the click', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    const { d, calls } = tiktokDeps(fx, { stage: (_f, out) => fs.writeFileSync(out, 'not the approved bytes') });
+    await assert.rejects(run('tiktok', ttOpts(fx, at(MON, '21:45')), d), /staged upload copy does not match the approved MP4/);
+    assert.ok(!calls.includes('tab') && !calls.includes('POST'));
+    assert.ok(calls.includes('unstage'), 'the staged copy is removed');
+    assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false, 'no intent');
+  });
+});
+
+test('TikTok: refused approvals are passed over before any upload; an uncertain video blocks property days too (one ledger)', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE, { reviewedAt: '2026-09-01T08:00:00Z' });
+    approveFixture(fx, TWO, { channels: ['facebook'] });
+    const { d, calls } = tiktokDeps(fx);
+    const r = await run('tiktok', ttOpts(fx, at(MON, '21:45')), d);
+    assert.equal(r.status, 'skipped-no-approved-video');
+    assert.deepEqual(r.refused, [{ id: ONE.id, reasons: ['approval_expired'] }]);
+    assert.deepEqual(calls, []);
+  });
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    await assert.rejects(run('tiktok', ttOpts(fx, at(MON, '21:45')), tiktokDeps(fx, { confirm: null }).d), e => e.uncertain === true);
+    assert.deepEqual(readLedger(ledgerPath(fx.data, 'tiktok')).map(x => x.status), ['intent', 'uncertain']);
+    for (const when of [at(WED, '21:45'), at(FRI, '21:45'), at('2026-12-15', '21:45')]) {   // next video day, a rest day, a property day
+      const next = tiktokDeps(fx, { listings: [] });
+      await assert.rejects(run('tiktok', ttOpts(fx, when), next.d), e => e.uncertain === true, String(when));
+      assert.deepEqual(next.calls, [], 'no catalogue, no upload');
+    }
+  });
+});
+
+test('TikTok: property days and rest days behave as before with a video policy present; video-manual and --kind video', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    // Sunday: the property path (catalogue read; no listing in this fixture). Friday: off-day, nothing read.
+    const sun = tiktokDeps(fx, { listings: [] });
+    assert.equal((await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { dry: true, kind: 'property' }), sun.d)).status, 'skipped-nothing-eligible');
+    assert.deepEqual(sun.calls, ['catalogue']);
+    const fri = tiktokDeps(fx), lines = [];
+    assert.deepEqual(await run('tiktok', ttOpts(fx, at(FRI, '21:45'), { log: s => lines.push(s) }), fri.d), { status: 'off-day' });
+    assert.deepEqual(lines, ['tiktok: not a property day (Riyadh Fri); no post']);
+    assert.deepEqual(fri.calls, []);
+    // LinkedIn is untouched: Monday is still its off day, and it posts no videos.
+    assert.deepEqual(await run('linkedin', ttOpts(fx, at(MON, '09:30')), tiktokDeps(fx).d), { status: 'off-day' });
+    await assert.rejects(run('linkedin', ttOpts(fx, at(MON, '09:30'), { kind: 'video', anyTime: true, dry: true }), tiktokDeps(fx).d), /TikTok only/);
+    // --kind video on a property day needs --any-time; a dry run fills and discards, writes nothing.
+    assert.deepEqual(await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video' }), tiktokDeps(fx).d), { status: 'off-day' });
+    const dry = tiktokDeps(fx);
+    const r = await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video', anyTime: true, dry: true }), dry.d);
+    assert.equal(r.status, 'dry-run-filled');
+    assert.ok(dry.calls.includes('discard') && !dry.calls.includes('POST'));
+    assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false);
+  });
+  await withFixture({ video: { autoPublish: ['facebook'] } }, async fx => {
+    approveFixture(fx, ONE);
+    const { d, calls } = tiktokDeps(fx), lines = [];
+    assert.deepEqual(await run('tiktok', ttOpts(fx, at(MON, '21:45'), { log: s => lines.push(s) }), d), { status: 'video-manual' });
+    assert.match(lines.join('\n'), /^tiktok: video day \(Riyadh Mon\); videos go out by hand on this channel/);
+    assert.deepEqual(calls, []);
+    assert.equal(fs.existsSync(lockPath(fx.data, 'tiktok')), false, 'no lock, no ledger');
+  });
+});
+
+test('TikTok video caption: ≤ 2,200 characters, tags trimmed first, then the English block; the title line and AI-voice lines stay', () => {
+  const policy = COMMITTED_POLICY;
+  const pick = (arWords, enWords) => {
+    const s = JSON.parse(JSON.stringify(ONE));
+    s.caption.ar = `${s.caption.ar} ${'كلمة '.repeat(arWords)}`.trim();
+    s.caption.en = `${s.caption.en} ${'word '.repeat(enWords)}`.trim();
+    return { id: s.id, script: s, caption: composeCaption(s, policy) };
+  };
+  const short = tiktokVideoCaption(pick(0, 0));
+  assert.ok(short.startsWith(pick(0, 0).caption.ar), 'a caption that carries the title is used as it is');
+  const untitled = pick(0, 0);
+  untitled.script.caption.ar = 'حدّد الحي وعاين أكثر من مرة قبل أن تقرر.';
+  untitled.caption = composeCaption(untitled.script, policy);
+  assert.ok(tiktokVideoCaption(untitled).startsWith(`${ONE.title.ar}\n${untitled.caption.ar}`), 'the title line leads when the caption lacks it (it is the evidence)');
+  for (const [ar, en] of [[150, 200], [300, 10], [380, 0]]) {
+    const c = tiktokVideoCaption(pick(ar, en));
+    assert.ok(c.length <= 2200, `${ar}/${en}: ${c.length}`);
+    assert.ok(c.includes(ONE.title.ar) && c.includes(policy.disclosure.ar));
+    for (const tag of TIKTOK_CORE_TAGS) assert.ok(c.includes(tag));
+  }
+  assert.ok(!tiktokVideoCaption(pick(300, 300)).includes(policy.disclosure.en), 'the English block goes when both do not fit');
+  assert.throws(() => tiktokVideoCaption(pick(500, 0)), /over 2200/);
+});
+
+// ------------------------------------------------------------------ daily-publish.mjs, as the timer runs it
+const noNetwork = 'data:text/javascript,globalThis.fetch=async()=>{process.stderr.write("NETWORK CALL\\n");process.exit(9)}';
+function daily(channel, when, home) {
+  return spawnSync(process.execPath, ['--import', noNetwork, path.join(ROOT, 'scripts/social/daily-publish.mjs'), channel, '--dry-run'],
+    { cwd: home, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, BONA_DATA: path.join(home, 'data'), BONA_DAILY_TEST_NOW: when.toISOString() } });
+}
+test('daily-publish.mjs on a committed video day: no property post; Instagram video-manual; exit 0; no network; nothing written', () => {
+  const rules = loadVideoRules(ROOT);
+  const vday = ['13', '14', '15', '16', '17', '18', '19'].map(d => new Date(`2026-12-${d}T17:30:00Z`)).find(d => isVideoDay(rules, d));
+  const home = path.join(SCRATCH, 'home-video-day');
+  fs.mkdirSync(home, { recursive: true });
+  try {
+    for (const channel of ['instagram', 'facebook']) {
+      const r = daily(channel, vday, home);
+      assert.equal(r.status, 0, `${channel}: ${r.stderr}`);
+      assert.match(r.stdout, new RegExp(`^Not a property day \\(Riyadh ${riyadhDayName(vday)}\\); no post$`, 'm'), channel);
+      assert.doesNotMatch(r.stdout + r.stderr, /NETWORK CALL|reviewed daily pack|Ready after/, channel);
+      if (channel === 'instagram') assert.match(r.stdout, /instagram videos are posted by hand/);
+      else assert.match(r.stdout, rules.autoPublish.includes('facebook') ? /"status":"skipped-no-approved-video"/ : /facebook videos are posted by hand/);
+    }
+    assert.deepEqual(fs.readdirSync(path.join(home, 'data', 'daily')), [], 'nothing recorded');
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+test('daily-publish.mjs: an unsettled Facebook video blocks the next non-video day on Facebook only (read-only, before the property path)', () => {
+  const rules = loadVideoRules(ROOT);
+  const other = ['13', '14', '15', '16', '17', '18', '19'].map(d => new Date(`2026-12-${d}T17:30:00Z`)).find(d => !isVideoDay(rules, d));
+  const home = path.join(SCRATCH, 'home-blocked');
+  fs.mkdirSync(path.join(home, 'data', 'daily'), { recursive: true });
+  try {
+    const journal = path.join(home, 'data', 'daily', 'video.jsonl');
+    const line = JSON.stringify({ channel: 'facebook', date: '2026-12-12', id: 'bona-video-fb-2026-12-12', kind: 'video', itemId: ONE.id, status: 'intent', at: '2026-12-12T17:31:00Z' }) + '\n';
+    fs.writeFileSync(journal, line);
+    const fb = daily('facebook', other, home);
+    assert.equal(fb.status, 1, fb.stdout);
+    assert.match(fb.stderr, /Daily facebook failed/);
+    assert.doesNotMatch(fb.stdout + fb.stderr, /NETWORK CALL|Not a property day|Ready after/);
+    assert.equal(fs.readFileSync(journal, 'utf8'), line, 'nothing written');
+    // Instagram does not read Facebook's video attempts.
+    const ig = daily('instagram', other, home);
+    assert.doesNotMatch(ig.stderr, /Daily instagram failed/);
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+});
+
+// ------------------------------------------------------------------ docs/video-publishing.md
+test('the settlement templates in docs/video-publishing.md settle an uncertain Facebook video, and a live one is never posted again', async () => {
+  const doc = fs.readFileSync(path.join(ROOT, 'docs/video-publishing.md'), 'utf8');
+  const section = doc.slice(doc.indexOf('### Settling an uncertain Facebook video'), doc.indexOf('### Rollback'));
+  const templates = [...section.matchAll(/`(\{"channel":[^`]*\})`/g)].map(m => JSON.parse(m[1]));
+  assert.deepEqual(templates.map(t => t.status), ['published', 'confirmed-not-published']);
+  for (const t of templates) {
+    await withFixture({}, async fx => {
+      approveFixture(fx, ONE);
+      await assert.rejects(videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), graphFake({ videos: async () => { throw new TypeError('fetch failed'); } }))), e => e.uncertain);
+      const filled = JSON.parse(JSON.stringify(t).replaceAll('YYYY-MM-DD', MON).replaceAll('v-…', ONE.id).replaceAll('"…"', '"2026-12-15T08:00:00Z"'));
+      fs.appendFileSync(videoJournal(fx.data), JSON.stringify(filled) + '\n');
+      assert.doesNotThrow(() => assertVideoSettled('facebook', { env: fx.env }), t.status);
+      const g = graphFake();
+      const r = await videoDaily('facebook', fbOpts(fx, at(WED, '20:30'), g));
+      if (t.status === 'published') { assert.equal(r.status, 'skipped-no-approved-video'); assert.deepEqual(g.posts(), [], 'never twice'); }
+      else assert.equal(r.status, 'published');
+    });
+  }
+  assert.match(doc, /"autoPublish"|`autoPublish`/);
+  assert.match(doc, /video-manual/);
+});
