@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Daily dispatch: reviewed property posts first; a reviewed finite pack only when no property is eligible and a pack day is due. Never reads the legacy queue/calendar.
+// Daily dispatch: an approved video on a video day (video-publish.mjs); otherwise reviewed property posts first; a reviewed finite pack only when no property is eligible and a pack day is due. Never reads the legacy queue/calendar.
 import fs from "node:fs";
 import dns from "node:dns";
 // IPv6 to Cloudflare from this WSL host resets some connections; prefer IPv4 as browser-publish.mjs does.
@@ -15,10 +15,21 @@ if(!["instagram","facebook"].includes(channel))throw new Error("Choose instagram
 const data=dataDir(process.env),dir=path.join(data,"daily");
 fs.mkdirSync(dir,{recursive:true});
 const now=dry&&process.env.BONA_DAILY_TEST_NOW?new Date(process.env.BONA_DAILY_TEST_NOW):new Date();
-const beat=(status,error=null)=>pushHeartbeat(channel,heartbeatFor({status,error,now,dry}),{dataDir:data});
+const beat=(status,error=null)=>pushHeartbeat(channel,heartbeatFor({status,error,now,dry,uncertain:Boolean(error?.uncertain)}),{dataDir:data});
 function record(file,obj){const fd=fs.openSync(file,"a",0o600);try{fs.writeSync(fd,JSON.stringify({...obj,at:new Date().toISOString()})+"\n");fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
 function rows(file){if(!fs.existsSync(file))return [];return fs.readFileSync(file,"utf8").trim().split("\n").filter(Boolean).map(x=>JSON.parse(x))}
 try{
+ // Video days first (marketing/video/policy.json `days`; owner 2026-12-08: Mon, Wed, Sat): Facebook posts the oldest
+ // approved video, Instagram nothing until PR-3b, and neither posts a property that day (docs/video-publishing.md).
+ const {videoLane}=await import("./lib/video-daily.mjs");
+ if(videoLane(channel,now,ROOT)){
+  const {videoDaily}=await import("./video-publish.mjs");
+  const result=await videoDaily(channel,{dry,now});
+  await beat(result?.status);process.exit(0);
+ }
+ // Any other day: a video attempt left unsettled on this channel still blocks it (read-only), like a property one.
+ const {assertVideoSettled}=await import("./video-publish.mjs");
+ assertVideoSettled(channel);
  if(fs.existsSync(path.join(ROOT,"marketing/daily/property-policy.json"))){
   const {propertyDaily}=await import("./property-publish.mjs");
   const result=await propertyDaily(channel,{dry,now});

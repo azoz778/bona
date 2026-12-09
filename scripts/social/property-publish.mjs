@@ -128,7 +128,8 @@ export async function photos(review,dir,dry,fetchImpl=fetch,{sources=false,retri
   }
   return out;
 }
-async function identity(channel,env,fetchImpl=fetch) {
+/** The account check every Meta run makes first (read-only): the token's Instagram account or Facebook Page must be Bona's own. */
+export async function identity(channel,env,fetchImpl=fetch) {
   if(!env.META_ACCESS_TOKEN)throw new Error('Existing Meta credential unavailable');
   if(channel==='instagram') {
     if(env.IG_BUSINESS_ID!==ACCOUNT.instagram)throw new Error('Instagram account mismatch');
@@ -143,7 +144,7 @@ async function identity(channel,env,fetchImpl=fetch) {
   }
 }
 /** True when both legacy publisher timers are disabled, masked or absent, and not running. A failed systemctl call counts as not disabled. */
-function legacyTimersOff() {
+export function legacyTimersOff() {
   return ['bona-ig-publish.timer','bona-fb-publish.timer'].every(name=>{
     const enabled=String(spawnSync('systemctl',['--user','is-enabled',name],{encoding:'utf8'}).stdout??'').trim();
     const active=String(spawnSync('systemctl',['--user','is-active',name],{encoding:'utf8'}).stdout??'').trim();
