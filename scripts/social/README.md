@@ -9,7 +9,8 @@ paid API, no image model, no cost.
 ```
 scripts/social/
   make-reel.mjs        one listing -> 9:16 1080x1920 MP4, 12-25 s, silent
-  make-video.mjs       a script -> 9:16 voiced Arabic video, 15-30 s, review package; approve-video.mjs records the approval (no publishing)
+  make-video.mjs       a script -> 9:16 voiced Arabic video, 15-30 s, review package; approve-video.mjs records the approval
+  video-publish.mjs    an approved video on Facebook on a video day (called by daily-publish.mjs; TikTok: browser-publish.mjs)
   make-carousel.mjs    one listing -> 4-6 slides, 1080x1350 (or 1080x1080), PNG + JPEG
   make-story.mjs       1080x1920 story cards: new / price / sold / district / editorial
   queue.mjs            builds marketing/queue/queue.json — 30 days, 7 platforms
@@ -179,13 +180,14 @@ the weekend.
 
 **What the live publishers post (owner, 2026-12-08).** Property posts go out three a week, on
 the days in `marketing/daily/property-policy.json` `days` (`["sun","tue","thu"]`), on every
-channel; the timers still fire daily and the policy decides. Videos will take Mon, Wed and Sat
-(not built yet); Friday rests.
+channel; the timers still fire daily and the policy decides. Videos take Mon, Wed and Sat
+(`marketing/video/policy.json` `days`; Facebook and TikTok post the oldest approved video, Instagram
+is posted by hand until PR-3b; `docs/video-publishing.md`); Friday rests.
 
 | Riyadh | Instagram 20:30 | Facebook 20:30 | TikTok 21:45 | LinkedIn 09:30 |
 |---|---|---|---|---|
 | Sun, Tue, Thu | property carousel | property carousel | property reel (silent) | property images |
-| Mon, Wed, Sat | – (video later) | – (video later) | – (video later) | – (Mon, Wed off; Sat not a LinkedIn day) |
+| Mon, Wed, Sat | voiced video by hand (`video-manual`) | voiced video (oldest approved) | voiced video (oldest approved) | – (Mon, Wed off; Sat not a LinkedIn day) |
 | Fri | rest | rest | rest | – |
 
 Details: `docs/daily-property-publishing.md` and `docs/browser-publishing.md`. The table below is

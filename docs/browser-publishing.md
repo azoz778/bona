@@ -52,14 +52,15 @@ Push monitors "Bona daily post — tiktok" and "Bona daily post — linkedin" (n
 (`browserBeat()` in `browser-publish.mjs`, same rules as `heartbeatFor()`):
 
 - **up** on a publication or "already published today" (also from an `--any-time` run), and on
-  every run of a day that is not a property day (`off-day`: TikTok Mon, Wed, Fri, Sat; LinkedIn
-  Mon, Wed) — unless the channel is blocked: while an earlier post is uncertain or the ledger ends
+  every run of a day with nothing due (`off-day`: TikTok Fri; LinkedIn Mon, Wed; `video-manual`: a
+  video day on a channel taken out of the video policy's `autoPublish`) — unless the channel is blocked: while an earlier post is uncertain or the ledger ends
   in a torn record, an off-day run fails `uncertain` exactly as a property-day run does and
   reports **down**, so an open incident is not cleared before it is settled. A failure that only
   a posting attempt can see (a logged-out browser) shows on the next property day;
 - **down at once** while the channel is blocked by an `uncertain` post (no retry can clear it; also
   from an `--any-time` run);
-- **down when the day's last run has no post**: a run that ENDED at or after the last timer time
+- **down when the day's last run has no post** (also a video day with no approved video,
+  `skipped-no-approved-video`): a run that ENDED at or after the last timer time
   (`CHANNELS.<channel>.lastRun`: TikTok 22:45, LinkedIn 10:30 — the timers' last `OnCalendar`, a test
   keeps them equal). A run still going at that time absorbs the timer's start, so it is the last
   one; a missed earlier run caught up late (`Persistent=true`) that ends before it is not;
@@ -77,10 +78,21 @@ both channels sat blocked for 18 days with the alerts only in `<channel>/alerts.
 ## What gets posted
 
 `scripts/social/browser-publish.mjs <tiktok|linkedin>` picks one item per channel per property
-day (`lib/browser-daily.mjs`):
+day (`lib/browser-daily.mjs`), and on TikTok one approved voiced video per video day:
+
+- **Video days** (Mon, Wed, Sat: `marketing/video/policy.json` `days`; PR-3a,
+  `docs/video-publishing.md`). TikTok is in the video policy's `autoPublish`, so it posts the oldest
+  approved video not yet posted on TikTok. It reads no catalogue and renders nothing: the approved
+  MP4 is uploaded byte for byte (the work copy and the staged copy are hash-checked). The caption is
+  the approved one: the Arabic title line leads, then the Arabic and English blocks, then the tags,
+  at most 2,200 characters. The Arabic title is the binding evidence. The confirmation polls Studio
+  for up to 10 minutes (property: 6). The ledger line has `kind:"video"`, `itemId` and `mp4Sha256`.
+  With no usable approved video the run records `skipped-no-approved-video` once and exits 0. A
+  channel taken out of `autoPublish` returns `video-manual` on a video day, through the same
+  unlocked check as an off day. `--kind video --any-time` posts a video by hand on any day.
 
 - **Property days only** (owner, 2026-12-08). The property policy's `days` (`["sun","tue","thu"]`)
-  holds here too. On any other day a run stops right after the window check and one unlocked
+  holds here too. On any other day that is not a video day a run stops right after the window check and one unlocked
   read of the ledger, before the lock and the catalogue, logs
   `<channel>: not a property day (Riyadh Mon); no post` and returns `off-day`; there is no
   education fallback that day. If that read shows the channel blocked (an `uncertain` post, or a
@@ -243,7 +255,8 @@ Screenshots of every stage land in `~/bona-data/<channel>/shots/`; failures also
 
 ## Ledger and the `uncertain` block
 
-One JSON line per event, `{channel, date, id: "bona-<channel>-<date>", kind, itemId, listingId?, status, url?, at}`:
+One JSON line per event, `{channel, date, id: "bona-<channel>-<date>", kind, itemId, listingId?, mp4Sha256?, status, url?, at}`
+(`kind` is `property`, `education` or `video`):
 
 | status | meaning | next run |
 |---|---|---|
@@ -252,6 +265,7 @@ One JSON line per event, `{channel, date, id: "bona-<channel>-<date>", kind, ite
 | `uncertain` | Post was clicked but the post was not seen within the confirmation window | **blocks the channel**, every later day too |
 | `confirmed-not-published` | failed before any click reached Post (button disabled/vanished), or a human settled an uncertain one | retries |
 | `skipped-nothing-eligible` | nothing to post today | — |
+| `skipped-no-approved-video` | a video day with no usable approved video (`refused` lists the reasons) | — |
 
 The ledger is read strictly: any line that is not a JSON record stops every run ("line N is not a
 ledger record") until it is fixed by hand — a corrupt audit trail never reads as "nothing
@@ -280,7 +294,8 @@ L=~/bona-data/tiktok/published.jsonl     # or ~/bona-data/linkedin/published.jso
    visit. A round visits the admin list and then the public page and waits 15 s; rounds repeat
    until the 4-minute confirm timeout, so one run can leave many visits, often to the same post.
    Settle with one only after it
-   shows the Page as author, the full caption of the attempt being settled (its listing id), and an
+   shows the Page as author, the full caption of the attempt being settled (its listing id; for a
+   video its Arabic title), and an
    id time after that attempt's run started (`id >> 22` = epoch ms).
    Then make the file safe to append to. Never add a bare newline after a torn record: that turns
    it into a malformed middle line, which stops every run. If the last line has no newline, check
@@ -299,7 +314,7 @@ L=~/bona-data/tiktok/published.jsonl     # or ~/bona-data/linkedin/published.jso
    fi
    ```
 2. If the post **is live**, append the URL against the original attempt's `id` and `date`, so it is
-   never posted again:
+   never posted again (a video: `"kind":"video","itemId":"v-…"` and no `listingId`):
    ```bash
    echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","kind":"property","itemId":"BONA-001","listingId":"BONA-001","status":"published","url":"https://www.tiktok.com/@bonarealestatesa/video/…","manual":true,"at":"'$(date -u +%FT%TZ)'"}' >> "$L"
    ```

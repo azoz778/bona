@@ -8,7 +8,10 @@ run it; there is no other timer. The timers still fire every day and the policy 
 ## Policy (`marketing/daily/property-policy.json`)
 
 - **Property days:** `days: ["sun","tue","thu"]` (owner, 2026-12-08: property posts three a week;
-  videos will take Mon, Wed and Sat; Friday rests; `daysNote` records it). The weekday is the
+  videos take Mon, Wed and Sat (`docs/video-publishing.md`); Friday rests; `daysNote` records it).
+  On a video day Instagram and Facebook run the video path instead (`video-manual` and a video
+  respectively) and log the same `Not a property day …` line first; the rest of this section is
+  about Friday and any other day that is neither. The weekday is the
   Riyadh date's. On any other day every channel (Instagram, Facebook, TikTok, LinkedIn) stops
   right after its slot or window check, before the lock, the catalogue or any network call, and
   returns `off-day`; nothing is recorded and there is no education or pack fallback. The log line
@@ -261,9 +264,11 @@ Set `adLicence.requirement` to `"required"` (or revert the waiver commit). The r
 under a licence requirement. Published posts and ledgers are untouched.
 
 Back to a property post every day: delete the `days` key (and `daysNote`) from the policy; do not
-set it to `null`, which stops every run. From the next merged commit Instagram, Facebook and TikTok
-post on all seven days again, and LinkedIn on its own Sun–Thu days. The tests do not depend on
-the committed `days`, so this config-only change passes CI.
+set it to `null`, which stops every run. Since PR-3a the video days come first: on Mon, Wed and Sat
+no property is posted whatever this policy says, and `scripts/test/video-publish.test.mjs` fails
+while a property day is also a video day. So revert PR-3a first (`docs/video-publishing.md`,
+Rollback), then delete `days`. From the next merged commit Instagram, Facebook and TikTok post on
+all seven days again, and LinkedIn on its own Sun–Thu days.
 
 Regulatory note: Articles 3, 5 and 6 of https://www.uqn.gov.sa/decisions-and-regulations/authorities/4000857
 (checked 2 October 2026) are why the licence gate was built; the waiver above is the owner's

@@ -1,7 +1,8 @@
-# Voiced Arabic videos (render and approval; no publishing yet)
+# Voiced Arabic videos (render, approval, posting)
 
-PR-2 of the video plan. It renders a voiced 9:16 video from a script and records a human's
-approval of that exact video. It posts nothing: publishing is a later PR (PR-3a/3b).
+PR-2 of the video plan renders a voiced 9:16 video from a script and records a human's approval
+of that exact video. PR-3a posts approved videos automatically on Facebook and TikTok on the video
+days (see [Posting](#posting-pr-3a)). Instagram is posted by hand until PR-3b.
 
 ## What exists
 
@@ -15,11 +16,14 @@ approval of that exact video. It posts nothing: publishing is a later PR (PR-3a/
 | Pictures (backdrop, title strip, captions, end card) | `scripts/social/lib/video-cards.mjs` |
 | Renderer | `scripts/social/make-video.mjs` |
 | Approval | `scripts/social/approve-video.mjs`, `lib/video-approval.mjs` (`videoEligibility()`) |
-| Tests | `scripts/test/video.test.mjs` |
+| Video days, the choice, the pre-post checks | `scripts/social/lib/video-daily.mjs` |
+| Facebook posting (run by `daily-publish.mjs`) | `scripts/social/video-publish.mjs` |
+| TikTok posting | `scripts/social/browser-publish.mjs` (`--kind video`) |
+| Tests | `scripts/test/video.test.mjs`, `video-publish.test.mjs`, `video-followups.test.mjs` |
 
 Kinds: `district-guide` and `buyer-answer`. A `walkthrough` (a video about one listing) is
-deferred; lint refuses it with "not supported yet". `video days` (Mon, Wed, Sat) are in the
-policy but nothing reads them until the publishing PR.
+deferred; lint refuses it with "not supported yet". The video days (Mon, Wed, Sat) are the
+policy's `days`; the publishers read them (below).
 
 ## Render
 
@@ -36,7 +40,9 @@ The voice is pinned in `policy.tts` (voice id and model); `--out` may not be und
    authority name, and every cited quote must still be in its source (`ref` = `file#item`).
 2. **Voice**, one WAV per line, from the *spoken* text (`say` when present, else `ar`). The voice
    never speaks a URL, the FAL number, a phone number or an id; numbers are written in Arabic words
-   in `say`. Lines are cached under `<out>/lines/` by (voice, model, text), so a re-render costs
+   in `say`. Lint refuses a number in any script (`\p{N}`: also ३ or ½) and any letter outside the
+   Arabic script (Latin with accents, Cyrillic, Devanagari ...) in the spoken text. A hashtag may
+   carry a year from 2020 to 2039 (`#جدة2026`); other runs of three or more digits are refused. Lines are cached under `<out>/lines/` by (voice, model, text), so a re-render costs
    nothing. ElevenLabs voice "Ali" (`MI88rOZjXbH22N8KHXUo`, `eleven_multilingual_v2`).
 3. **Timeline**: 0.3 s lead, 0.25 s between lines, caption *i* on screen exactly while line *i* plays,
    2.5 s end card. Under 15 s or over 30 s is refused ("shorten line N").
@@ -79,8 +85,10 @@ node scripts/social/approve-video.mjs --snapshot ~/bona-data/video/renders/<id>/
 ```
 
 `--snapshot` is mandatory: a hash alone could match a newer package that has the same MP4 bytes but a
-newer caption. `--watched` must hash to that snapshot's video, and a copy whose name carries another
-snapshot id (or another video id) is refused. `--watched` also refuses the live `video.mp4` and any path
+newer caption. `--watched` must hash to that snapshot's video. Every snapshot id anywhere in the copy's name must
+be this snapshot's (a renamed copy such as `….mp4.mp4` or `… (1).mp4` is checked too), and a name
+with `--` must be exactly `<id>--<snapshot id>.mp4` (a doubled `.mp4` is accepted); any other name
+with `--` is refused. A plain name (`watched.mp4`) is bound by its bytes alone. `--watched` also refuses the live `video.mp4` and any path
 that resolves to it.
 
 The manifest is read FROM THE SNAPSHOT, not from the live `render.json`, so the approval records the
@@ -88,10 +96,13 @@ script, caption and audio hashes of the package that was watched. A later captio
 (even if it yields an identical MP4) gets a new snapshot and does not ride on an old watch; the
 approval of the old package is refused because the script no longer matches, and eligibility fails on
 the script or caption hash. `--watched` refuses the live `video.mp4` and any path that resolves to it.
-One render at a time per folder (`render.lock`; a stale lock is deleted by hand).
+One render at a time per folder (`render.lock`; a stale lock is deleted by hand), and approve
+refuses while that folder's `render.lock` exists.
 
 Approval re-checks the script (lint and quotes), the caption hash and the MP4 bytes, copies the MP4 to
-`~/bona-data/video/approved/<mp4Sha256>.mp4` (mode 600; back it up with the rest of `~/bona-data`), and
+`~/bona-data/video/approved/<mp4Sha256>.mp4` (mode 600, through a fresh `.part` file and a rename, so
+a link or stale file already at that path is replaced, never written through; back it up with the
+rest of `~/bona-data`), and
 writes the record to `marketing/video/approvals.json`, which goes in through a PR. x264 output is not
 byte-reproducible, so a re-render needs a new approval (`--replace`). Re-rendering from the voice cache
 adds a snapshot folder each time (about 2 MB); delete old ones by hand.
@@ -99,12 +110,133 @@ adds a snapshot folder each time (about 2 MB); delete old ones by hand.
 Captions are limited to 3 lines (the plan said 2): the ElevenLabs voice speaks more slowly than the
 plan assumed, so lines are longer on screen, and 3 lines keeps them at a readable size.
 
-`videoEligibility(id)` (used later by publication) names every reason a video cannot be used:
+`videoEligibility(id)` (the publishers' first check) names every reason a video cannot be used:
 `not_approved`, `script_missing`, `kind_unsupported`, `script_invalid`, `quote_missing`,
 `script_changed`, `caption_changed`, `voice_changed`, `policy_invalid`, `approval_expired` (90 days), `mp4_missing`, `mp4_changed`.
 Editing a cited source (an FAQ answer, a district note) invalidates the video until it is approved again.
 
-## Not here yet
+## Posting (PR-3a)
 
-Publishing to Facebook, TikTok and Instagram, walkthroughs, video days, the empty-queue alert.
-`validate-approval-package.mjs` is not reused: it requires silent 6-15 s clips.
+**Days.** Videos go out on the video policy's `days` (owner 2026-12-08: Mon, Wed, Sat; the Riyadh
+date's weekday, as for the property days). Property posts keep Sun, Tue and Thu
+(`marketing/daily/property-policy.json`); Friday rests. A test fails if a committed property day is
+also a video day. On a video day no channel posts a property.
+
+| Riyadh Mon, Wed, Sat | What happens | Timer |
+|---|---|---|
+| Facebook | the oldest approved video not yet posted there, as a Page video (Graph `/{page}/videos`) | `bona-daily@facebook` 20:30, then every 15 min to 22:45 |
+| TikTok | the same rule, uploaded through Bona's Chrome (`browser-publish.mjs`) | `bona-browser@tiktok` 21:45, 22:15, 22:45 |
+| Instagram | nothing: `video-manual`, heartbeat up. Post it by hand (below) until PR-3b | `bona-daily@instagram` |
+| LinkedIn | unchanged (Mon and Wed are off; Sat is not a LinkedIn day) | |
+
+Which channels post automatically is the policy's `autoPublish` (`["facebook","tiktok"]`). A
+channel in `channels` but not in `autoPublish` posts nothing on a video day and reports
+`video-manual`. No `autoPublish` key means nothing is automatic. Only `facebook` and `tiktok` are
+accepted; anything else stops every run of every channel with "Invalid autoPublish".
+
+**The choice.** Of the approvals that list the channel and were not yet published on it, the
+oldest `reviewedAt` first (then the id). A published video never goes out on that channel again.
+Before anything is recorded, the run checks the candidate (`checkVideo()` in `lib/video-daily.mjs`):
+
+- `videoEligibility()`: status `approved`, within `validDays` (90) of `reviewedAt`, the script lint
+  and quotes, the script, caption and voice hashes, and the approved MP4 (it must hash to
+  `mp4Sha256`);
+- the channel is in the approval's `channels` and in the policy's `channels`;
+- the kind is in the policy's `kinds` and is the script's kind; no listing is bound;
+- the MP4 has the approved size (`mp4Bytes`);
+- the caption carries the broker line, and the AI-voice line is its last line, in both languages.
+  The caption is checked, never rewritten.
+
+A candidate that fails is passed over: the run logs it with its reason codes, tries the next
+one, and the intent record names it in `passedOver`. If none passes, the run records
+`skipped-no-approved-video` once that day (with the `refused` list) and exits 0. The heartbeat
+for that is **down only on the day's last run** (Facebook: the 22:45 run; TikTok: a run that ends
+at or after 22:45). Earlier runs say nothing. So the owner hears once that the queue is empty.
+
+Immediately before the intent, on the real clock, the run checks everything again (approvals.json
+is read again). It also reads the exact bytes that will be sent and checks their size and hash.
+On TikTok it also checks the copy staged for the Windows Chrome. Any change stops the run with
+"changed during preflight; nothing recorded or sent".
+
+**Facebook.** `daily-publish.mjs facebook` calls `videoDaily()` (`video-publish.mjs`) before the
+property path. It checks the Page identity, then the steps run in this order:
+
+1. The Page token is fetched.
+2. The checks above run again.
+3. The run writes `intent` (fsync'd) to `~/bona-data/daily/video.jsonl`.
+4. It sends ONE `/videos` request with the verified bytes, the caption (`ar`, `en`, the hashtags,
+   blank lines between) and the Arabic title.
+5. Then it records the result:
+   - `published` (with `fbVideoId`), also in `~/bona-data/fb/published.jsonl` with `kind:"video"`;
+   - `confirmed-not-published` when the run failed before that request was sent (the next run
+     retries);
+   - `uncertain` when the request was sent but not answered with a video id.
+
+The run uses a per-channel lock (`~/bona-data/daily/.video-facebook.lock`). The id is
+`bona-video-fb-<date>`.
+
+**TikTok.** `browser-publish.mjs tiktok` on a video day (or `--kind video --any-time` by hand)
+uses the same choice and checks. There is no render and no catalogue. The approved MP4 is copied
+to the run's work folder as `tiktok-<id>.mp4`, and the copy must be byte-identical. The copy staged
+for the Windows Chrome must hash to the approval too.
+
+The caption is the video's Arabic title line, unless the caption already carries it, then the
+approved Arabic and English blocks, then the TikTok core tags and the script's hashtags (at most
+10). The limit is 2,200 characters: tags are dropped first, then the English block; if it still
+does not fit, the run stops.
+
+The binding evidence the confirmation must see is the Arabic title. The confirmation polls
+TikTok Studio for up to 10 minutes; for a property it is 6. The ledger is the usual
+`~/bona-data/tiktok/published.jsonl`, `kind:"video"`, with `itemId` and `mp4Sha256`. Everything
+else (intent, uncertain, the strict ledger, the runbook) is as in `docs/browser-publishing.md`.
+`--kind video` is for TikTok only.
+
+**Blocking.** An `intent` or `uncertain` with nothing settling it blocks the channel on every day:
+
+- An open Facebook video blocks Facebook's property days and rest days too. `daily-publish.mjs`
+  checks `video.jsonl` before the property path.
+- An open Facebook or Instagram property post blocks that channel's video day.
+- TikTok has one ledger for property and video, so either one blocks both.
+
+While a channel is blocked, its heartbeat is down.
+
+### Instagram by hand (until PR-3b)
+
+Take the oldest approved video that lists `instagram`: `~/bona-data/video/approved/<mp4Sha256>.mp4`
+(the hash is in `marketing/video/approvals.json`). Print its caption from a repository checkout:
+
+```bash
+node --input-type=module -e "import {loadScript,loadPolicy,composeCaption} from './scripts/social/lib/video-script.mjs'; const c=composeCaption(loadScript('marketing/video/scripts/<id>.json'),loadPolicy()); console.log([c.ar,c.en,c.hashtags.join(' ')].join('\n\n'))"
+```
+
+Post it as a Reel in Meta Business Suite with that caption, unchanged. Nothing records a hand post:
+keep your own note of which video went out.
+
+### Settling an uncertain Facebook video
+
+The run exits 1 and the heartbeat is down ("Facebook video publication unconfirmed ... recorded
+uncertain"). Look at the Page: Meta Business Suite → Content → Videos (or the Page's Videos tab).
+Find a video with the attempt's Arabic title posted after the `intent` line's `at`. Then append
+ONE line to `~/bona-data/daily/video.jsonl` for the open id. Use the `date`, `id` and `itemId` of
+the `intent` line:
+
+- Live (it is never posted again on Facebook):
+  `{"channel":"facebook","date":"YYYY-MM-DD","id":"bona-video-fb-YYYY-MM-DD","kind":"video","itemId":"v-…","status":"published","fbVideoId":"…","manual":true,"at":"…"}`
+- Not there (the next run on a video day posts it):
+  `{"channel":"facebook","date":"YYYY-MM-DD","id":"bona-video-fb-YYYY-MM-DD","kind":"video","itemId":"v-…","status":"confirmed-not-published","evidence":"checked the Page videos by hand","at":"…"}`
+
+`at` is the current UTC time (`date -u +%FT%TZ`). A half-processed video on the Page is "live":
+delete it by hand first if you want it posted again, then record `confirmed-not-published`.
+
+**TikTok:** settle as in `docs/browser-publishing.md` ("To unblock `uncertain`"), with the video's
+Arabic title as the evidence. Use `"kind":"video","itemId":"v-…"` in the `published` line, so the
+video is not posted again on TikTok.
+
+### Rollback
+
+- **One channel:** remove it from `autoPublish` in `marketing/video/policy.json` (a PR). From the next
+  deployed commit its video days post nothing and report `video-manual` (heartbeat up). Settle any
+  open attempt first, because a blocked channel stays blocked.
+- **Everything:** `git revert` the PR-3a commits. Video days then become the property policy's off
+  days again (`off-day`, nothing posted). Property days, the ledgers and the approvals are
+  untouched. `video.jsonl` stays as a record, and nothing reads it after the revert.

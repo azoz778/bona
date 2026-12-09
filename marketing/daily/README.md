@@ -8,9 +8,11 @@ posting permission is inferred. This release is the first reserve, Sept 28–Oct
 - At most one IG post and one FB post per posting day at 20:30 Asia/Riyadh. Retry checks at
   quarter-hour intervals until 22:45. At/after 23:00 no new post, no backfill, no date shifting.
 - Since 2026-12-08 (owner): property posts three a week, Sun, Tue and Thu
-  (`property-policy.json` `days`, on every channel); videos will take Mon, Wed and Sat; Friday
-  rests. On the other days the timers still fire, each run logs `Not a property day …; no post`,
-  pushes the heartbeat `up` and exits 0; this reviewed pack is not used on those days either.
+  (`property-policy.json` `days`, on every channel); videos take Mon, Wed and Sat
+  (`docs/video-publishing.md`: Facebook posts the oldest approved video, Instagram logs
+  `video-manual`, heartbeat up); Friday rests. On Friday the timers still fire, each run logs
+  `Not a property day …; no post`, pushes the heartbeat `up` and exits 0. This reviewed pack is
+  not used on video days or Friday.
 - Only `marketing/daily/instagram.json` and `facebook.json` are read. No legacy source flags.
 - New `bona-daily@instagram.timer` and `bona-daily@facebook.timer` own daily dispatch.
   Old bona-ig-publish.timer / bona-fb-publish.timer must stay masked AND inactive; runner
