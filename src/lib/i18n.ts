@@ -98,7 +98,9 @@ export const ui = {
   home: s('Home', 'الرئيسية'),
   privateRealEstate: s('Private real estate, Jeddah', 'عقارات خاصة، جدة'),
   allRightsReserved: s('All rights reserved.', 'جميع الحقوق محفوظة.'),
-  regaLicence: s('REGA FAL licence', 'رخصة فال — الهيئة العامة للعقار'),
+  regaLicence: s('REGA FAL', 'رخصة فال'),
+  // The FAL licence is the broker's own (site.json → advertiser), not Bona's: Bona has no CR yet.
+  footerBroker: s('Bona works through its licensed broker, {name}', 'تعمل بونا عبر وسيطها المرخّص {name}'),
   crNumber: s('CR', 'س.ت'),
   footerNav: s('Navigate', 'التنقل'),
   footerContact: s('Contact', 'التواصل'),
@@ -149,7 +151,7 @@ export const ui = {
   noMatches: s('No residences match these filters.', 'لا توجد عقارات تطابق هذه الخيارات.'),
   clearFilters: s('Clear filters', 'مسح الخيارات'),
   forSaleTitle: s('Homes for sale', 'عقارات للبيع'),
-  forSaleIntro: s('Villas, penthouses and apartments for sale in Jeddah and Riyadh, represented by Bona.', 'فلل وبنتهاوس وشقق للبيع في جدة والرياض، تمثّلها بونا.'),
+  forSaleIntro: s('Villas, apartments and land for sale in Jeddah, represented by Bona.', 'فلل وشقق وأراضٍ للبيع في جدة، تمثّلها بونا.'),
   forSaleMetaDesc: s('Villas, apartments and land for sale in Jeddah, represented by Bona. Browse the homes and plots on offer and enquire about any of them on WhatsApp.', 'فلل وشقق وأراضٍ للبيع في جدة تمثّلها بونا. تصفّح العقارات المعروضة واستفسر عن أي منها مباشرة عبر واتساب أو الهاتف.'),
   forRentTitle: s('Homes for rent', 'عقارات للإيجار'),
   forRentIntro: s('Furnished and unfurnished residences to rent, chosen with the same care as the homes we sell.', 'مساكن للإيجار، مفروشة وغير مفروشة، اخترناها بالعناية نفسها التي نختار بها ما نبيعه.'),
@@ -357,7 +359,7 @@ export const ui = {
   navJournal: s('Notes', 'ملاحظات'),
   journalFaqLink: s('The short answer is on the questions page.', 'الإجابة المختصرة في صفحة الأسئلة.'),
   faqMetaTitle: s('Buying property in Jeddah — frequently asked questions', 'شراء عقار في جدة — الأسئلة الشائعة'),
-  faqMetaDesc: s('Can non-Saudis buy in Jeddah, what RETT and brokerage fees apply, how viewings and Najiz transfers work — answered plainly by a REGA-licensed Jeddah brokerage.', 'هل يستطيع غير السعوديين الشراء في جدة، وما ضريبة التصرفات العقارية وأتعاب الوساطة، وكيف تتم المعاينة والإفراغ عبر ناجز — إجابات مباشرة من وساطة مرخّصة في جدة.'),
+  faqMetaDesc: s('Can non-Saudis buy in Jeddah, what RETT and brokerage fees apply, how viewings and Najiz transfers work: plain answers from Bona and its licensed broker.', 'هل يستطيع غير السعوديين الشراء في جدة، وما ضريبة التصرفات العقارية وأتعاب الوساطة، وكيف تتم المعاينة والإفراغ عبر ناجز — إجابات من بونا ووسيطها المرخّص.'),
   faqStillAsking: s('Still deciding?', 'ما زلت تفاضل؟'),
   faqStillAskingBody: s('If your question is about one particular home — its zone status, its deed, its payment schedule — send us the reference on WhatsApp and you will get an answer about that home, not a general one.', 'إن كان سؤالك عن منزل بعينه — وضعه النظامي، أو صكّه، أو جدول دفعاته — فأرسل لنا رقمه على واتساب لتصلك إجابة عن ذلك المنزل تحديداً، لا إجابة عامة.'),
 

@@ -1,5 +1,5 @@
 {
-  "updated": "2026-11-26",
+  "updated": "2026-12-08",
   "title": {
     "en": "Privacy policy",
     "ar": "سياسة الخصوصية"
@@ -17,11 +17,11 @@
       },
       "body": {
         "en": [
-          "Bona (بونا) is a private real estate brokerage in Jeddah, Saudi Arabia, operating under REGA FAL licence 1100313556, with its office in Al Rawdah District, Jeddah 23432. For the purposes of the PDPL, Bona is the controller of the personal data described here.",
+          "Bona (بونا) is a private real estate boutique in Jeddah, Saudi Arabia, operated by Abdulaziz Zaidan, a REGA-licensed real estate broker (FAL 1100313556), with its office in Al Rawdah District, Jeddah 23432. For the purposes of the PDPL, Abdulaziz Zaidan, trading as Bona, is the controller of the personal data described here.",
           "Reach us on WhatsApp at +966 57 626 7694. Email us at info@bona-real-estate.com."
         ],
         "ar": [
-          "بونا وساطة عقارية خاصة في جدة، المملكة العربية السعودية، تعمل بموجب رخصة فال رقم 1100313556 الصادرة عن الهيئة العامة للعقار. مكتبنا في حي الروضة، جدة 23432. ولأغراض نظام حماية البيانات الشخصية، تُعدّ بونا جهة التحكم في البيانات الشخصية الموصوفة في هذه السياسة.",
+          "بونا بوتيك عقاري خاص في جدة، المملكة العربية السعودية، يديره عبدالعزيز زيدان، الوسيط العقاري المرخّص من الهيئة العامة للعقار (رخصة فال 1100313556). مكتبنا في حي الروضة، جدة 23432. ولأغراض نظام حماية البيانات الشخصية، يُعدّ عبدالعزيز زيدان، الذي يمارس نشاطه باسم «بونا»، جهة التحكم في البيانات الشخصية الموصوفة في هذه السياسة.",
           "يمكنك التواصل معنا عبر واتساب على الرقم +966 57 626 7694، أو عبر البريد الإلكتروني info@bona-real-estate.com."
         ]
       }
@@ -134,12 +134,12 @@
       "body": {
         "en": [
           "When you contact us we keep what you give us: name, phone number, the property or area you are interested in, your budget or requirements if you share them, and the messages exchanged. If we arrange a viewing or act for you in a transaction, we also hold the documents it requires, such as a copy of your national ID or iqama, the title deed and the terms agreed.",
-          "We use this data to answer your enquiry; to arrange and record viewings; to represent you as buyer, seller, landlord or tenant; to prepare brokerage and lease agreements; and to meet our obligations as a licensed broker, including REGA record-keeping, Ejar registration of tenancies and anti-money-laundering checks where the law requires them.",
+          "We use this data to answer your enquiry; to arrange and record viewings; to represent you as buyer, seller, landlord or tenant; to prepare brokerage and lease agreements; and to meet the legal obligations that apply to Bona's licensed broker, including REGA record-keeping, Ejar registration of tenancies and anti-money-laundering checks where the law requires them.",
           "We also link enquiries to visit and campaign records to measure contact outcomes. Advertising providers may use consented event data under their own policies."
         ],
         "ar": [
           "عندما تتواصل معنا، نحتفظ بما تقدّمه لنا: اسمك، ورقم جوالك، والعقار أو المنطقة التي تهتم بها، وميزانيتك أو متطلباتك إن شاركتها معنا، والرسائل المتبادلة بيننا. وإذا رتّبنا معاينة أو مثّلناك في صفقة، فنحتفظ أيضاً بالمستندات التي تقتضيها الصفقة، مثل صورة الهوية الوطنية أو الإقامة، والصك، والشروط المتفق عليها.",
-          "نستخدم هذه البيانات للرد على استفسارك ومتابعة المحادثة؛ ولترتيب المعاينات وتوثيقها؛ ولتمثيلك بصفتك مشترياً أو بائعاً أو مؤجراً أو مستأجراً؛ ولإعداد عقود الوساطة والإيجار؛ وللوفاء بالتزاماتنا النظامية بصفتنا وسيطاً مرخّصاً، بما في ذلك حفظ السجلات وفق متطلبات الهيئة العامة للعقار، وتوثيق عقود الإيجار في منصة إيجار، وإجراءات مكافحة غسل الأموال حين يقتضيها النظام.",
+          "نستخدم هذه البيانات للرد على استفسارك ومتابعة المحادثة؛ ولترتيب المعاينات وتوثيقها؛ ولتمثيلك بصفتك مشترياً أو بائعاً أو مؤجراً أو مستأجراً؛ ولإعداد عقود الوساطة والإيجار؛ وللوفاء بالالتزامات النظامية المترتبة على وسيط بونا المرخّص، بما في ذلك حفظ السجلات وفق متطلبات الهيئة العامة للعقار، وتوثيق عقود الإيجار في منصة إيجار، وإجراءات مكافحة غسل الأموال حين يقتضيها النظام.",
           "نربط الاستفسارات أيضاً بسجلات الزيارات والحملات لقياس نتائج التواصل. وقد يستخدم مزوّدو الإعلانات بيانات الأحداث التي شملتها الموافقة وفق سياساتهم الخاصة."
         ]
       }
@@ -294,14 +294,16 @@
           "30 September 2026: we added “WhatsApp conversations with our team”. Bona now stores its WhatsApp conversations with clients about their enquiries, and authorised team members can read and answer them from a private dashboard.",
           "30 September 2026: we added a narrow exception to “WhatsApp conversations with our team”. When a message sent or received on our number uses one of the property words that section lists, or mentions a property document as that section defines it, or the owner of Bona sends one of the kinds of document it lists or a document of TK Estate & Design, and the chat is not already a Bona enquiry, we keep a short record of the chat — the number, the name WhatsApp shows and those words, not the conversation — until 30 days after the last such message, so that the owner of Bona can check it. If he marks it as not a Bona client, only the number and the ids WhatsApp gives the chat are kept, for up to a year.",
           "1 October 2026: we added Dana, our AI assistant, to “WhatsApp conversations with our team”. When nobody on our team has written in a WhatsApp chat in the last 24 hours, she may answer new messages from our number, identifies herself as an AI assistant in her first message, and hands the conversation to a team member on request; your messages in those chats, our earlier replies and your enquiry details are sent to Retell and the AI providers it uses.",
-          "26 November 2026: Bona’s WhatsApp and phone moved to its own number, +966 57 626 7694, in place of +966 59 329 6933; replies from the dashboard and Dana’s answers now come from it. We also added “The AI phone assistant”: phone calls to +966 57 626 7694 (not WhatsApp calls) are answered by an AI assistant that says so and records the call, and your voice and what you say are sent to OpenAI to produce its replies; after each call, the owner of Bona gets a short WhatsApp note about it. We now also say that a business partner of the owner of Bona can access WhatsApp conversations and call records."
+          "26 November 2026: Bona’s WhatsApp and phone moved to its own number, +966 57 626 7694, in place of +966 59 329 6933; replies from the dashboard and Dana’s answers now come from it. We also added “The AI phone assistant”: phone calls to +966 57 626 7694 (not WhatsApp calls) are answered by an AI assistant that says so and records the call, and your voice and what you say are sent to OpenAI to produce its replies; after each call, the owner of Bona gets a short WhatsApp note about it. We now also say that a business partner of the owner of Bona can access WhatsApp conversations and call records.",
+          "8 December 2026: in “Who we are” we now name the controller as Abdulaziz Zaidan, the REGA-licensed broker who operates Bona (trading as Bona)."
         ],
         "ar": [
           "سنحدّث هذه الصفحة عند تغيّر ممارساتنا، مثلاً إذا فعّلنا أدوات التحليل أو غيّرنا طريقة تعاملنا مع بياناتك. ويُبيّن التاريخ في أعلى الصفحة الإصدار الحالي. وسنشير إلى التغييرات الجوهرية في هذه الصفحة لمدة ثلاثين يوماً.",
           "30 سبتمبر 2026: أضفنا قسم «محادثات واتساب مع فريق بونا». فقد أصبحت بونا تحتفظ بمحادثات واتساب مع عملائها بشأن استفساراتهم، ويمكن لأعضاء فريقها المخوّلين قراءتها والرد عليها من خلال لوحة خاصة.",
           "30 سبتمبر 2026: أضفنا استثناءً محدوداً إلى قسم «محادثات واتساب مع فريق بونا». فإذا استُخدمت في رسالة مُرسلة أو واردة على رقمنا إحدى الكلمات العقارية التي يذكرها القسم، أو ذُكر فيها مستند عقاري بالمعنى الذي يحدده القسم، أو أرسل مالك بونا أحد أنواع المستندات التي يذكرها أو مستنداً لـ TK Estate & Design، ولم تكن المحادثة استفساراً لدى بونا أصلاً، نحتفظ بسجل مختصر عن المحادثة — الرقم، والاسم الذي يُظهره واتساب، وهذه الكلمات، دون المحادثة نفسها — حتى ثلاثين يوماً من آخر رسالة من هذا النوع، ليتحقق منها مالك بونا. وإذا حدّد أنها لا تخص عميلاً لبونا، لا نحتفظ إلا بالرقم ومعرّفات واتساب للمحادثة، مدةً أقصاها سنة.",
           "1 أكتوبر 2026: أضفنا دانة، مساعدتنا التي تعمل بالذكاء الاصطناعي، إلى قسم «محادثات واتساب مع فريق بونا». فإذا لم يكتب أحد من فريقنا في محادثة عبر واتساب خلال الساعات الأربع والعشرين الماضية، فقد تردّ على الرسائل الجديدة من رقمنا، وتوضّح في أول رسالة منها أنها مساعدة بالذكاء الاصطناعي، وتُحيل المحادثة إلى أحد أعضاء الفريق عند الطلب؛ وتُرسل رسائلك في تلك المحادثات وردودنا السابقة وبيانات استفسارك إلى Retell ومزوّدي الذكاء الاصطناعي الذين تستعين بهم.",
-          "26 نوفمبر 2026: انتقل واتساب بونا وهاتفها إلى رقم خاص بها هو +966 57 626 7694 بدلاً من +966 59 329 6933، ومنه تصلك الآن الردود المرسلة من اللوحة وردود دانة. وأضفنا قسم «المساعدة الهاتفية بالذكاء الاصطناعي»: تردّ على المكالمات الهاتفية إلى الرقم +966 57 626 7694 (لا مكالمات واتساب) مساعدةٌ تعمل بالذكاء الاصطناعي توضّح ذلك وتسجّل المكالمة، ويُرسل صوتك وما تقوله إلى OpenAI لإعداد ردودها، وتصل مالكَ بونا بعد كل مكالمة ملاحظةٌ قصيرة عنها عبر واتساب. وأضفنا أن شريك أعمال لمالك بونا يمكنه كذلك الوصول إلى محادثات واتساب وسجلات المكالمات."
+          "26 نوفمبر 2026: انتقل واتساب بونا وهاتفها إلى رقم خاص بها هو +966 57 626 7694 بدلاً من +966 59 329 6933، ومنه تصلك الآن الردود المرسلة من اللوحة وردود دانة. وأضفنا قسم «المساعدة الهاتفية بالذكاء الاصطناعي»: تردّ على المكالمات الهاتفية إلى الرقم +966 57 626 7694 (لا مكالمات واتساب) مساعدةٌ تعمل بالذكاء الاصطناعي توضّح ذلك وتسجّل المكالمة، ويُرسل صوتك وما تقوله إلى OpenAI لإعداد ردودها، وتصل مالكَ بونا بعد كل مكالمة ملاحظةٌ قصيرة عنها عبر واتساب. وأضفنا أن شريك أعمال لمالك بونا يمكنه كذلك الوصول إلى محادثات واتساب وسجلات المكالمات.",
+          "8 ديسمبر 2026: في «من نحن» أصبحنا نسمّي جهة التحكم عبدالعزيز زيدان، الوسيط العقاري المرخّص الذي يدير بونا ويمارس نشاطه باسمها."
         ]
       }
     }

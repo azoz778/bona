@@ -9,6 +9,7 @@ paid API, no image model, no cost.
 ```
 scripts/social/
   make-reel.mjs        one listing -> 9:16 1080x1920 MP4, 12-25 s, silent
+  make-video.mjs       a script -> 9:16 voiced Arabic video, 15-30 s, review package; approve-video.mjs records the approval (no publishing)
   make-carousel.mjs    one listing -> 4-6 slides, 1080x1350 (or 1080x1080), PNG + JPEG
   make-story.mjs       1080x1920 story cards: new / price / sold / district / editorial
   queue.mjs            builds marketing/queue/queue.json — 30 days, 7 platforms
@@ -118,6 +119,9 @@ Reels are rendered with **no audio stream at all** (`-an`).
 
 So: pick a trending track **inside the app** when posting. Every reel entry in `queue.json`
 carries that instruction in its `audio` field.
+
+The one exception is the voiced video of `make-video.mjs` (district guides and buyer answers; see
+`docs/video-publishing.md`): a voice-over from our own TTS (ElevenLabs), still no music.
 
 ---
 

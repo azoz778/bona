@@ -36,6 +36,9 @@ export function absoluteUrl(path: string): string {
   return new URL(path, site.url).href;
 }
 
+/** An image src as an absolute URL for JSON-LD (relative /listings/… paths resolved on the site origin); undefined stays undefined. */
+export const absoluteImage = (src?: string): string | undefined => (src ? absoluteUrl(src) : undefined);
+
 /** hreflang alternates for a path in either locale: { en, ar, xDefault } (absolute). */
 export function alternates(path: string): { en: string; ar: string; xDefault: string } {
   const en = absoluteUrl(switchLocalePath(path, 'en'));
@@ -165,7 +168,7 @@ function falCredential(locale: Locale, id: string | null | undefined) {
 export function orgJsonLd(locale: Locale): object {
   const l = L(locale);
   const ar = l === 'ar';
-  const licences = site.licences as { fal: string | null; cr: string | null };
+  const licences = site.licences as { cr: string | null };
   const founded = ((about as unknown as { founded?: string }).founded) ?? ((about.stats ?? []).find((s) => /^\d{4}$/.test(String(s.value)))?.value);
   return compact({
     '@context': 'https://schema.org',
@@ -211,11 +214,11 @@ export function orgJsonLd(locale: Locale): object {
     foundingDate: founded ?? undefined,
     foundingLocation: { '@type': 'Place', name: site.address[l].city, address: { '@type': 'PostalAddress', addressLocality: site.address.en.city, addressCountry: 'SA' } },
     founder: about.team?.length ? { '@id': FOUNDER_ID } : undefined,
+    // No FAL identifier or credential here: FAL 1100313556 is the founder's personal brokerage licence, not
+    // Bona's (owner 2026-12-08), so it lives on the Person node only (personJsonLd → hasCredential).
     identifier: [
-      licences.fal ? { '@type': 'PropertyValue', propertyID: 'REGA FAL', name: ar ? 'رخصة فال' : 'REGA FAL licence', value: licences.fal } : undefined,
       licences.cr ? { '@type': 'PropertyValue', propertyID: 'CR', name: ar ? 'السجل التجاري' : 'Commercial Registration', value: licences.cr } : undefined,
     ],
-    hasCredential: falCredential(locale, licences.fal),
   });
 }
 
@@ -351,7 +354,7 @@ export function collectionPageJsonLd(opts: {
       position: i + 1,
       url: pageUrl,
       name,
-      image: x.photoNote ? undefined : x.images?.[0]?.src,
+      image: x.photoNote ? undefined : absoluteImage(x.images?.[0]?.src),
       item: tour,
     });
   });
@@ -424,7 +427,7 @@ export function tourJsonLd(listing: Listing, locale: Locale): object | undefined
     embedUrl: u,
     encodingFormat: 'text/html',
     isAccessibleForFree: true,
-    thumbnailUrl: listing.photoNote ? undefined : listing.images?.[0]?.src,
+    thumbnailUrl: listing.photoNote ? undefined : absoluteImage(listing.images?.[0]?.src),
     inLanguage: l,
     about: { '@id': `${pageUrl}#residence` },
     mainEntityOfPage: pageUrl,
@@ -443,7 +446,7 @@ export function listingJsonLd(listing: Listing, locale: Locale): object {
   const name = listing.title?.[l] ?? listing.title?.en ?? listing.id;
   const description = (listing.description?.[l] ?? listing.description?.en ?? '').trim();
   // A listing whose photos show another project (photoNote) declares no images: they are not of this residence.
-  const images = listing.photoNote ? [] : (listing.images ?? []).map((i) => i.src).filter(Boolean);
+  const images = listing.photoNote ? [] : (listing.images ?? []).map((i) => absoluteImage(i.src)).filter((u): u is string => Boolean(u));
   const kind = kindOf(x);
   const residenceKind = residenceType[(listing.type || '').toLowerCase()] ?? kindResidenceType[kind] ?? 'Residence';
   const label = typeLabel[(listing.type || '').toLowerCase()]?.[l] ?? listing.type;

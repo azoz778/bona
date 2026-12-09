@@ -23,8 +23,8 @@ Profile art: `marketing/brand/` — `avatar-{320,400,800}.png` plus per-platform
 Link everywhere: https://bona-real-estate.com
 
 ## X / Twitter (bio ≤160) — handle `bonarealestate` (dots illegal on X)
-**EN** `Private luxury real estate, Jeddah. Villas, penthouses, waterfront & off-market homes — shown by appointment. REGA FAL 1100313556. WhatsApp +966 57 626 7694`
-**AR** `عقارات فاخرة خاصة في جدة. فلل، بنتهاوس، واجهات بحرية وعقارات خارج السوق — المعاينة بموعد. رخصة فال 1100313556. واتساب +966 57 626 7694`
+**EN** `Private luxury real estate, Jeddah. Villas, penthouses, waterfront & off-market homes. Broker Abdulaziz Zaidan, FAL 1100313556. WhatsApp +966 57 626 7694`
+**AR** `عقارات فاخرة خاصة في جدة. فلل، بنتهاوس، واجهات بحرية وعقارات خارج السوق، المعاينة بموعد. الوسيط عبدالعزيز زيدان، رخصة فال 1100313556. واتساب +966 57 626 7694`
 Location: Jeddah, Saudi Arabia · Website: site URL · Pin the launch thread.
 
 ## TikTok (bio ≤80) — handle `bona.com.sa`
@@ -38,44 +38,46 @@ Category: Real Estate. Link: site. Content: 15–30 s room-by-room walkthroughs,
 Set up: Snapchat Business Manager → Public Profile → category *Real Estate* → add website + WhatsApp. Post Stories daily (same as IG stories), Spotlight for walkthrough clips.
 
 ## LinkedIn Company Page
-- Handle: `linkedin.com/company/bonarealestate` · Page name: **Bona | بونا** (NOT "Bona Real Estate" — an unrelated US firm of that exact name already holds that identity on LinkedIn) · Tagline (120): `Private luxury real estate boutique in Jeddah — villas, penthouses, waterfront and off-market homes. FAL 1100313556`
+- Handle: `linkedin.com/company/bonarealestate` · Page name: **Bona | بونا** (NOT "Bona Real Estate" — an unrelated US firm of that exact name already holds that identity on LinkedIn) · Tagline (120): `Luxury real estate in Jeddah: villas, penthouses, waterfront homes. Licensed broker Abdulaziz Zaidan, FAL 1100313556` (live since 2026-12-09)
 - Industry: Real Estate · Size: 2–10 · Type: Privately held · HQ: Jeddah, Makkah Province · Founded: 2026 · Specialties: Luxury residential brokerage, Off-market sales, Waterfront property, Off-plan advisory, International property, Jeddah, Riyadh.
 - **About (EN)**
-  > Bona is a private luxury real-estate boutique in Jeddah. We represent a curated portfolio of villas, penthouses, waterfront residences and off-market homes across Jeddah, Riyadh and select international destinations, and act for owners who prefer their home to be marketed with discretion. We are a REGA-licensed brokerage (FAL 1100313556). Every home is shown by appointment, in English or Arabic.
+  > Bona is a private luxury real-estate boutique in Jeddah. We represent a curated portfolio of villas, penthouses, waterfront residences and off-market homes across Jeddah, Riyadh and select international destinations, and act for owners who prefer their home to be marketed with discretion. We work through our licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556). Every home is shown by appointment, in English or Arabic.
 - **About (AR)**
-  > بونا بوتيك عقاري فاخر في جدة. نمثّل محفظة منتقاة من الفلل والبنتهاوس والمساكن الواجهية والعقارات خارج السوق في جدة والرياض ووجهات عالمية مختارة، ونعمل لصالح المُلّاك الذين يفضّلون تسويق منازلهم بخصوصية. وساطة مرخّصة من الهيئة العامة للعقار (رخصة فال 1100313556). كل منزل يُعرض بموعد مسبق، بالعربية أو الإنجليزية.
+  > بونا بوتيك عقاري فاخر في جدة. نمثّل محفظة منتقاة من الفلل والبنتهاوس والمساكن الواجهية والعقارات خارج السوق في جدة والرياض ووجهات عالمية مختارة، ونعمل لصالح المُلّاك الذين يفضّلون تسويق منازلهم بخصوصية. وتعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556). كل منزل يُعرض بموعد مسبق، بالعربية أو الإنجليزية.
 - Cadence: 2 posts/week (market-insight and district guides, no listing spam; 1 listing/month as a "case study").
 
 ## YouTube (channel description ≤1000)
-**EN** `Bona is a private luxury real-estate boutique in Jeddah, Saudi Arabia. On this channel: cinematic walkthroughs of villas, penthouses and waterfront homes in Jeddah and Riyadh, district guides, and plain-language explainers on buying, selling and letting property in the Kingdom. REGA-licensed brokerage, FAL 1100313556. Enquiries: WhatsApp +966 57 626 7694 · https://bona-real-estate.com`
-**AR** `بونا بوتيك عقاري فاخر في جدة. في هذه القناة: جولات سينمائية في الفلل والبنتهاوس والمنازل الواجهية في جدة والرياض، أدلّة الأحياء، وشروحات مبسّطة عن شراء وبيع وتأجير العقار في المملكة. وساطة مرخّصة من الهيئة العامة للعقار، رخصة فال 1100313556. للاستفسار: واتساب +966 57 626 7694`
+**EN** `Bona is a private luxury real-estate boutique in Jeddah, Saudi Arabia. On this channel: cinematic walkthroughs of villas, penthouses and waterfront homes in Jeddah and Riyadh, district guides, and plain-language explainers on buying, selling and letting property in the Kingdom. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556). Enquiries: WhatsApp +966 57 626 7694 · https://bona-real-estate.com`
+**AR** `بونا بوتيك عقاري فاخر في جدة. في هذه القناة: جولات سينمائية في الفلل والبنتهاوس والمنازل الواجهية في جدة والرياض، أدلّة الأحياء، وشروحات مبسّطة عن شراء وبيع وتأجير العقار في المملكة. تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556). للاستفسار: واتساب +966 57 626 7694`
 Handle: **`@bonarealestatesa`** (verified free 2026-09-08). Create a **Brand Account**, not a personal channel. Upload defaults: title `[Type] in [District], Jeddah — Ref. BONA-0xx | Bona`, chapters per room, end screen → site.
 
 ## Pinterest (display name ≤30, about ≤500)
 Username `bonarealestate` (dots illegal). Display name: `Bona | Luxury Real Estate` (25).
-**About (197)** `Bona is a private luxury real-estate boutique in Jeddah, Saudi Arabia. Villas, penthouses, waterfront residences and off-market homes, shown by appointment. REGA-licensed brokerage, FAL 1100313556.`
+**About (236)** `Bona is a private luxury real-estate boutique in Jeddah, Saudi Arabia. Villas, penthouses, waterfront residences and off-market homes, shown by appointment. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556).`
 Claim `bona-real-estate.com` in Settings → Claimed accounts (Pinterest issues a `<meta>` tag for the site head). Boards: Villas · Penthouses · Waterfront · Jeddah districts · Interiors · Off-plan.
 
 ## Threads (bio ≤150 — handle auto-inherited from Instagram)
 Nothing to claim: Threads takes the Instagram username, so `bona.com.sa` is already reserved. Create from Instagram → ☰ → Threads, accept the import, then replace the bio.
-**AR (97)** `بونا — عقارات فاخرة خاصة في جدة. فلل، بنتهاوس، وواجهات بحرية. المعاينة بموعد. رخصة فال 1100313556`
-**EN (129)** `Private luxury real estate, Jeddah. Villas, penthouses, waterfront & off-market homes — shown by appointment. REGA FAL 1100313556`
+**AR (121)** `بونا — عقارات فاخرة خاصة في جدة. فلل، بنتهاوس، وواجهات بحرية. المعاينة بموعد. الوسيط عبدالعزيز زيدان، رخصة فال 1100313556`
+**EN (142)** `Private luxury real estate, Jeddah. Villas, penthouses, waterfront & off-market homes, by appointment. Broker Abdulaziz Zaidan, FAL 1100313556`
 
 ## WhatsApp Channel (broadcast feed — separate from the Business chat number)
 Name: `Bona · بونا` · Icon: `marketing/brand/avatar-320.png`. Channel names are not unique handles, so nothing to check.
-**Description (223)**
-> بونا — بوتيك عقاري فاخر في جدة. فلل وبنتهاوس وواجهات بحرية وعقارات خارج السوق، بموعد مسبق. رخصة فال 1100313556.
-> Bona — private luxury real estate, Jeddah. Villas, penthouses, waterfront and off-market homes, by appointment.
+**Description (350)**
+> بونا — بوتيك عقاري فاخر في جدة. فلل وبنتهاوس وواجهات بحرية وعقارات خارج السوق، بموعد مسبق. تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556).
+> Bona — private luxury real estate, Jeddah. Villas, penthouses, waterfront and off-market homes, by appointment. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556).
 
 Cadence: 3–4 updates/week — new listing, price change, one district note. No daily posting; a channel that pings too often gets muted.
 
 ## Instagram (bio ≤150) — already live as @bonarealestatesa
-**AR (116)** `بونا — عقارات فاخرة خاصة في جدة. فلل، بنتهاوس، وواجهات بحرية وعقارات خارج السوق. المعاينة بموعد. رخصة فال 1100313556`
-**EN (129)** `Private luxury real estate, Jeddah. Villas, penthouses, waterfront & off-market homes — shown by appointment. REGA FAL 1100313556`
+**AR (140)** `بونا — عقارات فاخرة خاصة في جدة. فلل، بنتهاوس، وواجهات بحرية وعقارات خارج السوق. المعاينة بموعد. الوسيط عبدالعزيز زيدان، رخصة فال 1100313556`
+**EN (142)** `Private luxury real estate, Jeddah. Villas, penthouses, waterfront & off-market homes, by appointment. Broker Abdulaziz Zaidan, FAL 1100313556`
 
 ## Launch announcement texts
 
-(Posted 2026-09 with the old number; kept as a record. Old posts stay as they are.)
+(Posted 2026-09 with the old number; kept as a record. Old posts stay as they are. Tweet 4 and the LinkedIn post
+call Bona a licensed brokerage: do not reuse that wording. FAL 1100313556 is the broker's personal licence; say
+"Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556).")
 
 **Instagram / Facebook (post #9 caption — see launch-posts.md for the full version)**
 EN: `Bona is open. A private real-estate boutique in Jeddah for homes that are not meant to be seen by everyone — villas, penthouses, waterfront and off-market residences, shown by appointment. Ref. numbers in every post; WhatsApp +966 59 329 6933.`
@@ -100,7 +102,7 @@ AR: `بونا تفتح أبوابها. بوتيك عقاري خاص في جدة 
 |---|---|
 | Business name | Bona · بونا |
 | Category | Real Estate |
-| Description (256) | EN: `Private luxury real estate in Jeddah. Villas, penthouses, waterfront & off-market homes, shown by appointment. REGA FAL 1100313556.` AR: `عقارات فاخرة خاصة في جدة. فلل، بنتهاوس، واجهات بحرية وعقارات خارج السوق، المعاينة بموعد. رخصة فال 1100313556.` |
+| Description (256) | EN: `Private luxury real estate in Jeddah. Villas, penthouses, waterfront & off-market homes. Broker Abdulaziz Zaidan, FAL 1100313556.` AR: `عقارات فاخرة خاصة في جدة. فلل، بنتهاوس، واجهات بحرية وعقارات خارج السوق. الوسيط عبدالعزيز زيدان، رخصة فال 1100313556.` |
 | Address | Al Rawdah District, Jeddah 23432 |
 | Hours | Sun–Thu 10:00–19:00 |
 | Email | info@bona-real-estate.com |
@@ -119,4 +121,4 @@ AR: `بونا تفتح أبوابها. بوتيك عقاري خاص في جدة 
 - `/viewing` → `نسعد بترتيب معاينة خاصة. ما اليوم والوقت المناسبان لك؟ المعاينات من الأحد إلى الخميس، 10:00–19:00. / Happy to arrange a private viewing — which day and time suit you? Viewings Sun–Thu, 10:00–19:00.`
 - `/price` → `السعر المعروض هو سعر الطلب من المالك. لا نقدّم تقييمات — يمكننا ترشيح مقيّم معتمد من تقييم عند الحاجة. / The price shown is the owner's asking price. We don't provide valuations — we can refer a TAQEEM-accredited valuer if you need one.`
 - `/sell` → `شكراً لثقتك. لبدء تسويق منزلك بخصوصية نحتاج: الموقع، المساحة، الصك (أو رقمه)، وصور أولية إن وُجدت. سنتواصل خلال يوم عمل. / To market your home discreetly we need: location, size, title deed (or number) and any initial photos. We'll come back within one working day.`
-- `/licence` → `بونا وساطة مرخّصة من الهيئة العامة للعقار — رخصة فال 1100313556. / Bona is a REGA-licensed brokerage — FAL licence 1100313556.`
+- `/licence` → `تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556). / Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556).`
