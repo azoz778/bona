@@ -63,22 +63,28 @@ const VIDEO_ID = /^v-[a-z0-9-]+$/; // a script id (scriptProblems: "id must look
  * video by its own `itemId` (a `v-…` script id, with or without `kind`); failing that, by the `itemId`
  * of the latest `intent` before it with the same attempt `id`, so a hand-written settle line without
  * `itemId` (or with the placeholder) still counts. A row without its own id is a video row when it or
- * that intent says `kind: "video"`, or its id is a video journal id (`bona-video-…`).
+ * that intent says `kind: "video"`, or its id is a video journal id (`bona-video-…`). A row whose own
+ * id differs from that intent's is a `conflict`: both ids count, and pickVideo() stops until it is fixed.
  */
 export function publishedVideos(events, channel) {
-  const ids = new Set(), unknown = [];
+  const ids = new Set(), unknown = [], conflicts = [];
   const mine = events.filter(e => e.channel === channel);
+  const valid = x => typeof x === 'string' && VIDEO_ID.test(x);
   mine.forEach((p, j) => {
     if (p.status !== 'published') return;
-    // A row's own video id always counts (a hand settle may carry neither `kind` nor a matching intent).
-    if (typeof p.itemId === 'string' && VIDEO_ID.test(p.itemId)) { ids.add(p.itemId); return; }
-    // Otherwise the attempt's LATEST intent before this row (an earlier failed attempt under the same id was another video).
+    // The attempt's LATEST intent before this row (an earlier failed attempt under the same id was another video).
     const intent = mine.slice(0, j).findLast(e => e.status === 'intent' && e.id === p.id);
+    // A row's own video id always counts (a hand settle may carry neither `kind` nor a matching intent).
+    if (valid(p.itemId)) {
+      ids.add(p.itemId);
+      if (valid(intent?.itemId) && intent.itemId !== p.itemId) { ids.add(intent.itemId); conflicts.push({ row: p, own: p.itemId, intent: intent.itemId }); }
+      return;
+    }
     const isVideo = p.kind === 'video' || intent?.kind === 'video' || String(p.id).startsWith('bona-video-');
     if (!isVideo) return;
-    if (typeof intent?.itemId === 'string' && VIDEO_ID.test(intent.itemId)) ids.add(intent.itemId); else unknown.push(p);
+    if (valid(intent?.itemId)) ids.add(intent.itemId); else unknown.push(p);
   });
-  return { ids, unknown };
+  return { ids, unknown, conflicts };
 }
 export const publishedVideoIds = (events, channel) => publishedVideos(events, channel).ids;
 
@@ -127,13 +133,15 @@ export function checkVideo(id, { channel, approvals, root, now = new Date(), app
 /**
  * Today's video for this channel: the OLDEST approval (by reviewedAt, then id) that lists the channel,
  * was not yet published on it (`events`: the channel's journal or ledger rows) and passes checkVideo().
- * Throws (`uncertain`) while a published video row names no video (publishedVideos().unknown).
+ * Throws (`uncertain`) while a published video row names no video, or another video than its intent
+ * (publishedVideos().unknown / .conflicts).
  * Older ones that fail are passed over and returned in `refused` (id and reason codes). { pick, refused }.
  */
 export function pickVideo(channel, { root, now = new Date(), approvedDir, events = [], policy = loadPolicy(root), approvals = loadApprovals(root) }) {
-  const { ids: done, unknown } = publishedVideos(events, channel);
+  const { ids: done, unknown, conflicts } = publishedVideos(events, channel);
   // Fail closed: a published video whose id cannot be told could be any of them, so none may go out.
   if (unknown.length) throw Object.assign(new Error(`${channel}: a published video line names no video (${unknown.map(e => `${e.id} ${e.date}`).join(', ')}); add its "itemId" (the v-… id of the video that went out) before any video posts again (docs/video-publishing.md)`), { uncertain: true });
+  if (conflicts.length) throw Object.assign(new Error(`${channel}: ${conflicts.map(c => `settle line ${c.row.id} names ${c.own} but its intent names ${c.intent}`).join('; ')}; correct the line before any video posts again (docs/video-publishing.md)`), { uncertain: true });
   const at = id => { const t = Date.parse(approvals[id]?.reviewedAt); return Number.isFinite(t) ? t : Infinity; };
   const ids = Object.keys(approvals)
     .filter(id => approvals[id]?.status === 'approved' && Array.isArray(approvals[id].channels) && approvals[id].channels.includes(channel) && !done.has(id))

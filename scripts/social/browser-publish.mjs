@@ -246,7 +246,8 @@ export async function run(channel, opts = {}, deps = null) {
     // validDays, channel, kind, script and caption hashes, MP4 bytes and size), with no render and no catalogue.
     const approvedDir = approvedDirFor(data);
     if (video) {
-      const { pick, refused } = pickVideo(channel, { root, now, approvedDir, events, policy: loadPolicy(root) });
+      // The approval must outlast the click (VIDEO_POST_MARGIN_MS, as at the intent): one that ends sooner is passed over now.
+      const { pick, refused } = pickVideo(channel, { root, now: new Date(+now + VIDEO_POST_MARGIN_MS), approvedDir, events, policy: loadPolicy(root) });
       for (const r of refused) log(`${channel}: video ${r.id} is not usable (${r.reasons.join(', ')}); passed over`);
       if (!pick) {
         const row = { channel, date, id: entryId(channel, date), status: 'skipped-no-approved-video', refused };
@@ -319,7 +320,7 @@ export async function run(channel, opts = {}, deps = null) {
     };
     const recheck = async () => {
       if (choice.kind === 'video') {
-        const why = videoChanged(clock());
+        const why = videoChanged(new Date(+clock() + VIDEO_POST_MARGIN_MS));
         if (why) throw new Error(`${why} during preflight; nothing recorded or sent`);
         if (fileSha256(files[0]) !== choice.video.approval.mp4Sha256) throw new Error(`${itemId}: the work copy of the MP4 changed during preflight`);
         return;

@@ -19,7 +19,7 @@ import { videoDaily, assertVideoSettled, videoJournal } from '../social/video-pu
 import { heartbeatFor, DAILY_LAST_RUN } from '../social/lib/heartbeat.mjs';
 import { CHANNELS, TIKTOK_CORE_TAGS, ledgerPath, lockPath, readLedger, tiktokVideoCaption } from '../social/lib/browser-daily.mjs';
 import { run, browserBeat } from '../social/browser-publish.mjs';
-import { COMMITTED_POLICY, ONE, TWO, approveFixture, repoFixture, scratchRoot } from './video-fixture.mjs';
+import { COMMITTED_POLICY, ONE, TWO, approveFixture, fixtureScript, repoFixture, scratchRoot } from './video-fixture.mjs';
 
 const SCRATCH = scratchRoot('video-publish-test');
 test.after(() => fs.rmSync(SCRATCH, { recursive: true, force: true }));
@@ -578,14 +578,15 @@ test('r1: a stale, read-only font cache never stops a publisher: fonts.mjs falls
 test('r1: TikTok re-checks the approval right before Post: expired or withdrawn during the upload → no intent, no click, no heartbeat', async () => {
   for (const how of ['expires', 'withdrawn']) {
     await withFixture({}, async fx => {
-      // validDays 90: approved 18:50Z on 15 Sep, so the approval ends at 21:50 Riyadh on Mon 14 Dec.
-      approveFixture(fx, ONE, { reviewedAt: '2026-09-15T18:50:00Z' });
+      // validDays 90: approved 19:10Z on 15 Sep, so the approval ends at 22:10 Riyadh on Mon 14 Dec. With the
+      // 15-minute margin it passes the pick (21:45) and the recheck (21:46), and fails at the click check (21:56).
+      approveFixture(fx, ONE, { reviewedAt: '2026-09-15T19:10:00Z' });
       let t = at(MON, '21:46');
       const { d, calls } = tiktokDeps(fx);
       const fill = d.sites.tiktokFill;
       d.sites.tiktokFill = async (...a) => {   // the upload takes six minutes
         await fill(...a);
-        t = at(MON, '21:52');
+        t = at(MON, '21:56');
         if (how === 'withdrawn') fs.writeFileSync(path.join(fx.root, 'marketing/video/approvals.json'), '{}\n');
       };
       const r = await run('tiktok', { env: fx.env, root: fx.root, now: at(MON, '21:45'), clock: () => t, log: quiet }, d);
@@ -641,12 +642,12 @@ test('r1: a hand-settled published video without its itemId (or with the v-… p
     assert.deepEqual(tt.calls, []);
   });
   // A property line without itemId is not a video line (an old hand settle must not block TikTok's videos).
-  assert.deepEqual(publishedVideos([{ channel: 'tiktok', date: '2026-10-21', id: 'bona-tiktok-2026-10-21', kind: 'property', listingId: 'BONA-001', status: 'published' }], 'tiktok'), { ids: new Set(), unknown: [] });
+  assert.deepEqual(publishedVideos([{ channel: 'tiktok', date: '2026-10-21', id: 'bona-tiktok-2026-10-21', kind: 'property', listingId: 'BONA-001', status: 'published' }], 'tiktok'), { ids: new Set(), unknown: [], conflicts: [] });
 });
 
 test('r1: dry and render-only TikTok video runs copy the MP4 under <dataDir>/tiktok/dry/ and remove it however they end', async () => {
   await withFixture({}, async fx => {
-    approveFixture(fx, ONE, { reviewedAt: '2026-09-15T18:50:00Z' });   // ends 21:50 Riyadh, Mon 14 Dec
+    approveFixture(fx, ONE, { reviewedAt: '2026-09-15T19:10:00Z' });   // ends 22:10 Riyadh, Mon 14 Dec
     const dry = path.join(fx.data, 'tiktok', 'dry');
     const left = () => (fs.existsSync(dry) ? fs.readdirSync(dry) : []);
     const r = await run('tiktok', ttOpts(fx, at(MON, '21:45'), { dry: true }), tiktokDeps(fx).d);
@@ -657,8 +658,8 @@ test('r1: dry and render-only TikTok video runs copy the MP4 under <dataDir>/tik
     assert.equal(ro.status, 'rendered');
     assert.deepEqual(ro.files, [], 'render-only returns no path to the copy it removed');
     assert.deepEqual(left(), [], 'render-only: removed');
-    // the approval ends between the pick (21:45) and the recheck (21:52): the run throws before the upload
-    await assert.rejects(run('tiktok', { ...ttOpts(fx, at(MON, '21:45'), { dry: true }), clock: () => at(MON, '21:52') }, tiktokDeps(fx).d), /approval_expired.*during preflight/);
+    // with the 15-minute margin the approval holds at the pick (21:45) but not at the recheck (21:56): the run throws before the upload
+    await assert.rejects(run('tiktok', { ...ttOpts(fx, at(MON, '21:45'), { dry: true }), clock: () => at(MON, '21:56') }, tiktokDeps(fx).d), /approval_expired.*during preflight/);
     assert.deepEqual(left(), [], 'a failed dry run: removed');
     assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false);
   });
@@ -744,12 +745,12 @@ test('r2: a run refused at the click after its window (a late catch-up) still re
 
 test('r2: at the click the approval must last 15 more minutes: one ending 30 s after the intent check is refused, nothing recorded or clicked', async () => {
   await withFixture({}, async fx => {
-    // validDays 90 from 18:50:00Z on 15 Sep: the approval ends at 21:50:00 Riyadh on Mon 14 Dec.
-    approveFixture(fx, ONE, { reviewedAt: '2026-09-15T18:50:00Z' });
+    // validDays 90 from 19:10:00Z on 15 Sep: the approval ends at 22:10:00 Riyadh on Mon 14 Dec.
+    approveFixture(fx, ONE, { reviewedAt: '2026-09-15T19:10:00Z' });
     let t = at(MON, '21:46');
     const { d, calls } = tiktokDeps(fx);
     const fill = d.sites.tiktokFill;
-    d.sites.tiktokFill = async (...a) => { await fill(...a); t = new Date(+at(MON, '21:50') - 30_000); };   // 21:49:30
+    d.sites.tiktokFill = async (...a) => { await fill(...a); t = new Date(+at(MON, '22:10') - 30_000); };   // 22:09:30
     const r = await run('tiktok', { env: fx.env, root: fx.root, now: at(MON, '21:45'), clock: () => t, log: quiet }, d);
     assert.equal(r.status, 'not-due');
     assert.match(r.reason, /approval_expired/);
@@ -774,4 +775,57 @@ test('r2: publishedVideos: a row\'s own v-… id counts with no kind or intent; 
   assert.deepEqual([[...late.ids], late.unknown.length], [[], 1]);
   // Placeholder and missing ids still fall back to the latest intent.
   for (const itemId of [undefined, 'v-…']) assert.deepEqual([...publishedVideos([ev({ kind: 'video', itemId: 'v-d', status: 'intent' }), ev({ status: 'published', ...(itemId ? { itemId } : {}) })], 'tiktok').ids], ['v-d']);
+});
+
+// ------------------------------------------------------------------ PR #127 review round 3
+test('r3: a settle line naming another video than its intent counts both and stops video days until corrected (Facebook and TikTok)', async () => {
+  const conflict = channel => {
+    const id = channel === 'facebook' ? `bona-video-fb-${MON}` : `bona-tiktok-${MON}`;
+    return [
+      { channel, date: MON, id, kind: 'video', itemId: ONE.id, status: 'intent', at: '2026-12-14T17:30:05Z' },
+      { channel, date: MON, id, kind: 'video', itemId: ONE.id, status: 'uncertain', at: '2026-12-14T17:31:00Z' },
+      { channel, date: MON, id, kind: 'video', itemId: TWO.id, status: 'published', manual: true, at: '2026-12-15T08:00:00Z' },
+    ];
+  };
+  const pv = publishedVideos(conflict('tiktok'), 'tiktok');
+  assert.deepEqual([...pv.ids].sort(), [ONE.id, TWO.id].sort(), 'both ids count as published');
+  assert.deepEqual(pv.conflicts.map(c => [c.own, c.intent]), [[TWO.id, ONE.id]]);
+  // Same id on both, or no intent: as before, no conflict.
+  assert.deepEqual(publishedVideos(conflict('tiktok').map(e => ({ ...e, itemId: ONE.id })), 'tiktok').conflicts, []);
+  assert.deepEqual(publishedVideos(conflict('tiktok').slice(2), 'tiktok').conflicts, []);
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE, { reviewedAt: '2026-12-09T08:00:00Z' });
+    approveFixture(fx, TWO, { reviewedAt: '2026-12-10T08:00:00Z' });
+    const THREE = fixtureScript('v-fixture-three', 'سؤال المشتري الثالث');   // a third, never posted: still not picked
+    fs.writeFileSync(path.join(fx.root, `marketing/video/scripts/${THREE.id}.json`), JSON.stringify(THREE, null, 2));
+    approveFixture(fx, THREE, { reviewedAt: '2026-12-11T08:00:00Z' });
+    const msg = new RegExp(`settle line bona-[a-z-]+${MON} names ${TWO.id} but its intent names ${ONE.id}; correct the line`);
+    fs.mkdirSync(path.join(fx.data, 'daily'), { recursive: true });
+    fs.writeFileSync(videoJournal(fx.data), conflict('facebook').map(x => JSON.stringify(x)).join('\n') + '\n');
+    const g = graphFake();
+    await assert.rejects(videoDaily('facebook', fbOpts(fx, at(WED, '20:30'), g)), e => e.uncertain && msg.test(e.message));
+    assert.deepEqual(g.calls, []);
+    fs.mkdirSync(path.join(fx.data, 'tiktok'), { recursive: true });
+    fs.writeFileSync(ledgerPath(fx.data, 'tiktok'), conflict('tiktok').map(x => JSON.stringify(x)).join('\n') + '\n');
+    const tt = tiktokDeps(fx);
+    await assert.rejects(run('tiktok', ttOpts(fx, at(WED, '21:45')), tt.d), e => e.uncertain && msg.test(e.message));
+    assert.deepEqual(tt.calls, []);
+  });
+});
+
+test('r3: TikTok passes over a video whose approval ends within the 15-minute margin and posts the next one; Facebook is unchanged', async () => {
+  await withFixture({}, async fx => {
+    // ONE (older) ends 22:55 Riyadh on Mon 14 Dec: 10 min after a 22:45 pick, inside the margin.
+    approveFixture(fx, ONE, { reviewedAt: '2026-09-15T19:55:00Z' });
+    approveFixture(fx, TWO, { reviewedAt: '2026-12-10T08:00:00Z' });
+    const r = await run('tiktok', ttOpts(fx, at(MON, '22:45')), tiktokDeps(fx).d);
+    assert.equal(r.status, 'published');
+    assert.equal(r.choice.itemId, TWO.id);
+    const intent = readLedger(ledgerPath(fx.data, 'tiktok')).find(x => x.status === 'intent');
+    assert.deepEqual(intent.passedOver, [{ id: ONE.id, reasons: ['approval_expired'] }]);
+    // Facebook keeps its own rule (it sends right after the check): ONE, still valid at 20:30, goes out there.
+    const fb = await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), graphFake()));
+    assert.equal(fb.status, 'published');
+    assert.equal(rows(videoJournal(fx.data)).find(x => x.status === 'published').itemId, ONE.id);
+  });
 });
