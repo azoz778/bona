@@ -190,9 +190,10 @@ test('browser run(): an off day posts nothing on TikTok or LinkedIn (no lock, no
       assert.deepEqual(r, { status: 'off-day' }, `${channel} ${date}`);
       assert.deepEqual(calls, [], `${channel} ${date}: no catalogue, render or browser`);
       assert.match(lines.join('\n'), new RegExp(`^${channel}: not a property day \\(Riyadh (Mon|Wed|Fri|Sat)\\); no post$`, 'm'));
-      // No education fallback on an off day, and a dry or render-only run says the same.
-      for (const extra of [{ kind: 'education' }, { dry: true }, { renderOnly: true }])
-        assert.equal((await run(channel, { env: sb.env, root: sb.root, now, clock: () => now, log: quiet, ...extra }, d)).status, 'off-day', JSON.stringify(extra));
+      // No education fallback on an off day, and a dry or render-only run says the same. An explicit --kind on
+      // an off day is a hand run that does not fit the day: `kind-mismatch`, which sends no heartbeat (PR #127).
+      for (const [extra, status] of [[{ kind: 'education' }, 'kind-mismatch'], [{ dry: true }, 'off-day'], [{ renderOnly: true }, 'off-day']])
+        assert.equal((await run(channel, { env: sb.env, root: sb.root, now, clock: () => now, log: quiet, ...extra }, d)).status, status, JSON.stringify(extra));
     }
     assert.equal(fs.existsSync(lockPath(sb.data, 'tiktok')), false, 'no lock taken');
     assert.equal(fs.existsSync(ledgerPath(sb.data, 'tiktok')), false, 'no ledger line');

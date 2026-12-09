@@ -411,8 +411,8 @@ test('TikTok: property days and rest days behave as before with a video policy p
     // LinkedIn is untouched: Monday is still its off day, and it posts no videos.
     assert.deepEqual(await run('linkedin', ttOpts(fx, at(MON, '09:30')), tiktokDeps(fx).d), { status: 'off-day' });
     await assert.rejects(run('linkedin', ttOpts(fx, at(MON, '09:30'), { kind: 'video', anyTime: true, dry: true }), tiktokDeps(fx).d), /TikTok only/);
-    // --kind video on a property day needs --any-time (without it: not-due, no heartbeat); a dry run fills and discards, writes nothing.
-    assert.deepEqual(await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video' }), tiktokDeps(fx).d), { status: 'not-due' });
+    // --kind video on a property day needs --any-time (without it: kind-mismatch, no heartbeat); a dry run fills and discards, writes nothing.
+    assert.deepEqual(await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video' }), tiktokDeps(fx).d), { status: 'kind-mismatch' });
     const dry = tiktokDeps(fx);
     const r = await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video', anyTime: true, dry: true }), dry.d);
     assert.equal(r.status, 'dry-run-filled');
@@ -524,7 +524,8 @@ test('the settlement templates in docs/video-publishing.md settle an uncertain F
 const committedDay = isVideo => ['13', '14', '15', '16', '17', '18', '19'].map(d => `2026-12-${d}`).find(d => isVideoDay(loadVideoRules(ROOT), new Date(`${d}T12:00:00Z`)) === isVideo
   && (isVideo || isPostingDay(policyRules(JSON.parse(fs.readFileSync(path.join(ROOT, 'marketing/daily/property-policy.json'), 'utf8')), new Date(`${d}T12:00:00Z`)), new Date(`${d}T12:00:00Z`))));
 
-test('r1: a stale, read-only font cache never stops a publisher: fonts.mjs falls back (temp dir, then none), and the daily path never loads it', () => {
+test('r1: a stale, read-only font cache never stops a publisher: fonts.mjs falls back (temp dir, then none), and the daily path never loads it',
+  { skip: process.getuid?.() === 0 ? 'root ignores the read-only modes this test relies on' : false }, () => {
   const dir = path.join(SCRATCH, 'ro-font-cache');
   const xdg = path.join(dir, 'xdg'), social = path.join(xdg, 'bona-social'), fc = path.join(social, 'fontconfig'), conf = path.join(fc, 'fonts.conf');
   const tmp = path.join(dir, 'tmp'), home = path.join(dir, 'home'), stale = '<fontconfig><dir>/another/checkout/scripts/social/fonts</dir></fontconfig>\n';
@@ -592,7 +593,8 @@ test('r1: TikTok re-checks the approval right before Post: expired or withdrawn 
       assert.match(r.reason, how === 'expires' ? /approval_expired/ : /not_approved/);
       assert.ok(!calls.includes('POST') && calls.includes('discard'), `${how}: discarded, never clicked`);
       assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false, `${how}: no intent`);
-      assert.equal(browserBeat('tiktok', { result: r, now: at(MON, '22:45'), end: at(MON, '22:53') }), null, 'not-due reports nothing');
+      // A refusal at the click is not a hand-run refusal: on the day's last run it reports down as any day without a post.
+      assert.equal(browserBeat('tiktok', { result: r, now: at(MON, '22:45'), end: at(MON, '22:53') })?.status, 'down');
     });
   }
 });
@@ -653,7 +655,7 @@ test('r1: dry and render-only TikTok video runs copy the MP4 under <dataDir>/tik
     assert.deepEqual(left(), [], 'dry run: removed');
     const ro = await run('tiktok', ttOpts(fx, at(MON, '21:45'), { renderOnly: true }), tiktokDeps(fx).d);
     assert.equal(ro.status, 'rendered');
-    assert.ok(ro.files[0].startsWith(dry + path.sep));
+    assert.deepEqual(ro.files, [], 'render-only returns no path to the copy it removed');
     assert.deepEqual(left(), [], 'render-only: removed');
     // the approval ends between the pick (21:45) and the recheck (21:52): the run throws before the upload
     await assert.rejects(run('tiktok', { ...ttOpts(fx, at(MON, '21:45'), { dry: true }), clock: () => at(MON, '21:52') }, tiktokDeps(fx).d), /approval_expired.*during preflight/);
@@ -662,13 +664,13 @@ test('r1: dry and render-only TikTok video runs copy the MP4 under <dataDir>/tik
   });
 });
 
-test('r1: an explicit --kind that does not fit the day is not-due (no heartbeat); --kind video needs autoPublish even with --any-time', async () => {
+test('r1: an explicit --kind that does not fit the day is kind-mismatch (no heartbeat); --kind video needs autoPublish even with --any-time', async () => {
   await withFixture({}, async fx => {
     approveFixture(fx, ONE);
-    for (const [kind, date] of [['video', SUN], ['video', FRI], ['property', MON], ['education', SAT]]) {
+    for (const [kind, date] of [['video', SUN], ['video', FRI], ['property', MON], ['education', SAT], ['property', FRI], ['education', FRI]]) {
       const x = tiktokDeps(fx, { listings: [] }), lines = [];
       const r = await run('tiktok', ttOpts(fx, at(date, '22:45'), { kind, log: s => lines.push(s) }), x.d);
-      assert.deepEqual(r, { status: 'not-due' }, `${kind} ${date}`);
+      assert.deepEqual(r, { status: 'kind-mismatch' }, `${kind} ${date}`);
       assert.match(lines.join('\n'), /does not fit today/);
       assert.deepEqual(x.calls, []);
       assert.equal(browserBeat('tiktok', { result: r, now: at(date, '22:45'), end: at(date, '22:46') }), null, `${kind} ${date}: says nothing`);
@@ -683,7 +685,8 @@ test('r1: an explicit --kind that does not fit the day is not-due (no heartbeat)
       approveFixture(fx, ONE);
       const x = tiktokDeps(fx), lines = [];
       const r = await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video', anyTime: true, log: s => lines.push(s) }), x.d);
-      assert.deepEqual(r, { status: 'not-due' }, JSON.stringify(video));
+      assert.deepEqual(r, { status: 'kind-mismatch' }, JSON.stringify(video));
+      assert.equal(browserBeat('tiktok', { result: r, now: at(SUN, '22:45'), end: at(SUN, '22:46') }), null);
       assert.match(lines.join('\n'), /--kind video refused: tiktok is not in the video policy's autoPublish/);
       assert.deepEqual(x.calls, []);
       assert.equal(fs.existsSync(path.join(fx.data, 'tiktok')), false);
@@ -716,4 +719,59 @@ test('r1: checkVideo refuses a listing-bound video, a kind the policy or script 
     assert.ok(codes(base, { policy: { ...policy, channels: ['instagram', 'tiktok'] } }).includes('channel_not_in_policy'));
     for (const mp4Bytes of [undefined, 0, -1, 1.5, '17']) assert.ok(codes({ ...base, mp4Bytes }).includes('mp4_size_unknown'), String(mp4Bytes));
   });
+});
+
+// ------------------------------------------------------------------ PR #127 review round 2
+test('r2: a run refused at the click after its window (a late catch-up) still reports down on the last run; only kind-mismatch is silent', async () => {
+  // TikTok, a real run: started 23:29 inside the window, the upload ends at 23:31, past it.
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    let t = at(MON, '23:29');
+    const { d, calls } = tiktokDeps(fx);
+    const fill = d.sites.tiktokFill;
+    d.sites.tiktokFill = async (...a) => { await fill(...a); t = at(MON, '23:31'); };
+    const r = await run('tiktok', { env: fx.env, root: fx.root, now: at(MON, '23:29'), clock: () => t, log: quiet }, d);
+    assert.equal(r.status, 'not-due');
+    assert.ok(!calls.includes('POST'));
+    assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false);
+    assert.equal(browserBeat('tiktok', { result: r, now: at(MON, '23:29'), end: at(MON, '23:31') })?.status, 'down');
+  });
+  // The mapping, as on main: not-due inside the window on the last run → down (TikTok 23:29→23:31, LinkedIn 11:59→12:01).
+  assert.equal(browserBeat('tiktok', { result: { status: 'not-due', reason: 'outside window' }, now: at(SUN, '23:29'), end: at(SUN, '23:31') })?.status, 'down');
+  assert.equal(browserBeat('linkedin', { result: { status: 'not-due', reason: 'outside window' }, now: at(SUN, '11:59'), end: at(SUN, '12:01') })?.status, 'down');
+  for (const channel of ['tiktok', 'linkedin']) assert.equal(browserBeat(channel, { result: { status: 'kind-mismatch' }, now: at(SUN, channel === 'tiktok' ? '23:29' : '11:59'), end: at(SUN, channel === 'tiktok' ? '23:31' : '12:01') }), null, channel);
+});
+
+test('r2: at the click the approval must last 15 more minutes: one ending 30 s after the intent check is refused, nothing recorded or clicked', async () => {
+  await withFixture({}, async fx => {
+    // validDays 90 from 18:50:00Z on 15 Sep: the approval ends at 21:50:00 Riyadh on Mon 14 Dec.
+    approveFixture(fx, ONE, { reviewedAt: '2026-09-15T18:50:00Z' });
+    let t = at(MON, '21:46');
+    const { d, calls } = tiktokDeps(fx);
+    const fill = d.sites.tiktokFill;
+    d.sites.tiktokFill = async (...a) => { await fill(...a); t = new Date(+at(MON, '21:50') - 30_000); };   // 21:49:30
+    const r = await run('tiktok', { env: fx.env, root: fx.root, now: at(MON, '21:45'), clock: () => t, log: quiet }, d);
+    assert.equal(r.status, 'not-due');
+    assert.match(r.reason, /approval_expired/);
+    assert.ok(!calls.includes('POST') && calls.includes('discard'));
+    assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false, 'no intent');
+  });
+});
+
+test('r2: publishedVideos: a row\'s own v-… id counts with no kind or intent; otherwise only the latest intent before it names the video', () => {
+  const ev = (o) => ({ channel: 'tiktok', date: '2026-12-14', id: 'bona-tiktok-2026-12-14', ...o });
+  // A standalone hand settle with a valid id, no kind, no intent: counted (as in round 1).
+  assert.deepEqual([...publishedVideos([ev({ status: 'published', itemId: 'v-fixture-one', url: 'u' })], 'tiktok').ids], ['v-fixture-one']);
+  // v-a failed (confirmed-not-published), then v-b went out under the same attempt id: only v-b is published.
+  const r = publishedVideos([
+    ev({ kind: 'video', itemId: 'v-a', status: 'intent' }), ev({ kind: 'video', itemId: 'v-a', status: 'confirmed-not-published' }),
+    ev({ kind: 'video', itemId: 'v-b', status: 'intent' }), ev({ status: 'published', url: 'u', manual: true }),
+  ], 'tiktok');
+  assert.deepEqual([...r.ids], ['v-b']);
+  assert.deepEqual(r.unknown, []);
+  // An intent AFTER the published row does not name it: the row names no video → fail closed.
+  const late = publishedVideos([ev({ kind: 'video', status: 'published', url: 'u' }), ev({ kind: 'video', itemId: 'v-c', status: 'intent' })], 'tiktok');
+  assert.deepEqual([[...late.ids], late.unknown.length], [[], 1]);
+  // Placeholder and missing ids still fall back to the latest intent.
+  for (const itemId of [undefined, 'v-…']) assert.deepEqual([...publishedVideos([ev({ kind: 'video', itemId: 'v-d', status: 'intent' }), ev({ status: 'published', ...(itemId ? { itemId } : {}) })], 'tiktok').ids], ['v-d']);
 });

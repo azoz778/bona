@@ -37,7 +37,7 @@ import {
   CHANNELS, acquireLock, appendRecord, assertRenderable, captionFor, channelState, chooseToday, educationPool, entryId, inWindow,
   ledgerPath, lockPath, readLedgerStrict, reelLicenceLines, REPAIR_REASON, renderedStrings,
 } from './lib/browser-daily.mjs';
-import { VIDEO_CONFIRM_MS, checkVideo, loadVideoRules, pickVideo, videoLane } from './lib/video-daily.mjs';
+import { VIDEO_CONFIRM_MS, VIDEO_POST_MARGIN_MS, checkVideo, loadVideoRules, pickVideo, videoLane } from './lib/video-daily.mjs';
 import { approvedDirFor, fileSha256 } from './lib/video-approval.mjs';
 import { loadPolicy } from './lib/video-script.mjs';
 
@@ -181,18 +181,20 @@ export async function run(channel, opts = {}, deps = null) {
   // `channels` posts nothing that day (`video-manual`, same quiet path as an off day). `--kind video` asks for the
   // video choice: on a video day, or on any day with --any-time; `--kind property|education` keeps the property path.
   // A hand run whose explicit --kind does not fit the day (--kind video on a day that is not a video day, --kind
-  // property|education on a video day) posts nothing and returns `not-due`, which reports nothing: an `off-day`
-  // (up) would clear the alert about the day's real post. --any-time overrides the day, never `autoPublish`.
+  // property|education on a video day or on a day that is not a property day) posts nothing and returns
+  // `kind-mismatch`, which reports nothing: an `off-day` (up) would clear the alert about the day's real post. So
+  // does --kind video while TikTok is not in the video policy's `autoPublish`. --any-time overrides the day, never
+  // `autoPublish`. Only these early refusals are silent; a run refused later (`not-due`) reports as before.
   if (kind === 'video' && channel !== 'tiktok') throw new Error(`--kind video: ${channel} posts no videos (TikTok only; Facebook posts them from daily-publish.mjs)`);
   const day = riyadhDayName(now);
   const vlane = videoLane(channel, now, root);
   if (kind === 'video' && !loadVideoRules(root)?.autoPublish.includes(channel)) {
     log(`${channel}: --kind video refused: ${channel} is not in the video policy's autoPublish (marketing/video/policy.json); no post`);
-    return { status: 'not-due' };
+    return { status: 'kind-mismatch' };
   }
-  if (!anyTime && ((kind === 'video' && vlane !== 'auto') || (kind !== null && kind !== 'video' && vlane))) {
-    log(`${channel}: --kind ${kind} does not fit today (Riyadh ${day}, ${vlane ? 'a video day' : 'not a video day'}); no post (--any-time overrides the day)`);
-    return { status: 'not-due' };
+  if (!anyTime && ((kind === 'video' && vlane !== 'auto') || (kind !== null && kind !== 'video' && (vlane || !isPostingDay(rules, now))))) {
+    log(`${channel}: --kind ${kind} does not fit today (Riyadh ${day}, ${vlane ? 'a video day' : isPostingDay(rules, now) ? 'a property day' : 'not a property day'}); no post (--any-time overrides the day)`);
+    return { status: 'kind-mismatch' };
   }
   const video = kind === 'video' || (kind === null && vlane === 'auto');
   let quiet = null;
@@ -303,7 +305,9 @@ export async function run(channel, opts = {}, deps = null) {
       }
     }
     log(`${channel}: media ${files.map(f => path.basename(f)).join(', ')}`);
-    if (renderOnly) return { status: 'rendered', choice: { kind: choice.kind, itemId, frameOrder: choice.frameOrder }, caption, files };
+    // A video's render-only copy is removed when the run ends (removeDryVideo), so no path to it is returned.
+    if (renderOnly && choice.kind === 'video') log(`${channel}: render-only: the approved MP4 copy checked out and is removed again; nothing to keep`);
+    if (renderOnly) return { status: 'rendered', choice: { kind: choice.kind, itemId, frameOrder: choice.frameOrder }, caption, files: choice.kind === 'video' ? [] : files };
 
     // A video's approval at instant `t`, from the files as they are now (approvals.json, the script, the policy, the
     // approved MP4): null while it still holds with the same MP4 and caption, else why not.
@@ -341,10 +345,11 @@ export async function run(channel, opts = {}, deps = null) {
     const commit = async () => {
       const t = clock(), at = inWindow(channel, t);
       if (!anyTime && (!at.ok || at.date !== date)) return at.why ?? 'day changed';
-      // A video upload can take minutes: its approval must still hold when Post is about to be clicked.
+      // A video upload can take minutes: its approval must still hold when Post is clicked. The adapter's readiness
+      // wait and checks come after this, so the approval must last VIDEO_POST_MARGIN_MS beyond now.
       if (choice.kind === 'video') {
         let why;
-        try { why = videoChanged(t); } catch (e) { why = `${itemId}: ${e.message}`; }
+        try { why = videoChanged(new Date(+t + VIDEO_POST_MARGIN_MS)); } catch (e) { why = `${itemId}: ${e.message}`; }
         if (why) { log(`${channel}: ${why} during the upload; not posted, nothing recorded`); return `${why} during the upload`; }
       }
       appendRecord(ledger, { ...base, status: 'intent', caption, ...(choice.passedOver?.length ? { passedOver: choice.passedOver } : {}) });
@@ -402,7 +407,7 @@ export function browserBeat(channel, { result = null, error = null, now = new Da
   const c = CHANNELS[channel];
   if (!c || dry) return null;
   const status = result?.status ?? null, uncertain = Boolean(error?.uncertain);
-  if (status === 'not-due') return null; // outside the window, or a hand run whose --kind does not fit the day
+  if (status === 'kind-mismatch') return null; // a hand run refused before it started: it says nothing about the day
   if (uncertain || ['published', 'already-published', 'off-day', 'video-manual'].includes(status)) return heartbeatFor({ status, error, now, uncertain });
   if (!inWindow(channel, now).ok) return null;
   const start = ksaNow(now), fin = ksaNow(end);
