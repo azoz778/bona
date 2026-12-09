@@ -212,9 +212,11 @@ While a channel is blocked by an open video attempt, or on TikTok by any open po
 is down at once. When an open property post blocks a Facebook or Instagram video day, the run fails
 as on a property day and the heartbeat goes down from 22:30 only (the property rule).
 
-A `published` line names its video by its own `itemId` or by the `itemId` of the `intent` with the
-same `id`. A published video line that names no video either way stops that channel's video days
-(`uncertain`, "names no video") until its `itemId` is added, so the same video cannot go out twice.
+A `published` line names its video by its own `itemId` or by the `itemId` of the latest `intent`
+before it with the same `id`. A published video line that names no video either way stops that
+channel's video days (`uncertain`, "names no video") until its `itemId` is added, so the same video
+cannot go out twice. So does a line whose `itemId` differs from that intent's (both videos count as
+posted; correct the line).
 
 ### Instagram by hand (until PR-3b)
 
@@ -253,20 +255,15 @@ video is not posted again on TikTok.
 - **One channel:** remove it from `autoPublish` in `marketing/video/policy.json` (a PR). From the next
   deployed commit its video days post nothing and report `video-manual` (heartbeat up). Settle any
   open attempt first, because a blocked channel stays blocked.
-- **No automatic video at all, quickly:** set `"autoPublish": []` (a PR). Every channel then reports
-  `video-manual` on video days; nothing else changes. Prefer this to a revert.
+- **No automatic video at all, quickly:** set `"autoPublish": []` (a PR). The video policy's channels
+  (Instagram, Facebook, TikTok) then report `video-manual` on video days; LinkedIn is as before, and
+  nothing else changes. Prefer this to a revert.
 - **Everything (code):** first settle any open video attempt (above): after the revert nothing reads
   `video.jsonl`, so an open Facebook video would stop blocking and alerting without being settled.
   Then revert the PR #127 squash commit on main (`git revert <that commit>` on a branch, through a
   PR). Video days then become the property policy's off days again (`off-day`, nothing posted). The
-  ledgers, `video.jsonl` and the approvals stay as they are. That one commit holds more than the
-  video posting, and the revert takes it all out:
-  - the PR #123 follow-ups: the `--watched` name rule, the `.part` copy and `render.lock` check in
-    `scripts/social/approve-video.mjs`; the speech and hashtag lint in
-    `scripts/social/lib/video-script.mjs`; step 1 of the ledger runbook in
-    `docs/browser-publishing.md`; their tests in `scripts/test/video-followups.test.mjs` (with
-    `scripts/test/video-fixture.mjs`). Re-apply these by hand after the revert if you keep them;
-  - if PR #119 was not merged to main on its own before PR #127, the property cadence too
-    (`days` in `marketing/daily/property-policy.json` and the code that reads it): property posts
-    would go back to every day. In that case revert only the PR #127 changes outside PR #119's
-    files, or re-apply PR #119 after the revert.
+  ledgers, `video.jsonl` and the approvals stay as they are. That one commit also holds the PR #123
+  follow-ups (the `--watched` name rule, the approved copy, `render.lock`, the speech and hashtag
+  lint, step 1 of the ledger runbook) and, if PR #119 was not merged to main on its own first, the
+  property cadence (Sun, Tue, Thu). The revert takes those out too: re-apply PR #119's cadence (and
+  the PR #123 follow-ups) afterwards if they are wanted.
