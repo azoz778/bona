@@ -19,6 +19,8 @@ import { KINDS, composeCaption, loadPolicy } from './video-script.mjs';
 export const AUTO_CHANNELS = Object.freeze(['facebook', 'tiktok']);
 /** TikTok: a voiced 15–30 s video can take longer to process than a silent reel; poll Studio up to 10 min (property: 6). */
 export const VIDEO_CONFIRM_MS = 10 * 60_000;
+/** TikTok: at the intent the approval must still be valid this long, to cover the adapter's wait for Post (≤ 60 s) and its checks. */
+export const VIDEO_POST_MARGIN_MS = 15 * 60_000;
 
 /** marketing/video/policy.json → { days: [weekday numbers], channels, autoPublish, kinds }. Anything unreadable throws. */
 export function videoRules(policy) {
@@ -58,20 +60,24 @@ const VIDEO_ID = /^v-[a-z0-9-]+$/; // a script id (scriptProblems: "id must look
 /**
  * The videos already published on this channel (`ids`; a published video never goes out there again),
  * and the published video rows whose video cannot be told (`unknown`). A `published` row names its
- * video by its own `itemId` and by the `itemId` of the `intent` with the same attempt `id`, so a
- * hand-written settle line without `itemId` (or with the placeholder) still counts. A row is a video
- * row when it or that intent says `kind: "video"`, or its id is a video journal id (`bona-video-…`).
+ * video by its own `itemId` (a `v-…` script id, with or without `kind`); failing that, by the `itemId`
+ * of the latest `intent` before it with the same attempt `id`, so a hand-written settle line without
+ * `itemId` (or with the placeholder) still counts. A row without its own id is a video row when it or
+ * that intent says `kind: "video"`, or its id is a video journal id (`bona-video-…`).
  */
 export function publishedVideos(events, channel) {
   const ids = new Set(), unknown = [];
   const mine = events.filter(e => e.channel === channel);
-  for (const p of mine.filter(e => e.status === 'published')) {
-    const intents = mine.filter(e => e.status === 'intent' && e.id === p.id);
-    const named = [p, ...intents].map(e => e.itemId).filter(x => typeof x === 'string' && VIDEO_ID.test(x));
-    const isVideo = p.kind === 'video' || intents.some(e => e.kind === 'video') || String(p.id).startsWith('bona-video-');
-    if (!isVideo) continue;
-    if (named.length) named.forEach(x => ids.add(x)); else unknown.push(p);
-  }
+  mine.forEach((p, j) => {
+    if (p.status !== 'published') return;
+    // A row's own video id always counts (a hand settle may carry neither `kind` nor a matching intent).
+    if (typeof p.itemId === 'string' && VIDEO_ID.test(p.itemId)) { ids.add(p.itemId); return; }
+    // Otherwise the attempt's LATEST intent before this row (an earlier failed attempt under the same id was another video).
+    const intent = mine.slice(0, j).findLast(e => e.status === 'intent' && e.id === p.id);
+    const isVideo = p.kind === 'video' || intent?.kind === 'video' || String(p.id).startsWith('bona-video-');
+    if (!isVideo) return;
+    if (typeof intent?.itemId === 'string' && VIDEO_ID.test(intent.itemId)) ids.add(intent.itemId); else unknown.push(p);
+  });
   return { ids, unknown };
 }
 export const publishedVideoIds = (events, channel) => publishedVideos(events, channel).ids;
