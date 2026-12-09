@@ -7,7 +7,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { REPO_ROOT } from './fonts.mjs';
+import { REPO_ROOT } from './repo-root.mjs';
 import { refuseText } from './facebook.mjs';
 
 export const VIDEO_DIR = path.join(REPO_ROOT, 'marketing', 'video');

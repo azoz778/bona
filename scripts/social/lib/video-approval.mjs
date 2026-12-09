@@ -9,12 +9,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
-import { REPO_ROOT } from './fonts.mjs';
-import { site } from './listing.mjs';
+import { REPO_ROOT } from './repo-root.mjs';
+import { dataDir } from './ledger.mjs';
 import { sha256 } from './video-script.mjs';
 import {
   KINDS, captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256,
 } from './video-script.mjs';
+
+// The same file lib/listing.mjs exports as `site`, read here so the publishing path never imports the
+// renderer's modules (listing.mjs → fonts.mjs, which writes a fontconfig cache at import).
+const site = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'src/data/site.json'), 'utf8'));
 
 /** The real path of `p`, resolving symlinks in the nearest existing ancestor (the rest does not exist yet). */
 export function realPathish(p) {
@@ -69,7 +73,9 @@ export function readSnapshot(dir) {
 }
 
 export const approvalsPath = (root = REPO_ROOT) => path.join(root, 'marketing', 'video', 'approvals.json');
-export const APPROVED_DIR = path.join(os.homedir(), 'bona-data', 'video', 'approved');
+/** The approved MP4s: <dataDir>/video/approved/<mp4Sha256>.mp4 (dataDir = $BONA_DATA or ~/bona-data). approve-video writes here, the publishers read here. */
+export const approvedDirFor = (data = dataDir()) => path.join(data, 'video', 'approved');
+export const APPROVED_DIR = approvedDirFor(path.join(os.homedir(), 'bona-data'));
 export const DAY_MS = 86_400_000;
 
 export function loadApprovals(root = REPO_ROOT) {
@@ -144,7 +150,7 @@ export function approvalRecordProblems(id, a) {
  * script_invalid, quote_missing, script_changed, caption_changed, approval_expired,
  * mp4_missing, mp4_changed.
  */
-export function videoEligibility(id, { approvals, root = REPO_ROOT, now = new Date(), approvedDir = APPROVED_DIR, policy = loadPolicy(root) } = {}) {
+export function videoEligibility(id, { approvals, root = REPO_ROOT, now = new Date(), approvedDir = approvedDirFor(), policy = loadPolicy(root) } = {}) {
   const reasons = [];
   const no = (code, detail = '') => reasons.push({ code, detail });
   const a = (approvals ?? loadApprovals(root))[id];

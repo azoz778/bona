@@ -17,6 +17,7 @@ import { withLock, pageToken, postVideo, appendLedger, captionFromEntry } from '
 import { dataDir, resolveLedgerPath } from './lib/ledger.mjs';
 import { loadPolicy, sha256 } from './lib/video-script.mjs';
 import { checkVideo, facebookVideoEntry, pickVideo, videoLane } from './lib/video-daily.mjs';
+import { approvedDirFor } from './lib/video-approval.mjs';
 import { identity, legacyTimersOff, assertNoPendingInstagram } from './property-publish.mjs';
 
 const rows = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x)) : [];
@@ -31,8 +32,6 @@ const uncertainError = message => Object.assign(new Error(message), { uncertain:
 
 /** The Facebook/Instagram video journal. TikTok's video posts live in its own ledger (tiktok/published.jsonl). */
 export const videoJournal = data => path.join(data, 'daily', 'video.jsonl');
-/** Where the approved MP4s are read from: <dataDir>/video/approved/<mp4Sha256>.mp4 (approve-video.mjs writes ~/bona-data/video/approved). */
-export const approvedDirFor = data => path.join(data, 'video', 'approved');
 /** One attempt per channel per Riyadh day. */
 export const videoEntryId = (channel, date) => `bona-video-${channel === 'instagram' ? 'ig' : 'fb'}-${date}`;
 

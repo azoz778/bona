@@ -18,10 +18,9 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { SOCIAL_DIR, REPO_ROOT } from './repo-root.mjs';
 
-export const SOCIAL_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
-export const REPO_ROOT = path.resolve(SOCIAL_DIR, '../..');
+export { SOCIAL_DIR, REPO_ROOT };
 export const FONT_DIR = path.join(SOCIAL_DIR, 'fonts');
 
 /** Pango family names — the corrected nameID 1 of the files in scripts/social/fonts. */
@@ -53,29 +52,33 @@ const REQUIRED = [
   'Montserrat-SemiBold.ttf',
 ];
 
-function cacheRoot() {
-  const base = process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache');
-  try {
-    fs.mkdirSync(path.join(base, 'bona-social'), { recursive: true });
-    return path.join(base, 'bona-social');
-  } catch {
-    const tmp = path.join(os.tmpdir(), 'bona-social');
-    fs.mkdirSync(tmp, { recursive: true });
-    return tmp;
-  }
-}
+/** Where the conf may go, in order: the user cache, then the temp dir (a service with a read-only home). */
+const cacheRoots = () => [path.join(process.env.XDG_CACHE_HOME || path.join(os.homedir(), '.cache'), 'bona-social'), path.join(os.tmpdir(), 'bona-social')];
 
 let configured = null;
 
 /**
  * Point fontconfig at scripts/social/fonts (plus the system dirs, so Pango still has a
  * fallback for anything the six brand faces do not cover). Idempotent; safe to call often.
- * @returns {{confFile:string, fontDir:string, missing:string[]}}
+ * Never throws: when the cache conf cannot be written (a read-only home, a stale read-only file),
+ * it tries the temp dir, and failing that it leaves FONTCONFIG_* alone (confFile null, `error`
+ * set) — importing a module must not stop a run that renders nothing.
+ * @returns {{confFile:string|null, fontDir:string, missing:string[], error?:string}}
  */
 export function ensureFontConfig() {
   if (configured) return configured;
   const missing = REQUIRED.filter((f) => !fs.existsSync(path.join(FONT_DIR, f)));
-  const cache = cacheRoot();
+  let error = null;
+  for (const cache of cacheRoots()) {
+    try { configured = writeConf(cache, missing); return configured; }
+    catch (e) { error = `${e.code ?? 'error'} ${cache}`; }
+  }
+  configured = { confFile: null, fontDir: FONT_DIR, missing, error: `no writable fontconfig cache (${error}); brand fonts not configured` };
+  process.stderr.write(`fonts: ${configured.error}\n`);
+  return configured;
+}
+
+function writeConf(cache, missing) {
   const fcCache = path.join(cache, 'fontconfig');
   fs.mkdirSync(fcCache, { recursive: true });
   const systemDirs = ['/usr/share/fonts', '/usr/local/share/fonts', path.join(os.homedir(), '.fonts'), path.join(os.homedir(), '.local/share/fonts')];
@@ -96,8 +99,7 @@ export function ensureFontConfig() {
   if (previous !== conf) fs.writeFileSync(confFile, conf);
   process.env.FONTCONFIG_FILE = confFile;
   process.env.FONTCONFIG_PATH = fcCache;
-  configured = { confFile, fontDir: FONT_DIR, missing };
-  return configured;
+  return { confFile, fontDir: FONT_DIR, missing };
 }
 
 ensureFontConfig();

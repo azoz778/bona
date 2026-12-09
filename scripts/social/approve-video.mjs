@@ -12,7 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './lib/fonts.mjs';
 import {
-  APPROVED_DIR, approvalsPath, assertNotRam, buildApproval, fileSha256, loadApprovals, readSnapshot,
+  approvedDirFor, approvalsPath, assertNotRam, buildApproval, fileSha256, loadApprovals, readSnapshot,
 } from './lib/video-approval.mjs';
 import {
   captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, scriptProblems, scriptSha256,
@@ -123,19 +123,20 @@ export function approve(o) {
   if (approvals[render.id] && !o.replace) throw new Error(`${render.id} already has an approval; pass --replace to approve a new render`);
   const approval = buildApproval({ render, reviewer: o.reviewer, now, channels: o.channels, policy });
 
-  const approvedDir = o.approvedDir ?? APPROVED_DIR;
+  const approvedDir = o.approvedDir ?? approvedDirFor();
   assertNotRam(approvedDir);
   fs.mkdirSync(approvedDir, { recursive: true, mode: 0o700 });
   const dest = path.join(approvedDir, `${approval.mp4Sha256}.mp4`);
   // Never write through whatever already sits at the destination (a symlink, a stale file): copy to a fresh
   // .part (cleared first, created exclusively), verify it, then rename it over the destination entry.
+  // rename(2) replaces the entry itself (a symlink is replaced, not followed) in one step, so a running
+  // publisher never sees the MP4 missing.
   const part = `${dest}.part`;
   clearPath(part);
   try {
     fs.copyFileSync(mp4, part, fs.constants.COPYFILE_EXCL);
     fs.chmodSync(part, 0o600);
     if (fileSha256(part) !== approval.mp4Sha256) throw new Error('copy to the approved folder did not verify');
-    clearPath(dest);
     fs.renameSync(part, dest);
   } finally { fs.rmSync(part, { force: true }); }
   if (fs.lstatSync(dest).isSymbolicLink() || fileSha256(dest) !== approval.mp4Sha256) throw new Error('copy to the approved folder did not verify');
