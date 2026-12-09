@@ -8,11 +8,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { pathToFileURL } from 'node:url';
 import { ROOT } from '../social/lib/daily-pack.mjs';
 import { ACCOUNT, WEEKDAYS, policyRules, isPostingDay, riyadhDayName } from '../social/lib/property-daily.mjs';
 import { composeCaption, loadPolicy, sha256 } from '../social/lib/video-script.mjs';
-import { fileSha256 } from '../social/lib/video-approval.mjs';
-import { VIDEO_CONFIRM_MS, isVideoDay, loadVideoRules, videoLane, videoRules } from '../social/lib/video-daily.mjs';
+import { APPROVED_DIR, approvedDirFor, fileSha256, loadApprovals } from '../social/lib/video-approval.mjs';
+import { VIDEO_CONFIRM_MS, checkVideo, isVideoDay, loadVideoRules, publishedVideos, videoLane, videoRules } from '../social/lib/video-daily.mjs';
+import { dataDir } from '../social/lib/ledger.mjs';
 import { videoDaily, assertVideoSettled, videoJournal } from '../social/video-publish.mjs';
 import { heartbeatFor, DAILY_LAST_RUN } from '../social/lib/heartbeat.mjs';
 import { CHANNELS, TIKTOK_CORE_TAGS, ledgerPath, lockPath, readLedger, tiktokVideoCaption } from '../social/lib/browser-daily.mjs';
@@ -516,4 +518,202 @@ test('the settlement templates in docs/video-publishing.md settle an uncertain F
   }
   assert.match(doc, /"autoPublish"|`autoPublish`/);
   assert.match(doc, /video-manual/);
+});
+
+// ------------------------------------------------------------------ PR #127 review round 1
+const committedDay = isVideo => ['13', '14', '15', '16', '17', '18', '19'].map(d => `2026-12-${d}`).find(d => isVideoDay(loadVideoRules(ROOT), new Date(`${d}T12:00:00Z`)) === isVideo
+  && (isVideo || isPostingDay(policyRules(JSON.parse(fs.readFileSync(path.join(ROOT, 'marketing/daily/property-policy.json'), 'utf8')), new Date(`${d}T12:00:00Z`)), new Date(`${d}T12:00:00Z`))));
+
+test('r1: a stale, read-only font cache never stops a publisher: fonts.mjs falls back (temp dir, then none), and the daily path never loads it', () => {
+  const dir = path.join(SCRATCH, 'ro-font-cache');
+  const xdg = path.join(dir, 'xdg'), social = path.join(xdg, 'bona-social'), fc = path.join(social, 'fontconfig'), conf = path.join(fc, 'fonts.conf');
+  const tmp = path.join(dir, 'tmp'), home = path.join(dir, 'home'), stale = '<fontconfig><dir>/another/checkout/scripts/social/fonts</dir></fontconfig>\n';
+  for (const d of [fc, tmp, home]) fs.mkdirSync(d, { recursive: true });
+  fs.writeFileSync(conf, stale);
+  fs.chmodSync(conf, 0o444);
+  for (const d of [fc, social, xdg]) fs.chmodSync(d, 0o555);
+  const env = { PATH: process.env.PATH, HOME: home, XDG_CACHE_HOME: xdg, TMPDIR: tmp, BONA_DATA: path.join(home, 'data') };
+  const node = (args, extra = {}) => spawnSync(process.execPath, args, { cwd: home, encoding: 'utf8', env: { ...env, ...extra } });
+  const importIt = (rel, after = '') => node(['--input-type=module', '-e', `const m = await import(${JSON.stringify(pathToFileURL(path.join(ROOT, rel)).href)}); ${after}`]);
+  const report = 'console.log(JSON.stringify({ c: m.ensureFontConfig(), f: process.env.FONTCONFIG_FILE ?? null }))';
+  try {
+    assert.throws(() => fs.writeFileSync(conf, 'x'), /EACCES|EPERM/, 'precondition: this user cannot rewrite the cached conf');
+    // 1. The cache conf cannot be written: the temp dir's conf is used.
+    let r = importIt('scripts/social/lib/fonts.mjs', report);
+    assert.equal(r.status, 0, r.stderr);
+    let out = JSON.parse(r.stdout);
+    assert.equal(out.c.confFile, path.join(tmp, 'bona-social', 'fontconfig', 'fonts.conf'));
+    assert.equal(out.f, out.c.confFile);
+    // 2. The temp dir read-only too: no conf, FONTCONFIG_* left alone, one stderr line, still no throw.
+    fs.rmSync(path.join(tmp, 'bona-social'), { recursive: true, force: true });
+    fs.chmodSync(tmp, 0o555);
+    r = importIt('scripts/social/lib/fonts.mjs', report);
+    assert.equal(r.status, 0, r.stderr);
+    out = JSON.parse(r.stdout);
+    assert.deepEqual([out.c.confFile, out.f], [null, null]);
+    assert.match(r.stderr, /fonts: no writable fontconfig cache/);
+    // 3. The publishing modules load, and daily-publish.mjs runs on a committed video day and a property day.
+    for (const rel of ['scripts/social/lib/video-daily.mjs', 'scripts/social/video-publish.mjs']) assert.equal(importIt(rel).status, 0, rel);
+    const daily = (channel, when) => node(['--import', noNetwork, path.join(ROOT, 'scripts/social/daily-publish.mjs'), channel, '--dry-run'], { BONA_DAILY_TEST_NOW: when });
+    // video day inside the slot; property day outside it (inside, the dry run would read the live catalogue)
+    for (const when of [`${committedDay(true)}T17:30:00Z`, `${committedDay(false)}T07:00:00Z`]) for (const channel of ['instagram', 'facebook']) {
+      r = daily(channel, when);
+      assert.equal(r.status, 0, `${channel} ${when}: ${r.stderr}`);
+      assert.doesNotMatch(r.stdout + r.stderr, /EROFS|EACCES|fonts:|NETWORK CALL/, `${channel} ${when}`);
+    }
+    assert.equal(fs.readFileSync(conf, 'utf8'), stale, 'the cached conf is untouched');
+    // 4. daily-publish.mjs never imports fonts.mjs: with a writable cache it creates no conf at all.
+    const fresh = path.join(dir, 'fresh-cache');
+    fs.mkdirSync(fresh);
+    for (const channel of ['instagram', 'facebook']) assert.equal(daily(channel, `${committedDay(true)}T17:30:00Z`).status, 0);
+    assert.equal(node(['--import', noNetwork, path.join(ROOT, 'scripts/social/daily-publish.mjs'), 'facebook', '--dry-run'], { XDG_CACHE_HOME: fresh, TMPDIR: fresh, BONA_DAILY_TEST_NOW: `${committedDay(true)}T17:30:00Z` }).status, 0);
+    assert.deepEqual(fs.readdirSync(fresh), [], 'no bona-social font cache written by the daily path');
+  } finally {
+    for (const d of [xdg, social, fc, tmp]) { try { fs.chmodSync(d, 0o755); } catch { /* gone */ } }
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('r1: TikTok re-checks the approval right before Post: expired or withdrawn during the upload → no intent, no click, no heartbeat', async () => {
+  for (const how of ['expires', 'withdrawn']) {
+    await withFixture({}, async fx => {
+      // validDays 90: approved 18:50Z on 15 Sep, so the approval ends at 21:50 Riyadh on Mon 14 Dec.
+      approveFixture(fx, ONE, { reviewedAt: '2026-09-15T18:50:00Z' });
+      let t = at(MON, '21:46');
+      const { d, calls } = tiktokDeps(fx);
+      const fill = d.sites.tiktokFill;
+      d.sites.tiktokFill = async (...a) => {   // the upload takes six minutes
+        await fill(...a);
+        t = at(MON, '21:52');
+        if (how === 'withdrawn') fs.writeFileSync(path.join(fx.root, 'marketing/video/approvals.json'), '{}\n');
+      };
+      const r = await run('tiktok', { env: fx.env, root: fx.root, now: at(MON, '21:45'), clock: () => t, log: quiet }, d);
+      assert.equal(r.status, 'not-due', how);
+      assert.match(r.reason, how === 'expires' ? /approval_expired/ : /not_approved/);
+      assert.ok(!calls.includes('POST') && calls.includes('discard'), `${how}: discarded, never clicked`);
+      assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false, `${how}: no intent`);
+      assert.equal(browserBeat('tiktok', { result: r, now: at(MON, '22:45'), end: at(MON, '22:53') }), null, 'not-due reports nothing');
+    });
+  }
+});
+
+test('r1: a hand-settled published video without its itemId (or with the v-… placeholder) is still never posted again; one that names no video at all stops the channel', async () => {
+  for (const itemId of [undefined, 'v-…']) {
+    await withFixture({}, async fx => {
+      approveFixture(fx, ONE);
+      // Facebook: the intent names the video; the hand-written published line does not.
+      const id = `bona-video-fb-${MON}`;
+      fs.mkdirSync(path.join(fx.data, 'daily'), { recursive: true });
+      fs.writeFileSync(videoJournal(fx.data), [
+        { channel: 'facebook', date: MON, id, kind: 'video', itemId: ONE.id, status: 'intent', at: '2026-12-14T17:30:05Z' },
+        { channel: 'facebook', date: MON, id, kind: 'video', itemId: ONE.id, status: 'uncertain', at: '2026-12-14T17:31:00Z' },
+        { channel: 'facebook', date: MON, id, status: 'published', ...(itemId ? { itemId } : {}), manual: true, at: '2026-12-15T08:00:00Z' },
+      ].map(x => JSON.stringify(x)).join('\n') + '\n');
+      const g = graphFake();
+      assert.equal((await videoDaily('facebook', fbOpts(fx, at(WED, '20:30'), g))).status, 'skipped-no-approved-video', String(itemId));
+      assert.deepEqual(g.calls, []);
+      // TikTok: the same in its ledger.
+      fs.mkdirSync(path.join(fx.data, 'tiktok'), { recursive: true });
+      const tid = `bona-tiktok-${MON}`;
+      fs.writeFileSync(ledgerPath(fx.data, 'tiktok'), [
+        { channel: 'tiktok', date: MON, id: tid, kind: 'video', itemId: ONE.id, mp4Sha256: 'x', status: 'intent', at: '2026-12-14T18:46:00Z' },
+        { channel: 'tiktok', date: MON, id: tid, status: 'published', ...(itemId ? { itemId } : {}), url: 'https://www.tiktok.com/@bonarealestatesa/video/7', manual: true, at: '2026-12-15T08:00:00Z' },
+      ].map(x => JSON.stringify(x)).join('\n') + '\n');
+      const tt = tiktokDeps(fx);
+      assert.equal((await run('tiktok', ttOpts(fx, at(WED, '21:45')), tt.d)).status, 'skipped-no-approved-video');
+      assert.deepEqual(tt.calls, []);
+    });
+  }
+  // A published video line with no itemId and no intent to take it from: fail closed on both channels.
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    fs.mkdirSync(path.join(fx.data, 'daily'), { recursive: true });
+    fs.writeFileSync(videoJournal(fx.data), JSON.stringify({ channel: 'facebook', date: '2026-12-12', id: 'bona-video-fb-2026-12-12', status: 'published', manual: true, at: '2026-12-13T08:00:00Z' }) + '\n');
+    const g = graphFake();
+    await assert.rejects(videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g)), e => e.uncertain && /names no video/.test(e.message));
+    assert.deepEqual(g.calls, []);
+    fs.mkdirSync(path.join(fx.data, 'tiktok'), { recursive: true });
+    fs.writeFileSync(ledgerPath(fx.data, 'tiktok'), JSON.stringify({ channel: 'tiktok', date: '2026-12-12', id: 'bona-tiktok-2026-12-12', kind: 'video', status: 'published', url: 'u', manual: true, at: '2026-12-13T08:00:00Z' }) + '\n');
+    const tt = tiktokDeps(fx);
+    await assert.rejects(run('tiktok', ttOpts(fx, at(MON, '21:45')), tt.d), e => e.uncertain && /names no video/.test(e.message));
+    assert.deepEqual(tt.calls, []);
+  });
+  // A property line without itemId is not a video line (an old hand settle must not block TikTok's videos).
+  assert.deepEqual(publishedVideos([{ channel: 'tiktok', date: '2026-10-21', id: 'bona-tiktok-2026-10-21', kind: 'property', listingId: 'BONA-001', status: 'published' }], 'tiktok'), { ids: new Set(), unknown: [] });
+});
+
+test('r1: dry and render-only TikTok video runs copy the MP4 under <dataDir>/tiktok/dry/ and remove it however they end', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE, { reviewedAt: '2026-09-15T18:50:00Z' });   // ends 21:50 Riyadh, Mon 14 Dec
+    const dry = path.join(fx.data, 'tiktok', 'dry');
+    const left = () => (fs.existsSync(dry) ? fs.readdirSync(dry) : []);
+    const r = await run('tiktok', ttOpts(fx, at(MON, '21:45'), { dry: true }), tiktokDeps(fx).d);
+    assert.equal(r.status, 'dry-run-filled');
+    assert.ok(r.files[0].startsWith(dry + path.sep), r.files[0]);
+    assert.deepEqual(left(), [], 'dry run: removed');
+    const ro = await run('tiktok', ttOpts(fx, at(MON, '21:45'), { renderOnly: true }), tiktokDeps(fx).d);
+    assert.equal(ro.status, 'rendered');
+    assert.ok(ro.files[0].startsWith(dry + path.sep));
+    assert.deepEqual(left(), [], 'render-only: removed');
+    // the approval ends between the pick (21:45) and the recheck (21:52): the run throws before the upload
+    await assert.rejects(run('tiktok', { ...ttOpts(fx, at(MON, '21:45'), { dry: true }), clock: () => at(MON, '21:52') }, tiktokDeps(fx).d), /approval_expired.*during preflight/);
+    assert.deepEqual(left(), [], 'a failed dry run: removed');
+    assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false);
+  });
+});
+
+test('r1: an explicit --kind that does not fit the day is not-due (no heartbeat); --kind video needs autoPublish even with --any-time', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    for (const [kind, date] of [['video', SUN], ['video', FRI], ['property', MON], ['education', SAT]]) {
+      const x = tiktokDeps(fx, { listings: [] }), lines = [];
+      const r = await run('tiktok', ttOpts(fx, at(date, '22:45'), { kind, log: s => lines.push(s) }), x.d);
+      assert.deepEqual(r, { status: 'not-due' }, `${kind} ${date}`);
+      assert.match(lines.join('\n'), /does not fit today/);
+      assert.deepEqual(x.calls, []);
+      assert.equal(browserBeat('tiktok', { result: r, now: at(date, '22:45'), end: at(date, '22:46') }), null, `${kind} ${date}: says nothing`);
+    }
+    // --any-time overrides the day: a property run on a video day takes the property path.
+    const any = tiktokDeps(fx, { listings: [] });
+    assert.equal((await run('tiktok', ttOpts(fx, at(MON, '21:45'), { kind: 'property', anyTime: true, dry: true }), any.d)).status, 'skipped-nothing-eligible');
+    assert.equal(fs.existsSync(ledgerPath(fx.data, 'tiktok')), false);
+  });
+  for (const video of [{ autoPublish: ['facebook'] }, { autoPublish: [] }]) {
+    await withFixture({ video }, async fx => {
+      approveFixture(fx, ONE);
+      const x = tiktokDeps(fx), lines = [];
+      const r = await run('tiktok', ttOpts(fx, at(SUN, '21:45'), { kind: 'video', anyTime: true, log: s => lines.push(s) }), x.d);
+      assert.deepEqual(r, { status: 'not-due' }, JSON.stringify(video));
+      assert.match(lines.join('\n'), /--kind video refused: tiktok is not in the video policy's autoPublish/);
+      assert.deepEqual(x.calls, []);
+      assert.equal(fs.existsSync(path.join(fx.data, 'tiktok')), false);
+    });
+  }
+});
+
+test('r1: one approved-folder rule for approve-video and the publishers: <dataDir>/video/approved', () => {
+  assert.equal(APPROVED_DIR, path.join(process.env.HOME, 'bona-data', 'video', 'approved'));
+  assert.equal(approvedDirFor(dataDir({})), APPROVED_DIR, 'the default is unchanged');
+  assert.equal(approvedDirFor(dataDir({ BONA_DATA: '/srv/bona-data' })), '/srv/bona-data/video/approved');
+  const lib = pathToFileURL(path.join(ROOT, 'scripts/social/lib/video-approval.mjs')).href;
+  const r = spawnSync(process.execPath, ['--input-type=module', '-e', `const m = await import(${JSON.stringify(lib)}); console.log(m.approvedDirFor())`],
+    { encoding: 'utf8', env: { PATH: process.env.PATH, HOME: process.env.HOME, BONA_DATA: path.join(SCRATCH, 'other-data') } });
+  assert.equal(r.stdout.trim(), path.join(SCRATCH, 'other-data', 'video', 'approved'), r.stderr);
+  const src = fs.readFileSync(path.join(ROOT, 'scripts/social/approve-video.mjs'), 'utf8');
+  assert.match(src, /o\.approvedDir \?\? approvedDirFor\(\)/, 'approve-video writes where the publishers read');
+});
+
+test('r1: checkVideo refuses a listing-bound video, a kind the policy or script does not allow, a channel not in the policy, and an unknown MP4 size', async () => {
+  await withFixture({}, async fx => {
+    approveFixture(fx, ONE);
+    const approvals = loadApprovals(fx.root), policy = loadPolicy(fx.root), base = approvals[ONE.id];
+    const codes = (record, opts = {}) => checkVideo(ONE.id, { channel: 'facebook', approvals: { [ONE.id]: record }, root: fx.root, now: at(MON, '20:30'), approvedDir: fx.approvedDir, policy, ...opts }).reasons.map(r => r.code);
+    assert.deepEqual(codes(base), []);
+    assert.ok(codes({ ...base, listingId: 'BONA-001' }).includes('listing_bound'));
+    assert.ok(codes({ ...base, property: { id: 'BONA-001' } }).includes('listing_bound'));
+    assert.ok(codes({ ...base, kind: 'district-guide' }).includes('kind_not_allowed'), 'not the script\'s kind');
+    assert.ok(codes(base, { policy: { ...policy, kinds: ['district-guide'] } }).includes('kind_not_allowed'), 'not in the policy\'s kinds');
+    assert.ok(codes(base, { policy: { ...policy, channels: ['instagram', 'tiktok'] } }).includes('channel_not_in_policy'));
+    for (const mp4Bytes of [undefined, 0, -1, 1.5, '17']) assert.ok(codes({ ...base, mp4Bytes }).includes('mp4_size_unknown'), String(mp4Bytes));
+  });
 });
