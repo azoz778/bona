@@ -284,12 +284,14 @@ L=~/bona-data/tiktok/published.jsonl     # or ~/bona-data/linkedin/published.jso
    id time after that attempt's run started (`id >> 22` = epoch ms).
    Then make the file safe to append to. Never add a bare newline after a torn record: that turns
    it into a malformed middle line, which stops every run. If the last line has no newline, check
-   whether it is a complete record; if it is not (a torn tail), add the same repair marker the
-   publisher writes, which the strict reader accepts after a torn line, and settle the marker's id
-   too (one line per open id, below):
+   whether it is a complete record, by the publisher's own rule: a JSON object with a string
+   `status` (valid JSON alone is not enough: `{"channel":"tiktok"}` or `null` is not a record, and a
+   newline after it would make it a malformed middle line). If it is not (a torn tail), add the same
+   repair marker the publisher writes, which the strict reader accepts after a torn line, and settle
+   the marker's id too (one line per open id, below):
    ```bash
    if [ -n "$(tail -c1 "$L")" ]; then
-     if tail -n1 "$L" | node -e 'JSON.parse(require("fs").readFileSync(0,"utf8"))' 2>/dev/null
+     if tail -n1 "$L" | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")); process.exit(r && typeof r==="object" && typeof r.status==="string" ? 0 : 1)' 2>/dev/null
      then echo >> "$L"   # a complete record, only its newline is missing
      else D=$(TZ=Asia/Riyadh date +%F); C=$(basename "$(dirname "$L")")
           printf '\n{"channel":"%s","date":"%s","id":"bona-%s-%s","status":"uncertain","reason":"truncated final ledger line repaired","manual":true}\n' "$C" "$D" "$C" "$D" >> "$L"

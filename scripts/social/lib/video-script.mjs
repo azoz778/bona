@@ -56,6 +56,12 @@ const FAL_CLAIM = new RegExp([
   'Bona,? (?:is|are|was|being|a|an|the) (?:\\w+ ){0,2}licen[cs]ed',
 ].join('|'), 'i');
 const FAL_NUMBER = /1100313556/;
+/** Speech: any number in any script (Devanagari ०, superscripts, fractions …), not only the ASCII and Arabic digit sets. */
+const ANY_NUMBER = /\p{N}/u;
+/** Speech: a letter outside the Arabic script (Latin with or without accents, Cyrillic, Devanagari …). Tatweel is Arabic by extension. */
+const NON_ARABIC_LETTER = /[^\P{L}\p{Script_Extensions=Arabic}]/u;
+/** A year from 2020 to 2039 standing alone in a hashtag (#جدة2026) is not a price, an id or the FAL number. */
+const HASHTAG_YEAR = /(?<!\d)20[23]\d(?!\d)/g;
 const BROKER_NAME = /عبدالعزيز زيدان|Abdulaziz Zaidan/;
 
 /** Strip Arabic marks and bidi controls so a phrase cannot hide behind a diacritic. */
@@ -220,7 +226,7 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
   need(Array.isArray(script.caption?.hashtags) && script.caption.hashtags.length > 0 && script.caption.hashtags.every((h) => /^#\S+$/.test(h)), 'caption.hashtags must be a non-empty list of #tags');
   for (const h of script.caption?.hashtags ?? []) {
     const f = flat(String(h).normalize('NFKC'));
-    if (BONA_ID.test(f.replace(/^#/, '')) || FAL_NUMBER.test(f) || /\d{3,}|\d+[km]\b/i.test(f) || MONEY.test(f)) p.push(`hashtag ${h}: an id, a price-like number or the FAL number`);
+    if (BONA_ID.test(f.replace(/^#/, '')) || FAL_NUMBER.test(f) || /\d{3,}/.test(f.replace(HASHTAG_YEAR, '')) || /\d+[km]\b/i.test(f) || MONEY.test(f)) p.push(`hashtag ${h}: an id, a price-like number or the FAL number`);
   }
   need(Array.isArray(script.background) && script.background.length > 0, 'background must list at least one brand backdrop');
   const v = script.voice ?? {};
@@ -236,9 +242,9 @@ export function scriptProblems(script, { policy = loadPolicy(), root = REPO_ROOT
     need(typeof l.en === 'string' && l.en.trim(), `line ${n}: en gloss is empty`);
     if (typeof l.ar !== 'string') return;
     const speech = spokenText(l).normalize('NFKC');
-    if (DIGIT.test(speech)) p.push(`line ${n}: the voice text has a digit; write the number in Arabic words in "say"`);
+    if (ANY_NUMBER.test(speech)) p.push(`line ${n}: the voice text has a digit; write the number in Arabic words in "say"`);
     if (URLISH.test(speech)) p.push(`line ${n}: the voice text has a URL; the voice never speaks one (use "say")`);
-    if (/[A-Za-z]/.test(speech)) p.push(`line ${n}: the voice text has Latin letters (a URL, id or name); use "say"`);
+    if (NON_ARABIC_LETTER.test(speech)) p.push(`line ${n}: the voice text has Latin letters or another non-Arabic script (a URL, id or name); use "say"`);
     const shown = `${l.ar}\n${l.say ?? ''}\n${l.en ?? ''}`;
     if ((DIGIT.test(shown) || URLISH.test(shown) || AUTHORITY.test(shown)) && !(Array.isArray(l.sources) && l.sources.length)) {
       p.push(`line ${n}: has a digit, a URL or an authority name and needs a source`);

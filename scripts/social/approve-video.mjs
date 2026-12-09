@@ -17,6 +17,7 @@ import {
 import {
   captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, scriptProblems, scriptSha256,
 } from './lib/video-script.mjs';
+import { clearPath } from './lib/tts.mjs';
 import { site } from './lib/listing.mjs';
 
 function parseArgs(argv) {
@@ -41,6 +42,27 @@ function parseArgs(argv) {
   return o;
 }
 
+/** A snapshot id (`<mp4sha12>-<manifestsha8>`) anywhere in a file name. */
+const SNAPSHOT_ID = /(?<![0-9a-f])[0-9a-f]{12}-[0-9a-f]{8}(?![0-9a-f])/gi;
+/**
+ * The --watched copy's NAME must not point at another package. Every snapshot id in it must be this
+ * snapshot's, whatever else the name says (a renamed copy such as `<id>--<snap>.mp4.mp4` or
+ * `<id>--<snap> (1).mp4` is checked too), and a name with "--" (the review-copy form) must be exactly
+ * `<video id>--<snapshot id>.mp4` (a doubled `.mp4`, which Windows makes when extensions are hidden,
+ * is accepted). Any other name with "--" is refused, never read loosely. A name with neither (for
+ * example `watched.mp4`) is bound by its bytes alone.
+ */
+export function watchedNameProblem(name, { snapshot, id = null }) {
+  for (const found of name.match(SNAPSHOT_ID) ?? []) {
+    if (found.toLowerCase() !== snapshot) return `the file you watched is the review copy of snapshot ${found.toLowerCase()}, not ${snapshot}; watch the copy of the snapshot you approve`;
+  }
+  if (id === null || !name.includes('--')) return null;
+  const m = new RegExp(`^(.+)--${snapshot}(?:\\.mp4)+$`, 'i').exec(name);
+  if (m && m[1] !== id) return `the review copy is named for ${m[1]}, but the snapshot is ${id}`;
+  if (!m) return `--watched "${name}" has "--" like a review copy but is not named ${id}--${snapshot}.mp4 (the name make-video printed); rename the copy to that name, or pass --mp4-sha256 instead`;
+  return null;
+}
+
 function safeVideoFile(renderFile) {
   try { return JSON.parse(fs.readFileSync(renderFile, 'utf8'))?.video?.file ?? 'video.mp4'; } catch { return 'video.mp4'; }
 }
@@ -56,6 +78,10 @@ export function approve(o) {
   if (!o.snapshot) throw new Error('--snapshot <dir> is required: the snapshots/<id> folder whose video you watched (make-video prints it)');
   const snapDir = path.resolve(o.snapshot);
   const renderDir = path.dirname(path.dirname(snapDir));
+  // A render in progress in this folder (make-video's render.lock) can still replace the live files: approve after it.
+  let renderRunning = true;
+  try { fs.lstatSync(path.join(renderDir, 'render.lock')); } catch (e) { if (e.code === 'ENOENT') renderRunning = false; else throw e; }
+  if (renderRunning) throw new Error(`a render is running in ${renderDir} (render.lock); approve once it has finished, or delete the lock by hand if that render is gone`);
   const renderFile = o.render ? path.resolve(o.render) : path.join(renderDir, 'render.json');
   let watched = o.mp4Sha256 ?? null;
   if (o.watched) {
@@ -63,9 +89,9 @@ export function approve(o) {
     const live = [path.join(renderDir, 'video.mp4'), path.join(renderDir, String(safeVideoFile(renderFile)))];
     const real = (f) => { try { return fs.realpathSync(f); } catch { return path.resolve(f); } };
     if (live.some((l) => real(l) === real(wp))) throw new Error('--watched is the live video.mp4, which a re-render can replace; watch a copy of snapshots/<id>/video.mp4 and pass that copy');
-    // A review copy named <id>--<snapshot id>.mp4 must name THIS snapshot.
-    const m = /^(.+)--([0-9a-f]{12}-[0-9a-f]{8})\.mp4$/.exec(path.basename(wp));
-    if (m && m[2] !== path.basename(snapDir)) throw new Error(`the file you watched is the review copy of snapshot ${m[2]}, not ${path.basename(snapDir)}; watch the copy of the snapshot you approve`);
+    // A snapshot id anywhere in the copy's name must be THIS snapshot's (the full name rule runs below, once the id is known).
+    const early = watchedNameProblem(path.basename(wp), { snapshot: path.basename(snapDir) });
+    if (early) throw new Error(early);
     const w = fileSha256(wp);
     if (watched && watched !== w) throw new Error('--watched and --mp4-sha256 disagree');
     watched = w;
@@ -73,8 +99,8 @@ export function approve(o) {
   if (!/^[0-9a-f]{64}$/.test(watched ?? '')) throw new Error('--watched <file> or --mp4-sha256 is required: the video you watched');
   const snap = readSnapshot(snapDir);
   if (snap.sha !== watched) throw new Error('that snapshot is not the one you watched (the hash differs); review it again');
-  const m2 = /^(.+)--/.exec(o.watched ? path.basename(o.watched) : '');
-  if (m2 && m2[1] !== snap.render.id) throw new Error(`the review copy is named for ${m2[1]}, but the snapshot is ${snap.render.id}`);
+  const nameProblem = o.watched ? watchedNameProblem(path.basename(o.watched), { snapshot: path.basename(snap.dir), id: snap.render.id }) : null;
+  if (nameProblem) throw new Error(nameProblem);
   const render = snap.render;
   const mp4 = snap.mp4;
   const now = new Date(o.now ?? Date.now());
@@ -101,9 +127,18 @@ export function approve(o) {
   assertNotRam(approvedDir);
   fs.mkdirSync(approvedDir, { recursive: true, mode: 0o700 });
   const dest = path.join(approvedDir, `${approval.mp4Sha256}.mp4`);
-  fs.copyFileSync(mp4, dest);
-  fs.chmodSync(dest, 0o600);
-  if (fileSha256(dest) !== approval.mp4Sha256) throw new Error('copy to the approved folder did not verify');
+  // Never write through whatever already sits at the destination (a symlink, a stale file): copy to a fresh
+  // .part (cleared first, created exclusively), verify it, then rename it over the destination entry.
+  const part = `${dest}.part`;
+  clearPath(part);
+  try {
+    fs.copyFileSync(mp4, part, fs.constants.COPYFILE_EXCL);
+    fs.chmodSync(part, 0o600);
+    if (fileSha256(part) !== approval.mp4Sha256) throw new Error('copy to the approved folder did not verify');
+    clearPath(dest);
+    fs.renameSync(part, dest);
+  } finally { fs.rmSync(part, { force: true }); }
+  if (fs.lstatSync(dest).isSymbolicLink() || fileSha256(dest) !== approval.mp4Sha256) throw new Error('copy to the approved folder did not verify');
 
   approvals[render.id] = approval;
   const sorted = Object.fromEntries(Object.entries(approvals).sort(([a], [b]) => a.localeCompare(b)));
