@@ -643,6 +643,105 @@ test('fix round 3 (Codex 4 and 3): a paid website message that ends in 503 (a pr
   });
 });
 
+/* ---------------- fix round 4 (Codex f391c1c, points 1, 4 and 5, and Claude's note 3, through the handler) ---------------- */
+
+test('fix round 4 (Codex 1): a month alert whose note insert the store skips without an error (no note queued) is not lost: the marker stays at 80%, and once the fault clears the next website message sends it, once', async () => {
+  await withWeb(MONTH_ALERT_RIG, async ({ app, open, say }) => {
+    dueAlertState(app);
+    app.db.db.exec('CREATE TRIGGER skip_note BEFORE INSERT ON owner_notes BEGIN SELECT RAISE(IGNORE); END');
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'hello')).status, 503);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:80', 'no note queued, so no 100% marker');
+    assert.deepEqual(alertRows(app), []);
+    app.db.db.exec('DROP TRIGGER skip_note');
+    assert.equal((await say(sessionId, 'hello again')).status, 503);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:100');
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'the alert went out');
+    assert.equal((await say(sessionId, 'and again')).status, 503);
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'once');
+  });
+});
+
+test('fix round 4 (Codex 1): a marker write the store skips without an error commits no note: once the fault clears, the next website message writes the marker and sends the alert, once', async () => {
+  await withWeb(MONTH_ALERT_RIG, async ({ app, open, say }) => {
+    dueAlertState(app);
+    app.db.db.exec(`CREATE TRIGGER skip_marker BEFORE UPDATE ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(IGNORE); END`);
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'hello')).status, 503);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:80');
+    assert.deepEqual(alertRows(app), [], 'no note without its marker');
+    app.db.db.exec('DROP TRIGGER skip_marker');
+    assert.equal((await say(sessionId, 'hello again')).status, 503);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:100');
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'the alert went out');
+    assert.equal((await say(sessionId, 'and again')).status, 503);
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'once');
+  });
+});
+
+test('fix round 4 (Codex 4): a restart an hour later, against the same database and the same damaged counter, queues no second brain_meter note that Riyadh day', async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-web-restart-'));
+  const dbFile = path.join(dir, 'bona.db');
+  const meterRows = (app) => app.db.db.prepare("SELECT dedupe_key FROM owner_notes WHERE dedupe_key LIKE 'al:brain_meter:%'").all();
+  const rig = { ...MONTH_ALERT_RIG, config: { ...MONTH_ALERT_RIG.config, dbFile } };
+  try {
+    await withWeb(rig, async ({ app, open, say }) => {
+      app.db.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_month', '2026-12:40100000x', 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+      const { sessionId } = await open();
+      assert.equal((await say(sessionId, 'hello')).status, 503);
+      assert.equal(meterRows(app).length, 1, 'the owner is told');
+    });
+    await withWeb(rig, async ({ app, open, say, advance, ai }) => {
+      advance(60 * 60 * 1000); // the restarted process, an hour later, the same Riyadh day
+      const { sessionId } = await open();
+      assert.equal((await say(sessionId, 'hello')).status, 503);
+      assert.equal((await say(sessionId, 'hello again')).status, 503);
+      assert.equal(ai.calls.length, 0, 'no model call');
+      assert.equal(meterRows(app).length, 1, 'still one note that day');
+    });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('fix round 4 (Codex 5): a phone number across the 2,000-character cut is masked whole: no piece of it reaches the model in clear, and it is kept for create_lead', async () => {
+  await withWeb({ realBrain: true, openai: [aiText('Thank you, a principal will call you.')] }, async ({ app, open, say, ai }) => {
+    const { sessionId } = await open();
+    const head = `${'I am looking for a villa with a garden. '.repeat(50).slice(0, 1985).trimEnd()} call me `;
+    assert.ok(head.length < 2000 && head.length + '+966 50 000 0042'.length > 2000, 'the fixture: the number crosses the cut');
+    const r = await say(sessionId, `${head}+966 50 000 0042 please`);
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.equal(ai.calls.length, 1);
+    assert.ok(ai.calls[0].raw.includes('call me [phone]'), 'the model sees [phone]');
+    assert.equal(/\+966 50 0|966500000042|000 0042/.test(ai.calls[0].raw), false, 'no piece of the number in clear');
+    assert.equal(app.store.getSession(sessionId).contactPhone, '966500000042', 'the number is kept whole');
+    const kept = app.store.getSession(sessionId).history.find((h) => h.role === 'user').content;
+    assert.equal(kept, `${head}+966 50 000 0042`, 'the message is cut after the number');
+  });
+});
+
+test('fix round 4 (Claude f391c1c note 3): "Try again" after a 503 sends the same message again: the history and the transcript keep it once, and the model reads it once, as the new turn\'s', async () => {
+  const brain = createFakeBrain({ turns: [brainError('down'), () => brainReply('We have two villas there.'), () => brainReply('Yes.')] });
+  await withWeb({ brain }, async ({ open, say, call, chats }) => {
+    const { sessionId } = await open();
+    const text = 'Do you have villas in Al Khalidiyah?';
+    assert.equal((await say(sessionId, text)).status, 503);
+    assert.equal((await say(sessionId, text)).status, 200, 'Try again');
+    assert.deepEqual(brain.calls[1].history, [], 'the unanswered copy is not in the history the model reads');
+    assert.equal(brain.calls[1].batchText, text);
+    // The same words after an answer are a new message.
+    assert.equal((await say(sessionId, text)).status, 200);
+    assert.deepEqual(brain.calls[2].history, [{ role: 'user', content: text }, { role: 'assistant', content: 'We have two villas there.' }]);
+    assert.deepEqual(await (await call('/v1/chat/end', { sessionId })).json(), { ok: true });
+    const [line] = chats();
+    assert.equal(line.transcript, [
+      "Agent: Hello, I'm Bona's AI assistant. How can I help you today?",
+      `User: ${text}`, 'Agent: We have two villas there.', `User: ${text}`, 'Agent: Yes.',
+    ].join('\n'));
+    assert.equal(line.turns, 3);
+  });
+});
+
 /* ---------------- the transcript ---------------- */
 
 test('switch on: /v1/chat/end writes the chat to chats.jsonl once (engine brain, the transcript), with no Retell call', async () => {

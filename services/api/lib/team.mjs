@@ -358,18 +358,20 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
   }
   /**
    * Sets `key` to `value` (as setSetting does) and runs `fn` in ONE transaction (T28 fix round 3, Codex 1): both stay only
-   * when `fn` answers anything but false and does not throw; otherwise neither the write nor anything `fn` wrote stays
-   * (rolled back), and the answer is false. True when it committed. A throw of the write or the commit throws. The
-   * website's month alert (lib/brain.mjs webMonthAlert) writes its marker and queues the owner note this way, so a
-   * failed note, a failed write or a crash between the two never leaves the marker without the note. Never inside
-   * another transaction (it would join it and could not roll back alone): refused (TeamError in_transaction).
+   * when the setting reads back as `value` and `fn` then answers anything but false. A write that reads back otherwise
+   * (the store ignored it without an error: fix round 4, Codex 1) never runs `fn`; it and an `fn` that answers false
+   * leave nothing (rolled back), and the answer is false. True when it committed. A throw of the write, of `fn` or of
+   * the commit rolls everything back and is thrown again (never answered false). The website's month alert (lib/brain.mjs
+   * webMonthAlert) writes its marker and queues the owner note this way, so a failed note, a failed write or a crash
+   * between the two never leaves the marker without the note. Never inside another transaction (it would join it and
+   * could not roll back alone): refused (TeamError in_transaction).
    */
   function setSettingWith(key, value, fn, { by = null } = {}) {
     if (db.isTransaction) throw new TeamError('in_transaction');
     const undo = new TeamError('not_done');
     try {
       return transaction(() => {
-        setSetting(key, value, { by });
+        if (setSetting(key, value, { by }) !== String(value)) throw undo;
         if (fn() === false) throw undo;
         return true;
       }, { immediate: true });

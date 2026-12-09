@@ -980,6 +980,60 @@ test('T28 fix round 3 (Codex 3): a failed website turn journals what it counted 
   assert.equal(turnLines(w).at(-1).usd, 0, 'and journals 0, as on main');
 });
 
+/* ---------------- T28 fix round 4 (Codex f391c1c, points 2 and 3) ---------------- */
+
+test('T28 fix round 4 (Codex 2): a website round after a WhatsApp save failed and the month counter turned into a value that is not a counter is refused before anything is saved: the WhatsApp spend is never written over it, no further request is sent, and the owner is told', async () => {
+  const junk = '2026-11:40100000x';
+  let h = null;
+  let waTurn = null;
+  // Between the website turn's two rounds: a WhatsApp turn whose save the store refuses (its spend stays unsaved in
+  // this process), then the month counter is damaged.
+  const runTool = async () => {
+    const realSet = h.team.setSetting;
+    h.team.setSetting = (k, ...rest) => {
+      if (k === 'brain_usd_day' || k === 'brain_usd_month') throw new Error('database or disk is full');
+      return realSet(k, ...rest);
+    };
+    waTurn = await h.brain.turn(turnArgs());
+    h.team.setSetting = realSet;
+    force(h, 'brain_usd_month', junk);
+    return JSON.stringify({ count: 0, results: [] });
+  };
+  h = harness({ runTool, script: [toolCalls(['search_properties', { district: 'Al Khalidiyah' }]), reply('WhatsApp answers.'), reply('Here is one home.')] });
+  const out = await h.brain.turn(webArgs({ spendShare: 0.5 }));
+  assert.equal(waTurn?.ok, true, 'the fixture: the WhatsApp turn answered, its save refused');
+  assert.equal(out.code, 'budget', 'the website round is refused');
+  assert.equal(h.calls.length, 2, 'the website round 1 and the WhatsApp request: no second website request');
+  assert.equal(counters(h)[1], junk, 'the value stays as it is: the WhatsApp spend was not saved over it');
+  assert.deepEqual(h.alerts.filter((a) => a.code === 'brain_meter'), [{ code: 'brain_meter', meta: {} }], 'the owner is told');
+});
+
+test('T28 fix round 4 (Codex 3): a count that commits just before a Riyadh midnight and throws just after it is journaled as counted (brain.turn usd = what the counters took), as a same-day one is', async () => {
+  const h = harness({ script: [reply('never')] });
+  h.now = Date.parse('2026-11-30T23:59:59.900+03:00');
+  const real = h.team.addBrainSpend;
+  const added = [];
+  h.team.addBrainSpend = (x) => {
+    real(x);
+    added.push(x);
+    h.now = Date.parse('2026-12-01T00:00:00.100+03:00'); // the throw comes after midnight
+    throw new Error('disk I/O error');
+  };
+  assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(h.calls.length, 0, 'never sent');
+  assert.equal(added.length, 1);
+  assert.deepEqual([added[0].day, added[0].month], ['2026-11-30', '2026-11'], 'counted in the day and month it was sent in (owner-accepted)');
+  assert.deepEqual(counters(h), [`2026-11-30:${added[0].micro}`, `2026-11:${added[0].micro}`], 'the counters kept it');
+  assert.equal(Math.round(turnLines(h).at(-1).usd * 1e6), added[0].micro, 'the journal says what the counters took');
+  // An add refused across midnight still journals 0 (nothing committed).
+  const f = harness({ script: [reply('never')] });
+  f.now = Date.parse('2026-11-30T23:59:59.900+03:00');
+  f.team.addBrainSpend = () => { f.now = Date.parse('2026-12-01T00:00:00.100+03:00'); throw new Error('database or disk is full'); };
+  assert.equal((await f.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal(turnLines(f).at(-1).usd, 0);
+  assert.deepEqual(counters(f), ['', '']);
+});
+
 test('T28 fix round (Codex item 6): a website request on a model the price table does not list has no real maximum: never sent, nothing counted (budget); WhatsApp meters it as on main; a listed model is sent', async () => {
   const env = { BONA_BRAIN_MODEL: 'gpt-unlisted-9', BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10' };
   const w = harness({ env, script: [reply('Here is one home.')] });

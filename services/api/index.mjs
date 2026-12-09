@@ -78,7 +78,7 @@ import { createDanaCommit } from './lib/dana-commit.mjs';
 import { createMail } from './lib/mail/index.mjs';
 import { createBrain } from './lib/brain.mjs';
 import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
-import { phonesIn } from './lib/brain/minimise.mjs';
+import { phonesIn, clipWhole } from './lib/brain/minimise.mjs';
 import { routeToolNames } from './lib/brain/tool-schemas.mjs';
 import { WEB_SOURCE } from './lib/tools.mjs';
 import { createDailySummary, summaryOn, SUMMARY_HOUR, CATCH_UP_BEFORE_HOUR } from './lib/daily-summary.mjs';
@@ -102,6 +102,12 @@ const WEB_TURN_MS = 25_000;
  * 7 Dec), so parallel turns cannot pass it.
  */
 const WEB_SPEND_SHARE = 0.5;
+/**
+ * A website message is cut to this many characters (as every chat message is, asText) AFTER its masks are read on the
+ * whole of it (clipWhole, fix round 4, Codex 5): a phone or an email across the cut is kept whole, a longer run is cut
+ * off before it, so no piece of either reaches the model in clear.
+ */
+const WEB_TEXT_CHARS = 2000;
 /** What a website turn the reply guard or the model refused says instead: no price, no number, a principal on WhatsApp. */
 const WEB_FALLBACK = {
   en: 'Sorry, I cannot help with that here. A Bona principal can help you on WhatsApp.',
@@ -487,9 +493,13 @@ export function createApp(options = {}) {
   };
   function deliverBrainAlert(code, meta, { push = false } = {}) {
     let queued = true;
-    try { notes?.alert?.(code, meta); } catch (err) { queued = false; log({ level: 'error', evt: 'brain.alert_failed', code: String(code), name: loggableName(err) }); }
+    try {
+      // The ledger's own answer counts (fix round 4, Codex 1): { queued: false } (an insert that changed nothing, a
+      // duplicate, owner notes off) is no note queued, as a throw is.
+      if (notes?.alert?.(code, meta)?.queued === false) queued = false;
+    } catch (err) { queued = false; log({ level: 'error', evt: 'brain.alert_failed', code: String(code), name: loggableName(err) }); }
     if (code === 'brain_out' && (push || meta?.code === 'quota' || meta?.code === 'auth')) alerts.notifyOwners?.({ reason: 'brain' });
-    // false when the owner note could not be queued: the website's month alert keeps itself due then (brain.webMonthAlert).
+    // false when the owner note was not queued: the website's month alert keeps itself due then (brain.webMonthAlert).
     return queued;
   }
   brain = options.brain ?? createBrain({
@@ -1430,7 +1440,7 @@ export function createApp(options = {}) {
    * the model sees as [phone]), for create_lead.
    */
   async function brainChatMessage(session, body) {
-    const text = asText(body.text);
+    const text = clipWhole(asText(body.text, Infinity), WEB_TEXT_CHARS);
     if (!text) {
       const err = new Error('text is required');
       err.code = 'BAD_BODY';
@@ -1458,17 +1468,24 @@ export function createApp(options = {}) {
       throw aiUnavailable();
     }
     const sid = session.sessionId;
+    // "Try again" after a 503 sends the same message again (client.ts retry), and the history already holds it with no
+    // answer (fix round 3 keeps it there): it is one message, so the history keeps it once and the model reads it once,
+    // as this turn's (fix round 4, Claude f391c1c note 3).
+    const last = session.history.at(-1);
+    const resent = last?.role === 'user' && last.content === text;
+    const prior = resent ? session.history.slice(0, -1) : session.history;
+    const keepText = () => { if (!resent) store.addHistory(sid, 'user', text); };
     session.inFlight = true;
     session.turns += 1;
     let turn;
     try {
       // Bona's own number, quoted back ("or should I text you on +966 57 626 7694?"), is never the visitor's.
-      const phones = phonesIn([...session.history.filter((h) => h.role === 'user').map((h) => h.content), text])
+      const phones = phonesIn([...prior.filter((h) => h.role === 'user').map((h) => h.content), text])
         .filter((p) => !ownNumbers.has(normalisePhone(p) ?? p));
       if (phones.length) session.contactPhone = phones.at(-1);
       turn = await brain.turn({
         route: 'web', leadId: sid, language: session.locale, autoMode: false,
-        history: session.history.map((h) => ({ role: h.role, content: h.content })),
+        history: prior.map((h) => ({ role: h.role, content: h.content })),
         batchText: text,
         ...(session.pagePath ? { leadFacts: { page: session.pagePath } } : {}),
         turnContext: { firstReply: session.turns === 1 },
@@ -1486,11 +1503,11 @@ export function createApp(options = {}) {
         if (code !== 'guard' && code !== 'refusal') {
           // The visitor's message stays in the transcript (and the history) though it got no answer (fix round 3,
           // Codex 4): this turn counted it, and a paid request may have carried it to the provider.
-          store.addHistory(sid, 'user', text);
+          keepText();
           throw aiUnavailable();
         }
         const line = WEB_FALLBACK[session.locale === 'ar' ? 'ar' : 'en'];
-        store.addHistory(sid, 'user', text);
+        keepText();
         store.addHistory(sid, 'assistant', line);
         return { messages: [{ role: 'agent', text: line }], actions: [{ type: 'whatsapp', message: '' }] };
       }
@@ -1505,7 +1522,7 @@ export function createApp(options = {}) {
         session.leadCaptured = true;
         result.leadCaptured = true;
       }
-      store.addHistory(sid, 'user', text);
+      keepText();
       store.addHistory(sid, 'assistant', result.messages.map((m) => m.text).join('\n'));
       log({ evt: 'chat.message', sessionId: sid, turns: session.turns, actions: result.actions.length, engine: 'brain', code: null });
       return result;

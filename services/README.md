@@ -64,7 +64,9 @@ code merges inert; with the switch off the chat routes are the Retell path above
   `listing_details`, `search_units`, `create_lead`) and a 25 s deadline (the widget waits 30 s). The answer goes
   through `lib/actions.mjs` as Retell's did (cards, `[[navigate:…]]`, `[[whatsapp:…]]`). One message at a time
   (`429 busy`); every brain failure is `503 ai_unavailable`; a reply the guard or the model refused is one fixed line
-  with a WhatsApp button.
+  with a WhatsApp button. A message is cut to 2,000 characters after its masks are read on the whole of it
+  (`clipWhole`): a phone, an email or an IBAN across the cut is kept whole (so it is masked, and kept for
+  `create_lead`), a longer run is cut off before it; no piece of one reaches the model in clear.
 - **WhatsApp's health is not the website's**: the website's 25 s turn cannot always reach the backup model, so a
   website turn that times out, or fails before every model was tried, never counts toward the brain's shared breaker
   or `/health`'s `dana.brainOk`, and as the breaker's half-open trial it only frees the trial. Quota and auth still
@@ -80,7 +82,8 @@ code merges inert; with the switch off the chat routes are the Retell path above
   store's atomic add (`value = value + most` in one SQL transaction, both counters or neither, so no stale read can
   undo it). Whatever comes back (an answer, an error, nothing, a usage of any size) changes nothing: the provider's
   usage goes to the journal only (`brain.call {route:"web", inTok, cachedTok, outTok, reasoningTok}`, the fields
-  WhatsApp's lines have), and the `brain.turn` line's `usd` is what the turn counted, a failed turn's too. An add the store refuses, or
+  WhatsApp's lines have), and the `brain.turn` line's `usd` is what the turn counted, a failed turn's too (an add that
+  committed and then threw included, also across a Riyadh midnight). An add the store refuses, or
   whose outcome is unknown, sends nothing (`503 ai_unavailable`, a `brain.meter_failed {kind:"write"}` line; a commit
   stays counted). The website stops at half of the brain's day or month $ stop on these counted values (`503
   ai_unavailable`, one `chat.web_share` journal line a day), checked before every request, so WhatsApp keeps the
@@ -105,17 +108,21 @@ code merges inert; with the switch off the chat routes are the Retell path above
   `tel:` link).
 - **Alerts**: with the switch on the brain counts as in use, so an outage alert reaches the owner (note and push).
 - **Transcript**: `chats.jsonl` gets one line per finished chat (`engine:"brain"`, §8 data files). A message that got
-  no answer (`503`) stays in the transcript, and in the history the next turn sends.
+  no answer (`503`) stays in the transcript, and in the history the next turn sends. Sent again as it was (the widget's
+  "Try again"), it is one message: the history and the transcript keep it once.
 - **Month alert**: a month alert that is due also goes out on a website message the website's spend limit refuses
   (the handler asks the brain first, `webAlert`). The website path writes the alert marker and queues the owner note in
-  ONE SQLite transaction (`team.setSettingWith`): a note that could not be queued, a marker write the store refused, or
-  a crash between the two leaves neither, so the next website message sends it again. WhatsApp's own save path
+  ONE SQLite transaction (`team.setSettingWith`): a note the ledger did not queue (an error, or `{ queued: false }`:
+  an insert that changed nothing, a duplicate, owner notes off), a marker write the store refused or ignored (it is
+  read back), or a crash between the two leaves neither, so the next website message sends it again. WhatsApp's own save path
   (`monthAlert` after `flushSpend`) still sets the marker before the note is queued: a failed queue there loses that
   alert (already so on main; to fix in its own PR).
 - **A counter that is not a counter**: a `brain_usd_day` / `brain_usd_month` value that is neither empty nor
   `<period>:<digits>` (set by hand, or damaged) is never read as zero and never written over by the website: every
-  website message is refused (`503`, `brain.meter_failed {kind:"value"}`), the store's add refuses it too
-  (`spend_unreadable`), and the owner gets a `brain_meter` note once a day until the value is fixed by hand.
+  website message is refused (`503`, `brain.meter_failed {kind:"value"}`), every website request checks it before
+  anything is saved (so a WhatsApp charge left unsaved is never written over it by a website round either), the store's
+  add refuses it too (`spend_unreadable`), and the owner gets a `brain_meter` note once a Riyadh day until the value is
+  fixed by hand (the ledger keys it by the day, so a restart queues no second one).
   WhatsApp's and email's own save (`flushSpend`, unchanged from main) still reads such a value as 0 and writes its own
   total over it on its next charge.
 - **Counter cap**: an add that would bring the day or the month counter to 999,999,999,999,999 micro-USD is refused whole

@@ -6,7 +6,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { minimise, minimiseParts, readable, phonesIn } from '../lib/brain/minimise.mjs';
+import { minimise, minimiseParts, readable, phonesIn, clipWhole, CLIP_SLACK } from '../lib/brain/minimise.mjs';
 
 test('phone shapes are masked after Arabic-Indic digits and the separators inside digit groups are normalised', () => {
   for (const [input, want] of [
@@ -597,5 +597,53 @@ test('T28 phonesIn property: a synthetic phone in any separator style is capture
     const got = phonesIn(text);
     assert.equal(got.length, phoneCount(text), text);
     assert.deepEqual(got, [local], text);
+  }
+});
+
+/* ---------------- T28 fix round 4 (Codex 5): the website's cut never splits what the masks hide ---------------- */
+
+/** What minimise() leaves in clear: the text with every mask taken out. */
+const clearOf = (masked) => masked.replace(/\[(?:phone|email|iban|id-number|account-number)\]/g, '');
+
+test('T28 fix round 4 (Codex 5): clipWhole keeps a phone, an email or an IBAN across the cut whole (masked, and read whole by phonesIn), so no piece of one is in clear; a text within the limit is as it was', () => {
+  const head = 'a'.repeat(1985) + ' call me ';
+  const text = `${head}+966 50 000 0042 please`;
+  // The old cut (asText: slice at 2,000) left "+966 5" in clear, and phonesIn found nothing.
+  assert.equal(clearOf(minimise(text.slice(0, 2000))).endsWith('+966 5'), true, 'the fixture: the old cut leaks a piece');
+  const kept = clipWhole(text, 2000);
+  assert.equal(kept, `${head}+966 50 000 0042`, 'the number is kept whole, the rest after it is cut');
+  assert.equal(minimise(kept).endsWith('call me [phone]'), true);
+  assert.deepEqual(phonesIn(kept), ['966500000042']);
+  for (const [label, detail, mask] of [
+    ['email', 'sara.example@example.com', '[email]'],
+    ['IBAN', 'SA03 8000 0000 6080 1016 7519', '[iban]'],
+    ['Arabic-Indic digits', '٠٥٠ ٠٠٠ ٠٠٤٣', '[phone]'],
+  ]) {
+    const t = `${'b'.repeat(1990)} ${detail} and more`;
+    const c = clipWhole(t, 2000);
+    assert.equal(c, `${'b'.repeat(1990)} ${detail}`, `${label}: kept whole, in its own characters`);
+    assert.equal(minimise(c).endsWith(mask), true, label);
+  }
+  assert.equal(clipWhole('short text, +966 50 000 0042', 2000), 'short text, +966 50 000 0042', 'within the limit: as it was');
+  assert.equal(clipWhole('x'.repeat(2000), 2000).length, 2000);
+  assert.equal(clipWhole(42, 2000), '');
+});
+
+test('T28 fix round 4 (Codex 5): clipWhole cuts before a masked run that ends more than CLIP_SLACK past the cut (none of it is kept), never inside a surrogate pair, and at every cut point leaves nothing the whole text masks in clear', () => {
+  const run = '1'.repeat(400); // one account-number run, longer than the slack
+  const t = `${'y'.repeat(1990)} ${run} tail`;
+  assert.equal(clipWhole(t, 2000), `${'y'.repeat(1990)} `, 'cut before the run');
+  assert.ok(CLIP_SLACK >= 100, 'a phone with its separators fits the slack');
+  // A surrogate pair (an astral letter, or a mathematical digit) is never split.
+  const astral = `${'z'.repeat(1999)}𝒜 end`;
+  assert.equal(clipWhole(astral, 2000), 'z'.repeat(1999));
+  // Every cut point over a text of every kind of detail (mathematical digits included): nothing masked is ever in clear.
+  const s = `${'x'.repeat(40)} my number +966 50 000 0042, email sara.example@example.com, iban SA03 8000 0000 6080 1016 7519, local ٠٥٠ ٠٠٠ ٠٠٤٣ and 𝟎𝟓𝟎𝟎𝟎𝟎𝟎𝟎𝟒𝟒 end`;
+  assert.equal(/[0-9@]/.test(clearOf(minimise(s))), false, 'the fixture: every digit and @ of it is masked whole');
+  for (let max = 1; max < s.length; max += 1) {
+    const c = clipWhole(s, max);
+    assert.ok(s.startsWith(c), `cut ${max}: a prefix of the text`);
+    assert.ok(c.length <= max + CLIP_SLACK, `cut ${max}: within the slack`);
+    assert.equal(/[0-9@\u{1D7CE}-\u{1D7FF}٠-٩]/u.test(clearOf(minimise(c))), false, `cut ${max}: nothing in clear (${JSON.stringify(c.slice(-24))})`);
   }
 });

@@ -518,6 +518,65 @@ export function phonesIn(textOrParts, sep = PART_SEP) {
   return out;
 }
 
+/** How far past clipWhole's cut a masked span is kept whole (a phone, an IBAN or an email fits; a longer run does not). */
+export const CLIP_SLACK = 200;
+
+/**
+ * `text` cut to at most `max` UTF-16 units (as String#slice counts them) without cutting into anything the masks hide
+ * (T28 fix round 4, Codex 5: the website cut a visitor's message at 2,000 characters before it was masked, so a phone
+ * number across the cut reached the model as an unmasked piece, and was not kept for create_lead). The masks are read
+ * on the whole text, as minimise() reads it. A span across the cut is kept whole when it ends at most `slack` units past
+ * it (it is masked, and phonesIn reads it in full); a longer one is cut off before it starts (none of it is kept). Then
+ * the kept text, masked on its own as the brain will mask it, must hide everything the whole text's masks hide in it;
+ * where it does not, the cut moves back to the start of that span (after 8 tries, to the start of the first span). A
+ * text within `max` comes back as it is; a cut text keeps its own characters (never made ASCII). Never cuts a surrogate pair.
+ * @param {unknown} text
+ * @param {number} max
+ * @param {number} [slack]
+ * @returns {string}
+ */
+export function clipWhole(text, max, slack = CLIP_SLACK) {
+  const raw = typeof text === 'string' ? text : '';
+  if (raw.length <= max) return raw;
+  // Where each code point starts in the text (rawAt) and in the ASCII-digit text the masks read (ascAt): asciiDigits
+  // makes one code point of each, so code point k is the same character in both. A span edge is always on one.
+  const rawAt = [];
+  const ascAt = [];
+  let r = 0;
+  let a = 0;
+  for (const ch of raw) {
+    rawAt.push(r);
+    ascAt.push(a);
+    r += ch.length;
+    a += asciiDigits(ch).length;
+  }
+  rawAt.push(r);
+  ascAt.push(a);
+  const cpAt = (x) => { // the last code point boundary at or before ASCII offset x
+    let lo = 0;
+    let hi = ascAt.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ascAt[mid] <= x) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  const { spans } = maskSpans([raw], PART_SEP);
+  let k = 0;
+  while (k + 1 < rawAt.length && rawAt[k + 1] <= max) k += 1;
+  let cut = ascAt[k];
+  const across = spans.find((s) => s.start < cut && s.end > cut);
+  if (across) cut = across.end - cut <= slack ? across.end : across.start;
+  for (let tries = 0; ; tries += 1) {
+    if (tries === 8) { cut = Math.min(cut, spans.length ? spans[0].start : cut); break; }
+    // What the kept text hides when it is masked on its own.
+    const kept = maskSpans([raw.slice(0, rawAt[cpAt(cut)])], PART_SEP).spans;
+    const hidden = new Uint8Array(cut);
+    for (const s of kept) hidden.fill(1, s.start, Math.min(s.end, cut));
+    const open = spans.filter((s) => s.start < cut && hidden.subarray(s.start, Math.min(s.end, cut)).includes(0));
+    if (!open.length) break;
+    cut = open[0].start;
+  }
+  return raw.slice(0, rawAt[cpAt(cut)]);
+}
+
 /**
  * @param {unknown} text
  * @returns {string} the text with phone, ID, IBAN, account and email shapes masked ('' for a non-string)

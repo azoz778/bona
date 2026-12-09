@@ -40,8 +40,9 @@
  *   - command `cmd:<record id>` (the `#dana` reply; its text is held in memory only, so a reply
  *     queued when the process stops is dropped, never stored).
  *   - alert `al:<code>:<hour>` (a fixed sentence per code; ALERT_CODES), `al:old_out_wrote:<lead
- *     or candidate>:<day>`. Link-down and identity alerts go by web push and Kuma only, never
- *     as a WhatsApp note through another instance: they are refused here.
+ *     or candidate>:<day>`, `al:brain_meter:<day>` (once a Riyadh day). Link-down and identity
+ *     alerts go by web push and Kuma only, never as a WhatsApp note through another instance:
+ *     they are refused here.
  *   - mail `mail:<message id>` (Track C; sender and subject read at send time from mail_seen).
  *   - one row that is never a note: `brain_out:cause` (kind alert, always `dropped`, no lead, no
  *     send), whose meta holds only the outage cause code the last alert('brain_out', {code})
@@ -1167,6 +1168,20 @@ function createLedgerNotes({
       return { queued: false, reason: 'duplicate' };
     }
     const out = { alert: c };
+    if (c === 'brain_meter') {
+      // Once a Riyadh day, and the ledger decides it (fix round 4, Codex 4): the brain's own once-a-day mark lives in
+      // memory, so with an hourly key a restart later the same day queued a second note. A note of the day dropped while
+      // owner notes were off is queued again once they are on, so the day's note is never lost to that.
+      const key = `al:brain_meter:${dayKey(t, off)}`;
+      const r = enqueue({ kind: 'alert', key, due: t, meta: out });
+      if (!r.inserted && notesOn()) {
+        const again = prep(`UPDATE owner_notes SET status = 'queued', due_ts = ?, meta = ?, updated = ?
+                            WHERE dedupe_key = ? AND kind = 'alert' AND status = 'dropped' AND send_id IS NULL`)
+          .run(t, JSON.stringify({ ...out, since: t }), t, key);
+        if (again.changes === 1) { armNext(0); return { queued: true }; }
+      }
+      return answer(r);
+    }
     if (c === 'gcal' || c === 'mail') { if (ERROR_CODES.has(m.code)) out.code = m.code; }
     let level = '';
     if (c === 'brain_spend') { out.level = ['80', '100', 'stop'].includes(String(m.level)) ? String(m.level) : '80'; level = `:${out.level}`; }

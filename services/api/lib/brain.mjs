@@ -595,9 +595,10 @@ export function createBrain(deps = {}) {
   /**
    * The month alert as the website path sends it (monthAlert is WhatsApp's and stays main's): the same levels and the same
    * marker, but the marker and the owner note are ONE step (fix round 3, Codex 1): the store's setSettingWith writes the
-   * marker and queues the note in one SQLite transaction, kept only when the sink queued the note (it answers anything
-   * but false and does not throw). A note the sink could not queue, a marker write the store refused, or a crash
-   * between the two leaves neither, so the alert stays due and the next website turn sends it. A store without that
+   * marker and queues the note in one SQLite transaction, kept only when the marker reads back as written and the sink
+   * queued the note (it answers anything but false and does not throw; index.mjs answers false when the ledger did not
+   * queue it, fix round 4, Codex 1). A note the sink did not queue, a marker write the store refused or ignored, or a
+   * crash between the two leaves neither, so the alert stays due and the next website turn sends it. A store without that
    * step queues the note first and saves the marker only after it (a marker save that fails sends it again after a
    * restart, never loses it). This process's own marker (state.spend.alerted) keeps it from going twice meanwhile.
    */
@@ -628,7 +629,10 @@ export function createBrain(deps = {}) {
    * True when a spend counter holds a value that is neither '' nor a counter (fix round 3, Codex 2: set by hand, or
    * damaged). readSpend (main's) reads such a value as 0, and an add would write over it, so the website never reads or
    * adds to it: its turn is refused (fail closed), the stored value stays as it is, and the owner is told once a Riyadh
-   * day (brain_meter; again the next day while it stays). A counter that cannot be read at all is readSpend's (unreadable).
+   * day (brain_meter; again the next day while it stays). The mark below only spares this process the ledger: the ledger
+   * keeps the note once a day across a restart (owner-notes.mjs, fix round 4, Codex 4), and a note it did not queue
+   * (the sink answers false) is tried again on the next refused turn. A counter that cannot be read at all is
+   * readSpend's (unreadable).
    */
   function webMeterBad() {
     if (!team) return false;
@@ -659,18 +663,21 @@ export function createBrain(deps = {}) {
    * if it committed it stays counted, never less; the next read sees it), when the store has no atomic add (fail closed),
    * or when the totals it returned reach the share (a stale read let shareGate pass: the request stays counted, never
    * sent). `counted`: the counters hold this request (for the journal, fix round 3, Codex 3); after a throw, when they
-   * now hold it on top of the totals read just before the add (one process, nothing runs in between). The month alert
-   * reads the totals it returned. Without a store (a teamless brain) the totals live in memory, as WhatsApp's do.
+   * now hold it on top of the totals read just before the add (one process, nothing runs in between), both read for the
+   * day and month the add wrote (`at`), so an add that committed before a Riyadh midnight and threw after it is still
+   * journaled (fix round 4, Codex 3). The month alert reads the totals it returned. Without a store (a teamless brain)
+   * the totals live in memory, as WhatsApp's do.
    */
   function countMost(micro, share) {
-    const p = periodsOf(now());
+    const at = now();
+    const p = periodsOf(at);
     let cur;
     if (!team) {
       spend(micro); // in memory; it checks the month alert
       cur = readSpend(now());
     } else {
       if (typeof team.addBrainSpend !== 'function') return { send: false, counted: false };
-      const before = readSpend(now());
+      const before = readSpend(at);
       try {
         const r = team.addBrainSpend({ day: p.day, month: p.month, micro, by: 'system' });
         // The add counts only when it answers both totals, each holding this request in full and below the counter's cap
@@ -680,11 +687,12 @@ export function createBrain(deps = {}) {
         cur = { ...p, dayMicro: r.dayMicro, monthMicro: r.monthMicro };
       } catch {
         say({ level: 'error', evt: 'brain.meter_failed', kind: 'write' });
+        // Whether it committed: the counters of the add's own day and month (`at`), whatever the clock says now.
+        const after = readSpend(at);
+        const held = before.readable && after.readable && after.dayMicro >= before.dayMicro + micro && after.monthMicro >= before.monthMicro + micro;
         // A charge that committed before the throw is in the counters: its month alert still goes out.
         const seen = readSpend(now());
         if (seen.readable) webMonthAlert(seen);
-        const held = before.readable && seen.readable && seen.day === before.day && seen.month === before.month
-          && seen.dayMicro >= before.dayMicro + micro && seen.monthMicro >= before.monthMicro + micro;
         return { send: false, counted: held };
       }
       webMonthAlert(cur);
@@ -703,6 +711,11 @@ export function createBrain(deps = {}) {
    * (`ctx.allow[slot]`), whatever comes back; a rate-limit retry only when one is left.
    */
   async function call(model, ctx, messages, toolChoice, acc, { retried = false, noRetry = false, slot = null } = {}) {
+    const web = ctx.route === 'web';
+    // The website checks its spend counters before spendGate saves anything, on every request as runTurn does on the
+    // first (fix round 4, Codex 2): spendGate saves this process's unsaved WhatsApp spend, and that save reads a
+    // counter that is not a counter as 0 and writes over it. Not sent.
+    if (web && webMeterBad()) return fail('budget');
     if (spendGate()) return fail('budget');
     const held = outGate(ctx);
     if (held) return { ...fail(held), gated: true };
@@ -716,7 +729,7 @@ export function createBrain(deps = {}) {
     const payload = JSON.stringify(body);
     // The website (route web, T28): this request at its most is in the day and month counters before it is sent, for
     // good (countMost: never given back, whatever comes back); a turn's share is checked first. Not counted: not sent.
-    const web = ctx.route === 'web';
+    // A spend counter it cannot read was refused above (webMeterBad, before spendGate).
     let most = 0;
     if (web) {
       // A model the price table does not list has no real maximum (it would be priced as the dearest listed one): not sent.
@@ -724,8 +737,6 @@ export function createBrain(deps = {}) {
         say({ level: 'error', evt: 'brain.meter_failed', kind: 'price' });
         return fail('budget');
       }
-      // A spend counter it cannot read is never read as zero or written over (fix round 3, Codex 2): not sent.
-      if (webMeterBad()) return fail('budget');
       most = mostMicro(model, boundsOf(payload, body));
       if (ctx.share && shareGate(ctx.share, most)) return fail('budget');
       const c = countMost(most, ctx.share);

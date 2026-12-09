@@ -743,6 +743,33 @@ test('T28 fix round 3 (Codex 1): setSettingWith writes the setting and runs its 
   s.close();
 });
 
+test('T28 fix round 4 (Codex 1): setSettingWith reads its write back: a write the store skips without an error (an update or an insert ignored) answers false, never runs the step and leaves nothing; once the store takes it, both stay', () => {
+  const { s, team } = teamHarness();
+  const notes = () => s.db.prepare("SELECT COUNT(*) AS n FROM owner_notes WHERE dedupe_key LIKE 'test:%'").get().n;
+  const note = (k) => { s.db.prepare("INSERT INTO owner_notes (note_id, kind, dedupe_key, due_ts, status, meta, created, updated) VALUES (?, 'alert', ?, 1, 'queued', '{}', 1, 1)").run(`NOTE-${k}`, `test:${k}`); };
+  team.setSetting('brain_month_alerted', '2026-12:80');
+  s.db.exec(`CREATE TRIGGER skip_marker BEFORE UPDATE ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(IGNORE); END`);
+  let ran = false;
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { ran = true; note('a'); return true; }, { by: 'system' }), false, 'the write did not take');
+  assert.equal(ran, false, 'the step never ran');
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80');
+  assert.equal(notes(), 0, 'no note without its marker');
+  s.db.exec('DROP TRIGGER skip_marker');
+  // A first write (an insert) the store skips is no write either.
+  s.db.prepare("DELETE FROM settings WHERE key = 'brain_month_alerted'").run();
+  s.db.exec(`CREATE TRIGGER skip_insert BEFORE INSERT ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(IGNORE); END`);
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('b'); return true; }), false);
+  assert.equal(notes(), 0);
+  s.db.exec('DROP TRIGGER skip_insert');
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('c'); return true; }), true, 'the store takes it: both stay');
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:100');
+  assert.equal(notes(), 1);
+  // The same value again reads back as written: the step runs.
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('d'); return true; }), true);
+  assert.equal(notes(), 2);
+  s.close();
+});
+
 test('T28 fix round 2 (Codex 2): an add that would reach the 15-digit cap in either counter is refused whole (spend_cap): neither counter is written', () => {
   const { s, team } = teamHarness();
   const CAP = 999_999_999_999_999;
