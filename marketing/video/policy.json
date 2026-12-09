@@ -6,12 +6,17 @@
     "wed",
     "sat"
   ],
-  "daysNote": "Owner 2026-12-08: videos on Mon, Wed and Sat. Unused until the publishing PR (PR-3a); nothing in PR-2 reads it.",
+  "daysNote": "Owner 2026-12-08: videos on Mon, Wed and Sat; property posts Sun, Tue and Thu (marketing/daily/property-policy.json); Friday rests. Read by the publishers since PR-3a.",
   "channels": [
     "instagram",
     "facebook",
     "tiktok"
   ],
+  "autoPublish": [
+    "facebook",
+    "tiktok"
+  ],
+  "autoPublishNote": "PR-3a (plan of 2026-12-08, section 2.3): Facebook and TikTok post the oldest approved video automatically on video days; Instagram is posted by hand from the approved MP4 until PR-3b. Rollback: remove a channel from autoPublish (its video days then post nothing); an absent key means nothing is automatic.",
   "kinds": [
     "district-guide",
     "buyer-answer"
