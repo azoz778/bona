@@ -6,7 +6,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { minimise, minimiseParts, readable } from '../lib/brain/minimise.mjs';
+import { minimise, minimiseParts, readable, phonesIn, clipWhole, CLIP_SLACK } from '../lib/brain/minimise.mjs';
 
 test('phone shapes are masked after Arabic-Indic digits and the separators inside digit groups are normalised', () => {
   for (const [input, want] of [
@@ -540,4 +540,140 @@ test('property: hundreds of formats of real-shaped synthetic phones (random grou
     'BONA-W012', 'B08 - 19', 'floor 3 / 12', '12,500 m²']) {
     assert.equal(minimise(s), s, s);
   }
+});
+
+/* ---------------- T28: the website chat keeps the number the model only sees as [phone] ---------------- */
+
+const phoneCount = (x) => (minimiseParts(Array.isArray(x) ? x : [x]).join('').match(/\[phone\]/g) ?? []).length;
+
+test('T28 phonesIn: every span minimise masks as [phone] is captured, as its digits, in order, by the same pass', () => {
+  for (const [input, want] of [
+    ['٠٥٠ ٠٠٠ ٠٠٠٠', ['0500000000']],
+    ['+966 50 000 0000', ['966500000000']],
+    ['050-000-0000', ['0500000000']],
+    ['00966500000000', ['00966500000000']],
+    ['966500000000', ['966500000000']],
+    ['50 000 0000', ['500000000']],
+    ['(050) 000.0000', ['0500000000']],
+    ['+44 20 0000 0000', ['442000000000']],
+    ['my number is 050 000 0000, call me', ['0500000000']],
+    ['رقمي ٠٥٠٠٠٠٠٠٠٠ اتصل علي', ['0500000000']],
+    ['budget 2,950,000 and 0500000000', ['0500000000']],
+    ['055/123/4567', ['0551234567']],
+    ['wa.me/966500000001', ['966500000001']],
+    ['https://api.whatsapp.com/send?phone=%2B1%20(202)%20555-0123', ['12025550123']],
+    ['call 0500000000 or +966 50 000 0002 please', ['0500000000', '966500000002']],
+  ]) {
+    assert.deepEqual(phonesIn(input), want, input);
+    assert.equal(phonesIn(input).length, phoneCount(input), `${input}: one capture per [phone]`);
+  }
+});
+
+test('T28 phonesIn: no IBAN, ID, account number, email, amount, area, listing id, date or year is ever a phone', () => {
+  for (const s of [
+    'IBAN SA00 0000 0000 0000 0000 0000 please', `SA${'0'.repeat(22)}`, 'هويتي 1000000001', 'iqama 2 000 000 001', 'account 1234567890123',
+    'card 1111 2222 3333 4444', 'write to name@example.com', 'SAR 2,950,000', 'budget 2950000-3100000', '2.950.000 - 3.100.000',
+    '3.5 مليون', '12,500 m²', 'BONA-W012', 'B08-19', '2026-11-29 10:30', '29/11/2026', '2026', 'room 3', '',
+  ]) assert.deepEqual(phonesIn(s), [], s);
+  assert.deepEqual(phonesIn(null), []);
+  assert.deepEqual(phonesIn(undefined), []);
+});
+
+test('T28 phonesIn: a number split across two of the visitor\'s messages is one phone, as minimiseParts masks it', () => {
+  assert.deepEqual(phonesIn(['my number is 050', '000 0000']), ['0500000000']);
+  assert.equal(phoneCount(['my number is 050', '000 0000']) >= 1, true);
+  assert.deepEqual(phonesIn(['hi', 'my number is +966 50 000 0003']), ['966500000003']);
+});
+
+test('T28 phonesIn property: a synthetic phone in any separator style is captured whole whenever it is masked', () => {
+  let seed = 7;
+  const rnd = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed % n; };
+  const seps = [' ', '-', '.', ' - ', '  ', '/', ''];
+  for (let k = 0; k < 300; k += 1) {
+    const local = `05${rnd(10)}${String(rnd(10_000_000)).padStart(7, '0')}`;
+    const groups = [local.slice(0, 3), local.slice(3, 6), local.slice(6)];
+    const sep = seps[rnd(seps.length)];
+    const text = `${['my number', 'رقمي', 'call me on'][rnd(3)]} ${groups.join(sep)} ${['thanks', 'شكراً', ''][rnd(3)]}`;
+    const got = phonesIn(text);
+    assert.equal(got.length, phoneCount(text), text);
+    assert.deepEqual(got, [local], text);
+  }
+});
+
+/* ---------------- T28 fix round 4 (Codex 5): the website's cut never splits what the masks hide ---------------- */
+
+/** What minimise() leaves in clear: the text with every mask taken out. */
+const clearOf = (masked) => masked.replace(/\[(?:phone|email|iban|id-number|account-number)\]/g, '');
+
+test('T28 fix round 4 (Codex 5): clipWhole keeps a phone, an email or an IBAN across the cut whole (masked, and read whole by phonesIn), so no piece of one is in clear; a text within the limit is as it was', () => {
+  const head = 'a'.repeat(1985) + ' call me ';
+  const text = `${head}+966 50 000 0042 please`;
+  // The old cut (asText: slice at 2,000) left "+966 5" in clear, and phonesIn found nothing.
+  assert.equal(clearOf(minimise(text.slice(0, 2000))).endsWith('+966 5'), true, 'the fixture: the old cut leaks a piece');
+  const kept = clipWhole(text, 2000);
+  assert.equal(kept, `${head}+966 50 000 0042`, 'the number is kept whole, the rest after it is cut');
+  assert.equal(minimise(kept).endsWith('call me [phone]'), true);
+  assert.deepEqual(phonesIn(kept), ['966500000042']);
+  for (const [label, detail, mask] of [
+    ['email', 'sara.example@example.com', '[email]'],
+    ['IBAN', 'SA03 8000 0000 6080 1016 7519', '[iban]'],
+    ['Arabic-Indic digits', '٠٥٠ ٠٠٠ ٠٠٤٣', '[phone]'],
+  ]) {
+    const t = `${'b'.repeat(1990)} ${detail} and more`;
+    const c = clipWhole(t, 2000);
+    assert.equal(c, `${'b'.repeat(1990)} ${detail}`, `${label}: kept whole, in its own characters`);
+    assert.equal(minimise(c).endsWith(mask), true, label);
+  }
+  assert.equal(clipWhole('short text, +966 50 000 0042', 2000), 'short text, +966 50 000 0042', 'within the limit: as it was');
+  assert.equal(clipWhole('x'.repeat(2000), 2000).length, 2000);
+  assert.equal(clipWhole(42, 2000), '');
+});
+
+test('T28 fix round 4 (Codex 5): clipWhole cuts before a masked run that ends more than CLIP_SLACK past the cut (none of it is kept), never inside a surrogate pair, and at every cut point leaves nothing the whole text masks in clear', () => {
+  const run = '1'.repeat(400); // one account-number run, longer than the slack
+  const t = `${'y'.repeat(1990)} ${run} tail`;
+  assert.equal(clipWhole(t, 2000), `${'y'.repeat(1990)} `, 'cut before the run');
+  assert.ok(CLIP_SLACK >= 100, 'a phone with its separators fits the slack');
+  // A surrogate pair (an astral letter, or a mathematical digit) is never split.
+  const astral = `${'z'.repeat(1999)}𝒜 end`;
+  assert.equal(clipWhole(astral, 2000), 'z'.repeat(1999));
+  // Every cut point over a text of every kind of detail (mathematical digits included): nothing masked is ever in clear.
+  const s = `${'x'.repeat(40)} my number +966 50 000 0042, email sara.example@example.com, iban SA03 8000 0000 6080 1016 7519, local ٠٥٠ ٠٠٠ ٠٠٤٣ and 𝟎𝟓𝟎𝟎𝟎𝟎𝟎𝟎𝟒𝟒 end`;
+  assert.equal(/[0-9@]/.test(clearOf(minimise(s))), false, 'the fixture: every digit and @ of it is masked whole');
+  for (let max = 1; max < s.length; max += 1) {
+    const c = clipWhole(s, max);
+    assert.ok(s.startsWith(c), `cut ${max}: a prefix of the text`);
+    assert.ok(c.length <= max + CLIP_SLACK, `cut ${max}: within the slack`);
+    assert.equal(/[0-9@\u{1D7CE}-\u{1D7FF}٠-٩]/u.test(clearOf(minimise(c))), false, `cut ${max}: nothing in clear (${JSON.stringify(c.slice(-24))})`);
+  }
+});
+
+test('T28 fix round 5 (Codex r4 Low): clipWhole measures the slack on the text\'s own span end (a supplementary-plane digit is two UTF-16 units): a run of mathematical digits across the cut is kept whole only when it ends within max + slack, and the result is never longer than that', () => {
+  const head = `${'a'.repeat(1997)} `; // the run starts at 1,998
+  const long = `${head}${'𝟏'.repeat(150)} end`; // 150 digits: 150 ASCII units, 300 of the text's own
+  assert.equal(clipWhole(long, 2000), head, 'ends 298 units past the cut: cut off before it');
+  const short = `${head}${'𝟏'.repeat(60)} end`; // 120 units: ends 118 past the cut
+  const kept = clipWhole(short, 2000);
+  assert.equal(kept, `${head}${'𝟏'.repeat(60)}`, 'kept whole');
+  assert.equal(minimise(kept).endsWith('[account-number]'), true);
+  for (let n = 12; n <= 160; n += 1) { // 12 digits and more: an account-number run, masked whole
+    const t = `${head}${'𝟏'.repeat(n)} end`;
+    assert.equal(minimise(t).includes('[account-number] end'), true, `the fixture: ${n} digits are masked`);
+    for (const max of [1998, 1999, 2000, 2050]) {
+      const c = clipWhole(t, max);
+      assert.ok(c.length <= max + CLIP_SLACK, `${n} digits, cut ${max}: ${c.length} units`);
+      assert.equal(/[0-9\u{1D7CE}-\u{1D7FF}]/u.test(clearOf(minimise(c))), false, `${n} digits, cut ${max}: nothing in clear`);
+    }
+  }
+});
+
+test('T28 fix round 5 (Claude r4 Low): clipWhole\'s check moves the cut back when the kept text, masked on its own, would show part of what the whole text hides (a digit run read another way once cut): nothing of the run is kept', () => {
+  const head = `${'Numbers I wrote down: '.padEnd(1980, '.')} `;
+  const t = `${head}0062004208 2026-5-1442+966 50 222 6824 thanks`;
+  assert.equal(t.indexOf('2026-5-1') + 8, 2000, 'the fixture: the cut falls right after "2026-5-1", inside no span');
+  assert.equal(minimise(t).slice(head.length), '[phone]-1442[phone] thanks', 'the whole text hides "0062004208 2026-5" as one number');
+  assert.equal(minimise(t.slice(0, 2000)).slice(head.length), '[phone] 2026-5-1', 'the plain cut, masked alone, shows "2026-5" of it');
+  const kept = clipWhole(t, 2000);
+  assert.equal(kept, head, 'the cut moves back to the start of that run');
+  assert.equal(/\d/.test(minimise(kept)), false);
 });

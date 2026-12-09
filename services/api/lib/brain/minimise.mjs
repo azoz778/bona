@@ -481,6 +481,105 @@ function takeMatches(p, re, mask) {
 }
 
 /**
+ * The one masking pass: the parts (digits made ASCII), joined by `sep`, and every mask's span in that joined text
+ * ([{ start, end, mask }], in order). minimiseParts writes the masks from it; phonesIn reads the [phone] spans.
+ */
+function maskSpans(parts, sep) {
+  const list = (Array.isArray(parts) ? parts : []).map((x) => (typeof x === 'string' ? asciiDigits(x) : ''));
+  const s = list.join(sep);
+  const p = probe(s);
+  const cuts = [...takeMatches(p, WA_VALUE_RE, '[phone]'), ...takeMatches(p, EMAIL_RE, '[email]'), ...takeMatches(p, IBAN_RE, '[iban]'), ...numberCuts(p.text)].sort((x, y) => x.start - y.start);
+  // Each cut covers the original characters of its probe span (a mark inside it goes with it); a cut across a
+  // boundary masks its piece in each part.
+  const spans = cuts.map((c) => ({ start: p.from[c.start], end: p.to[c.end - 1], mask: c.mask }));
+  return { list, s, spans };
+}
+
+/**
+ * The phone numbers a visitor typed (T28, the website chat): the digits of every span minimise() masks as [phone],
+ * in order, taken from the same masking pass (never a second rule set), so every number the model only ever sees as
+ * [phone] is one the code can keep. A WhatsApp link's value is read URL-decoded ("%2B1%20(202)%20555-0123" →
+ * "12025550123"). An IBAN, an ID, an account number or an email is never one. Several parts (a visitor's messages,
+ * in order) are read as minimiseParts reads them, so a number split across two messages is one phone.
+ * @param {unknown} textOrParts  a string, or an array of strings
+ * @returns {string[]} digits only (lib/phone.mjs normalisePhone takes them as they are)
+ */
+export function phonesIn(textOrParts, sep = PART_SEP) {
+  const parts = Array.isArray(textOrParts) ? textOrParts : [textOrParts];
+  const { s, spans } = maskSpans(parts, sep);
+  const out = [];
+  for (const c of spans) {
+    if (c.mask !== '[phone]') continue;
+    let raw = s.slice(c.start, c.end);
+    try { raw = decodeURIComponent(raw); } catch { /* not URL-encoded: read as written */ }
+    const digits = asciiDigits(raw).replace(/[^0-9]/g, '');
+    if (digits) out.push(digits);
+  }
+  return out;
+}
+
+/** How far past `max` (in the text's own UTF-16 units) clipWhole keeps a masked span whole (a phone, an IBAN or an email fits). */
+export const CLIP_SLACK = 200;
+
+/**
+ * `text` cut near `max` UTF-16 units (as String#slice counts them, in the text's own characters), never longer than
+ * `max + slack`, without cutting into anything the masks hide (T28 fix round 4, Codex 5: the website cut a visitor's
+ * message at 2,000 characters before it was masked, so a phone number across the cut reached the model as an unmasked
+ * piece, and was not kept for create_lead). The masks are read on the whole text, as minimise() reads it. A span across
+ * the cut is kept whole when its end, counted in the text's own UTF-16 units (a supplementary-plane digit is two), is at
+ * most `max + slack` (fix round 5, Codex r4 Low): it is masked, and phonesIn reads it in full; a longer one is cut off
+ * before it starts (none of it is kept), and a text that is one such span from its start comes back ''. Then
+ * the kept text, masked on its own as the brain will mask it, must hide everything the whole text's masks hide in it;
+ * where it does not, the cut moves back to the start of that span (after 8 tries, to the start of the first span). A
+ * text within `max` comes back as it is; a cut text keeps its own characters (never made ASCII). Never cuts a surrogate pair.
+ * @param {unknown} text
+ * @param {number} max
+ * @param {number} [slack]
+ * @returns {string}
+ */
+export function clipWhole(text, max, slack = CLIP_SLACK) {
+  const raw = typeof text === 'string' ? text : '';
+  if (raw.length <= max) return raw;
+  // Where each code point starts in the text (rawAt) and in the ASCII-digit text the masks read (ascAt): asciiDigits
+  // makes one code point of each, so code point k is the same character in both. A span edge is always on one.
+  const rawAt = [];
+  const ascAt = [];
+  let r = 0;
+  let a = 0;
+  for (const ch of raw) {
+    rawAt.push(r);
+    ascAt.push(a);
+    r += ch.length;
+    a += asciiDigits(ch).length;
+  }
+  rawAt.push(r);
+  ascAt.push(a);
+  const cpAt = (x) => { // the last code point boundary at or before ASCII offset x
+    let lo = 0;
+    let hi = ascAt.length - 1;
+    while (lo < hi) { const mid = (lo + hi + 1) >> 1; if (ascAt[mid] <= x) lo = mid; else hi = mid - 1; }
+    return lo;
+  };
+  const { spans } = maskSpans([raw], PART_SEP);
+  let k = 0;
+  while (k + 1 < rawAt.length && rawAt[k + 1] <= max) k += 1;
+  let cut = ascAt[k];
+  const across = spans.find((s) => s.start < cut && s.end > cut);
+  if (across) cut = rawAt[cpAt(across.end)] <= max + slack ? across.end : across.start;
+  for (let tries = 0; ; tries += 1) {
+    if (tries === 8) { cut = Math.min(cut, spans.length ? spans[0].start : cut); break; }
+    // What the kept text hides when it is masked on its own.
+    const kept = maskSpans([raw.slice(0, rawAt[cpAt(cut)])], PART_SEP).spans;
+    const hidden = new Uint8Array(cut);
+    for (const s of kept) hidden.fill(1, s.start, Math.min(s.end, cut));
+    const open = spans.filter((s) => s.start < cut && hidden.subarray(s.start, Math.min(s.end, cut)).includes(0));
+    if (!open.length) break;
+    cut = open[0].start;
+  }
+  return raw.slice(0, rawAt[cpAt(cut)]);
+}
+
+/**
  * @param {unknown} text
  * @returns {string} the text with phone, ID, IBAN, account and email shapes masked ('' for a non-string)
  */
@@ -500,13 +599,7 @@ export function minimise(text) {
  * @returns {string[]}
  */
 export function minimiseParts(parts, sep = PART_SEP) {
-  const list = (Array.isArray(parts) ? parts : []).map((x) => (typeof x === 'string' ? asciiDigits(x) : ''));
-  const s = list.join(sep);
-  const p = probe(s);
-  const cuts = [...takeMatches(p, WA_VALUE_RE, '[phone]'), ...takeMatches(p, EMAIL_RE, '[email]'), ...takeMatches(p, IBAN_RE, '[iban]'), ...numberCuts(p.text)].sort((x, y) => x.start - y.start);
-  // Each cut covers the original characters of its probe span (a mark inside it goes with it); a cut across a
-  // boundary masks its piece in each part.
-  const spans = cuts.map((c) => ({ start: p.from[c.start], end: p.to[c.end - 1], mask: c.mask }));
+  const { list, s, spans } = maskSpans(parts, sep);
   const out = [];
   let lo = 0;
   for (const part of list) {

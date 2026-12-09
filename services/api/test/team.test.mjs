@@ -624,6 +624,184 @@ test('brain_usd_day / brain_usd_month take only YYYY-MM-DD:<int> / YYYY-MM:<int>
   s.close();
 });
 
+test('T28 addBrainSpend adds to both spend counters in SQL (value = value + micro), one transaction: a new period or an empty value starts at micro, a value that is not a counter is refused (fix round 3), a total never reaches 15 digits, a stale read cannot undo it', () => {
+  const { s, team, tick } = teamHarness();
+  const add = (micro, day = '2026-11-27', month = '2026-11') => team.addBrainSpend({ day, month, micro, by: 'system' });
+  assert.deepEqual(add(170_000), { dayMicro: 170_000, monthMicro: 170_000 }, 'no row yet: the period starts at micro');
+  assert.deepEqual(add(5), { dayMicro: 170_005, monthMicro: 170_005 });
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:170005', 'stored as the counter shape setSetting takes (no REAL ".0")');
+  assert.equal(team.getSetting('brain_usd_month'), '2026-11:170005');
+  assert.equal(s.db.prepare("SELECT updated_by FROM settings WHERE key = 'brain_usd_day'").get().updated_by, 'system');
+  // A read taken before an add, written back after it, is what a read-modify-write does; the add itself never reads in
+  // code, so two adds after one stale read both count.
+  const stale = team.getSetting('brain_usd_day');
+  add(100);
+  add(100);
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:170205', `both adds count (the stale read said ${stale})`);
+  // The next day, the same month: the day starts again, the month goes on.
+  assert.deepEqual(add(7, '2026-11-28'), { dayMicro: 7, monthMicro: 170_212 });
+  // The next month.
+  assert.deepEqual(add(9, '2026-12-01', '2026-12'), { dayMicro: 9, monthMicro: 9 });
+  // An empty value starts the period at micro.
+  s.db.prepare("UPDATE settings SET value = '' WHERE key = 'brain_usd_day'").run();
+  assert.equal(add(3, '2026-12-01', '2026-12').dayMicro, 3, '"" starts the day at micro');
+  // A value that is not <period>:<digits> (set by hand in the database) is never read as 0 or written over (fix round 3,
+  // Codex 2): the add is refused whole (the fix round 3 test below).
+  for (const junk of ['2026-12-01:', '2026-12-01:12x', '2026-12-01: 5', 'junk']) {
+    s.db.prepare("UPDATE settings SET value = ? WHERE key = 'brain_usd_day'").run(junk);
+    assert.equal(codeOf(() => add(3, '2026-12-01', '2026-12')), 'spend_unreadable', `"${junk}" is refused`);
+    assert.equal(team.getSetting('brain_usd_day'), junk, `"${junk}" stays as it is`);
+  }
+  s.db.prepare("UPDATE settings SET value = '2026-12-01:3' WHERE key = 'brain_usd_day'").run();
+  // The 15-digit cap: an add that would reach it is refused whole (the next test).
+  team.setSetting('brain_usd_day', '2026-12-01:999999999999990');
+  assert.equal(codeOf(() => add(70, '2026-12-01', '2026-12')), 'spend_cap');
+  assert.equal(team.getSetting('brain_usd_day'), '2026-12-01:999999999999990', 'nothing written');
+  tick(1);
+  // Refused before anything is written: a bad amount or period.
+  const before = [team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')];
+  for (const [label, bad] of [
+    ['negative', { day: '2026-12-01', month: '2026-12', micro: -1 }],
+    ['fraction', { day: '2026-12-01', month: '2026-12', micro: 1.5 }],
+    ['not a number', { day: '2026-12-01', month: '2026-12', micro: 'x' }],
+    ['16 digits', { day: '2026-12-01', month: '2026-12', micro: 1e15 }],
+    ['bad day', { day: '2026-12-1', month: '2026-12', micro: 1 }],
+    ['bad month', { day: '2026-12-01', month: '2026-12-01', micro: 1 }],
+    ['no periods', { micro: 1 }],
+  ]) {
+    assert.equal(codeOf(() => team.addBrainSpend(bad)), 'bad_setting_value', label);
+  }
+  assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], before, 'nothing written');
+  s.close();
+});
+
+test('T28 fix round (Codex item 5), fix round 3: a stored counter with an embedded NUL byte is no counter: the add is refused (spend_unreadable), never carries its numeric prefix and never writes over it', () => {
+  const { s, team } = teamHarness();
+  for (const junk of ['2026-11-27:150000000\u0000x', '2026-11-27:150000000\u0000', '2026-11-27:15\u000000000000']) {
+    s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_day', ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(junk);
+    s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_month', ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(junk.replace('2026-11-27', '2026-11'));
+    assert.equal(codeOf(() => team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 7 })), 'spend_unreadable', JSON.stringify(junk));
+    assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], [junk, junk.replace('2026-11-27', '2026-11')], `${JSON.stringify(junk)}: nothing written`);
+  }
+  s.close();
+});
+
+test('T28 fix round 3 (Codex 2): a counter that holds a value that is not a counter (a stray character after the current month\'s total, set by hand) is refused whole (spend_unreadable): neither counter is written, never restarted at micro; an empty or another period\'s counter still starts at micro', () => {
+  const { s, team } = teamHarness();
+  const force = (key, v) => s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES (?, ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, v);
+  const add = () => team.addBrainSpend({ day: '2026-12-03', month: '2026-12', micro: 170_340, by: 'system' });
+  for (const [label, key, junk] of [
+    ['month, a stray character', 'brain_usd_month', '2026-12:40100000x'],
+    ['month, a space', 'brain_usd_month', '2026-12:40100000 '],
+    ['month, 16 digits', 'brain_usd_month', '2026-12:1234567890123456'],
+    ['month, a day shape', 'brain_usd_month', '2026-12-03:5'],
+    ['day, a stray character', 'brain_usd_day', '2026-12-03:9x'],
+    ['day, no digits', 'brain_usd_day', '2026-12-03:'],
+    ['day, junk', 'brain_usd_day', 'junk'],
+  ]) {
+    force('brain_usd_day', '2026-12-03:1000');
+    force('brain_usd_month', '2026-12:2000');
+    force(key, junk);
+    const before = [team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')];
+    assert.equal(codeOf(add), 'spend_unreadable', label);
+    assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], before, `${label}: nothing written, the value stays`);
+  }
+  // An empty counter, another period's counter, or none: the period starts at micro, as before.
+  force('brain_usd_day', '');
+  force('brain_usd_month', '2026-11:40100000');
+  assert.deepEqual(add(), { dayMicro: 170_340, monthMicro: 170_340 });
+  s.db.prepare("DELETE FROM settings WHERE key IN ('brain_usd_day', 'brain_usd_month')").run();
+  assert.deepEqual(add(), { dayMicro: 170_340, monthMicro: 170_340 });
+  s.close();
+});
+
+test('T28 fix round 3 (Codex 1): setSettingWith writes the setting and runs its step in ONE transaction: both stay when the step answers true, neither when it answers false, throws, or the write is refused; refused inside another transaction', () => {
+  const { s, team } = teamHarness();
+  const notes = () => s.db.prepare("SELECT COUNT(*) AS n FROM owner_notes WHERE dedupe_key LIKE 'test:%'").get().n;
+  const note = (k) => { s.db.prepare("INSERT INTO owner_notes (note_id, kind, dedupe_key, due_ts, status, meta, created, updated) VALUES (?, 'alert', ?, 1, 'queued', '{}', 1, 1)").run(`NOTE-${k}`, `test:${k}`); };
+  team.setSetting('brain_month_alerted', '2026-12:80');
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('a'); return true; }, { by: 'system' }), true);
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:100');
+  assert.equal(notes(), 1, 'the step\'s own write stays too');
+  team.setSetting('brain_month_alerted', '2026-12:80');
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('b'); return false; }), false, 'the step answered false');
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80', 'false: the write is rolled back');
+  assert.equal(notes(), 1, 'false: the step\'s own write is rolled back');
+  assert.throws(() => team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('c'); throw new Error('the sink broke'); }), /the sink broke/);
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80', 'a throw: the write is rolled back');
+  assert.equal(notes(), 1);
+  s.db.exec(`CREATE TRIGGER refuse_marker BEFORE UPDATE ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+  let ran = false;
+  assert.throws(() => team.setSettingWith('brain_month_alerted', '2026-12:100', () => { ran = true; return true; }), /database or disk is full/);
+  assert.equal(ran, false, 'a refused write never runs the step');
+  s.db.exec('DROP TRIGGER refuse_marker');
+  assert.equal(codeOf(() => team.setSettingWith('brain_month_alerted', 'yes', () => true)), 'bad_setting_value');
+  s.transaction(() => {
+    assert.equal(codeOf(() => team.setSettingWith('brain_month_alerted', '2026-12:100', () => true)), 'in_transaction');
+  });
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80');
+  s.close();
+});
+
+test('T28 fix round 4 (Codex 1): setSettingWith reads its write back: a write the store skips without an error (an update or an insert ignored) answers false, never runs the step and leaves nothing; once the store takes it, both stay', () => {
+  const { s, team } = teamHarness();
+  const notes = () => s.db.prepare("SELECT COUNT(*) AS n FROM owner_notes WHERE dedupe_key LIKE 'test:%'").get().n;
+  const note = (k) => { s.db.prepare("INSERT INTO owner_notes (note_id, kind, dedupe_key, due_ts, status, meta, created, updated) VALUES (?, 'alert', ?, 1, 'queued', '{}', 1, 1)").run(`NOTE-${k}`, `test:${k}`); };
+  team.setSetting('brain_month_alerted', '2026-12:80');
+  s.db.exec(`CREATE TRIGGER skip_marker BEFORE UPDATE ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(IGNORE); END`);
+  let ran = false;
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { ran = true; note('a'); return true; }, { by: 'system' }), false, 'the write did not take');
+  assert.equal(ran, false, 'the step never ran');
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80');
+  assert.equal(notes(), 0, 'no note without its marker');
+  s.db.exec('DROP TRIGGER skip_marker');
+  // A first write (an insert) the store skips is no write either.
+  s.db.prepare("DELETE FROM settings WHERE key = 'brain_month_alerted'").run();
+  s.db.exec(`CREATE TRIGGER skip_insert BEFORE INSERT ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(IGNORE); END`);
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('b'); return true; }), false);
+  assert.equal(notes(), 0);
+  s.db.exec('DROP TRIGGER skip_insert');
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('c'); return true; }), true, 'the store takes it: both stay');
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:100');
+  assert.equal(notes(), 1);
+  // The same value again reads back as written: the step runs.
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('d'); return true; }), true);
+  assert.equal(notes(), 2);
+  s.close();
+});
+
+test('T28 fix round 2 (Codex 2): an add that would reach the 15-digit cap in either counter is refused whole (spend_cap): neither counter is written', () => {
+  const { s, team } = teamHarness();
+  const CAP = 999_999_999_999_999;
+  for (const [label, day, month] of [
+    ['day one below the cap', `2026-11-27:${CAP - 1}`, '2026-11:1000'],
+    ['month one below the cap', '2026-11-27:1000', `2026-11:${CAP - 1}`],
+    ['both at the cap', `2026-11-27:${CAP}`, `2026-11:${CAP}`],
+  ]) {
+    team.setSetting('brain_usd_day', day);
+    team.setSetting('brain_usd_month', month);
+    assert.equal(codeOf(() => team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 170_880, by: 'system' })), 'spend_cap', label);
+    assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], [day, month], `${label}: nothing written`);
+  }
+  // Just below the cap on both: taken in full.
+  team.setSetting('brain_usd_day', `2026-11-27:${CAP - 10}`);
+  team.setSetting('brain_usd_month', `2026-11:${CAP - 10}`);
+  assert.deepEqual(team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 9 }), { dayMicro: CAP - 1, monthMicro: CAP - 1 });
+  s.close();
+});
+
+test('T28 addBrainSpend is both counters or neither: a month write the database refuses rolls the day back', () => {
+  const { s, team } = teamHarness();
+  team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 1_000 });
+  s.db.exec(`CREATE TRIGGER refuse_month BEFORE UPDATE ON settings WHEN NEW.key = 'brain_usd_month' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+  assert.throws(() => team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 500 }), /database or disk is full/);
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:1000', 'the day add was rolled back');
+  assert.equal(team.getSetting('brain_usd_month'), '2026-11:1000');
+  s.db.exec('DROP TRIGGER refuse_month');
+  assert.deepEqual(team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 500 }), { dayMicro: 1_500, monthMicro: 1_500 });
+  s.close();
+});
+
 test('the month-alert markers take \'\' or YYYY-MM with an optional :80 / :100 level', () => {
   const { s, team } = teamHarness();
   for (const key of ['brain_month_alerted', 'dana_month_alerted']) {

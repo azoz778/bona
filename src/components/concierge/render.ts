@@ -21,9 +21,6 @@ export interface ConciergeConfig {
     agent: string;
     sqm: string;
     whatsapp: string;
-    micDenied: string;
-    callFailed: string;
-    callUnsupported: string;
   };
   plurals: { bed: PluralForms; bath: PluralForms };
 }
@@ -71,7 +68,7 @@ function cardHref(card: Card, cfg: ConciergeConfig): string {
   } catch { return local; }
 }
 
-/** Inline listing card (chat `show_listing` action and the call's "mentioned properties" list). */
+/** Inline listing card (the chat's `show_listing` action). */
 export function listingCard(card: Card, cfg: ConciergeConfig): HTMLElement {
   const loc = cfg.locale;
   const title = card.title?.[loc] || card.title?.en || '';

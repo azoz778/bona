@@ -9,7 +9,8 @@
  * refused, and the brain then does not start.
  *
  * The final system message of each turn (`contextNote`) is code-made only: Riyadh time, office
- * hours, channel, whether this is the first reply in the chat, and the mode. No client text.
+ * hours, channel, whether this is the first reply in the chat, and the mode (the website's own
+ * line on route `web`, T28). No client text.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -79,6 +80,9 @@ export function riyadhTime(ms) {
   return `${DAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]} ${d.getUTCFullYear()}, ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
 }
 
+/** The website chat's mode line (T28): nobody at Bona reads it live, so neither WhatsApp line is true there. */
+export const WEB_MODE_LINE = '- Mode: you answer this website chat alone; a principal follows up later by WhatsApp or phone.';
+
 /** The last system message of a turn: code-made facts only, never client text. */
 export function contextNote({ now, route, firstReply = false, autoMode = false }) {
   return [
@@ -87,13 +91,20 @@ export function contextNote({ now, route, firstReply = false, autoMode = false }
     `- Office hours now: ${inOfficeHours(now) ? 'yes' : 'no'} (Sunday to Thursday, 10:00–19:00).`,
     `- Channel: ${CHANNEL_NAMES[route] ?? 'WhatsApp'}.`,
     `- This is your first reply in this chat: ${firstReply ? 'yes' : 'no'}.`,
-    autoMode
-      ? '- Mode: you answer this chat; Bona\'s people read it and can step in.'
-      : '- Mode: Bona\'s people also answer this chat; hand over anything beyond published facts.',
+    route === 'web'
+      ? WEB_MODE_LINE
+      : autoMode
+        ? '- Mode: you answer this chat; Bona\'s people read it and can step in.'
+        : '- Mode: Bona\'s people also answer this chat; hand over anything beyond published facts.',
   ].join('\n');
 }
 
-const FACT_KEYS = [['name', 'Name'], ['interest', 'Interest'], ['budget', 'Budget'], ['district', 'District'], ['listing_id', 'Listing'], ['stage', 'Stage'], ['timeline', 'Timeline']];
+/**
+ * The client record's fields, in this order. `page` (T28) is the website chat's page path (index.mjs, through
+ * actions.safePath): quoted data like the rest, never a system message. dana-wa never sets it, so the WhatsApp turn's
+ * bytes are unchanged.
+ */
+const FACT_KEYS = [['name', 'Name'], ['interest', 'Interest'], ['budget', 'Budget'], ['district', 'District'], ['listing_id', 'Listing'], ['stage', 'Stage'], ['timeline', 'Timeline'], ['page', 'Page']];
 
 /**
  * The client turn: the unanswered batch, then the client record as quoted data (DESIGN-brain

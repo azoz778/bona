@@ -1597,3 +1597,64 @@ test(`a PDF promise lives ${PDF_PROMISE_MS / 60_000} min (one turn and its send)
     assert.equal((await h.wa('send_brochure', { listing_id: 'BONA-W006' })).will_send, 'pdf');
   } finally { h.cleanup(); }
 });
+
+/* ---------------- T28: the website chat on the brain (source bona-web, in-process) ---------------- */
+
+const WEB_META = { locale: 'en', page: '/properties/bona-w003/', source: 'bona-web', anon_id: ANON, session_id: 'mf3k2a-7b1c', ref: 'K7Q2XR', listing_id: 'BONA-W003' };
+const webBody = (args, metadata = WEB_META) => ({ chat: { chat_id: 'web:0123456789abcdef0123456789abcdef', metadata, retell_llm_dynamic_variables: { language: 'en', locale: 'en' } }, args });
+
+test('T28: an in-process website search_properties answers exactly the HTTP row and note: no pin, no coordinates, no brochure flag', async () => {
+  const h = harness();
+  try {
+    for (const args of [{ district: 'Jeddah' }, { district: 'Al Khalidiyah' }, { district: 'Atlantis' }]) {
+      const http = await h.tools.run('search_properties', webBody(args));
+      const brain = await h.tools.run('search_properties', webBody(args), { inProcess: true, visitorPhone: null });
+      assert.equal(brain, http, JSON.stringify(args));
+      assert.doesNotMatch(brain, /"(pin|lat|lng|has_brochure)"/);
+    }
+    const none = JSON.parse(await h.tools.run('search_properties', webBody({ district: 'Atlantis' }), { inProcess: true }));
+    assert.match(none.note, /WhatsApp \+966 57 626 7694/, 'the website keeps the concierge\'s no-match note');
+  } finally { h.cleanup(); }
+});
+
+test('T28: an in-process website create_lead takes the phone from code only (extra.visitorPhone), never from the model, and says whether one is on file', async () => {
+  const h = harness();
+  h.db.upsertSession({ session_id: 'mf3k2a-7b1c', anon_id: ANON, ref: 'K7Q2XR', started: 1, last_seen: 2, pages: 2, locale: 'en', first_touch: touch(), last_touch: touch(), consent_ads: true, consent_analytics: true });
+  try {
+    const out = JSON.parse(await h.tools.run('create_lead', webBody({ name: 'Sara', phone: '+966500000099', interest: 'a villa', viewing_requested: true }), { inProcess: true, visitorPhone: '0500000011' }));
+    assert.equal(out.saved, true);
+    assert.equal(out.phone_on_file, true);
+    const lead = h.db.getLead(out.id);
+    assert.equal(lead.phone_e164, '966500000011', 'the number the visitor typed, never the one the model sent');
+    assert.equal(h.db.db.prepare("SELECT COUNT(*) n FROM leads WHERE phone_e164 = '966500000099'").get().n, 0);
+    assert.equal(lead.channel, 'concierge_chat');
+    assert.equal(lead.match_method, 'concierge');
+    assert.equal(lead.session_id, 'mf3k2a-7b1c', 'the session attribution comes from the metadata code set');
+    assert.equal(lead.ref, 'K7Q2XR');
+    assert.equal(lead.source, 'meta');
+    assert.equal(lead.name, 'Sara');
+    const raw = fs.readFileSync(path.join(h.dataDir, 'leads.jsonl'), 'utf8');
+    assert.equal(raw.includes('500000099'), false, 'the model\'s number is in no log either');
+    // A name and no typed number: saved, nothing on file.
+    const named = JSON.parse(await h.tools.run('create_lead', { ...webBody({ name: 'Huda', phone: '0500000098' }), chat: { ...webBody({}).chat, chat_id: 'web:other' } }, { inProcess: true, visitorPhone: null }));
+    assert.equal(named.saved, true);
+    assert.equal(named.phone_on_file, false);
+    assert.equal(h.db.getLead(named.id).phone_e164, null);
+    // No name and no typed number: the model's phone does not count.
+    const empty = JSON.parse(await h.tools.run('create_lead', webBody({ phone: '0500000097', interest: 'rent' }), { inProcess: true }));
+    assert.equal(empty.saved, false);
+    assert.equal(empty.reason, 'missing_contact');
+  } finally { h.cleanup(); }
+});
+
+test('T28: on the HTTP route (the Retell concierge, switch off) create_lead is main\'s, byte for byte: the phone argument, no phone_on_file', async () => {
+  const h = harness();
+  try {
+    const out = JSON.parse(await h.tools.run('create_lead', webBody({ name: 'Sara', phone: '0500000096' })));
+    assert.deepEqual(Object.keys(out).sort(), ['id', 'note', 'saved']);
+    assert.equal(h.db.getLead(out.id).phone_e164, '966500000096');
+    // A body cannot hand itself a visitorPhone: extra comes from code only.
+    const forged = JSON.parse(await h.tools.run('create_lead', { ...webBody({ name: 'Mona', phone: '0500000095' }), visitorPhone: '0500000011', chat: { ...webBody({}).chat, chat_id: 'web:forged' } }));
+    assert.equal(h.db.getLead(forged.id).phone_e164, '966500000095');
+  } finally { h.cleanup(); }
+});

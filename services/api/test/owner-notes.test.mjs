@@ -2211,3 +2211,56 @@ test("without ledger: true (index.mjs today) it is today's path: every form note
     db.close();
   }
 });
+
+test('T28 fix round 4 (Codex 4): the brain_meter alert is one note a Riyadh day in the ledger itself: an hour later (a restarted brain) is a duplicate, after Riyadh midnight it goes again; one dropped while owner notes were off is queued again once they are on', () => {
+  const h = harness();
+  const meterRows = () => h.rows().filter((r) => r.dedupe_key.startsWith('al:brain_meter:')).map((r) => [r.dedupe_key, r.status]);
+  assert.deepEqual(h.notes.alert('brain_meter', {}), { queued: true });
+  h.at(NOW + HOUR);
+  assert.deepEqual(h.notes.alert('brain_meter', {}), { queued: false, reason: 'duplicate' }, 'an hour later, the same Riyadh day');
+  h.at(NOW + 14 * HOUR - MIN); // 23:59 Riyadh
+  assert.deepEqual(h.notes.alert('brain_meter', {}), { queued: false, reason: 'duplicate' });
+  assert.deepEqual(meterRows(), [['al:brain_meter:2026-11-29', 'queued']], 'one note that day');
+  h.at(NOW + 14 * HOUR); // 00:00 Riyadh, the next day
+  assert.deepEqual(h.notes.alert('brain_meter', {}), { queued: true }, 'the next day: again');
+  assert.deepEqual(meterRows().map(([k]) => k), ['al:brain_meter:2026-11-29', 'al:brain_meter:2026-11-30']);
+  // Dropped while owner notes were off: queued again once they are on, the same day, once.
+  const d = harness();
+  d.team.setSetting('owner_notes', '0');
+  assert.deepEqual(d.notes.alert('brain_meter', {}), { queued: false, reason: 'dropped' });
+  d.at(NOW + HOUR);
+  assert.deepEqual(d.notes.alert('brain_meter', {}), { queued: false, reason: 'duplicate' }, 'still off: nothing');
+  assert.equal(d.row('al:brain_meter:2026-11-29').status, 'dropped');
+  d.team.setSetting('owner_notes', '1');
+  d.at(NOW + 2 * HOUR);
+  assert.deepEqual(d.notes.alert('brain_meter', {}), { queued: true }, 'on again: the day\'s note is queued');
+  const row = d.row('al:brain_meter:2026-11-29');
+  assert.equal(row.status, 'queued');
+  assert.equal(row.due_ts, NOW + 2 * HOUR);
+  assert.deepEqual(row.meta, { alert: 'brain_meter', since: NOW + 2 * HOUR }, 'due from now, not from when it was dropped');
+  assert.deepEqual(d.notes.alert('brain_meter', {}), { queued: false, reason: 'duplicate' }, 'once');
+  // Any other alert still dedupes by the hour.
+  assert.deepEqual(h.notes.alert('brain_bug', {}), { queued: true });
+  h.at(NOW + 15 * HOUR);
+  assert.deepEqual(h.notes.alert('brain_bug', {}), { queued: true });
+});
+
+test('T28 fix round 5 (Codex r4 Medium): a brain_meter note queued, then dropped by the next pass because the owner paused his notes before it went, is queued again by the next alert once they are on, and goes out exactly once that Riyadh day', async () => {
+  const h = harness();
+  assert.deepEqual(h.notes.alert('brain_meter', {}), { queued: true });
+  h.team.setSetting('owner_notes', '0');
+  await h.notes.tick();
+  assert.equal(h.row('al:brain_meter:2026-11-29').status, 'dropped', 'paused before it went: dropped');
+  assert.equal(h.sent.length, 0);
+  h.team.setSetting('owner_notes', '1');
+  h.at(NOW + HOUR);
+  assert.deepEqual(h.notes.alert('brain_meter', {}), { queued: true }, 'asked again (the next refused website turn): queued again');
+  await h.notes.tick();
+  assert.equal(h.row('al:brain_meter:2026-11-29').status, 'sent');
+  assert.equal(h.sent.length, 1, 'the owner gets it');
+  assert.match(h.sent[0], /spend counter/);
+  h.at(NOW + 2 * HOUR);
+  assert.deepEqual(h.notes.alert('brain_meter', {}), { queued: false, reason: 'duplicate' }, 'gone: not again that day');
+  await h.notes.tick();
+  assert.equal(h.sent.length, 1, 'exactly once');
+});

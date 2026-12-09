@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { loadConfig, redacted, siteDefaults, SITE_FILE } from '../lib/config.mjs';
+import { loadConfig, redacted, siteDefaults, siteNumbers, SITE_FILE } from '../lib/config.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
 
 /** A throwaway site.json with whatever shape the test needs. */
@@ -234,4 +234,31 @@ test('redacted() prints the brain knobs and the warm-up anchor, which are not se
   assert.equal(r.waLinkedAt, Date.UTC(2026, 10, 26, 2, 25));
   assert.equal(r.danaTurnsMonthAlert, 1500);
   assert.deepEqual(r.waPersonalInstances, ['abdulaziz-personal']);
+});
+
+/* ---------------- T28: the website chat's switch (PR-W lands inert) ---------------- */
+
+test('BONA_WEB_CHAT_BRAIN (T28): only an exact "1" puts the website chat on the brain; unset or anything else is off', () => {
+  assert.equal(cfgOf({}).webChatBrain, false, 'unset: today\'s Retell path, byte for byte');
+  assert.equal(cfgOf({ BONA_WEB_CHAT_BRAIN: '1' }).webChatBrain, true);
+  for (const v of ['', '0', 'true', 'TRUE', 'yes', 'on', ' 1', '1 ', '01', '2', 'one']) {
+    assert.equal(cfgOf({ BONA_WEB_CHAT_BRAIN: v }).webChatBrain, false, JSON.stringify(v));
+  }
+  assert.equal(redacted(cfgOf({ BONA_WEB_CHAT_BRAIN: '1' })).webChatBrain, true, 'redacted() says whether it is on (not a secret)');
+  assert.equal(redacted(cfgOf({})).webChatBrain, false);
+});
+
+test('siteNumbers() (T28 r1, r2): Bona\'s own numbers from site.json (phone, WhatsApp, the licensed advertiser\'s phone) as E.164 digits; the literal only when the file says none', () => {
+  assert.deepEqual(siteNumbers(), ['966576267694', '966593296933'], 'the repo\'s own site.json: Bona\'s number and the licensed advertiser\'s (T28 r2)');
+  const { file, cleanup } = siteFile({ phone: { e164: '+966 12 000 0001' }, whatsapp: { e164: '+966500000002', wa: '966500000002' } });
+  assert.deepEqual(siteNumbers(file), ['966120000001', '966500000002']);
+  cleanup();
+  // T28 r2 (Claude note): the licensed advertiser's number (site.json advertiser.phone, on social posts) is Bona's too.
+  const adv = siteFile({ phone: { e164: '+966120000001' }, whatsapp: { e164: '+966120000001' }, advertiser: { phone: '+966 50 000 0003' } });
+  assert.deepEqual(siteNumbers(adv.file), ['966120000001', '966500000003']);
+  adv.cleanup();
+  const empty = siteFile({ url: 'https://example.test/' });
+  assert.deepEqual(siteNumbers(empty.file), ['966576267694']);
+  empty.cleanup();
+  assert.deepEqual(siteNumbers('/nonexistent/site.json'), ['966576267694']);
 });

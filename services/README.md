@@ -49,6 +49,93 @@ for the read-only WhatsApp loop that turns a `Ref` code into a lead with its cam
 (§10). The owner dashboard (`/dashboard`, `/v1/admin/*`) builds on the same store and
 arrives in its own workstream.
 
+### The website chat on the brain (PLAN T28, `BONA_WEB_CHAT_BRAIN=1`)
+
+The site's chat can run on Bona's own AI service (`lib/brain.mjs`, route `web`, the same one WhatsApp uses) instead
+of Retell. It is off until `BONA_WEB_CHAT_BRAIN=1` is in `bona-vps.env` (exactly `1`; anything else is off), so the
+code merges inert; with the switch off the chat routes are the Retell path above, byte for byte.
+
+- **Session** (`/v1/chat/session`): no Retell call. One `chats` unit of the day's budget (shared with Dana's legacy
+  Retell sessions), the nameless greeting, a session in memory (ends after 2 h without a message; 40 turns) whose chat
+  id is `web:<sid>`. A brain
+  that is not configured (no `~/.secrets/bona-brain.env`) answers `503 not_provisioned` and gives the unit back.
+- **Message** (`/v1/chat/message`): one `brain.turn({ route:'web' })` with the session's own history, the page path
+  (only a path the site has, as quoted data), the five website tools (`search_properties`, `show_property`,
+  `listing_details`, `search_units`, `create_lead`) and a 25 s deadline (the widget waits 30 s). The answer goes
+  through `lib/actions.mjs` as Retell's did (cards, `[[navigate:…]]`, `[[whatsapp:…]]`). One message at a time
+  (`429 busy`); every brain failure is `503 ai_unavailable`; a reply the guard or the model refused is one fixed line
+  with a WhatsApp button. A message is cut to 2,000 characters after its masks are read on the whole of it
+  (`clipWhole`): a phone, an email or an IBAN across the cut is kept whole when it ends within 2,200 characters (so it
+  is masked, and kept for `create_lead`), a longer run is cut off before it; no piece of one reaches the model in
+  clear. A message that is one such long run from its start is `413 message_too_long` (nothing counted).
+- **WhatsApp's health is not the website's**: the website's 25 s turn cannot always reach the backup model, so a
+  website turn that times out, or fails before every model was tried, never counts toward the brain's shared breaker
+  or `/health`'s `dana.brainOk`, and as the breaker's half-open trial it only frees the trial. Quota and auth still
+  hold for everyone, and a website turn on which both models fail counts as a WhatsApp one does.
+- **The visitor's phone**: the model never sees it (`minimise()` turns it into `[phone]`); `phonesIn()` keeps the
+  number the visitor typed on the session (the last one, never one of Bona's own numbers from `site.json`: its phone,
+  its WhatsApp, the licensed advertiser's phone), and `create_lead`
+  takes it from code (`extra.visitorPhone`) only.
+- **Money** (owner, 7 Dec 2026): the website counts every message at its maximum cost and never gives any of it back.
+  Each request a website message sends (a reply that needs a tool round sends two or more) is counted at the most it
+  can cost (every byte of the request as an uncached input token, plus 2,000 framing tokens, plus its output cap:
+  about $0.10-0.17 today) in the spend counters (`brain_usd_day` / `brain_usd_month`) BEFORE it is sent, with the
+  store's atomic add (`value = value + most` in one SQL transaction, both counters or neither, so no stale read can
+  undo it). Whatever comes back (an answer, an error, nothing, a usage of any size) changes nothing: the provider's
+  usage goes to the journal only (`brain.call {route:"web", inTok, cachedTok, outTok, reasoningTok}`, the fields
+  WhatsApp's lines have), and the `brain.turn` line's `usd` is what the turn counted, a failed turn's too (an add that
+  committed and then threw included, also across a Riyadh midnight). An add the store refuses, or
+  whose outcome is unknown, sends nothing (`503 ai_unavailable`, a `brain.meter_failed {kind:"write"}` line; a commit
+  stays counted). The website stops at half of the brain's day or month $ stop on these counted values (`503
+  ai_unavailable`, one `chat.web_share` journal line a day), checked before every request, so WhatsApp keeps the
+  other half: at the current stops ($20 a day, $300 a month) that is about 60-100 website messages a day and
+  900-1,500 a month. The month alert ($40, 80% and 100%) and the stops read the counted values too, so they may fire
+  on counted spend before the bill gets there, never after it. One request in flight at a Riyadh midnight (or month
+  end) counts in the day (or month) it was sent in. WhatsApp and email count what each answer's usage says, as
+  before.
+  An add that answers without both totals, or whose totals reach the counter's 15-digit cap, counts as a refusal
+  (nothing is sent); a model the price table does not list has no real maximum, so the website never sends it
+  (`brain.meter_failed {kind:"price"}`); a month alert already due goes out on the next website turn even after a save
+  error or a restart. **Accepted limit (owner, 7 Dec 2026):** WhatsApp's and email's own spend write
+  (`flushSpend`) is an absolute write of `<period>:<total>` from its own read, and is unchanged. bona-api is one
+  process with one synchronous SQLite connection, so a stale read cannot sit between a read and a write; a second
+  process or connection writing the same counters could undo a website charge. Revisit if that ever changes.
+- **Restart**: nothing to restore. A request in flight is already in the counters at its most, so a restart or a
+  crash (the shutdown exits after 5 s and may cut requests OpenAI still bills) leaves it counted once, in its own day
+  and month.
+- **Ending**: `/v1/chat/end` while a reply runs ends the chat right after that reply (its lead keeps the phone, its
+  transcript the last exchange).
+- **No web call**: with the switch on, `/v1/call/token` answers `503 not_provisioned` (the site's Call tab is a
+  `tel:` link).
+- **Alerts**: with the switch on the brain counts as in use, so an outage alert reaches the owner (note and push).
+- **Transcript**: `chats.jsonl` gets one line per finished chat (`engine:"brain"`, §8 data files). A message that got
+  no answer (`503`) stays in the transcript, and in the history the next turn sends. Sent again as it was (the widget's
+  "Try again"), it is one message: the history and the transcript keep it once.
+- **Month alert**: a month alert that is due also goes out on a website message the website's spend limit refuses
+  (the handler asks the brain first, `webAlert`). The website path writes the alert marker and queues the owner note in
+  ONE SQLite transaction (`team.setSettingWith`): a note the ledger did not queue (an error, or `{ queued: false }`:
+  an insert that changed nothing, a duplicate, owner notes off), a marker write the store refused or ignored (it is
+  read back), or a crash between the two leaves neither, so the next website message sends it again. WhatsApp's own save path
+  (`monthAlert` after `flushSpend`) still sets the marker before the note is queued: a failed queue there loses that
+  alert (already so on main; to fix in its own PR).
+- **A counter that is not a counter**: a `brain_usd_day` / `brain_usd_month` value that is neither empty nor
+  `<period>:<digits>` (set by hand, or damaged) is never read as zero and never written over by the website: every
+  website message is refused (`503`, `brain.meter_failed {kind:"value"}`), every website request checks it before
+  anything is saved (so a WhatsApp charge left unsaved is never written over it by a website round either), the store's
+  add refuses it too (`spend_unreadable`), and the owner gets a `brain_meter` note once a Riyadh day until the value is
+  fixed by hand (the ledger keys it by the day, so a restart queues no second one; every refused message asks the
+  ledger, so a note dropped while owner notes were paused is queued again once they are on).
+  WhatsApp's and email's own save (`flushSpend`, unchanged from main) still reads such a value as 0 and writes its own
+  total over it on its next charge.
+- **Counter cap**: an add that would bring the day or the month counter to 999,999,999,999,999 micro-USD is refused whole
+  (`spend_cap`): neither counter is charged and nothing is sent.
+- **Before the website chat is switched on** (owner list, 7 Dec; PR-D3 is the planned privacy PR):
+  1. The privacy notice (`src/data/privacy.json`, both languages) still says website messages and voice go to Retell.
+     With the switch on, the chat text goes to OpenAI directly and the browser voice control is gone: rewrite the
+     notice before the switch (PR-D3).
+  2. The VPS listing inventory has no Pages publication filter.
+  3. The reply guard passes bare amounts under 100,000.
+
 ---
 
 ## 2. HTTP contract
@@ -70,6 +157,7 @@ DNS points at this API's tunnel for exactly that reason; see `BONA_LEGACY_HOSTS`
 | `POST /v1/chat/session` | `{ locale, page?, attr? }` → `{ sessionId, greeting }` |
 | `POST /v1/chat/message` | `{ sessionId, text, locale?, page? }` → `{ messages, actions, leadCaptured? }` |
 | `POST /v1/chat/end` | `{ sessionId }` → `{ ok: true }` |
+| | The three chat routes run on Retell by default. With `BONA_WEB_CHAT_BRAIN=1` (PLAN T28) they run on the brain instead (route `web`, see "The website chat on the brain" below): same bodies and answers, plus `429 { error:"busy" }` (a message of the session is still being answered) and `503 { error:"ai_unavailable" }` (the brain did not answer; the widget shows its offline card) |
 | `POST /v1/call/token` | `{ locale, page?, attr? }` → `{ accessToken, callId }` |
 | `GET /v1/call/:callId/context` | → `{ listings: Card[], updatedAt }` |
 | `POST /v1/tools/<name>` | Retell custom tool (`X-Bona-Token:`) → a JSON string result |
@@ -353,6 +441,7 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_BRAIN_MODEL` / `_BACKUP_MODEL` / `_CLASSIFY_MODEL` | `gpt-5.6-sol` / `gpt-6.1-terra` / `gpt-6.1-terra` | the AI service's models; a value that is not a plain model id is the default |
 | `BONA_BRAIN_BACKUP_MODE` | `answer` | `answer` or `handover` (the backup is never called); any other value is `handover` |
 | `BONA_BRAIN_MONTH_ALERT_USD` / `_DAY_STOP_USD` / `_MONTH_STOP_USD` | `40` / `20` / `300` | the month check-in alert and the runaway stops, in $; a value that is not a plain positive number is the default |
+| `BONA_WEB_CHAT_BRAIN` | unset | `1` (exactly) puts the website chat on the brain (PLAN T28); unset or anything else keeps the Retell chat path. Written to `bona-vps.env` only with the owner's OK; rollback = remove the line and restart |
 
 Inventory resolution order: `BONA_INVENTORY_FILE` → `$BONA_REPO/src/data/listings.json`
 → the checkout the service is running from. The file's mtime is checked with one cheap
@@ -668,7 +757,7 @@ Data files under `~/bona-data` (owner-only, mode 0600):
 |---|---|
 | `bona.db` (+ `-wal`, `-shm`) | the SQLite store: sessions, events, leads, touchpoints, stage history, WhatsApp poller cursor, ad spend, fan-out queue, dashboard logins, the WhatsApp inbox (transcripts, outbox, read marks, gaps). Migrations run on start (`PRAGMA user_version`). Back it up with `sqlite3 bona.db ".backup …"`, not `cp`, while the service runs |
 | `leads.jsonl` | the append-only raw log: one line per **new** lead, same `id` as the store's `lead_id`. Imported into `bona.db` once at startup (`import.legacy` in the log; a rerun is a no-op) |
-| `calls.jsonl`, `chats.jsonl` | Retell webhook events and transcripts, one line per finished conversation |
+| `calls.jsonl`, `chats.jsonl` | Retell webhook events and transcripts, one line per finished conversation. A website chat on the brain (`BONA_WEB_CHAT_BRAIN=1`) writes one `chats.jsonl` line when it ends, expires or is trimmed: `{ ts, sessionId, chatId:"web:<sid>", engine:"brain", end:"end"\|"expired"\|"trim", locale, turns, leadCaptured, page, transcript }` (the transcript at most 20,000 characters) |
 
 - **Dana down, site shows the WhatsApp fallback** → `ssh hermes-vps sudo systemctl status bona-api cloudflared-bona`; `ssh hermes-vps sudo journalctl -u bona-api -n 50`. Uptime Kuma #25 (`api.bona-real-estate.com/health`, keyword `"retell":"ok"`) pages Telegram after ~3 minutes. If the VPS itself is gone: the PC twin is locked since the WhatsApp move, so `bash services/deploy/vps/rollback.sh` on the PC refuses; only with the owner, unlock it and give it its WhatsApp drop-in, and the script then restores the previous setup in about a minute (§6, "The PC `bona-api` twin since the WhatsApp move"; it says what is missing until then). Undoing the WhatsApp move itself is the VPS env alone (cutover runbook R1).
 - **Inventory stale after an intake publish** → `ssh hermes-vps sudo systemctl list-timers bona-repo-sync.timer` and `ssh hermes-vps sudo journalctl -u bona-repo-sync -n 5`; the API re-reads `listings.json` within 30 s of the pull.

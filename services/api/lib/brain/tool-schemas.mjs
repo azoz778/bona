@@ -7,8 +7,14 @@
  * Retell agent until T27. PR-B4 (T13) added the six new tools (listing_details, viewing_slots,
  * book_viewing, send_brochure, send_location, save_needs), request_human's `kind`, the reworded
  * request_human / search_units descriptions and the `mail` list; T22 adds the email source
- * guard and the prompt's "## On email" section, T28 the `web` route. A route with no list (or
- * no prompt section) offers nothing, and the brain answers such a turn `off`.
+ * guard and the prompt's "## On email" section. T28 (PR-W) adds the `web` route: the website
+ * chat's five tools, show_property and create_lead copied from provision.mjs `toolsPayload`
+ * without the Retell-only fields and the voice wording. Its create_lead has no `phone`:
+ * minimise() masks every phone shape as [phone] before any provider call, so the model never
+ * holds the number; index.mjs hands the number the visitor typed to the handler as code-only
+ * `extra.visitorPhone`. A route with no list (or no prompt section) offers nothing, and the
+ * brain answers such a turn `off`. The `wa` and `mail` lists and their schemas are unchanged
+ * (tool-schemas.test.mjs pins their bytes).
  *
  * The schemas are written in plain JSON Schema (optional = not in `required`). `toolsFor` turns
  * them into OpenAI strict functions: every property required, an optional one nullable, no
@@ -121,6 +127,43 @@ export const TOOL_SCHEMAS = Object.freeze({
       required: [],
     },
   },
+  // T28: the website chat only (provision.mjs toolsPayload's show_property, unchanged).
+  show_property: {
+    description:
+      'Put one specific property on the visitor’s screen. Call this every time you name a property, using the id (e.g. BONA-005) or slug returned by search_properties. Call it once per property.',
+    parameters: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Listing id from search_properties, e.g. BONA-005.' },
+        slug: { type: 'string', description: 'Listing slug from search_properties, if the id is not to hand.' },
+      },
+      required: [],
+    },
+  },
+  // T28: the website chat only. provision.mjs toolsPayload's create_lead without `phone` and without the voice line
+  // ("Confirm the phone number back to them once"): the number the visitor typed is attached by code, never by the model.
+  create_lead: {
+    description:
+      'Register the visitor as an enquiry for Bona. Call this as soon as they give a name or phone number, ask for a viewing, or ask to speak to someone. A phone number the visitor typed reaches you as [phone]: the system has kept it and attaches it to the enquiry, so never ask for it again and never write it out.',
+    parameters: {
+      type: 'object',
+      properties: {
+        name: { type: 'string', description: 'How the visitor introduced themselves.' },
+        interest: { type: 'string', description: 'What they want: buy a villa in Al Shati, rent an apartment, sell their home, book a viewing…' },
+        budget: { type: 'string', description: 'Budget exactly as they said it — never a number you inferred.' },
+        timeline: { type: 'string', description: 'When they want to move or transact.' },
+        property_type: { type: 'string', description: 'The property type they stated.' },
+        financing: { type: 'string', description: 'Optional; only if the visitor raised financing.' },
+        no_match: { type: 'boolean', description: 'No current inventory match; Abdulaziz should help source externally.' },
+        viewing_requested: { type: 'boolean', description: 'They asked to view; never a confirmed booking.' },
+        district: { type: 'string', description: 'Preferred area.' },
+        listing_id: { type: 'string', description: 'Listing id they asked about, if any.' },
+        notes: { type: 'string', description: 'Anything else worth passing to the principal.' },
+        language: { type: 'string', enum: ['ar', 'en'], description: 'Language to reply in.' },
+      },
+      required: [],
+    },
+  },
   // PR-B4: `kind` (DESIGN §4.3; dana-wa reads it from the raw call, §4.2) and no "see or visit": viewings are booked.
   request_human: {
     description:
@@ -150,11 +193,14 @@ export const TOOL_SCHEMAS = Object.freeze({
 /**
  * What each route offers, in this order (PLAN T13 test 3). `mail` is the email reply's list (no booking, no brochure
  * or location: DESIGN §9.2 step 10); the brain answers a `mail` turn only once prompts/assistant.md has its
- * "## On email" section (T22), and nothing calls it before then. `web` (T28) has none yet.
+ * "## On email" section (T22), and nothing calls it before then. `web` (T28, PLAN T28 PR-W) is the website chat's:
+ * the Retell concierge's four tools plus listing_details; no booking, brochure, location, needs or hand-over tool
+ * (on the website the hand-over is create_lead plus the WhatsApp offer, as the Retell concierge did).
  */
 export const ROUTE_TOOLS = Object.freeze({
   wa: Object.freeze(['search_properties', 'search_units', 'listing_details', 'viewing_slots', 'book_viewing', 'send_brochure', 'send_location', 'save_needs', 'request_human']),
   mail: Object.freeze(['search_properties', 'search_units', 'listing_details', 'save_needs', 'request_human']),
+  web: Object.freeze(['search_properties', 'show_property', 'listing_details', 'search_units', 'create_lead']),
 });
 
 export const routeToolNames = (route) => [...(Object.hasOwn(ROUTE_TOOLS, route) ? ROUTE_TOOLS[route] : [])];

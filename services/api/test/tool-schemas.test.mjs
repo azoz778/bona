@@ -8,6 +8,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import { TOOL_SCHEMAS, ROUTE_TOOLS, toolsFor, routeToolNames, schemaArgNames } from '../lib/brain/tool-schemas.mjs';
 import { TOOL_NAMES } from '../lib/tools.mjs';
 import { loadPrompts, systemPrompt } from '../lib/brain/prompt.mjs';
@@ -15,29 +16,33 @@ import { identity } from '../lib/persona.mjs';
 
 const WA = ['search_properties', 'search_units', 'listing_details', 'viewing_slots', 'book_viewing', 'send_brochure', 'send_location', 'save_needs', 'request_human'];
 const MAIL = ['search_properties', 'search_units', 'listing_details', 'save_needs', 'request_human'];
+/** T28 (PLAN T28 PR-W): the website chat's five tools, the Retell concierge's four plus listing_details. */
+const WEB = ['search_properties', 'show_property', 'listing_details', 'search_units', 'create_lead'];
 const NEW = ['listing_details', 'viewing_slots', 'book_viewing', 'send_brochure', 'send_location', 'save_needs'];
 const KINDS = ['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion'];
 const RETELL_ONLY = ['"url"', '"headers"', 'timeout_ms', 'speak_', 'execution_message', 'X-Bona-Token'];
 
-test('the WhatsApp route offers exactly the nine tools; the email route the five read-and-save ones; web nothing yet (T28)', () => {
+test('the WhatsApp route offers exactly the nine tools; the email route the five read-and-save ones; the website the five of T28', () => {
   assert.deepEqual(routeToolNames('wa'), WA);
   assert.deepEqual(toolsFor('wa').map((t) => t.function.name), WA);
   assert.deepEqual(routeToolNames('mail'), MAIL);
   assert.deepEqual(toolsFor('mail').map((t) => t.function.name), MAIL);
-  assert.deepEqual(routeToolNames('web'), []);
-  assert.deepEqual(toolsFor('web'), []);
+  assert.deepEqual(routeToolNames('web'), WEB);
+  assert.deepEqual(toolsFor('web').map((t) => t.function.name), WEB);
   assert.deepEqual(routeToolNames('sms'), []);
-  assert.deepEqual(Object.keys(ROUTE_TOOLS).sort(), ['mail', 'wa']);
-  assert.deepEqual(Object.keys(TOOL_SCHEMAS).sort(), [...WA].sort(), 'one schema per offered tool, nothing else');
+  assert.deepEqual(Object.keys(ROUTE_TOOLS).sort(), ['mail', 'wa', 'web']);
+  assert.deepEqual(Object.keys(TOOL_SCHEMAS).sort(), [...new Set([...WA, ...WEB])].sort(), 'one schema per offered tool, nothing else');
   for (const n of NEW) assert.ok(TOOL_NAMES.includes(n), `${n} has a handler name (TOOL_NAMES)`);
-  // The handler map has create_lead and show_property too: never offered to the brain.
+  // create_lead and show_property are the website's only (the panel shows cards; the chat is no lead on WhatsApp or email).
   for (const n of ['create_lead', 'show_property']) assert.equal(WA.includes(n) || MAIL.includes(n), false, n);
+  for (const n of ['viewing_slots', 'book_viewing', 'send_brochure', 'send_location', 'save_needs', 'request_human']) assert.equal(WEB.includes(n), false, `${n}: not on the website`);
+  assert.deepEqual(toolsFor('web', ['create_lead', 'book_viewing', 'request_human']).map((t) => t.function.name), ['create_lead'], 'no booking or hand-over tool on the website');
   assert.deepEqual(toolsFor('wa', ['search_properties', 'create_lead', 'show_property']).map((t) => t.function.name), ['search_properties'], 'only offered and known');
   assert.deepEqual(toolsFor('mail', ['book_viewing', 'save_needs']).map((t) => t.function.name), ['save_needs'], 'no booking by email');
 });
 
 test('every schema is a strict function: every property required, optional ones nullable, no additional properties, keys sorted, no Retell-only field', () => {
-  for (const route of ['wa', 'mail']) {
+  for (const route of ['wa', 'mail', 'web']) {
     for (const tool of toolsFor(route)) {
       const name = tool.function.name;
       const src = TOOL_SCHEMAS[name].parameters;
@@ -108,6 +113,40 @@ test('no schema text names the assistant or promises a confirmed booking', () =>
   assert.doesNotMatch(all, /(?<![\p{L}])(?:dana|دانة)(?![\p{L}])/iu);
   assert.match(TOOL_SCHEMAS.book_viewing.description, /never (?:say|state)[^.]*(?:booked|confirmed)/i);
   assert.match(TOOL_SCHEMAS.book_viewing.description, /the system sends the confirmation/i);
+});
+
+/* ---------------- T28: the website route (PR-W) ---------------- */
+
+const sha = (s) => createHash('sha256').update(s).digest('hex');
+
+test('T28: the WhatsApp and email offers are byte for byte what main sent (no eval re-run: the pins are main 4a14e35\'s)', () => {
+  assert.equal(sha(JSON.stringify(toolsFor('wa'))), '9a86ab17cb5f13429c95c74fcd7ae7e95d09c33ecc6662fab1c5b54074fa539f');
+  assert.equal(sha(JSON.stringify(toolsFor('mail'))), '0637c451c54a67ccc6a042eb88ad0b8ce256173e5450e6710b8f93df132adcf7');
+});
+
+test('T28: create_lead on the website has no phone (minimise masks it before OpenAI; code attaches the typed number) and show_property takes an id or a slug', () => {
+  const props = (n) => Object.keys(TOOL_SCHEMAS[n].parameters.properties).sort();
+  const req = (n) => [...(TOOL_SCHEMAS[n].parameters.required ?? [])].sort();
+  assert.deepEqual(props('create_lead'), ['budget', 'district', 'financing', 'interest', 'language', 'listing_id', 'name', 'no_match', 'notes', 'property_type', 'timeline', 'viewing_requested']);
+  assert.deepEqual(req('create_lead'), [], 'a name or a typed number: neither alone is required');
+  for (const k of ['phone', 'phone_number', 'mobile']) assert.equal(k in TOOL_SCHEMAS.create_lead.parameters.properties, false, k);
+  assert.deepEqual(TOOL_SCHEMAS.create_lead.parameters.properties.language.enum, ['ar', 'en']);
+  for (const k of ['no_match', 'viewing_requested']) assert.equal(TOOL_SCHEMAS.create_lead.parameters.properties[k].type, 'boolean', k);
+  assert.match(TOOL_SCHEMAS.create_lead.description, /\[phone\]/, 'the model learns what [phone] means');
+  assert.match(TOOL_SCHEMAS.create_lead.description, /never (?:ask for it again|write it out)/i);
+  assert.doesNotMatch(TOOL_SCHEMAS.create_lead.description, /confirm the phone number|digit by digit|on a call/i, 'no voice wording');
+  assert.deepEqual(props('show_property'), ['id', 'slug']);
+  assert.deepEqual(req('show_property'), []);
+  assert.match(TOOL_SCHEMAS.show_property.description, /every time you name a/i);
+  const web = toolsFor('web');
+  const cl = web.find((t) => t.function.name === 'create_lead').function.parameters;
+  assert.equal(cl.additionalProperties, false);
+  assert.deepEqual(cl.required, Object.keys(cl.properties), 'strict: every property listed, optional ones nullable');
+  assert.deepEqual(cl.properties.language.enum, ['ar', 'en', null]);
+  assert.deepEqual(cl.properties.no_match.type, ['boolean', 'null']);
+  const json = JSON.stringify(web);
+  for (const f of RETELL_ONLY) assert.equal(json.includes(f), false, `web: no ${f}`);
+  assert.equal(json.includes('"phone"'), false, 'no phone argument anywhere on the website');
 });
 
 /* ---------------- the prompt (PLAN T13 test 4; DESIGN §4.4) ---------------- */
