@@ -908,7 +908,7 @@ test('T28 fix round 3 (Codex 1): the website month alert writes its marker and q
   disk.close();
 });
 
-test('T28 fix round 3 (Codex 2): a spend counter with a value that is not a counter (a stray character after the month\'s $40.10) is never read as zero or written over: the website turn is refused (budget) before anything is sent or counted, the value stays, and the owner is told once a day (brain_meter)', async () => {
+test('T28 fix round 3 (Codex 2): a spend counter with a value that is not a counter (a stray character after the month\'s $40.10) is never read as zero or written over: the website turn is refused (budget) before anything is sent or counted, the value stays, and the owner is told (brain_meter: every refused turn asks the ledger, which keeps one note a day, fix round 5)', async () => {
   const h = harness({ env: { BONA_BRAIN_MONTH_ALERT_USD: '40', BONA_BRAIN_MONTH_STOP_USD: '80' }, script: [reply('Here is one home.'), reply('Here is one home.')] });
   h.team.setSetting('brain_month_alerted', '2026-11:80');
   const junk = '2026-11:40100000x';
@@ -920,11 +920,13 @@ test('T28 fix round 3 (Codex 2): a spend counter with a value that is not a coun
   assert.deepEqual(h.logs.filter((e) => e.evt === 'brain.meter_failed'), [{ level: 'error', evt: 'brain.meter_failed', kind: 'value' }]);
   assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
   assert.equal(h.calls.length, 0);
-  assert.equal(h.alerts.length, 1, 'once a day');
+  // No mark in this process (fix round 5, Codex r4 Medium): the ledger, not the brain, keeps it to one note a day
+  // (owner-notes.test.mjs and web-chat.test.mjs, fix rounds 4 and 5), so a note it dropped is queued again.
+  assert.deepEqual(h.alerts, [{ code: 'brain_meter', meta: {} }, { code: 'brain_meter', meta: {} }], 'the ledger is asked again');
   assert.equal(h.logs.filter((e) => e.evt === 'brain.meter_failed').length, 1, 'logged once while it stays');
   h.advance(24 * 60 * MIN);
   assert.equal((await h.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
-  assert.deepEqual(h.alerts, [{ code: 'brain_meter', meta: {} }, { code: 'brain_meter', meta: {} }], 'the next day, again');
+  assert.equal(h.alerts.length, 3, 'the next day too');
   assert.deepEqual(counters(h), ['', junk]);
   // The day counter alike.
   const d = harness({ script: [reply('Here is one home.')] });

@@ -647,3 +647,33 @@ test('T28 fix round 4 (Codex 5): clipWhole cuts before a masked run that ends mo
     assert.equal(/[0-9@\u{1D7CE}-\u{1D7FF}٠-٩]/u.test(clearOf(minimise(c))), false, `cut ${max}: nothing in clear (${JSON.stringify(c.slice(-24))})`);
   }
 });
+
+test('T28 fix round 5 (Codex r4 Low): clipWhole measures the slack on the text\'s own span end (a supplementary-plane digit is two UTF-16 units): a run of mathematical digits across the cut is kept whole only when it ends within max + slack, and the result is never longer than that', () => {
+  const head = `${'a'.repeat(1997)} `; // the run starts at 1,998
+  const long = `${head}${'𝟏'.repeat(150)} end`; // 150 digits: 150 ASCII units, 300 of the text's own
+  assert.equal(clipWhole(long, 2000), head, 'ends 298 units past the cut: cut off before it');
+  const short = `${head}${'𝟏'.repeat(60)} end`; // 120 units: ends 118 past the cut
+  const kept = clipWhole(short, 2000);
+  assert.equal(kept, `${head}${'𝟏'.repeat(60)}`, 'kept whole');
+  assert.equal(minimise(kept).endsWith('[account-number]'), true);
+  for (let n = 12; n <= 160; n += 1) { // 12 digits and more: an account-number run, masked whole
+    const t = `${head}${'𝟏'.repeat(n)} end`;
+    assert.equal(minimise(t).includes('[account-number] end'), true, `the fixture: ${n} digits are masked`);
+    for (const max of [1998, 1999, 2000, 2050]) {
+      const c = clipWhole(t, max);
+      assert.ok(c.length <= max + CLIP_SLACK, `${n} digits, cut ${max}: ${c.length} units`);
+      assert.equal(/[0-9\u{1D7CE}-\u{1D7FF}]/u.test(clearOf(minimise(c))), false, `${n} digits, cut ${max}: nothing in clear`);
+    }
+  }
+});
+
+test('T28 fix round 5 (Claude r4 Low): clipWhole\'s check moves the cut back when the kept text, masked on its own, would show part of what the whole text hides (a digit run read another way once cut): nothing of the run is kept', () => {
+  const head = `${'Numbers I wrote down: '.padEnd(1980, '.')} `;
+  const t = `${head}0062004208 2026-5-1442+966 50 222 6824 thanks`;
+  assert.equal(t.indexOf('2026-5-1') + 8, 2000, 'the fixture: the cut falls right after "2026-5-1", inside no span');
+  assert.equal(minimise(t).slice(head.length), '[phone]-1442[phone] thanks', 'the whole text hides "0062004208 2026-5" as one number');
+  assert.equal(minimise(t.slice(0, 2000)).slice(head.length), '[phone] 2026-5-1', 'the plain cut, masked alone, shows "2026-5" of it');
+  const kept = clipWhole(t, 2000);
+  assert.equal(kept, head, 'the cut moves back to the start of that run');
+  assert.equal(/\d/.test(minimise(kept)), false);
+});

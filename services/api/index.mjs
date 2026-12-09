@@ -1440,10 +1440,13 @@ export function createApp(options = {}) {
    * the model sees as [phone]), for create_lead.
    */
   async function brainChatMessage(session, body) {
-    const text = clipWhole(asText(body.text, Infinity), WEB_TEXT_CHARS);
+    const whole = asText(body.text, Infinity);
+    const text = clipWhole(whole, WEB_TEXT_CHARS);
     if (!text) {
-      const err = new Error('text is required');
-      err.code = 'BAD_BODY';
+      // A message that is one masked run from its start to more than the slack past the cut keeps nothing (clipWhole):
+      // it is too long, never "text is required" (fix round 5, Claude r4 Low). 413, nothing counted, the unit given back.
+      const err = new Error(whole ? 'this message is too long' : 'text is required');
+      err.code = whole ? 'TOO_LONG' : 'BAD_BODY';
       throw err;
     }
     if (session.turns >= maxTurns) {
@@ -1909,6 +1912,8 @@ export function createApp(options = {}) {
       if (err?.code === 'ENQUIRY_CONFLICT') return sendJson(res, 409, { error: 'enquiry_conflict' }, cors);
       if (err?.code === 'BAD_BODY') return sendJson(res, 400, { error: 'bad_request', message: err.message }, cors);
       if (err?.code === 'SESSION_LIMIT') return sendJson(res, 429, { error: 'session_limit' }, cors);
+      // The website chat on the brain (T28): a message clipWhole cannot cut without keeping a piece of a masked run.
+      if (err?.code === 'TOO_LONG') return sendJson(res, 413, { error: 'message_too_long' }, cors);
       // The website chat on the brain (T28): one message at a time; any brain failure is the widget's offline card.
       if (err?.code === 'BUSY') return sendJson(res, 429, { error: 'busy' }, cors);
       if (err?.code === 'AI_UNAVAILABLE') return sendJson(res, 503, { error: 'ai_unavailable' }, cors);

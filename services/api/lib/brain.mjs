@@ -326,8 +326,8 @@ export function createBrain(deps = {}) {
     attempts: {},
     turns: [],
   };
-  /** The website's own (T28 fix round 3): a spend counter it cannot read (webMeterBad), and the day its alert went. */
-  const webMeter = { bad: false, alerted: null };
+  /** The website's own (T28 fix round 3): a spend counter it cannot read (webMeterBad). */
+  const webMeter = { bad: false };
 
   function enterOut(code) {
     const t = now();
@@ -583,13 +583,13 @@ export function createBrain(deps = {}) {
   /**
    * A turn capped at a share of the runaway stops (`spendShare`; the website's half): 'budget' when the totals (every
    * website request already counted at its most) plus this one at its most (`micro`) reach that share of the day or the
-   * month stop, else null. No alert: the share is no stop (index.mjs journals it once a day).
+   * month stop, else null. No alert: the share is no stop (index.mjs journals it once a day). `once`: webMonthAlert's.
    */
-  function shareGate(share, micro) {
+  function shareGate(share, micro, once = null) {
     const cur = readSpend(now());
     if (!cur.readable) return 'budget';
     // A month alert already due (a crash or a refused save between a count and its alert) goes out on the next website turn.
-    webMonthAlert(cur);
+    webMonthAlert(cur, once);
     return reachesShare(cur, share, micro) ? 'budget' : null;
   }
   /**
@@ -601,8 +601,10 @@ export function createBrain(deps = {}) {
    * crash between the two leaves neither, so the alert stays due and the next website turn sends it. A store without that
    * step queues the note first and saves the marker only after it (a marker save that fails sends it again after a
    * restart, never loses it). This process's own marker (state.spend.alerted) keeps it from going twice meanwhile.
+   * `once`: the levels whose unsent line this message already logged (a Set; fix round 5, Claude r4 Low): a turn checks
+   * the alert before and after each count, so while owner notes are off it would log brain.alert_unsent twice a request.
    */
-  function webMonthAlert(cur) {
+  function webMonthAlert(cur, once = null) {
     const level = cur.monthMicro >= usd.alert * 1e6 ? 100 : cur.monthMicro >= usd.alert * 0.8 * 1e6 ? 80 : 0;
     if (!level) return;
     const levelOf = (v) => { const m = /^(\d{4}-\d{2}):(80|100)$/.exec(String(v ?? '')); return m && m[1] === cur.month ? Number(m[2]) : 0; };
@@ -620,8 +622,10 @@ export function createBrain(deps = {}) {
       if (sent) store('brain_month_alerted', mark);
     }
     if (sent) return;
-    say({ level: 'error', evt: 'brain.alert_unsent', code: 'brain_spend', alertLevel: level });
     state.spend.alerted = was;
+    if (once?.has(mark)) return;
+    once?.add(mark);
+    say({ level: 'error', evt: 'brain.alert_unsent', code: 'brain_spend', alertLevel: level });
   }
   /** A spend counter as the store writes it (readSpend's shapes), or '' (none yet). */
   const COUNTER_SHAPE = { brain_usd_day: /^\d{4}-\d{2}-\d{2}:\d{1,15}$/, brain_usd_month: /^\d{4}-\d{2}:\d{1,15}$/ };
@@ -629,10 +633,10 @@ export function createBrain(deps = {}) {
    * True when a spend counter holds a value that is neither '' nor a counter (fix round 3, Codex 2: set by hand, or
    * damaged). readSpend (main's) reads such a value as 0, and an add would write over it, so the website never reads or
    * adds to it: its turn is refused (fail closed), the stored value stays as it is, and the owner is told once a Riyadh
-   * day (brain_meter; again the next day while it stays). The mark below only spares this process the ledger: the ledger
-   * keeps the note once a day across a restart (owner-notes.mjs, fix round 4, Codex 4), and a note it did not queue
-   * (the sink answers false) is tried again on the next refused turn. A counter that cannot be read at all is
-   * readSpend's (unreadable).
+   * day (brain_meter; again the next day while it stays). Every refused turn asks the ledger, and the ledger alone keeps
+   * it to one note a day (owner-notes.mjs `al:brain_meter:<day>`, fix round 4, Codex 4): no mark in this process, so a
+   * note the ledger did not queue, or dropped while owner notes were paused, is queued again on the next refused turn
+   * once it can be (fix round 5, Codex r4 Medium). A counter that cannot be read at all is readSpend's (unreadable).
    */
   function webMeterBad() {
     if (!team) return false;
@@ -643,19 +647,14 @@ export function createBrain(deps = {}) {
     if (!bad) { webMeter.bad = false; return false; }
     if (!webMeter.bad) say({ level: 'error', evt: 'brain.meter_failed', kind: 'value' });
     webMeter.bad = true;
-    const day = periodsOf(now()).day;
-    if (webMeter.alerted !== day) {
-      let sent = false;
-      try { sent = alert('brain_meter', {}) !== false; } catch { sent = false; }
-      if (sent) webMeter.alerted = day;
-    }
+    try { alert('brain_meter', {}); } catch { /* best effort: asked again on the next refused turn */ }
     return true;
   }
   /** The website's refused turn (index.mjs, at the website's spend limit) still sends a month alert that is due. */
   function webAlert() {
     if (webMeterBad()) return;
     const cur = readSpend(now());
-    if (cur.readable) webMonthAlert(cur);
+    if (cur.readable) webMonthAlert(cur, new Set());
   }
   /**
    * Counts a website request at its most (`micro`) before it is sent. `send`: both counters took it and their new totals
@@ -665,10 +664,10 @@ export function createBrain(deps = {}) {
    * sent). `counted`: the counters hold this request (for the journal, fix round 3, Codex 3); after a throw, when they
    * now hold it on top of the totals read just before the add (one process, nothing runs in between), both read for the
    * day and month the add wrote (`at`), so an add that committed before a Riyadh midnight and threw after it is still
-   * journaled (fix round 4, Codex 3). The month alert reads the totals it returned. Without a store (a teamless brain)
-   * the totals live in memory, as WhatsApp's do.
+   * journaled (fix round 4, Codex 3). The month alert reads the totals it returned (`once`: webMonthAlert's). Without a
+   * store (a teamless brain) the totals live in memory, as WhatsApp's do.
    */
-  function countMost(micro, share) {
+  function countMost(micro, share, once = null) {
     const at = now();
     const p = periodsOf(at);
     let cur;
@@ -692,10 +691,10 @@ export function createBrain(deps = {}) {
         const held = before.readable && after.readable && after.dayMicro >= before.dayMicro + micro && after.monthMicro >= before.monthMicro + micro;
         // A charge that committed before the throw is in the counters: its month alert still goes out.
         const seen = readSpend(now());
-        if (seen.readable) webMonthAlert(seen);
+        if (seen.readable) webMonthAlert(seen, once);
         return { send: false, counted: held };
       }
-      webMonthAlert(cur);
+      webMonthAlert(cur, once);
     }
     return { send: !(share && reachesShare(cur, share, 0)), counted: true };
   }
@@ -738,8 +737,8 @@ export function createBrain(deps = {}) {
         return fail('budget');
       }
       most = mostMicro(model, boundsOf(payload, body));
-      if (ctx.share && shareGate(ctx.share, most)) return fail('budget');
-      const c = countMost(most, ctx.share);
+      if (ctx.share && shareGate(ctx.share, most, ctx.unsent)) return fail('budget');
+      const c = countMost(most, ctx.share, ctx.unsent);
       if (!c.send) {
         // Counted and not sent (a stale read let the share pass, or an add that committed and then threw): the journal
         // still carries it, as the counters do (Codex 3).
@@ -1068,6 +1067,8 @@ export function createBrain(deps = {}) {
       deadline: started + turnMs,
       // The per-turn caps (§2.4), shared by the main attempt and the backup restart.
       allow: { answer: limits.answerCalls, repair: limits.repairCalls, tools: limits.tools },
+      // The month-alert levels whose brain.alert_unsent line this turn logged (webMonthAlert: once a message).
+      unsent: new Set(),
       tools: offeredTools,
       offered: new Set(offeredTools.map((t) => t.function.name)),
       cacheKey: cacheKey(route, language),

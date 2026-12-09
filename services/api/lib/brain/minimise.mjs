@@ -518,15 +518,17 @@ export function phonesIn(textOrParts, sep = PART_SEP) {
   return out;
 }
 
-/** How far past clipWhole's cut a masked span is kept whole (a phone, an IBAN or an email fits; a longer run does not). */
+/** How far past `max` (in the text's own UTF-16 units) clipWhole keeps a masked span whole (a phone, an IBAN or an email fits). */
 export const CLIP_SLACK = 200;
 
 /**
- * `text` cut to at most `max` UTF-16 units (as String#slice counts them) without cutting into anything the masks hide
- * (T28 fix round 4, Codex 5: the website cut a visitor's message at 2,000 characters before it was masked, so a phone
- * number across the cut reached the model as an unmasked piece, and was not kept for create_lead). The masks are read
- * on the whole text, as minimise() reads it. A span across the cut is kept whole when it ends at most `slack` units past
- * it (it is masked, and phonesIn reads it in full); a longer one is cut off before it starts (none of it is kept). Then
+ * `text` cut near `max` UTF-16 units (as String#slice counts them, in the text's own characters), never longer than
+ * `max + slack`, without cutting into anything the masks hide (T28 fix round 4, Codex 5: the website cut a visitor's
+ * message at 2,000 characters before it was masked, so a phone number across the cut reached the model as an unmasked
+ * piece, and was not kept for create_lead). The masks are read on the whole text, as minimise() reads it. A span across
+ * the cut is kept whole when its end, counted in the text's own UTF-16 units (a supplementary-plane digit is two), is at
+ * most `max + slack` (fix round 5, Codex r4 Low): it is masked, and phonesIn reads it in full; a longer one is cut off
+ * before it starts (none of it is kept), and a text that is one such span from its start comes back ''. Then
  * the kept text, masked on its own as the brain will mask it, must hide everything the whole text's masks hide in it;
  * where it does not, the cut moves back to the start of that span (after 8 tries, to the start of the first span). A
  * text within `max` comes back as it is; a cut text keeps its own characters (never made ASCII). Never cuts a surrogate pair.
@@ -563,7 +565,7 @@ export function clipWhole(text, max, slack = CLIP_SLACK) {
   while (k + 1 < rawAt.length && rawAt[k + 1] <= max) k += 1;
   let cut = ascAt[k];
   const across = spans.find((s) => s.start < cut && s.end > cut);
-  if (across) cut = across.end - cut <= slack ? across.end : across.start;
+  if (across) cut = rawAt[cpAt(across.end)] <= max + slack ? across.end : across.start;
   for (let tries = 0; ; tries += 1) {
     if (tries === 8) { cut = Math.min(cut, spans.length ? spans[0].start : cut); break; }
     // What the kept text hides when it is masked on its own.

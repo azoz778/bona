@@ -742,6 +742,78 @@ test('fix round 4 (Claude f391c1c note 3): "Try again" after a 503 sends the sam
   });
 });
 
+/* ---------------- fix round 5 (Codex r4 Medium and Low, Claude r4 Lows, through the handler) ---------------- */
+
+test('fix round 5 (Codex r4 Medium): a brain_meter note queued and then dropped because the owner paused his notes before it went is queued again by the next refused website message once they are on, and goes out exactly once', async () => {
+  const sent = [];
+  let holding = true; // the transport refuses as the Sending switch does: the ledger keeps the note queued, not gone
+  const options = { sendWhatsApp: async (text) => (holding ? { ok: false, error: 'sending_disabled', failure: 'local' } : (sent.push(text), { ok: true })) };
+  await withWeb({ ...MONTH_ALERT_RIG, options }, async ({ app, open, say, advance }) => {
+    const meter = () => app.db.db.prepare("SELECT dedupe_key, status FROM owner_notes WHERE dedupe_key LIKE 'al:brain_meter:%'").all().map((r) => ({ ...r }));
+    const meterSent = () => sent.filter((t) => /spend counter/.test(t)).length;
+    app.db.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_month', '2026-12:40100000x', 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run();
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'hello')).status, 503);
+    assert.deepEqual(meter(), [{ dedupe_key: 'al:brain_meter:2026-12-03', status: 'queued' }], 'queued, not sent yet');
+    // The owner pauses his notes before it goes: the next ledger pass drops it.
+    app.team.setSetting('owner_notes', '0');
+    await app.notes.tick();
+    assert.deepEqual(meter(), [{ dedupe_key: 'al:brain_meter:2026-12-03', status: 'dropped' }]);
+    // Notes on again: the next refused website message asks the ledger again, which queues the day's note again.
+    app.team.setSetting('owner_notes', '1');
+    assert.equal((await say(sessionId, 'hello again')).status, 503);
+    assert.deepEqual(meter(), [{ dedupe_key: 'al:brain_meter:2026-12-03', status: 'queued' }], 'queued again, the same row');
+    holding = false;
+    advance(60_000); // past the transport's hold
+    await app.notes.tick();
+    assert.equal(meterSent(), 1, 'the owner gets it');
+    assert.equal(meter()[0].status, 'sent');
+    assert.equal((await say(sessionId, 'and again')).status, 503);
+    advance(60_000);
+    await app.notes.tick();
+    assert.equal(meterSent(), 1, 'exactly once that day');
+    assert.equal(meter().length, 1);
+  });
+});
+
+test('fix round 5 (Claude r4 Low): while owner notes are off, a website message with a month alert due logs brain.alert_unsent once (a reply with a tool round included), never twice; once notes are on the next message sends the alert', async () => {
+  const rig = { realBrain: true, config: { brainMonthAlertUsd: 40, brainMonthStopUsd: 200, brainDayStopUsd: 1000 } };
+  const openai = [aiTools(['search_properties', { district: 'Al Khalidiyah' }]), aiText('One home matches.'), aiText('Hi.'), aiText('Hi.')];
+  await withWeb({ ...rig, openai }, async ({ app, open, say, logs, ai }) => {
+    dueAlertState(app);
+    app.team.setSetting('owner_notes', '0');
+    const unsent = () => logs.filter((e) => e.evt === 'brain.alert_unsent').length;
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'Villas in Al Khalidiyah?')).status, 200);
+    assert.equal(ai.calls.length, 2, 'the fixture: a tool round, two requests');
+    assert.equal(unsent(), 1, 'one line for the message');
+    assert.equal((await say(sessionId, 'thanks')).status, 200);
+    assert.equal(unsent(), 2, 'one more for the next message');
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:80', 'still due');
+    app.team.setSetting('owner_notes', '1');
+    assert.equal((await say(sessionId, 'one more question')).status, 200);
+    assert.equal(unsent(), 2);
+    assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:100');
+    assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1);
+  });
+});
+
+test('fix round 5 (Claude r4 Low): a message that is one masked run from its start to far past the cut is 413 message_too_long (no model call, nothing counted), never 400 "text is required"; an empty message is still 400', async () => {
+  await withWeb({ realBrain: true }, async ({ app, open, say, ai }) => {
+    const { sessionId } = await open();
+    const r = await say(sessionId, '1'.repeat(2500));
+    assert.equal(r.status, 413);
+    assert.deepEqual(r.body, { error: 'message_too_long' });
+    const phones = await say(sessionId, '+966 50 000 0042 '.repeat(160));
+    assert.equal(phones.status, 413, 'numbers pasted end to end');
+    assert.equal(ai.calls.length, 0, 'no model call');
+    assert.equal(app.store.getSession(sessionId).turns, 0, 'no turn counted');
+    assert.equal(app.team.getSetting('brain_usd_month'), '', 'nothing counted');
+    assert.equal((await say(sessionId, '   ')).status, 400, 'an empty message is still a bad request');
+    assert.equal((await say(sessionId, 'hello')).status, 200, 'the session still works');
+  });
+});
+
 /* ---------------- the transcript ---------------- */
 
 test('switch on: /v1/chat/end writes the chat to chats.jsonl once (engine brain, the transcript), with no Retell call', async () => {

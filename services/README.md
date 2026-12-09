@@ -65,8 +65,9 @@ code merges inert; with the switch off the chat routes are the Retell path above
   through `lib/actions.mjs` as Retell's did (cards, `[[navigate:…]]`, `[[whatsapp:…]]`). One message at a time
   (`429 busy`); every brain failure is `503 ai_unavailable`; a reply the guard or the model refused is one fixed line
   with a WhatsApp button. A message is cut to 2,000 characters after its masks are read on the whole of it
-  (`clipWhole`): a phone, an email or an IBAN across the cut is kept whole (so it is masked, and kept for
-  `create_lead`), a longer run is cut off before it; no piece of one reaches the model in clear.
+  (`clipWhole`): a phone, an email or an IBAN across the cut is kept whole when it ends within 2,200 characters (so it
+  is masked, and kept for `create_lead`), a longer run is cut off before it; no piece of one reaches the model in
+  clear. A message that is one such long run from its start is `413 message_too_long` (nothing counted).
 - **WhatsApp's health is not the website's**: the website's 25 s turn cannot always reach the backup model, so a
   website turn that times out, or fails before every model was tried, never counts toward the brain's shared breaker
   or `/health`'s `dana.brainOk`, and as the breaker's half-open trial it only frees the trial. Quota and auth still
@@ -122,7 +123,8 @@ code merges inert; with the switch off the chat routes are the Retell path above
   website message is refused (`503`, `brain.meter_failed {kind:"value"}`), every website request checks it before
   anything is saved (so a WhatsApp charge left unsaved is never written over it by a website round either), the store's
   add refuses it too (`spend_unreadable`), and the owner gets a `brain_meter` note once a Riyadh day until the value is
-  fixed by hand (the ledger keys it by the day, so a restart queues no second one).
+  fixed by hand (the ledger keys it by the day, so a restart queues no second one; every refused message asks the
+  ledger, so a note dropped while owner notes were paused is queued again once they are on).
   WhatsApp's and email's own save (`flushSpend`, unchanged from main) still reads such a value as 0 and writes its own
   total over it on its next charge.
 - **Counter cap**: an add that would bring the day or the month counter to 999,999,999,999,999 micro-USD is refused whole
