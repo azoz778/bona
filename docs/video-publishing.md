@@ -191,12 +191,15 @@ TikTok Studio for up to 10 minutes; for a property it is 6. The ledger is the us
 `~/bona-data/tiktok/published.jsonl`, `kind:"video"`, with `itemId` and `mp4Sha256`. Everything
 else (intent, uncertain, the strict ledger, the runbook) is as in `docs/browser-publishing.md`.
 `--kind video` is for TikTok only. A hand run whose `--kind` does not fit the day (`--kind video` on
-a day that is not a video day, `--kind property` or `education` on a video day) posts nothing and
-returns `not-due`, which sends no heartbeat; `--any-time` overrides the day. Just before Post is
-clicked (after the upload, which can take minutes) the approval, the MP4 hash and the caption are
-checked once more; if the approval ended or changed meanwhile, the draft is discarded and nothing is
-recorded (`not-due`). Dry and render-only runs copy the MP4 under `~/bona-data/tiktok/dry/` and
-remove it when the run ends.
+a day that is not a video day, `--kind property` or `education` on a video day or on a day that is
+not a property day), or `--kind video` while TikTok is not in `autoPublish`, posts nothing and
+returns `kind-mismatch`, which sends no heartbeat; `--any-time` overrides the day, never
+`autoPublish`. Just before the intent (after the upload, which can take minutes) the approval, the
+MP4 hash and the caption are checked once more, and the approval must still be valid 15 minutes
+later (the wait for the Post button and its checks come after). If not, the draft is discarded and
+nothing is recorded (`not-due`; on the day's last run that reports down, as any day without a
+post). Dry and render-only runs copy the MP4 under `~/bona-data/tiktok/dry/` and remove it when the
+run ends; render-only returns no file.
 
 **Blocking.** An `intent` or `uncertain` with nothing settling it blocks the channel on every day:
 
@@ -250,9 +253,20 @@ video is not posted again on TikTok.
 - **One channel:** remove it from `autoPublish` in `marketing/video/policy.json` (a PR). From the next
   deployed commit its video days post nothing and report `video-manual` (heartbeat up). Settle any
   open attempt first, because a blocked channel stays blocked.
-- **Everything:** first settle any open video attempt (above): after the revert nothing reads
+- **No automatic video at all, quickly:** set `"autoPublish": []` (a PR). Every channel then reports
+  `video-manual` on video days; nothing else changes. Prefer this to a revert.
+- **Everything (code):** first settle any open video attempt (above): after the revert nothing reads
   `video.jsonl`, so an open Facebook video would stop blocking and alerting without being settled.
-  Then `git revert` the PR-3a commits (1a4c237 to 4dfd1a9 and the review fixes on top; 935341d holds
-  the PR #123 follow-ups and stays). Video days then become the property policy's off days again
-  (`off-day`, nothing posted). Property days, the ledgers and the approvals are untouched.
-  `video.jsonl` stays as a record.
+  Then revert the PR #127 squash commit on main (`git revert <that commit>` on a branch, through a
+  PR). Video days then become the property policy's off days again (`off-day`, nothing posted). The
+  ledgers, `video.jsonl` and the approvals stay as they are. That one commit holds more than the
+  video posting, and the revert takes it all out:
+  - the PR #123 follow-ups: the `--watched` name rule, the `.part` copy and `render.lock` check in
+    `scripts/social/approve-video.mjs`; the speech and hashtag lint in
+    `scripts/social/lib/video-script.mjs`; step 1 of the ledger runbook in
+    `docs/browser-publishing.md`; their tests in `scripts/test/video-followups.test.mjs` (with
+    `scripts/test/video-fixture.mjs`). Re-apply these by hand after the revert if you keep them;
+  - if PR #119 was not merged to main on its own before PR #127, the property cadence too
+    (`days` in `marketing/daily/property-policy.json` and the code that reads it): property posts
+    would go back to every day. In that case revert only the PR #127 changes outside PR #119's
+    files, or re-apply PR #119 after the revert.
