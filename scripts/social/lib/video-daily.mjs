@@ -54,9 +54,27 @@ export function videoLane(channel, now = new Date(), root) {
   return rules.autoPublish.includes(channel) ? 'auto' : 'manual';
 }
 
-/** Ids of the videos already published on this channel. A published video never goes out there again. */
-export const publishedVideoIds = (events, channel) =>
-  new Set(events.filter(e => e.channel === channel && e.status === 'published' && typeof e.itemId === 'string').map(e => e.itemId));
+const VIDEO_ID = /^v-[a-z0-9-]+$/; // a script id (scriptProblems: "id must look like v-some-name"); not the doc's `v-…` placeholder
+/**
+ * The videos already published on this channel (`ids`; a published video never goes out there again),
+ * and the published video rows whose video cannot be told (`unknown`). A `published` row names its
+ * video by its own `itemId` and by the `itemId` of the `intent` with the same attempt `id`, so a
+ * hand-written settle line without `itemId` (or with the placeholder) still counts. A row is a video
+ * row when it or that intent says `kind: "video"`, or its id is a video journal id (`bona-video-…`).
+ */
+export function publishedVideos(events, channel) {
+  const ids = new Set(), unknown = [];
+  const mine = events.filter(e => e.channel === channel);
+  for (const p of mine.filter(e => e.status === 'published')) {
+    const intents = mine.filter(e => e.status === 'intent' && e.id === p.id);
+    const named = [p, ...intents].map(e => e.itemId).filter(x => typeof x === 'string' && VIDEO_ID.test(x));
+    const isVideo = p.kind === 'video' || intents.some(e => e.kind === 'video') || String(p.id).startsWith('bona-video-');
+    if (!isVideo) continue;
+    if (named.length) named.forEach(x => ids.add(x)); else unknown.push(p);
+  }
+  return { ids, unknown };
+}
+export const publishedVideoIds = (events, channel) => publishedVideos(events, channel).ids;
 
 /** Why a composed caption may not be posted (empty = fine). It is verified, never rewritten. */
 export function captionProblems(caption, policy) {
@@ -103,10 +121,13 @@ export function checkVideo(id, { channel, approvals, root, now = new Date(), app
 /**
  * Today's video for this channel: the OLDEST approval (by reviewedAt, then id) that lists the channel,
  * was not yet published on it (`events`: the channel's journal or ledger rows) and passes checkVideo().
+ * Throws (`uncertain`) while a published video row names no video (publishedVideos().unknown).
  * Older ones that fail are passed over and returned in `refused` (id and reason codes). { pick, refused }.
  */
 export function pickVideo(channel, { root, now = new Date(), approvedDir, events = [], policy = loadPolicy(root), approvals = loadApprovals(root) }) {
-  const done = publishedVideoIds(events, channel);
+  const { ids: done, unknown } = publishedVideos(events, channel);
+  // Fail closed: a published video whose id cannot be told could be any of them, so none may go out.
+  if (unknown.length) throw Object.assign(new Error(`${channel}: a published video line names no video (${unknown.map(e => `${e.id} ${e.date}`).join(', ')}); add its "itemId" (the v-… id of the video that went out) before any video posts again (docs/video-publishing.md)`), { uncertain: true });
   const at = id => { const t = Date.parse(approvals[id]?.reviewedAt); return Number.isFinite(t) ? t : Infinity; };
   const ids = Object.keys(approvals)
     .filter(id => approvals[id]?.status === 'approved' && Array.isArray(approvals[id].channels) && approvals[id].channels.includes(channel) && !done.has(id))
