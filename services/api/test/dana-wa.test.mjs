@@ -229,6 +229,31 @@ test('answerFrom: markers and markdown gone, cards become links, request_human i
   assert.deepEqual(answerFrom(null, { inventory, siteUrl: SITE, language: 'en' }), { text: '', handover: false, links: 0 });
 });
 
+test('answerFrom: a home the reply did not point at is never linked beside the one it did', () => {
+  const [A, B, C] = inventory.all();
+  const url = (l) => inventory.card(l).url.en;
+  const searched = (id, rows) => [
+    { role: 'tool_call_invocation', tool_call_id: id, name: 'search_properties', arguments: JSON.stringify({ query: 'bedrooms' }) },
+    { role: 'tool_call_result', tool_call_id: id, content: JSON.stringify({ count: rows.length, results: rows.map((l) => ({ id: l.id, slug: l.slug })) }) },
+  ];
+  const run = (messages) => answerFrom({ messages }, { inventory, siteUrl: SITE, language: 'en' });
+  // The live case (10 Dec 2026): "how many rooms?" about A also searched, and B was linked under A's answer.
+  const own = run([...searched('t1', [B, A]), { role: 'agent', content: `It has 4 bedrooms.\n${url(A)}` }]);
+  assert.equal(own.text, `It has 4 bedrooms.\n${url(A)}`, "the reply's own link stands alone");
+  assert.equal(own.links, 0);
+  // The Arabic page counts as a link of its own, and so does a home no search returned.
+  assert.ok(!run([...searched('t2', [B]), { role: 'agent', content: `4 bedrooms.\n${inventory.card(A).url.ar}` }]).text.includes(url(B)));
+  // The details of one home were read and the reply has no link: only that home may be linked.
+  const details = { role: 'tool_call_invocation', tool_call_id: 't3', name: 'listing_details', arguments: JSON.stringify({ listing_id: A.id.toLowerCase() }) };
+  const read = run([details, ...searched('t4', [B, C]), { role: 'agent', content: 'It has 4 bedrooms.' }]);
+  assert.deepEqual([read.text, read.links], ['It has 4 bedrooms.', 0]);
+  const readToo = run([details, ...searched('t5', [B, A]), { role: 'agent', content: 'It has 4 bedrooms.' }]);
+  assert.equal(readToo.links, 1);
+  assert.ok(readToo.text.endsWith(url(A)));
+  // A link that is not a home's (a map, another page) leaves the search cards as they were.
+  assert.equal(run([...searched('t6', [B]), { role: 'agent', content: 'See https://maps.google.com/?q=1,2' }]).links, 1);
+});
+
 /* ---------------- createDana ---------------- */
 
 test('createDana needs the sender and the exclusion rule; without an agent id it is not configured and does nothing', async () => {

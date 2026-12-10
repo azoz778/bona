@@ -409,6 +409,14 @@ function haystackOf(listing) {
 const STATUS_RANK = { available: 0, reserved: 1, sold: 2 };
 
 /**
+ * `category: 'buy'` is what a client who wants to buy asks for, so it means every home for sale: ready, off-plan
+ * and abroad (nearly half of the live homes are off-plan, and a villa to buy in Al Shati answered "nothing"
+ * while the off-plan one stood there, 10 Dec 2026). Ready homes rank first. The other categories are exact.
+ */
+const FOR_SALE = new Set(['buy', 'off-plan', 'international']);
+const inCategory = (listing, category) => listing.category === category || (category === 'buy' && FOR_SALE.has(listing.category));
+
+/**
  * Filter + rank listings.
  * @param {Array} listings
  * @param {{kind?,type?,district?,category?,minPrice?,maxPrice?,beds?,query?,limit?,includeSold?}} q
@@ -432,7 +440,7 @@ export function search(listings, q = {}) {
     if (!q.includeSold && l.status === 'sold') continue;
     if (kind && kindOf(l) !== kind) continue;
     if (!kind && typeKind && kindOf(l) !== typeKind) continue;
-    if (category && l.category !== category) continue;
+    if (category && !inCategory(l, category)) continue;
     if (beds != null && !(Number(l.specs?.beds ?? 0) >= beds)) continue;
 
     const price = sortablePrice(l);
@@ -460,6 +468,7 @@ export function search(listings, q = {}) {
       score += matched * 2 + (matched === tokens.length ? 2 : 0);
     }
     if (l.featured) score += 1;
+    if (category === 'buy' && l.category === 'buy') score += 1;
     scored.push({ listing: l, score, price });
   }
 

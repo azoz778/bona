@@ -84,13 +84,26 @@ test('search: Arabic free text finds the right district', () => {
 test('search: structured filters compose', () => {
   const apartments = search(all, { kind: 'apartment', category: 'buy', maxPrice: '1m', limit: 20 });
   assert.ok(apartments.length > 0);
-  assert.ok(apartments.every((l) => l.kind === 'apartment' && l.category === 'buy' && l.price.amount <= 1_000_000));
+  assert.ok(apartments.every((l) => l.kind === 'apartment' && l.category !== 'rent' && l.price.amount <= 1_000_000));
 
   const beds = search(all, { beds: 5, limit: 20 });
   assert.ok(beds.length > 0);
   assert.ok(beds.every((l) => (l.specs.beds ?? 0) >= 5));
 
   assert.deepEqual(search(all, { district: 'Atlantis' }), []);
+});
+
+test('search: "buy" finds every home for sale, off-plan and abroad included, ready homes first, never a rental', () => {
+  const base = all.find((l) => l.kind === 'house');
+  const home = (id, category, amount) => ({ ...base, id, slug: id.toLowerCase(), category, featured: false, status: 'available', price: { ...base.price, amount } });
+  const list = [home('X-OFF', 'off-plan', 1_000_000), home('X-ABROAD', 'international', 2_000_000), home('X-READY', 'buy', 9_000_000), home('X-RENT', 'rent', 90_000)];
+  assert.deepEqual(search(list, { category: 'buy' }).map((l) => l.id), ['X-READY', 'X-OFF', 'X-ABROAD']);
+  // The stricter sections stay strict.
+  assert.deepEqual(search(list, { category: 'off-plan' }).map((l) => l.id), ['X-OFF']);
+  assert.deepEqual(search(list, { category: 'international' }).map((l) => l.id), ['X-ABROAD']);
+  assert.deepEqual(search(list, { category: 'rent' }).map((l) => l.id), ['X-RENT']);
+  // The live case (10 Dec 2026): a villa to buy in Al Shati is the off-plan BONA-W012, not "nothing".
+  assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ' }).some((l) => l.id === 'BONA-W012'));
 });
 
 test('search: sold listings are hidden unless asked for', () => {

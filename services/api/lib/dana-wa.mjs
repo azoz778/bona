@@ -394,6 +394,21 @@ function resultIds(messages) {
   return ids;
 }
 
+/** A home's page in a reply's text (either language). */
+const HOME_LINK_RE = /https?:\/\/[^\s/]+\/(?:ar\/)?properties\/[a-z0-9]/i;
+
+/** The listing ids listing_details was called for, upper case. */
+function detailIds(messages) {
+  const ids = new Set();
+  for (const m of messages) {
+    if (m?.role !== 'tool_call_invocation' || m?.name !== 'listing_details') continue;
+    let args = m.arguments;
+    try { if (typeof args === 'string') args = JSON.parse(args); } catch { args = null; }
+    if (typeof args?.listing_id === 'string' && args.listing_id.trim()) ids.add(args.listing_id.trim().toUpperCase());
+  }
+  return ids;
+}
+
 export function handoffDetails(completion) {
   const call=(completion?.messages??[]).find(m=>m?.role==='tool_call_invocation'&&m?.name===HANDOVER_TOOL);
   let args=call?.arguments;
@@ -429,8 +444,13 @@ export function answerFrom(completion, { inventory, siteUrl, language, maxLinks 
   // Only homes a tool actually returned — never the widget's local fallback search, which
   // would link homes Dana never described.
   const returned = resultIds(messages);
-  const cards = r.actions.filter((a) => a.type === 'show_listing').map((a) => a.listing)
-    .filter((c) => returned.has(c?.id) || returned.has(c?.slug));
+  // A search returns more than the reply is about ("how many rooms?" answered for one home, with another's link
+  // under it, 10 Dec 2026): a reply that links a home of its own gets no other, and one written after reading
+  // particular homes' details may link only those.
+  const read = detailIds(messages);
+  const cards = HOME_LINK_RE.test(body) ? [] : r.actions.filter((a) => a.type === 'show_listing').map((a) => a.listing)
+    .filter((c) => returned.has(c?.id) || returned.has(c?.slug))
+    .filter((c) => !read.size || read.has(String(c?.id ?? '').toUpperCase()));
   const { text, links } = withLinks(body, cards, language, { max: maxLinks });
   return { text, handover, links };
 }
