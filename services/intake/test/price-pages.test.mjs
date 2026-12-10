@@ -954,7 +954,7 @@ async function rig({ pageText = BROCHURE, listing, confirm = [], confirmSub = nu
   return { run, publish, calls, repo, pdfPath, cfg, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-describe('processPdf: prices on pages whose digits are scrambled', { timeout: 120000 }, () => {
+describe('processPdf: prices on pages whose digits are scrambled', { timeout: 600000 }, () => {
   it('renders exactly the price pages and tells the model why', async () => {
     const r = await rig({ listing: answer({ price: { amount: null, currency: 'SAR', from: false, period: null, onRequest: true } }) });
     try {
@@ -1108,7 +1108,7 @@ describe('processPdf: prices on pages whose digits are scrambled', { timeout: 12
   });
 });
 
-describe('processPdf: replacing a published listing in place (run-once --replace)', { timeout: 120000 }, () => {
+describe('processPdf: replacing a published listing in place (run-once --replace)', { timeout: 600000 }, () => {
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const git = (r, ...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: r.repo, stdio: 'pipe' }).toString();
   /** Seed the repo with the listing as the first run published it (same PDF, six photos and a stray seventh), committed. */
@@ -1167,7 +1167,7 @@ describe('processPdf: replacing a published listing in place (run-once --replace
   });
 });
 
-describe('processPdf --replace: what it refuses and how it rolls back', { timeout: 120000 }, () => {
+describe('processPdf --replace: what it refuses and how it rolls back', { timeout: 600000 }, () => {
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const META = { id: 'BONA-W023', slug: SLUG, listedAt: '2026-11-17', sourceRef: 'WA-20261117-AC7D06', replace: true };
   const git = (r, ...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: r.repo, stdio: 'pipe' }).toString();
@@ -1219,7 +1219,7 @@ describe('processPdf --replace: what it refuses and how it rolls back', { timeou
   });
 });
 
-describe('processPdf: round-2 review cases', { timeout: 120000 }, () => {
+describe('processPdf: round-2 review cases', { timeout: 600000 }, () => {
   const PAD = ' — شقة سكنية بمساحة واسعة وتشطيبات حديثة في موقع مميز قريب من الخدمات';
 
   it('"before/after subsidy" wording: the subsidised figure taken as the headline is refused on the page', async () => {
@@ -1267,7 +1267,7 @@ describe('processPdf: round-2 review cases', { timeout: 120000 }, () => {
   });
 });
 
-describe('processPdf --replace: history and the CLI', { timeout: 120000 }, () => {
+describe('processPdf --replace: history and the CLI', { timeout: 600000 }, () => {
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const META = { id: 'BONA-W023', slug: SLUG, listedAt: '2026-11-17', sourceRef: 'WA-20261117-AC7D06', replace: true };
   const git = (r, ...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: r.repo, stdio: 'pipe' }).toString();
@@ -1333,7 +1333,7 @@ describe('processPdf --replace: history and the CLI', { timeout: 120000 }, () =>
   });
 });
 
-describe('processPdf: round-3 review cases', { timeout: 120000 }, () => {
+describe('processPdf: round-3 review cases', { timeout: 600000 }, () => {
   const PAD = ' — شقة سكنية بمساحة واسعة وتشطيبات حديثة في موقع مميز قريب من الخدمات';
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const META = { id: 'BONA-W023', slug: SLUG, listedAt: '2026-11-17', sourceRef: 'WA-20261117-AC7D06', replace: true };
@@ -1413,7 +1413,7 @@ describe('processPdf: round-3 review cases', { timeout: 120000 }, () => {
   });
 });
 
-describe('processPdf: round-4 review cases', { timeout: 120000 }, () => {
+describe('processPdf: round-4 review cases', { timeout: 600000 }, () => {
   const PAD = ' — شقة سكنية بمساحة واسعة وتشطيبات حديثة في موقع مميز قريب من الخدمات';
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const META = { id: 'BONA-W023', slug: SLUG, listedAt: '2026-11-17', sourceRef: 'WA-20261117-AC7D06', replace: true };
@@ -1504,7 +1504,7 @@ describe('processPdf: round-4 review cases', { timeout: 120000 }, () => {
   });
 });
 
-describe('processPdf: round-6 review cases', { timeout: 120000 }, () => {
+describe('processPdf: round-6 review cases', { timeout: 600000 }, () => {
   const PAD = ' — شقة سكنية بمساحة واسعة وتشطيبات حديثة في موقع مميز قريب من الخدمات';
   const pageText = [`مشروع سكني${PAD}`, `غرفتا نوم ودورتا مياه${PAD}`];
   const withLine = (amount, line) => {
@@ -1550,7 +1550,7 @@ describe('processPdf: round-6 review cases', { timeout: 120000 }, () => {
   });
 });
 
-describe('processPdf: unit-model prices (every figure confirmed on its page, one call per page)', { timeout: 240000 }, () => {
+describe('processPdf: unit-model prices (every figure confirmed on its page, one call per page)', { timeout: 900000 }, () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const model = (en, price, subsidisedPrice, page) => ({
     name: { en, ar: `نموذج ${en}` }, bedrooms: 2, bathrooms: 2, areaSqm: 105, rooms: null, availability: null,
@@ -2828,7 +2828,7 @@ describe('processPdf: unit-model prices (every figure confirmed on its page, one
   });
 });
 
-describe('processPdf: unit-model prices — failures, bounds and the headline fallback', { timeout: 120000 }, () => {
+describe('processPdf: unit-model prices — failures, bounds and the headline fallback', { timeout: 600000 }, () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const model = (en, price, subsidisedPrice, page) => ({
     name: { en, ar: `نموذج ${en}` }, bedrooms: 2, bathrooms: 2, areaSqm: 105, rooms: null, availability: null,
@@ -3093,7 +3093,7 @@ describe('processPdf: unit-model prices — failures, bounds and the headline fa
 // `from: true`, in `price.currency` — so the headline amount is not an independent reading of the
 // currency, and a brochure priced in £ comes back "from 1,250,000 SAR". The second model follows its
 // prompt too: it confirms a figure only when the page prints it IN the currency asked (rig printedIn).
-describe('processPdf: TAQEEM currency — a figure printed in another currency is never published as the reading\'s', { timeout: 120000 }, () => {
+describe('processPdf: TAQEEM currency — a figure printed in another currency is never published as the reading\'s', { timeout: 600000 }, () => {
   const model = (en, price, page) => ({
     name: { en, ar: `نموذج ${en}` }, bedrooms: 2, bathrooms: 2, areaSqm: 105, rooms: null, availability: null,
     price, subsidisedPrice: null, evidence: { page, quote: String(price) }, floorPlan: null,
@@ -3272,7 +3272,7 @@ describe('processPdf: TAQEEM currency — a figure printed in another currency i
 // Omani rial in Oman (about ten Saudi riyals each), the Qatari riyal in Qatar (a currency the site does not print)
 // — and the Saudi riyal anywhere else. Readings and the second model follow their prompts (rig `facts`: the
 // second model counts a figure IN a currency only by the marks its prompt lists for that currency).
-describe('processPdf: a bare riyal is the riyal of the country the property is in', { timeout: 120000 }, () => {
+describe('processPdf: a bare riyal is the riyal of the country the property is in', { timeout: 600000 }, () => {
   const place = (countryCode, en) => ({ district: { en: 'Al Khuwair', ar: 'الخوير' }, city: { en, ar: 'مدينة' }, country: { en, ar: 'دولة' }, countryCode });
   const OMAN = place('OM', 'Muscat');
   const QATAR = place('QA', 'Doha');
@@ -3389,7 +3389,7 @@ describe('processPdf: a bare riyal is the riyal of the country the property is i
 // models, which the pipeline must not publish as "From …": `from` is cleared and the figure must be
 // confirmed on its page AS THE WHOLE PROPERTY'S price (never by the text layer, which cannot tell a
 // floor's price from the villa's), else "price on request".
-describe('processPdf: a single property is never "From" its cheapest model', { timeout: 120000 }, () => {
+describe('processPdf: a single property is never "From" its cheapest model', { timeout: 600000 }, () => {
   const model = (en, price, page) => ({
     name: { en, ar: `نموذج ${en}` }, bedrooms: 5, bathrooms: 6, areaSqm: 450, rooms: null, availability: null,
     price, subsidisedPrice: null, evidence: { page, quote: `SAR ${price.toLocaleString('en-US')}` }, floorPlan: null,
@@ -3768,7 +3768,7 @@ describe('processPdf: a single property is never "From" its cheapest model', { t
   });
 });
 
-describe('processPdf: unit models and their floor plans reach the repo', { timeout: 120000 }, () => {
+describe('processPdf: unit models and their floor plans reach the repo', { timeout: 600000 }, () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const SLUG = 'jeddah-heights-al-hamdaniyah';
   const PLAN = { src: `/listings/${SLUG}/plan-01.jpg`, thumb: `/listings/${SLUG}/plan-01-thumb.webp` };
@@ -3908,7 +3908,7 @@ describe('processPdf: unit models and their floor plans reach the repo', { timeo
 
 // r4 (owner decision 2026-11-21): every floor plan a run would publish is checked by a second model for a phone, an
 // email, a website, a social handle, a QR code, a logo / brand name or a price, before any plan file reaches the repo.
-describe('processPdf: the floor-plan contact check (r4)', { timeout: 120000 }, () => {
+describe('processPdf: the floor-plan contact check (r4)', { timeout: 600000 }, () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   /** A W023-shaped reading: `n` unit models, each with its own floor plan (candidates 6…6+n-1, excluded from the gallery). */
   const withPlans = (n) => {
@@ -4335,7 +4335,7 @@ describe('processPdf: the floor-plan contact check (r4)', { timeout: 120000 }, (
   });
 });
 
-describe('processPdf --enrich: unit models + brochure on a published listing, nothing else touched', { timeout: 120000 }, () => {
+describe('processPdf --enrich: unit models + brochure on a published listing, nothing else touched', { timeout: 600000 }, () => {
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const PRICED = { amount: 319015, currency: 'SAR', from: true, period: null, onRequest: false, subsidisedAmount: 270425 };

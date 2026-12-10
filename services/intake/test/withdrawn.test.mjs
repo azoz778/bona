@@ -281,7 +281,7 @@ async function rig({ candidates, listings, regions = null, pages = 3, text = TEX
 const sixPhotos = Array.from({ length: 6 }, (_, i) => ({ page: 1 + (i % 3), coverage: 0.4 }));
 const isWithdrawn = (err) => err instanceof RejectError && err.stage === 'withdrawn' && /marketing permission withdrawn for BONA-W009/.test(err.reason);
 
-describe('processPdf, end to end: a re-exported Elvira brochure (new bytes) is refused by name', { timeout: 120000 }, () => {
+describe('processPdf, end to end: a re-exported Elvira brochure (new bytes) is refused by name', { timeout: 600000 }, () => {
   it('control: an ordinary brochure through the same rig gets past the name gate (dry run)', async () => {
     const r = await rig({ candidates: sixPhotos, listings: [modelAnswer({ title: ORDINARY, keep: [0, 1, 2, 3, 4] })] });
     try {

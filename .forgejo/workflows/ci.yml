@@ -1,0 +1,42 @@
+# The checks of a pull request. They run on our own Git server; the job `ci` must be green before a merge.
+# It is the job `ci` of .github/workflows/ci.yml, which ran on GitHub's pull requests before the move. After a merge,
+# deploy.yml runs on GitHub, on the copy of main.
+name: ci
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  ci:
+    runs-on: ci
+    timeout-minutes: 45
+    steps:
+      - uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # As GitHub's pull request jobs did: test the change merged into its base, not the branch alone.
+      - run: git -c user.name=ci -c user.email=ci@localhost merge --no-edit "origin/$GITHUB_BASE_REF"
+      - uses: https://github.com/actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      - name: Unit tests (site scripts + social publishers)
+        run: npm test
+      - name: Unit tests (WhatsApp intake)
+        run: node --test services/intake/test/*.test.mjs
+      # The bona-api suite (services/api, node:sqlite, no npm deps), incl. the VPS deploy scripts through their shims.
+      - name: Unit tests (bona-api)
+        # Not as root (the job is root here, it was not on GitHub): one test needs a file that it may not read.
+        run: |
+          useradd -m tester && chown -R tester .
+          runuser -u tester -- env PATH="$PATH" HOME=/home/tester node --test --test-concurrency=4 services/api/test/*.test.mjs
+          chown -R root .
+      - name: Unit tests (two-model review gate)
+        run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
+      - run: node scripts/curate/validate.mjs
+      - run: node scripts/og/gen-llms.mjs
+      - run: npm run build
+      - run: npm run test:dist
