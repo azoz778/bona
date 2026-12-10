@@ -403,14 +403,15 @@ const ROWS_MAX = 20;
 /**
  * The homes to link under a brain chat's reply. A search returns more than the reply is about ("how many rooms?"
  * answered for one home, with another's link under it, 10 Dec 2026), and the prompt already has the model write
- * the link of every home it offers. So: a reply that links a home gets no other; without a link, only a home it is
- * clearly about: one it names, one whose details this turn read, or the only one the turn returned.
+ * the link of every home it offers. So: a reply that links a home gets no other; without a link, the homes it names;
+ * naming none, the one home whose details this turn read, or the only one it returned. Two or more: none.
  */
 function cardsAbout(body, found, read) {
   if (HOME_LINK_RE.test(body)) return [];
-  if (found.length === 1 && !read.size) return found;
   const hit = named(body, found);
-  return found.filter((c) => hit.has(c) || read.has(String(c?.id ?? '').toUpperCase()));
+  if (hit.size) return found.filter((c) => hit.has(c));
+  const about = read.size ? found.filter((c) => read.has(String(c?.id ?? '').toUpperCase())) : found;
+  return about.length === 1 ? about : [];
 }
 
 /** The cards whose home the reply names, by id or title. A title inside a longer matched one is not its own mention

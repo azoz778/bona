@@ -108,6 +108,10 @@ test('search: "buy" finds every home for sale, off-plan and abroad included, rea
     const hits = search(all, { kind: 'apartment', category: 'buy', query });
     assert.ok(hits.length === 5 && hits.every((l) => l.category === 'buy'), query);
   }
+  for (const query of ['ready villas in Jeddah', 'villas in Jeddah', 'فلل جاهزة في جدة']) {
+    const top = search(all, { kind: 'house', category: 'buy', district: 'Jeddah', query }).slice(0, 3);
+    assert.ok(top.length === 3 && top.every((l) => l.category === 'buy'), query);
+  }
   // It never hides a home: "ready" is often the client's own state.
   for (const query of ['I am ready to buy a villa in Al Shati', 'أبغى فيلا في الشاطئ والمبلغ جاهز']) {
     assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ', query }).some((l) => l.id === 'BONA-W012'), query);

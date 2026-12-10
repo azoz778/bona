@@ -250,6 +250,11 @@ test('answerFrom, a brain chat: a home the reply is not about is never linked un
   const readToo = run([details, ...searched('t5', [B, A]), { role: 'agent', content: 'It has 4 bedrooms.' }]);
   assert.equal(readToo.links, 1);
   assert.ok(readToo.text.endsWith(url(A)));
+  // Two homes' details read, one recommended by name: the other one is not linked. With neither named, none is.
+  const both = [details, { ...details, tool_call_id: 't3b', arguments: JSON.stringify({ listing_id: B.id }) }];
+  const chosen = run([...both, ...searched('t5b', [B, A]), { role: 'agent', content: `${A.id} is the quieter one.` }]);
+  assert.deepEqual([chosen.links, chosen.text.endsWith(url(A))], [1, true]);
+  assert.equal(run([...both, ...searched('t5c', [B, A]), { role: 'agent', content: 'The first is quieter.' }]).links, 0);
   // Several homes came back, the reply has no link and names none of them: it may be about any, so none is linked.
   assert.deepEqual(run([...searched('t7', [B, A]), { role: 'agent', content: 'It has 2 bedrooms.' }]).links, 0);
   const named = run([...searched('t8', [B, A]), { role: 'agent', content: `${A.title.en} has 2 bedrooms.` }]);

@@ -415,9 +415,16 @@ const STATUS_RANK = { available: 0, reserved: 1, sold: 2 };
  */
 const FOR_SALE = new Set(['buy', 'off-plan', 'international']);
 const inCategory = (listing, category) => listing.category === category || (category === 'buy' && FOR_SALE.has(listing.category));
-/** "Ready" is the client's word for a home in `buy`, or for themselves ("I am ready to buy"), and an off-plan home's
- *  text says it too ("ready 2027"): as a search word it ranks the wrong homes, so the category bonus decides. */
-const READY_WORDS = new Set(['ready', 'جاهز', 'جاهزة', 'جاهزه'].flatMap((w) => tokenise(w)));
+/** Words that must not rank homes in a `buy` search. "Ready" is as often the client ("I am ready to buy") or a date
+ *  ("ready 2027"); a word for the kind already filtered on is in some homes' texts and not in others'. */
+const wordSet = (words) => new Set(words.flatMap((w) => tokenise(w)));
+const READY_WORDS = wordSet(['ready', 'جاهز', 'جاهزة']);
+const KIND_WORDS = {
+  house: wordSet(['villa', 'villas', 'house', 'houses', 'home', 'homes', 'فيلا', 'فلل', 'فلة', 'بيت', 'بيوت']),
+  apartment: wordSet(['apartment', 'apartments', 'flat', 'flats', 'home', 'homes', 'شقة', 'شقق']),
+  land: wordSet(['land', 'lands', 'plot', 'plots', 'أرض', 'أراضي']),
+  building: wordSet(['building', 'buildings', 'عمارة', 'عمائر']),
+};
 
 /**
  * Filter + rank listings.
@@ -435,7 +442,8 @@ export function search(listings, q = {}) {
   const minPrice = parsePriceValue(q.minPrice);
   const maxPrice = parsePriceValue(q.maxPrice);
   const beds = Number.isFinite(Number(q.beds)) && q.beds !== null && q.beds !== '' ? Number(q.beds) : null;
-  const tokens = (q.query ? tokenise(q.query) : []).filter((t) => category !== 'buy' || !READY_WORDS.has(t));
+  const tokens = (q.query ? tokenise(q.query) : [])
+    .filter((t) => category !== 'buy' || !(READY_WORDS.has(t) || KIND_WORDS[kind ?? typeKind]?.has(t)));
 
   const scored = [];
   for (const l of listings) {
