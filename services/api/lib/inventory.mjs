@@ -409,6 +409,24 @@ function haystackOf(listing) {
 const STATUS_RANK = { available: 0, reserved: 1, sold: 2 };
 
 /**
+ * `category: 'buy'` is what a client who wants to buy asks for, so it means every home for sale: ready, off-plan
+ * and abroad (nearly half of the live homes are off-plan, and a villa to buy in Al Shati answered "nothing"
+ * while the off-plan one stood there, 10 Dec 2026). Ready homes rank first. The other categories are exact.
+ */
+const FOR_SALE = new Set(['buy', 'off-plan', 'international']);
+const inCategory = (listing, category) => listing.category === category || (category === 'buy' && FOR_SALE.has(listing.category));
+/** Words that match a home as any other word does, but must not rank it in a `buy` search. "Ready" is as often the client ("I am ready to buy") or a date
+ *  ("ready 2027"); a word for the kind already filtered on is in some homes' texts and not in others'. */
+const wordSet = (words) => new Set(words.flatMap((w) => tokenise(w)));
+const READY_WORDS = wordSet(['ready', 'جاهز', 'جاهزة']);
+const KIND_WORDS = {
+  house: wordSet(['villa', 'villas', 'house', 'houses', 'home', 'homes', 'فيلا', 'فلل', 'فلة', 'بيت', 'بيوت']),
+  apartment: wordSet(['apartment', 'apartments', 'flat', 'flats', 'home', 'homes', 'شقة', 'شقق']),
+  land: wordSet(['land', 'lands', 'plot', 'plots', 'أرض', 'أراضي']),
+  building: wordSet(['building', 'buildings', 'عمارة', 'عمائر']),
+};
+
+/**
  * Filter + rank listings.
  * @param {Array} listings
  * @param {{kind?,type?,district?,category?,minPrice?,maxPrice?,beds?,query?,limit?,includeSold?}} q
@@ -425,6 +443,7 @@ export function search(listings, q = {}) {
   const maxPrice = parsePriceValue(q.maxPrice);
   const beds = Number.isFinite(Number(q.beds)) && q.beds !== null && q.beds !== '' ? Number(q.beds) : null;
   const tokens = q.query ? tokenise(q.query) : [];
+  const ranking = category === 'buy' ? tokens.filter((t) => !READY_WORDS.has(t) && !KIND_WORDS[kind ?? typeKind]?.has(t)) : tokens;
 
   const scored = [];
   for (const l of listings) {
@@ -432,7 +451,7 @@ export function search(listings, q = {}) {
     if (!q.includeSold && l.status === 'sold') continue;
     if (kind && kindOf(l) !== kind) continue;
     if (!kind && typeKind && kindOf(l) !== typeKind) continue;
-    if (category && l.category !== category) continue;
+    if (category && !inCategory(l, category)) continue;
     if (beds != null && !(Number(l.specs?.beds ?? 0) >= beds)) continue;
 
     const price = sortablePrice(l);
@@ -455,11 +474,12 @@ export function search(listings, q = {}) {
       } else score += 2;
     }
     if (tokens.length) {
-      const matched = tokens.filter((t) => hay.includes(t)).length;
-      if (!matched) continue;
-      score += matched * 2 + (matched === tokens.length ? 2 : 0);
+      if (!tokens.some((t) => hay.includes(t))) continue;
+      const matched = ranking.filter((t) => hay.includes(t)).length;
+      score += matched * 2 + (matched === ranking.length ? 2 : 0);
     }
     if (l.featured) score += 1;
+    if (category === 'buy' && l.category === 'buy') score += 2; // above a featured home that is not ready
     scored.push({ listing: l, score, price });
   }
 

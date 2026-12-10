@@ -394,6 +394,56 @@ function resultIds(messages) {
   return ids;
 }
 
+/** A home's page in a reply's text (either language). */
+const HOME_LINK_RE = /https?:\/\/[^\s/]+\/(?:ar\/)?properties\/[a-z0-9]/i;
+
+/** Every row a search can return: cardsAbout must see all the titles, not the first two. */
+const ROWS_MAX = 20;
+
+/**
+ * The homes to link under a brain chat's reply. A search returns more than the reply is about ("how many rooms?"
+ * answered for one home, with another's link under it, 10 Dec 2026), and the prompt already has the model write
+ * the link of every home it offers. So: a reply that links a home gets no other; without a link, the homes it names;
+ * naming none, the one home whose details this turn read, or the only one it returned. Two or more: none.
+ */
+function cardsAbout(body, found, read) {
+  if (HOME_LINK_RE.test(body)) return [];
+  const hit = named(body, found);
+  if (hit.size) return found.filter((c) => hit.has(c));
+  const about = read.size ? found.filter((c) => read.has(String(c?.id ?? '').toUpperCase())) : found;
+  return about.length === 1 ? about : [];
+}
+
+/** The cards whose home the reply names, by id or title. A title inside a longer matched one is not its own mention
+ *  ("Building 113 — 4-bedroom apartment" within "… — corner"), unless the reply also has it apart from that one. */
+function named(body, cards) {
+  const left = { text: body.toLowerCase() };
+  const keys = cards.flatMap((c) => [c?.id, c?.title?.en, c?.title?.ar].filter((x) => typeof x === 'string' && x.trim() !== '')
+    .map((x) => ({ c, key: x.trim().toLowerCase() }))).sort((x, y) => y.key.length - x.key.length || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+  const hit = new Set();
+  for (let i = 0; i < keys.length;) {
+    const { key } = keys[i];
+    const same = [];
+    while (i < keys.length && keys[i].key === key) same.push(keys[i++].c);
+    if (!left.text.includes(key)) continue;
+    same.forEach((c) => hit.add(c));
+    left.text = left.text.replaceAll(key, ' ');
+  }
+  return hit;
+}
+
+/** The listing ids listing_details was called for, upper case. */
+function detailIds(messages) {
+  const ids = new Set();
+  for (const m of messages) {
+    if (m?.role !== 'tool_call_invocation' || m?.name !== 'listing_details') continue;
+    let args = m.arguments;
+    try { if (typeof args === 'string') args = JSON.parse(args); } catch { args = null; }
+    if (typeof args?.listing_id === 'string' && args.listing_id.trim()) ids.add(args.listing_id.trim().toUpperCase());
+  }
+  return ids;
+}
+
 export function handoffDetails(completion) {
   const call=(completion?.messages??[]).find(m=>m?.role==='tool_call_invocation'&&m?.name===HANDOVER_TOOL);
   let args=call?.arguments;
@@ -419,18 +469,19 @@ export function requestKind(turn) {
 }
 
 /** The completion as WhatsApp text, and whether the model asked for a person (P4-10, P4-11). */
-export function answerFrom(completion, { inventory, siteUrl, language, maxLinks = MAX_LINKS }) {
+export function answerFrom(completion, { inventory, siteUrl, language, maxLinks = MAX_LINKS, ownLinksOnly = false }) {
   const messages = Array.isArray(completion?.messages) ? completion.messages : [];
   const handover = messages.some((m) => m?.role === 'tool_call_invocation' && m?.name === HANDOVER_TOOL);
-  const r = extractActions(messages, { inventory, siteUrl, maxCards: Math.max(MAX_LINKS, maxLinks) });
+  const r = extractActions(messages, { inventory, siteUrl, maxCards: ownLinksOnly ? ROWS_MAX : Math.max(MAX_LINKS, maxLinks) });
   const body = clip(plainText(r.messages.map((m) => m.text).join('\n\n')));
   // Links never go out alone: no words is the `empty` hand-over.
   if (!body) return { text: '', handover, links: 0 };
   // Only homes a tool actually returned — never the widget's local fallback search, which
   // would link homes Dana never described.
   const returned = resultIds(messages);
-  const cards = r.actions.filter((a) => a.type === 'show_listing').map((a) => a.listing)
+  const found = r.actions.filter((a) => a.type === 'show_listing').map((a) => a.listing)
     .filter((c) => returned.has(c?.id) || returned.has(c?.slug));
+  const cards = ownLinksOnly ? cardsAbout(body, found, detailIds(messages)) : found;
   const { text, links } = withLinks(body, cards, language, { max: maxLinks });
   return { text, handover, links };
 }
@@ -1931,7 +1982,7 @@ export function createDana({
     // legacy chat keeps main's handling (up to LEGACY_MAX_LINKS cards, any message; r2 R1).
     const firstMessage = !introducedOf(lead);
     const maxLinks = !viaBrain ? LEGACY_MAX_LINKS : firstMessage ? (clientPointed(batch) ? 1 : 0) : MAX_LINKS;
-    const { text, handover: asked, links: cardLinks } = answerFrom(turn, { inventory, siteUrl, language, maxLinks });
+    const { text, handover: asked, links: cardLinks } = answerFrom(turn, { inventory, siteUrl, language, maxLinks, ownLinksOnly: viaBrain });
     if (asked) {
       const kind = requestKind(turn);
       if (STOP_KINDS.has(kind)) return stopChat(lead, language, kind, coversTs, { viaBrain });

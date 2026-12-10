@@ -84,13 +84,47 @@ test('search: Arabic free text finds the right district', () => {
 test('search: structured filters compose', () => {
   const apartments = search(all, { kind: 'apartment', category: 'buy', maxPrice: '1m', limit: 20 });
   assert.ok(apartments.length > 0);
-  assert.ok(apartments.every((l) => l.kind === 'apartment' && l.category === 'buy' && l.price.amount <= 1_000_000));
+  assert.ok(apartments.every((l) => l.kind === 'apartment' && l.category !== 'rent' && l.price.amount <= 1_000_000));
 
   const beds = search(all, { beds: 5, limit: 20 });
   assert.ok(beds.length > 0);
   assert.ok(beds.every((l) => (l.specs.beds ?? 0) >= 5));
 
   assert.deepEqual(search(all, { district: 'Atlantis' }), []);
+});
+
+test('search: "buy" finds every home for sale, off-plan and abroad included, ready homes first, never a rental', () => {
+  const base = all.find((l) => l.kind === 'house');
+  const home = (id, category, amount) => ({ ...base, id, slug: id.toLowerCase(), category, featured: false, status: 'available', price: { ...base.price, amount } });
+  const list = [home('X-OFF', 'off-plan', 1_000_000), home('X-ABROAD', 'international', 2_000_000), home('X-READY', 'buy', 9_000_000), home('X-RENT', 'rent', 90_000)];
+  assert.deepEqual(search(list, { category: 'buy' }).map((l) => l.id), ['X-READY', 'X-OFF', 'X-ABROAD']);
+  // The stricter sections stay strict.
+  assert.deepEqual(search(list, { category: 'off-plan' }).map((l) => l.id), ['X-OFF']);
+  assert.deepEqual(search(list, { category: 'international' }).map((l) => l.id), ['X-ABROAD']);
+  assert.deepEqual(search(list, { category: 'rent' }).map((l) => l.id), ['X-RENT']);
+  // A featured home that is not ready never passes a ready one, and "ready" in the query ranks nothing by itself.
+  assert.deepEqual(search([{ ...list[0], featured: true }, list[2]], { category: 'buy' }).map((l) => l.id), ['X-READY', 'X-OFF']);
+  for (const query of ['ready apartment', 'شقة جاهزة']) {
+    const hits = search(all, { kind: 'apartment', category: 'buy', query });
+    assert.ok(hits.length === 5 && hits.every((l) => l.category === 'buy'), query);
+  }
+  for (const query of ['ready villas in Jeddah', 'villas in Jeddah', 'فلل جاهزة في جدة']) {
+    const top = search(all, { kind: 'house', category: 'buy', district: 'Jeddah', query }).slice(0, 3);
+    assert.ok(top.length === 3 && top.every((l) => l.category === 'buy'), query);
+  }
+  // They still match: what is left of a plain request ("buy", "want") is in no home's text.
+  for (const [kind, query] of [['house', 'I want to buy a villa'], ['apartment', 'أبغى أشتري شقة'], ['apartment', 'I want a ready apartment']]) {
+    const hits = search(all, { kind, category: 'buy', query });
+    assert.ok(hits.length > 0 && hits[0].category === 'buy', query);
+  }
+  // It never hides a home: "ready" is often the client's own state.
+  for (const query of ['I am ready to buy a villa in Al Shati', 'أبغى فيلا في الشاطئ والمبلغ جاهز']) {
+    assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ', query }).some((l) => l.id === 'BONA-W012'), query);
+  }
+  // Nor does it push the home they asked for out of the list.
+  assert.equal(search(all, { kind: 'apartment', category: 'buy', query: 'I am ready to buy an apartment in Trump Tower Jeddah' })[0].id, 'BONA-022');
+  // The live case (10 Dec 2026): a villa to buy in Al Shati is the off-plan BONA-W012, not "nothing".
+  assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ' }).some((l) => l.id === 'BONA-W012'));
 });
 
 test('search: sold listings are hidden unless asked for', () => {
