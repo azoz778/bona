@@ -102,11 +102,15 @@ test('search: "buy" finds every home for sale, off-plan and abroad included, rea
   assert.deepEqual(search(list, { category: 'off-plan' }).map((l) => l.id), ['X-OFF']);
   assert.deepEqual(search(list, { category: 'international' }).map((l) => l.id), ['X-ABROAD']);
   assert.deepEqual(search(list, { category: 'rent' }).map((l) => l.id), ['X-RENT']);
-  // A featured home that is not ready never passes a ready one, and "ready" keeps off-plan out.
+  // A featured home that is not ready never passes a ready one, and a "ready" in the query puts every ready home first.
   assert.deepEqual(search([{ ...list[0], featured: true }, list[2]], { category: 'buy' }).map((l) => l.id), ['X-READY', 'X-OFF']);
   for (const query of ['ready apartment', 'شقة جاهزة']) {
-    const hits = search(all, { kind: 'apartment', category: 'buy', query, limit: 20 });
-    assert.ok(hits.length > 0 && hits.every((l) => l.category === 'buy'), query);
+    const hits = search(all, { kind: 'apartment', category: 'buy', query });
+    assert.ok(hits.length === 5 && hits.every((l) => l.category === 'buy'), query);
+  }
+  // It never hides a home: "ready" is often the client's own state.
+  for (const query of ['I am ready to buy a villa in Al Shati', 'أبغى فيلا في الشاطئ والمبلغ جاهز']) {
+    assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ', query }).some((l) => l.id === 'BONA-W012'), query);
   }
   // The live case (10 Dec 2026): a villa to buy in Al Shati is the off-plan BONA-W012, not "nothing".
   assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ' }).some((l) => l.id === 'BONA-W012'));

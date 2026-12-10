@@ -414,10 +414,10 @@ const STATUS_RANK = { available: 0, reserved: 1, sold: 2 };
  * while the off-plan one stood there, 10 Dec 2026). Ready homes rank first. The other categories are exact.
  */
 const FOR_SALE = new Set(['buy', 'off-plan', 'international']);
-/** The client asked for a ready home: `buy` is then the site's own section, exactly. */
+const inCategory = (listing, category) => listing.category === category || (category === 'buy' && FOR_SALE.has(listing.category));
+/** The query speaks of "ready": ready homes lead whatever else matches. Never a filter: it often describes the
+ *  client ("I am ready to buy"), and a home dropped for it would be "we have none" again. */
 const READY_RE = /\bready\b|جاهز/iu;
-const inCategory = (listing, category, readyOnly) => listing.category === category
-  || (category === 'buy' && !readyOnly && FOR_SALE.has(listing.category));
 
 /**
  * Filter + rank listings.
@@ -432,7 +432,7 @@ export function search(listings, q = {}) {
   const wantType = q.type ? normalise(q.type) : null;
   const district = q.district ? normalise(q.district) : null;
   const category = q.category ? String(q.category).toLowerCase() : null;
-  const readyOnly = READY_RE.test(String(q.query ?? ''));
+  const saysReady = READY_RE.test(String(q.query ?? ''));
   const minPrice = parsePriceValue(q.minPrice);
   const maxPrice = parsePriceValue(q.maxPrice);
   const beds = Number.isFinite(Number(q.beds)) && q.beds !== null && q.beds !== '' ? Number(q.beds) : null;
@@ -444,7 +444,7 @@ export function search(listings, q = {}) {
     if (!q.includeSold && l.status === 'sold') continue;
     if (kind && kindOf(l) !== kind) continue;
     if (!kind && typeKind && kindOf(l) !== typeKind) continue;
-    if (category && !inCategory(l, category, readyOnly)) continue;
+    if (category && !inCategory(l, category)) continue;
     if (beds != null && !(Number(l.specs?.beds ?? 0) >= beds)) continue;
 
     const price = sortablePrice(l);
@@ -472,7 +472,7 @@ export function search(listings, q = {}) {
       score += matched * 2 + (matched === tokens.length ? 2 : 0);
     }
     if (l.featured) score += 1;
-    if (category === 'buy' && l.category === 'buy') score += 2; // above a featured home that is not ready
+    if (category === 'buy' && l.category === 'buy') score += saysReady ? 100 : 2; // 2: above a featured home that is not ready
     scored.push({ listing: l, score, price });
   }
 
