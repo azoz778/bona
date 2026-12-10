@@ -415,9 +415,9 @@ const STATUS_RANK = { available: 0, reserved: 1, sold: 2 };
  */
 const FOR_SALE = new Set(['buy', 'off-plan', 'international']);
 const inCategory = (listing, category) => listing.category === category || (category === 'buy' && FOR_SALE.has(listing.category));
-/** The query speaks of "ready": ready homes lead whatever else matches. Never a filter: it often describes the
- *  client ("I am ready to buy"), and a home dropped for it would be "we have none" again. */
-const READY_RE = /\bready\b|جاهز/iu;
+/** "Ready" is the client's word for a home in `buy`, or for themselves ("I am ready to buy"), and an off-plan home's
+ *  text says it too ("ready 2027"): as a search word it ranks the wrong homes, so the category bonus decides. */
+const READY_WORDS = new Set(['ready', 'جاهز', 'جاهزة', 'جاهزه'].flatMap((w) => tokenise(w)));
 
 /**
  * Filter + rank listings.
@@ -432,11 +432,10 @@ export function search(listings, q = {}) {
   const wantType = q.type ? normalise(q.type) : null;
   const district = q.district ? normalise(q.district) : null;
   const category = q.category ? String(q.category).toLowerCase() : null;
-  const saysReady = READY_RE.test(String(q.query ?? ''));
   const minPrice = parsePriceValue(q.minPrice);
   const maxPrice = parsePriceValue(q.maxPrice);
   const beds = Number.isFinite(Number(q.beds)) && q.beds !== null && q.beds !== '' ? Number(q.beds) : null;
-  const tokens = q.query ? tokenise(q.query) : [];
+  const tokens = (q.query ? tokenise(q.query) : []).filter((t) => category !== 'buy' || !READY_WORDS.has(t));
 
   const scored = [];
   for (const l of listings) {
@@ -472,7 +471,7 @@ export function search(listings, q = {}) {
       score += matched * 2 + (matched === tokens.length ? 2 : 0);
     }
     if (l.featured) score += 1;
-    if (category === 'buy' && l.category === 'buy') score += saysReady ? 100 : 2; // 2: above a featured home that is not ready
+    if (category === 'buy' && l.category === 'buy') score += 2; // above a featured home that is not ready
     scored.push({ listing: l, score, price });
   }
 

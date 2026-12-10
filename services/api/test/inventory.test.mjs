@@ -102,7 +102,7 @@ test('search: "buy" finds every home for sale, off-plan and abroad included, rea
   assert.deepEqual(search(list, { category: 'off-plan' }).map((l) => l.id), ['X-OFF']);
   assert.deepEqual(search(list, { category: 'international' }).map((l) => l.id), ['X-ABROAD']);
   assert.deepEqual(search(list, { category: 'rent' }).map((l) => l.id), ['X-RENT']);
-  // A featured home that is not ready never passes a ready one, and a "ready" in the query puts every ready home first.
+  // A featured home that is not ready never passes a ready one, and "ready" in the query ranks nothing by itself.
   assert.deepEqual(search([{ ...list[0], featured: true }, list[2]], { category: 'buy' }).map((l) => l.id), ['X-READY', 'X-OFF']);
   for (const query of ['ready apartment', 'شقة جاهزة']) {
     const hits = search(all, { kind: 'apartment', category: 'buy', query });
@@ -112,6 +112,8 @@ test('search: "buy" finds every home for sale, off-plan and abroad included, rea
   for (const query of ['I am ready to buy a villa in Al Shati', 'أبغى فيلا في الشاطئ والمبلغ جاهز']) {
     assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ', query }).some((l) => l.id === 'BONA-W012'), query);
   }
+  // Nor does it push the home they asked for out of the list.
+  assert.equal(search(all, { kind: 'apartment', category: 'buy', query: 'I am ready to buy an apartment in Trump Tower Jeddah' })[0].id, 'BONA-022');
   // The live case (10 Dec 2026): a villa to buy in Al Shati is the off-plan BONA-W012, not "nothing".
   assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ' }).some((l) => l.id === 'BONA-W012'));
 });

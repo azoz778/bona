@@ -262,6 +262,8 @@ test('answerFrom, a brain chat: a home the reply is not about is never linked un
   const longOnly = run([...searched('t9', [short, long]), { role: 'agent', content: `${long.title.en} is available.` }]);
   assert.deepEqual([longOnly.links, longOnly.text.endsWith(url(long))], [1, true]);
   assert.equal(run([...searched('t10', [short, long]), { role: 'agent', content: `${long.title.en}, or ${short.title.en}.` }]).links, 2);
+  const far = run([...searched('t11', [short, A.id === short.id ? B : A, C, long]), { role: 'agent', content: `${long.title.en} is available.` }]);
+  assert.deepEqual([far.links, far.text.endsWith(url(long))], [1, true], 'the named home is seen at any rank');
   // A link that is not a home's (a map, another page) leaves the one home found as it was.
   assert.equal(run([...searched('t6', [B]), { role: 'agent', content: 'See https://maps.google.com/?q=1,2' }]).links, 1);
 });

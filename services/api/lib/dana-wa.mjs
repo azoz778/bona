@@ -397,6 +397,9 @@ function resultIds(messages) {
 /** A home's page in a reply's text (either language). */
 const HOME_LINK_RE = /https?:\/\/[^\s/]+\/(?:ar\/)?properties\/[a-z0-9]/i;
 
+/** Every row a search can return: cardsAbout must see all the titles, not the first two. */
+const ROWS_MAX = 20;
+
 /**
  * The homes to link under a brain chat's reply. A search returns more than the reply is about ("how many rooms?"
  * answered for one home, with another's link under it, 10 Dec 2026), and the prompt already has the model write
@@ -468,7 +471,7 @@ export function requestKind(turn) {
 export function answerFrom(completion, { inventory, siteUrl, language, maxLinks = MAX_LINKS, ownLinksOnly = false }) {
   const messages = Array.isArray(completion?.messages) ? completion.messages : [];
   const handover = messages.some((m) => m?.role === 'tool_call_invocation' && m?.name === HANDOVER_TOOL);
-  const r = extractActions(messages, { inventory, siteUrl, maxCards: Math.max(MAX_LINKS, maxLinks) });
+  const r = extractActions(messages, { inventory, siteUrl, maxCards: ownLinksOnly ? ROWS_MAX : Math.max(MAX_LINKS, maxLinks) });
   const body = clip(plainText(r.messages.map((m) => m.text).join('\n\n')));
   // Links never go out alone: no words is the `empty` hand-over.
   if (!body) return { text: '', handover, links: 0 };
