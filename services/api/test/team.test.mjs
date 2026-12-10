@@ -466,3 +466,437 @@ test('retell_funds_out / retell_funds_alerted: absent is \'\', only \'\' or a ms
   assert.deepEqual(SETTINGS_ALLOWED.dana_enabled, ['0', '1'], 'the switches keep their lists');
   s.close();
 });
+
+/* -------------------- the automation switches and markers (PLAN T04, DESIGN §5.1) -------------------- */
+
+const NEW_SWITCHES = {
+  own_inbox: ['0', 'ownInboxEnabled'],
+  owner_as_client: ['0', 'ownerAsClientEnabled'],
+  calendar_booking: ['0', 'calendarBookingEnabled'],
+  owner_notes: ['1', 'ownerNotesEnabled'],
+  email_replies: ['0', 'emailRepliesEnabled'],
+  owner_mail_copy: ['1', 'ownerMailCopyEnabled'],
+  dana_brain: ['0', 'danaBrainEnabled'],
+};
+
+test('the automation switches ship with their DESIGN §5.1 defaults, and only an exact "1" is on', () => {
+  const { s, team } = teamHarness();
+  for (const [key, [dflt, accessor]] of Object.entries(NEW_SWITCHES)) {
+    assert.equal(SETTINGS_DEFAULTS[key], dflt, `${key} default`);
+    assert.deepEqual(SETTINGS_ALLOWED[key], ['0', '1'], `${key} is a switch`);
+    assert.equal(team.getSetting(key), dflt, `${key} read before any write`);
+    assert.equal(typeof team[accessor], 'function', `${key} has an accessor`);
+    assert.equal(team[accessor](), dflt === '1', `${key} accessor follows the default`);
+    assert.equal(team.isOn(key), dflt === '1', `${key} isOn follows the default`);
+    assert.equal(team.setSetting(key, '1', { by: 'USR-1' }), '1');
+    assert.equal(team[accessor](), true);
+    assert.equal(s.db.prepare('SELECT updated_by FROM settings WHERE key = ?').get(key).updated_by, 'USR-1');
+    assert.equal(team.setSetting(key, '0'), '0');
+    assert.equal(team[accessor](), false);
+    for (const bad of ['', 'yes', 'on', 'true', '2', ' 1', '1 ']) {
+      assert.equal(codeOf(() => team.setSetting(key, bad)), 'bad_setting_value', `${key} = ${JSON.stringify(bad)}`);
+    }
+    // Old or corrupt data written past setSetting: anything but the exact '1' is off,
+    // even for the two switches that ship on.
+    for (const corrupt of ['true', 'on', ' 1', '1.0', 'yes']) {
+      s.db.prepare('INSERT OR REPLACE INTO settings (key, value, updated, updated_by) VALUES (?,?,?,NULL)').run(key, corrupt, NOW);
+      assert.equal(team[accessor](), false, `${key} = ${JSON.stringify(corrupt)} is off`);
+      assert.equal(team.isOn(key), false);
+    }
+  }
+  assert.equal(team.isOn('no_such_setting'), false, 'an unknown key is never on');
+  assert.equal(team.isOn('brain_out'), false, 'a marker is never a switch');
+  s.close();
+});
+
+test('the automation switches are independent of each other and of the three switches that exist today', () => {
+  const { s, team } = teamHarness();
+  const snapshot = () => Object.fromEntries([...Object.keys(NEW_SWITCHES), 'sending_enabled', 'inbox_replies', 'dana_enabled'].map((k) => [k, team.getSetting(k)]));
+  const before = snapshot();
+  team.setSetting('own_inbox', '1');
+  assert.deepEqual(snapshot(), { ...before, own_inbox: '1' });
+  team.setSetting('dana_brain', '1');
+  assert.deepEqual(snapshot(), { ...before, own_inbox: '1', dana_brain: '1' });
+  assert.equal(team.danaEnabled(), false, 'dana_brain does not switch Dana on');
+  s.close();
+});
+
+test('the instant markers (brain_out, mail_since, mail_from_ok) ship empty and take only \'\' or a ms timestamp', () => {
+  const { s, team } = teamHarness();
+  for (const key of ['brain_out', 'mail_since', 'mail_from_ok']) {
+    assert.equal(SETTINGS_DEFAULTS[key], '', `${key} ships empty`);
+    assert.equal(team.getSetting(key), '');
+    assert.equal(team.setSetting(key, String(NOW)), String(NOW));
+    assert.equal(team.setSetting(key, ''), '');
+    for (const bad of ['yes', '-1', '1.5', ' 1', '1e12', '12345678901234567', 'NaN', '2026-11-27']) {
+      assert.equal(codeOf(() => team.setSetting(key, bad)), 'bad_setting_value', `${key} = ${bad}`);
+    }
+  }
+  s.close();
+});
+
+test('brainOutSince reads the brain_out marker as a ms instant, or null while the AI service is fine', () => {
+  const { s, team } = teamHarness();
+  assert.equal(team.brainOutSince(), null);
+  team.setSetting('brain_out', String(NOW));
+  assert.equal(team.brainOutSince(), NOW);
+  team.setSetting('brain_out', '0');
+  assert.equal(team.brainOutSince(), null, 'zero is not an instant');
+  team.setSetting('brain_out', '');
+  assert.equal(team.brainOutSince(), null);
+  s.db.prepare("INSERT OR REPLACE INTO settings (key, value, updated, updated_by) VALUES ('brain_out','soon',?,NULL)").run(NOW);
+  assert.equal(team.brainOutSince(), null, 'corrupt data is no instant');
+  s.close();
+});
+
+test('brainOutSince is null for a stored value no clock can show: past a safe integer, or past the last date a Date holds', () => {
+  const { s, team } = teamHarness();
+  // Each fits the write pattern (16 digits at most), so only the read can refuse it; a banner
+  // "not answering since — Riyadh time" would otherwise claim an outage from junk.
+  for (const junk of ['9999999999999999', '9007199254740993', '8640000000000000', '8639999999999999']) {
+    team.setSetting('brain_out', junk);
+    assert.equal(team.brainOutSince(), null, junk);
+  }
+  const late = Date.UTC(9999, 11, 31, 20, 59);
+  team.setSetting('brain_out', String(late));
+  assert.equal(team.brainOutSince(), late, 'a far but real date is still an instant');
+  s.close();
+});
+
+test('owner_summary_day takes \'\' or a YYYY-MM-DD day only', () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.owner_summary_day, '');
+  assert.equal(team.setSetting('owner_summary_day', '2026-11-27'), '2026-11-27');
+  assert.equal(team.setSetting('owner_summary_day', ''), '');
+  for (const bad of ['2026-13-01', '2026-11-32', '2026-00-10', '26-11-27', '2026-11-27T08:00', String(NOW), '2026/11/27', ' 2026-11-27']) {
+    assert.equal(codeOf(() => team.setSetting('owner_summary_day', bad)), 'bad_setting_value', bad);
+  }
+  s.close();
+});
+
+test("owner_command_ts (PR-A2) takes '' or comma-separated <switch>:<ms> pairs only, and is no switch", () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.owner_command_ts, '');
+  for (const ok of ['', `owner_as_client:${NOW}`, `owner_as_client:${NOW},dana_enabled:${NOW + 1}`]) {
+    assert.equal(team.setSetting('owner_command_ts', ok), ok);
+  }
+  for (const bad of ['owner_as_client', `owner_as_client:${NOW},`, `,owner_as_client:${NOW}`, `Owner:${NOW}`, 'own_inbox:-1', 'own_inbox:1.5',
+    'own_inbox:12345678901234567', `own_inbox:${NOW} `, `own_inbox:${NOW};dana_enabled:1`]) {
+    assert.equal(codeOf(() => team.setSetting('owner_command_ts', bad)), 'bad_setting_value', bad);
+  }
+  assert.equal(team.isOn('owner_command_ts'), false, 'a marker is never a switch');
+  s.close();
+});
+
+test("greeting_seen (PR-A2, Codex T07 r5) takes '' or up to 500 comma-separated <text hash>.<chat hash>.<ms> marks only, and is no switch", () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.greeting_seen, '');
+  const mark = (i = 0) => `${'aB3-_'.repeat(3)}${i % 10}.${'Zz9_-'.repeat(2)}x.${NOW + i}`;
+  for (const ok of ['', mark(), `${mark(0)},${mark(1)}`, Array.from({ length: 500 }, (_, i) => mark(i)).join(',')]) {
+    assert.equal(team.setSetting('greeting_seen', ok), ok);
+  }
+  const bad = [
+    Array.from({ length: 501 }, (_, i) => mark(i)).join(','), `${mark()},`, `,${mark()}`, mark().replace('.', ':'),
+    `${'a'.repeat(15)}.${'b'.repeat(11)}.${NOW}`, `${'a'.repeat(16)}.${'b'.repeat(12)}.${NOW}`, `${'a'.repeat(16)}.${'b'.repeat(11)}.`,
+    `${'a'.repeat(16)}.${'b'.repeat(11)}.12345678901234567`, `${'a'.repeat(16)}.${'b'.repeat(11)}.-1`, `${'a+/='.repeat(4)}.${'b'.repeat(11)}.${NOW}`,
+    'Back tomorrow', '966500000000', `${mark()} `,
+  ];
+  for (const v of bad) assert.equal(codeOf(() => team.setSetting('greeting_seen', v)), 'bad_setting_value', v.slice(0, 60));
+  assert.equal(team.isOn('greeting_seen'), false, 'a marker is never a switch');
+  s.close();
+});
+
+test('brain_usd_day / brain_usd_month take only YYYY-MM-DD:<int> / YYYY-MM:<int> micro-USD counters (or \'\')', () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.brain_usd_day, '');
+  assert.equal(SETTINGS_DEFAULTS.brain_usd_month, '');
+  for (const ok of ['2026-11-27:0', '2026-11-27:1234567', '2026-11-27:300000000', '']) {
+    assert.equal(team.setSetting('brain_usd_day', ok), ok, ok);
+  }
+  for (const ok of ['2026-11:0', '2026-11:20000000', '']) {
+    assert.equal(team.setSetting('brain_usd_month', ok), ok, ok);
+  }
+  const badDay = ['2026-11-27', '2026-11:5', '2026-11-27:', '2026-11-27:-1', '2026-11-27:1.5', '2026-11-27:01', '2026-13-27:5',
+    '2026-11-32:5', '2026-11-27:5 ', '2026-11-27:1e9', '2026-11-27:12345678901234567', String(NOW)];
+  for (const bad of badDay) assert.equal(codeOf(() => team.setSetting('brain_usd_day', bad)), 'bad_setting_value', `day ${bad}`);
+  const badMonth = ['2026-11', '2026-11-27:5', '2026-13:5', '2026-00:5', '2026-11:', '2026-11:-1', '2026-11:1.5', '2026-11:007', '2026-11:5x'];
+  for (const bad of badMonth) assert.equal(codeOf(() => team.setSetting('brain_usd_month', bad)), 'bad_setting_value', `month ${bad}`);
+  s.close();
+});
+
+test('T28 addBrainSpend adds to both spend counters in SQL (value = value + micro), one transaction: a new period or an empty value starts at micro, a value that is not a counter is refused (fix round 3), a total never reaches 15 digits, a stale read cannot undo it', () => {
+  const { s, team, tick } = teamHarness();
+  const add = (micro, day = '2026-11-27', month = '2026-11') => team.addBrainSpend({ day, month, micro, by: 'system' });
+  assert.deepEqual(add(170_000), { dayMicro: 170_000, monthMicro: 170_000 }, 'no row yet: the period starts at micro');
+  assert.deepEqual(add(5), { dayMicro: 170_005, monthMicro: 170_005 });
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:170005', 'stored as the counter shape setSetting takes (no REAL ".0")');
+  assert.equal(team.getSetting('brain_usd_month'), '2026-11:170005');
+  assert.equal(s.db.prepare("SELECT updated_by FROM settings WHERE key = 'brain_usd_day'").get().updated_by, 'system');
+  // A read taken before an add, written back after it, is what a read-modify-write does; the add itself never reads in
+  // code, so two adds after one stale read both count.
+  const stale = team.getSetting('brain_usd_day');
+  add(100);
+  add(100);
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:170205', `both adds count (the stale read said ${stale})`);
+  // The next day, the same month: the day starts again, the month goes on.
+  assert.deepEqual(add(7, '2026-11-28'), { dayMicro: 7, monthMicro: 170_212 });
+  // The next month.
+  assert.deepEqual(add(9, '2026-12-01', '2026-12'), { dayMicro: 9, monthMicro: 9 });
+  // An empty value starts the period at micro.
+  s.db.prepare("UPDATE settings SET value = '' WHERE key = 'brain_usd_day'").run();
+  assert.equal(add(3, '2026-12-01', '2026-12').dayMicro, 3, '"" starts the day at micro');
+  // A value that is not <period>:<digits> (set by hand in the database) is never read as 0 or written over (fix round 3,
+  // Codex 2): the add is refused whole (the fix round 3 test below).
+  for (const junk of ['2026-12-01:', '2026-12-01:12x', '2026-12-01: 5', 'junk']) {
+    s.db.prepare("UPDATE settings SET value = ? WHERE key = 'brain_usd_day'").run(junk);
+    assert.equal(codeOf(() => add(3, '2026-12-01', '2026-12')), 'spend_unreadable', `"${junk}" is refused`);
+    assert.equal(team.getSetting('brain_usd_day'), junk, `"${junk}" stays as it is`);
+  }
+  s.db.prepare("UPDATE settings SET value = '2026-12-01:3' WHERE key = 'brain_usd_day'").run();
+  // The 15-digit cap: an add that would reach it is refused whole (the next test).
+  team.setSetting('brain_usd_day', '2026-12-01:999999999999990');
+  assert.equal(codeOf(() => add(70, '2026-12-01', '2026-12')), 'spend_cap');
+  assert.equal(team.getSetting('brain_usd_day'), '2026-12-01:999999999999990', 'nothing written');
+  tick(1);
+  // Refused before anything is written: a bad amount or period.
+  const before = [team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')];
+  for (const [label, bad] of [
+    ['negative', { day: '2026-12-01', month: '2026-12', micro: -1 }],
+    ['fraction', { day: '2026-12-01', month: '2026-12', micro: 1.5 }],
+    ['not a number', { day: '2026-12-01', month: '2026-12', micro: 'x' }],
+    ['16 digits', { day: '2026-12-01', month: '2026-12', micro: 1e15 }],
+    ['bad day', { day: '2026-12-1', month: '2026-12', micro: 1 }],
+    ['bad month', { day: '2026-12-01', month: '2026-12-01', micro: 1 }],
+    ['no periods', { micro: 1 }],
+  ]) {
+    assert.equal(codeOf(() => team.addBrainSpend(bad)), 'bad_setting_value', label);
+  }
+  assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], before, 'nothing written');
+  s.close();
+});
+
+test('T28 fix round (Codex item 5), fix round 3: a stored counter with an embedded NUL byte is no counter: the add is refused (spend_unreadable), never carries its numeric prefix and never writes over it', () => {
+  const { s, team } = teamHarness();
+  for (const junk of ['2026-11-27:150000000\u0000x', '2026-11-27:150000000\u0000', '2026-11-27:15\u000000000000']) {
+    s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_day', ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(junk);
+    s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_usd_month', ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(junk.replace('2026-11-27', '2026-11'));
+    assert.equal(codeOf(() => team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 7 })), 'spend_unreadable', JSON.stringify(junk));
+    assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], [junk, junk.replace('2026-11-27', '2026-11')], `${JSON.stringify(junk)}: nothing written`);
+  }
+  s.close();
+});
+
+test('T28 fix round 3 (Codex 2): a counter that holds a value that is not a counter (a stray character after the current month\'s total, set by hand) is refused whole (spend_unreadable): neither counter is written, never restarted at micro; an empty or another period\'s counter still starts at micro', () => {
+  const { s, team } = teamHarness();
+  const force = (key, v) => s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES (?, ?, 1, 'x') ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(key, v);
+  const add = () => team.addBrainSpend({ day: '2026-12-03', month: '2026-12', micro: 170_340, by: 'system' });
+  for (const [label, key, junk] of [
+    ['month, a stray character', 'brain_usd_month', '2026-12:40100000x'],
+    ['month, a space', 'brain_usd_month', '2026-12:40100000 '],
+    ['month, 16 digits', 'brain_usd_month', '2026-12:1234567890123456'],
+    ['month, a day shape', 'brain_usd_month', '2026-12-03:5'],
+    ['day, a stray character', 'brain_usd_day', '2026-12-03:9x'],
+    ['day, no digits', 'brain_usd_day', '2026-12-03:'],
+    ['day, junk', 'brain_usd_day', 'junk'],
+  ]) {
+    force('brain_usd_day', '2026-12-03:1000');
+    force('brain_usd_month', '2026-12:2000');
+    force(key, junk);
+    const before = [team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')];
+    assert.equal(codeOf(add), 'spend_unreadable', label);
+    assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], before, `${label}: nothing written, the value stays`);
+  }
+  // An empty counter, another period's counter, or none: the period starts at micro, as before.
+  force('brain_usd_day', '');
+  force('brain_usd_month', '2026-11:40100000');
+  assert.deepEqual(add(), { dayMicro: 170_340, monthMicro: 170_340 });
+  s.db.prepare("DELETE FROM settings WHERE key IN ('brain_usd_day', 'brain_usd_month')").run();
+  assert.deepEqual(add(), { dayMicro: 170_340, monthMicro: 170_340 });
+  s.close();
+});
+
+test('T28 fix round 3 (Codex 1): setSettingWith writes the setting and runs its step in ONE transaction: both stay when the step answers true, neither when it answers false, throws, or the write is refused; refused inside another transaction', () => {
+  const { s, team } = teamHarness();
+  const notes = () => s.db.prepare("SELECT COUNT(*) AS n FROM owner_notes WHERE dedupe_key LIKE 'test:%'").get().n;
+  const note = (k) => { s.db.prepare("INSERT INTO owner_notes (note_id, kind, dedupe_key, due_ts, status, meta, created, updated) VALUES (?, 'alert', ?, 1, 'queued', '{}', 1, 1)").run(`NOTE-${k}`, `test:${k}`); };
+  team.setSetting('brain_month_alerted', '2026-12:80');
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('a'); return true; }, { by: 'system' }), true);
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:100');
+  assert.equal(notes(), 1, 'the step\'s own write stays too');
+  team.setSetting('brain_month_alerted', '2026-12:80');
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('b'); return false; }), false, 'the step answered false');
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80', 'false: the write is rolled back');
+  assert.equal(notes(), 1, 'false: the step\'s own write is rolled back');
+  assert.throws(() => team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('c'); throw new Error('the sink broke'); }), /the sink broke/);
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80', 'a throw: the write is rolled back');
+  assert.equal(notes(), 1);
+  s.db.exec(`CREATE TRIGGER refuse_marker BEFORE UPDATE ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+  let ran = false;
+  assert.throws(() => team.setSettingWith('brain_month_alerted', '2026-12:100', () => { ran = true; return true; }), /database or disk is full/);
+  assert.equal(ran, false, 'a refused write never runs the step');
+  s.db.exec('DROP TRIGGER refuse_marker');
+  assert.equal(codeOf(() => team.setSettingWith('brain_month_alerted', 'yes', () => true)), 'bad_setting_value');
+  s.transaction(() => {
+    assert.equal(codeOf(() => team.setSettingWith('brain_month_alerted', '2026-12:100', () => true)), 'in_transaction');
+  });
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80');
+  s.close();
+});
+
+test('T28 fix round 4 (Codex 1): setSettingWith reads its write back: a write the store skips without an error (an update or an insert ignored) answers false, never runs the step and leaves nothing; once the store takes it, both stay', () => {
+  const { s, team } = teamHarness();
+  const notes = () => s.db.prepare("SELECT COUNT(*) AS n FROM owner_notes WHERE dedupe_key LIKE 'test:%'").get().n;
+  const note = (k) => { s.db.prepare("INSERT INTO owner_notes (note_id, kind, dedupe_key, due_ts, status, meta, created, updated) VALUES (?, 'alert', ?, 1, 'queued', '{}', 1, 1)").run(`NOTE-${k}`, `test:${k}`); };
+  team.setSetting('brain_month_alerted', '2026-12:80');
+  s.db.exec(`CREATE TRIGGER skip_marker BEFORE UPDATE ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(IGNORE); END`);
+  let ran = false;
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { ran = true; note('a'); return true; }, { by: 'system' }), false, 'the write did not take');
+  assert.equal(ran, false, 'the step never ran');
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:80');
+  assert.equal(notes(), 0, 'no note without its marker');
+  s.db.exec('DROP TRIGGER skip_marker');
+  // A first write (an insert) the store skips is no write either.
+  s.db.prepare("DELETE FROM settings WHERE key = 'brain_month_alerted'").run();
+  s.db.exec(`CREATE TRIGGER skip_insert BEFORE INSERT ON settings WHEN NEW.key = 'brain_month_alerted' BEGIN SELECT RAISE(IGNORE); END`);
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('b'); return true; }), false);
+  assert.equal(notes(), 0);
+  s.db.exec('DROP TRIGGER skip_insert');
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('c'); return true; }), true, 'the store takes it: both stay');
+  assert.equal(team.getSetting('brain_month_alerted'), '2026-12:100');
+  assert.equal(notes(), 1);
+  // The same value again reads back as written: the step runs.
+  assert.equal(team.setSettingWith('brain_month_alerted', '2026-12:100', () => { note('d'); return true; }), true);
+  assert.equal(notes(), 2);
+  s.close();
+});
+
+test('T28 fix round 2 (Codex 2): an add that would reach the 15-digit cap in either counter is refused whole (spend_cap): neither counter is written', () => {
+  const { s, team } = teamHarness();
+  const CAP = 999_999_999_999_999;
+  for (const [label, day, month] of [
+    ['day one below the cap', `2026-11-27:${CAP - 1}`, '2026-11:1000'],
+    ['month one below the cap', '2026-11-27:1000', `2026-11:${CAP - 1}`],
+    ['both at the cap', `2026-11-27:${CAP}`, `2026-11:${CAP}`],
+  ]) {
+    team.setSetting('brain_usd_day', day);
+    team.setSetting('brain_usd_month', month);
+    assert.equal(codeOf(() => team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 170_880, by: 'system' })), 'spend_cap', label);
+    assert.deepEqual([team.getSetting('brain_usd_day'), team.getSetting('brain_usd_month')], [day, month], `${label}: nothing written`);
+  }
+  // Just below the cap on both: taken in full.
+  team.setSetting('brain_usd_day', `2026-11-27:${CAP - 10}`);
+  team.setSetting('brain_usd_month', `2026-11:${CAP - 10}`);
+  assert.deepEqual(team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 9 }), { dayMicro: CAP - 1, monthMicro: CAP - 1 });
+  s.close();
+});
+
+test('T28 addBrainSpend is both counters or neither: a month write the database refuses rolls the day back', () => {
+  const { s, team } = teamHarness();
+  team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 1_000 });
+  s.db.exec(`CREATE TRIGGER refuse_month BEFORE UPDATE ON settings WHEN NEW.key = 'brain_usd_month' BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END`);
+  assert.throws(() => team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 500 }), /database or disk is full/);
+  assert.equal(team.getSetting('brain_usd_day'), '2026-11-27:1000', 'the day add was rolled back');
+  assert.equal(team.getSetting('brain_usd_month'), '2026-11:1000');
+  s.db.exec('DROP TRIGGER refuse_month');
+  assert.deepEqual(team.addBrainSpend({ day: '2026-11-27', month: '2026-11', micro: 500 }), { dayMicro: 1_500, monthMicro: 1_500 });
+  s.close();
+});
+
+test('the month-alert markers take \'\' or YYYY-MM with an optional :80 / :100 level', () => {
+  const { s, team } = teamHarness();
+  for (const key of ['brain_month_alerted', 'dana_month_alerted']) {
+    assert.equal(SETTINGS_DEFAULTS[key], '', `${key} ships empty`);
+    for (const ok of ['2026-11', '2026-11:80', '2026-11:100', '']) assert.equal(team.setSetting(key, ok), ok, `${key} = ${ok}`);
+    for (const bad of ['2026-13', '2026-11:50', '2026-11:', '2026-11-27', String(NOW), 'yes', '2026-11:80,100']) {
+      assert.equal(codeOf(() => team.setSetting(key, bad)), 'bad_setting_value', `${key} = ${bad}`);
+    }
+  }
+  s.close();
+});
+
+test('mail_cursor is an opaque state string: visible ASCII only, at most 256 characters', () => {
+  const { s, team } = teamHarness();
+  assert.equal(SETTINGS_DEFAULTS.mail_cursor, '');
+  for (const ok of ['', 'sb2k', 'a1B2-c3_d4.e5:f6/g7+h8=', 'x'.repeat(256)]) assert.equal(team.setSetting('mail_cursor', ok), ok);
+  for (const bad of ['has space', 'tab\there', 'line\nbreak', 'x'.repeat(257), 'ü']) {
+    assert.equal(codeOf(() => team.setSetting('mail_cursor', bad)), 'bad_setting_value', JSON.stringify(bad));
+  }
+  s.close();
+});
+
+test('every setting key has an allowed list or pattern: none accepts any string', () => {
+  for (const key of Object.keys(SETTINGS_DEFAULTS)) {
+    const allowed = SETTINGS_ALLOWED[key];
+    assert.ok(Array.isArray(allowed) || allowed instanceof RegExp, `${key} has no allowed values`);
+    const dflt = SETTINGS_DEFAULTS[key];
+    assert.ok(Array.isArray(allowed) ? allowed.includes(dflt) : allowed.test(dflt), `${key}'s default is itself allowed`);
+  }
+});
+
+/* ---------------- PR-A2 (PLAN T07 test 3; DESIGN §3.2): the owner's test override ---------------- */
+
+/**
+ * A fake test switch the way lib/owner-test.mjs answers it: `active()` and BONA_OWNER_JID's
+ * digits (`ownerDigits()`), and the owner's users-row lid while active (`ownerLid()`).
+ */
+function fakeOwnerTest(s, { ownerDigits = '966500000010', on = true } = {}) {
+  const t = {
+    on,
+    active() { return this.on; },
+    ownerDigits: () => ownerDigits,
+    ownerLid() { return this.on ? (s.db.prepare('SELECT wa_lid FROM users WHERE phone_e164 = ?').get(ownerDigits)?.wa_lid ?? null) : null; },
+  };
+  return t;
+}
+
+test("the test override: while the test is active, only BONA_OWNER_JID's digits and his users-row lid stop being excluded", () => {
+  const s = openDb(':memory:');
+  let t = null;
+  // Handed in as a function: index.mjs builds the test switch after the team (it reads the team).
+  const team = createTeam(s, { now: () => NOW, ownerTest: () => t });
+  team.ensureOwner({ phone: '966500000010', name: 'Owner' });
+  team.addUser({ name: 'Second Owner', phone: '966500000011', role: 'owner' });
+  team.addUser({ name: 'Colleague', phone: '966500000012', role: 'staff' });
+  learnTeamLid(s, '966500000010', '100000000000010@lid');
+  learnTeamLid(s, '966500000011', '100000000000011@lid');
+  learnTeamLid(s, '966500000012', '100000000000012@lid');
+  const lead = (over) => ({ lead_id: 'L-1', phone_e164: null, wa_jid: null, wa_lid: null, ...over });
+
+  const before = () => {
+    for (const phone of ['966500000010', '966500000011', '966500000012']) assert.equal(team.isExcludedPhone(phone), true, phone);
+    for (const lid of ['100000000000010@lid', '100000000000011@lid', '100000000000012@lid']) {
+      assert.equal(isExcludedLead(team, s, lead({ wa_lid: lid })), true, lid);
+    }
+  };
+  before();
+  t = fakeOwnerTest(s);
+  // Active: the owner's number, phone jid and lid are a client's chat; nobody else's.
+  assert.equal(team.isExcludedPhone('966500000010'), false);
+  assert.equal(team.isExcludedPhone('+966 50 000 0010'), false, 'normalised like every other number');
+  assert.equal(isExcludedLead(team, s, lead({ phone_e164: '966500000010', wa_jid: '966500000010@s.whatsapp.net', wa_lid: '100000000000010@lid' })), false);
+  assert.equal(isExcludedLead(team, s, lead({ wa_lid: '100000000000010@lid' })), false, 'his lid alone');
+  assert.equal(team.isExcludedPhone('966500000011'), true, 'another owner-role account stays excluded: never role-based');
+  assert.equal(team.isExcludedPhone('966500000012'), true, 'the colleague stays excluded');
+  assert.equal(isExcludedLead(team, s, lead({ wa_lid: '100000000000011@lid' })), true);
+  assert.equal(isExcludedLead(team, s, lead({ wa_lid: '100000000000012@lid' })), true, "the colleague's lid stays excluded");
+  // His lid with a colleague's number is still the colleague's chat.
+  assert.equal(isExcludedLead(team, s, lead({ phone_e164: '966500000012', wa_lid: '100000000000010@lid' })), true);
+  // The never list still wins over the override.
+  team.addNever({ phone: '966500000010', note: 'test' });
+  assert.equal(team.isExcludedPhone('966500000010'), true, 'a never-list number is never a client, the owner\'s included');
+  team.removeNever('966500000010');
+  // Off again, and a switch that throws: excluded (fail closed).
+  t.on = false;
+  before();
+  t = { active() { throw new Error('state lost'); }, ownerDigits: () => '966500000010', ownerLid: () => '100000000000010@lid' };
+  before();
+  // Handed in as the module itself, too.
+  const direct = createTeam(s, { now: () => NOW, ownerTest: fakeOwnerTest(s) });
+  assert.equal(direct.isExcludedPhone('966500000010'), false);
+  assert.equal(direct.isExcludedPhone('966500000011'), true);
+  // No test switch handed in: exactly as before.
+  const plain = createTeam(s, { now: () => NOW });
+  assert.equal(plain.isExcludedPhone('966500000010'), true);
+  assert.equal(isExcludedLead(plain, s, lead({ wa_lid: '100000000000010@lid' })), true);
+  s.close();
+});

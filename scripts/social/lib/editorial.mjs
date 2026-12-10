@@ -82,11 +82,11 @@ export const EDITORIAL = [
   {
     id: 'edu-ad-licence', pillar: 'education', format: 'story-card',
     title: { ar: 'ترخيص الإعلان العقاري', en: 'The advertising licence' },
-    ar: 'كل إعلان عقاري نظامي\nيحمل رقم ترخيص',
-    en: 'Every lawful property ad\ncarries a licence number',
+    ar: 'الإعلان العقاري النظامي\nيحمل عادةً رقم ترخيص',
+    en: 'A lawful property ad usually\ncarries a licence number',
     caption: {
-      ar: 'في السعودية، الإعلان عن عقار للبيع أو للإيجار يحتاج ترخيص إعلان عقاري صادر عن الهيئة العامة للعقار، ويُذكر رقمه في الإعلان نفسه.\n\nقبل أن تتواصل مع أي إعلان: ابحث عن الرقم. وجوده يعني أن العقار موثّق وأن المعلن معروف للجهة المنظّمة.\n\nنحن وسيط مرخّص — رقم فال في البايو — وكل إعلان عقار لدينا يحمل رقم ترخيصه.',
-      en: 'In Saudi Arabia, advertising a property for sale or rent requires an advertising licence from the Real Estate General Authority (REGA), and the licence number must appear in the advert itself.\n\nBefore you contact any listing: look for the number. Its presence means the property is documented and the advertiser is known to the regulator.\n\nWe are a licensed brokerage — FAL number in bio — and every property advert we publish carries its licence number.',
+      ar: 'في السعودية، يحتاج الإعلان عن عقار للبيع أو للإيجار عادةً إلى ترخيص إعلان عقاري صادر عن الهيئة العامة للعقار، ويُذكر رقمه في الإعلان نفسه. وثمة استثناءات محدودة، كأن يكون المعلن مرخّصاً بتسويق المشروع العقاري كاملاً، مثل البيع على الخارطة.\n\nقبل أن تتواصل مع أي إعلان: ابحث عن الرقم. وجوده يعني أن العقار موثّق وأن المعلن معروف للجهة المنظّمة.\n\nنعمل عبر وسيط مرخّص — رقم فال في البايو. وإذا لم يظهر رقم الترخيص في إعلان عقاري، فاطلبه.',
+      en: 'In Saudi Arabia, an advert for a property for sale or rent usually needs an advertising licence from the Real Estate General Authority (REGA), and its number then appears in the advert itself. There are narrow exemptions, for example when the advertiser is licensed to market an entire project, such as an off-plan sale.\n\nBefore you contact any listing: look for the number. Its presence means the property is documented and the advertiser is known to the regulator.\n\nWe work through a licensed broker — FAL number in bio. If a property advert shows no licence number, ask for it.',
     },
     tags: 'edu',
   },
@@ -162,8 +162,8 @@ export const EDITORIAL = [
     ar: 'اسأل عن رقم فال',
     en: 'Ask for the FAL number',
     caption: {
-      ar: '«فال» هو ترخيص مزاولة الوساطة العقارية في السعودية. الوسيط المرخّص له رقم، ويمكن التحقق منه.\n\nما الذي يعنيه لك عملياً: عقد وساطة مكتوب، أتعاب معلومة مسبقاً، ومسؤولية نظامية عمّا يُقال لك.\n\nرقم فال الخاص بنا في البايو وعلى كل إعلان.',
-      en: '"FAL" is the licence to practise real-estate brokerage in Saudi Arabia. A licensed broker has a number, and it can be checked.\n\nWhat it means for you in practice: a written brokerage agreement, a fee agreed in advance, and legal responsibility for what you are told.\n\nOur FAL number is in the bio and on every advert.',
+      ar: '«فال» هو ترخيص مزاولة الوساطة العقارية في السعودية. الوسيط المرخّص له رقم، ويمكن التحقق منه.\n\nما الذي يعنيه لك عملياً: عقد وساطة مكتوب، أتعاب معلومة مسبقاً، ومسؤولية نظامية عمّا يُقال لك.\n\nرقم فال لوسيطنا المرخّص في البايو وعلى كل إعلان.',
+      en: '"FAL" is the licence to practise real-estate brokerage in Saudi Arabia. A licensed broker has a number, and it can be checked.\n\nWhat it means for you in practice: a written brokerage agreement, a fee agreed in advance, and legal responsibility for what you are told.\n\nOur broker\'s FAL number is in the bio and on every advert.',
     },
     tags: 'edu',
   },

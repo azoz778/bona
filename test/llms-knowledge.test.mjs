@@ -26,6 +26,7 @@ const read = (rel) => JSON.parse(readFileSync(path.join(root, rel), 'utf8'));
 const listings = read('src/data/listings.json');
 const site = read('src/data/site.json');
 const faq = read('src/data/faq.json');
+const privacy = read('src/data/privacy.json');
 
 const escape = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** A listing's block, from its ID line to the next heading; null when the file leaves the listing out. */
@@ -60,18 +61,16 @@ test('a listing’s coordinates say whether they are its own pin or a district c
   assert.doesNotMatch(full, /^- Coordinates: /m, 'every coordinates line says which kind it is');
 });
 
-test('the privacy summary agrees with the policy: first-party records of visits and enquiries, and the optional tags and cookie only with consent', () => {
+test('the privacy summary agrees with the policy: its date and its sections, and no claim of its own', () => {
   const summary = sectionOf('Privacy (summary)');
   // What the summary said before D1, and the policy does not (privacy.json what-this-site-collects).
   for (const gone of [/sets no cookies/, /nothing is stored by the site/, /currently disabled/]) assert.doesNotMatch(summary, gone);
-  assert.match(summary, /Bona keeps first-party records of visits and enquiries made on the site/);
-  assert.match(summary, /load only with consent, and so does a first-party bona_id cookie/);
-  // The tags it names are the ones the site is configured with (site.json analytics), no more and no fewer.
-  const TAGS = { ga4: 'Google Analytics 4', metaPixel: 'Meta Pixel', tiktokPixel: 'TikTok Pixel', snapPixel: 'Snap Pixel' };
-  for (const [key, name] of Object.entries(TAGS)) {
-    assert.equal(summary.includes(name), Boolean(site.analytics?.[key]), `${name}: site.json analytics.${key} is ${site.analytics?.[key] ? 'set' : 'not set'}`);
-  }
-  assert.ok(summary.includes(`via WhatsApp ${site.whatsapp.display}`), 'the rights are used on WhatsApp');
+  // Since PR #116 it restates nothing: the policy is the authority, and the summary lists its sections,
+  // so D1's new one (“Viewings booked by our AI assistant”) is there without a second copy of the text.
+  assert.ok(summary.includes(`(updated ${privacy.updated})`), summary);
+  assert.match(summary, /The policy itself is the authority; this summary adds nothing to it\./);
+  for (const s of privacy.sections.filter((x) => x.id !== 'changes')) assert.ok(summary.includes(s.heading.en), `the summary leaves out “${s.heading.en}”`);
+  assert.ok(summary.includes(`message Bona on WhatsApp ${site.whatsapp.display}`), 'the rights are used on WhatsApp');
 });
 
 test('the enquiry line says who answers on WhatsApp and when, as the FAQ does (D1)', () => {

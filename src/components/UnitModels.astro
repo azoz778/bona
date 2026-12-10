@@ -4,7 +4,14 @@
    with its size, rooms, both printed prices (regular and Sakani) and its floor plan, then the brochure's
    amenities / nearby / warranties lists. A table when the column is 48rem or wider, stacked cards below; both
    are in the HTML (each model's first table row and its card carry data-model-row="table" | "card";
-   test/unit-models.test.mjs counts them). Renders nothing when the listing has no models and no fact lists. */
+   test/unit-models.test.mjs counts them). Renders nothing when the listing has no models and no fact lists.
+   A listing priced by a developer unit sheet (src/data/units.json, "Units and prices" in ProjectDetails.astro) shows
+   its prices in that table only: here it is "Residences" with no Price or Sakani column and no price on a card (layouts,
+   sizes and plans stay), and a line points to the sheet's table — the page never prints "On request", or a second
+   figure, beside the sheet's cash prices (Darco, BONA-W014). The intake never writes model prices for it either
+   (services/intake/lib/listing.mjs unitsSheetFor). */
+import unitsData from '../data/units.json';
+import { liveSummary, recordFor } from '../lib/units-summary.mjs';
 import { t, ui, fill, count, formatNumber, formatPrice, otherLocale, type Locale } from '../lib/i18n';
 import type { Listing, UnitModel } from '../lib/listings';
 
@@ -21,8 +28,13 @@ const priceLabel = t(l.category === 'rent' ? ui.rentCol : ui.priceCol, locale);
 const isFigure = (n: unknown): n is number => typeof n === 'number' && Number.isFinite(n) && n > 0;
 const isCount = (n: unknown): n is number => typeof n === 'number' && Number.isInteger(n) && n >= 0;
 
-const hasSakani = models.some((m) => isFigure(m.subsidisedPrice));
-const hasPrice = models.some((m) => isFigure(m.price));
+const sheet = recordFor(unitsData, l.id);
+const showPrices = sheet === null;
+/* The sheet's table is on the page only while ProjectDetails.astro shows it (the same test): then a line links to it. */
+const sheetShown = sheet !== null && liveSummary(sheet, l) !== null;
+const [sheetBefore, sheetAfter] = t(ui.modelsSheetNote, locale).split('{link}');
+const hasSakani = showPrices && models.some((m) => isFigure(m.subsidisedPrice));
+const hasPrice = showPrices && models.some((m) => isFigure(m.price));
 const sqm = ar ? 'م²' : 'm²';
 /* Brochures print areas to two decimals (175.40); whole areas stay whole. Western digits in both locales. */
 const areaFigure = (a: number) => (Number.isInteger(a)
@@ -76,12 +88,12 @@ const cell = 'border-b border-ink/10 py-3 pe-4 text-end tabular-nums';
   <section id="residences" class={`@container scroll-mt-28 ${cls}`} aria-labelledby={models.length > 0 ? headingId : undefined} data-unit-models>
     {models.length > 0 && (
       <>
-        <h2 id={headingId} class="label text-stone-2">{t(ui.residencesPrices, locale)}</h2>
+        <h2 id={headingId} class="label text-stone-2">{t(showPrices ? ui.residencesPrices : ui.residences, locale)}</h2>
 
         {/* a column 48rem or wider: one table. Measured on the column, not the viewport: from lg to xl the page puts
             this column beside the enquiry panel at ~530 px, where seven columns do not fit. The wrapper scrolls
             sideways when a long name or a rent period still overflows, so it is a focusable, named region. */}
-        <div class="mt-5 hidden overflow-x-auto @3xl:block" role="region" aria-label={t(ui.modelsTableLabel, locale)} tabindex="0">
+        <div class="mt-5 hidden overflow-x-auto @3xl:block" role="region" aria-label={t(showPrices ? ui.modelsTableLabel : ui.residencesTableLabel, locale)} tabindex="0">
           <table class="w-full text-sm md:text-[15px]" aria-labelledby={headingId}>
             <thead>
               <tr class="border-b border-ink/15 text-xs text-stone-2">
@@ -89,7 +101,7 @@ const cell = 'border-b border-ink/10 py-3 pe-4 text-end tabular-nums';
                 <th scope="col" class="py-2 pe-4 text-end font-medium">{t(ui.bedroomsCol, locale)}</th>
                 <th scope="col" class="py-2 pe-4 text-end font-medium">{t(ui.bathroomsCol, locale)}</th>
                 <th scope="col" class="py-2 pe-4 text-end font-medium">{t(ui.areaCol, locale)}</th>
-                <th scope="col" class="py-2 pe-4 text-end font-medium">{priceLabel}</th>
+                {showPrices && <th scope="col" class="py-2 pe-4 text-end font-medium">{priceLabel}</th>}
                 {hasSakani && <th scope="col" class="py-2 pe-4 text-end font-medium">{t(ui.sakaniCol, locale)}</th>}
                 <th scope="col" class="py-2 text-end font-medium">{t(ui.planCol, locale)}</th>
               </tr>
@@ -112,7 +124,7 @@ const cell = 'border-b border-ink/10 py-3 pe-4 text-end tabular-nums';
                       <td rowspan={span} class={cell}>{bedsCell(m)}</td>
                       <td rowspan={span} class={cell}>{isCount(m.bathrooms) ? formatNumber(m.bathrooms) : '—'}</td>
                       <td rowspan={span} class={`whitespace-nowrap ${cell}`}>{isFigure(m.areaSqm) ? <><span dir="ltr">{areaFigure(m.areaSqm)}</span> {sqm}</> : '—'}</td>
-                      <td rowspan={span} class={`whitespace-nowrap ${cell}`}>{cash(m.price)}</td>
+                      {showPrices && <td rowspan={span} class={`whitespace-nowrap ${cell}`}>{cash(m.price)}</td>}
                       {hasSakani && <td rowspan={span} class={`whitespace-nowrap ${cell}`}>{isFigure(m.subsidisedPrice) ? cash(m.subsidisedPrice) : '—'}</td>}
                       <td rowspan={span} class="border-b border-ink/10 py-2 text-end">
                         {p ? (
@@ -151,18 +163,20 @@ const cell = 'border-b border-ink/10 py-3 pe-4 text-end tabular-nums';
                 )}
                 {rooms(m) && <p class="mt-1 text-xs text-stone-2">{rooms(m)}</p>}
                 {availability(m) && <p class="mt-0.5 text-xs text-stone-2">{availability(m)}</p>}
-                <dl class="mt-3 grid grid-cols-2 gap-x-6 gap-y-3">
-                  <div>
-                    <dt class="text-xs text-stone-2">{priceLabel}</dt>
-                    <dd class="mt-0.5 text-[15px] font-semibold tabular-nums">{cash(m.price)}</dd>
-                  </div>
-                  {isFigure(m.subsidisedPrice) && (
+                {showPrices && (
+                  <dl class="mt-3 grid grid-cols-2 gap-x-6 gap-y-3">
                     <div>
-                      <dt class="text-xs text-stone-2">{t(ui.sakaniCol, locale)}</dt>
-                      <dd class="mt-0.5 text-[15px] tabular-nums">{cash(m.subsidisedPrice)}</dd>
+                      <dt class="text-xs text-stone-2">{priceLabel}</dt>
+                      <dd class="mt-0.5 text-[15px] font-semibold tabular-nums">{cash(m.price)}</dd>
                     </div>
-                  )}
-                </dl>
+                    {isFigure(m.subsidisedPrice) && (
+                      <div>
+                        <dt class="text-xs text-stone-2">{t(ui.sakaniCol, locale)}</dt>
+                        <dd class="mt-0.5 text-[15px] tabular-nums">{cash(m.subsidisedPrice)}</dd>
+                      </div>
+                    )}
+                  </dl>
+                )}
                 {/* the visible "View plan" names the link, so the thumbnail beside it is decorative */}
                 {p && (
                   <a href={p.href} target="_blank" rel="noopener" class="mt-3 inline-flex items-center gap-4">
@@ -179,6 +193,12 @@ const cell = 'border-b border-ink/10 py-3 pe-4 text-end tabular-nums';
         {(hasPrice || hasSakani) && (
           <p class="mt-4 max-w-[60ch] text-sm leading-relaxed text-stone-2" data-models-note>
             {t(ui.modelsPricesNote, locale)}{hasSakani && <>{' '}<span data-models-sakani-note>{t(ui.modelsSakaniNote, locale)}</span></>}
+          </p>
+        )}
+        {/* priced by the developer's unit sheet: where the prices are */}
+        {sheetShown && (
+          <p class="mt-4 max-w-[60ch] text-sm leading-relaxed text-stone-2" data-models-sheet-note>
+            {sheetBefore}<a href="#units" class="text-ink underline decoration-champagne underline-offset-[3px] transition-colors hover:decoration-ink">{t(ui.unitsAndPrices, locale)}</a>{sheetAfter}
           </p>
         )}
       </>

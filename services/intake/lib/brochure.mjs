@@ -20,6 +20,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { unitsSheetFor } from './listing.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const SCRIPT = path.join(HERE, '..', 'brochure_pdf.py');
@@ -102,7 +103,8 @@ function run(spawnImpl, cmd, args, { timeoutMs }) {
  * @param {string}  opts.filesDir   the listing's folder: the staging dir, or public/listings/<slug>
  * @param {string}  opts.outPath    where to write the PDF
  * @param {string}  opts.workDir    scratch: brochure-listing.json and the prepared images
- * @param {object}  opts.cfg        loadConfig() result; `cfg.repo` is the repo whose site.json is printed
+ * @param {object}  opts.cfg        loadConfig() result; `cfg.repo` is the repo whose site.json is printed (and whose
+ *                                  src/data/units.json decides --units-sheet)
  * @param {Function} [opts.spawnImpl] child_process.spawn, injectable for tests
  * @returns {Promise<{ok:boolean, bytes?:number, pages?:number, steps?:string[],
  *                    reason?:string, error?:string, detail?:string}>}
@@ -112,17 +114,25 @@ export async function buildBrandedBrochure({ listing, filesDir, outPath, workDir
   try { isDir = fs.statSync(filesDir).isDirectory(); } catch { /* answered below */ }
   if (!isDir) return { ok: false, reason: 'input', error: `no such folder: ${filesDir}` };
 
+  // A developer unit sheet in the repo being published prices this listing (src/data/units.json, "Units and prices" on
+  // its page): the brochure prints its models without prices, as the page does (Darco, BONA-W014). A units.json that
+  // is not JSON draws nothing, the same refusal as --enrich (unitsSheetFor).
+  const repo = cfg.repo || REPO_ROOT;
+  let unitsSheet;
+  try { unitsSheet = unitsSheetFor(repo, listing?.id); } catch (err) { return { ok: false, reason: 'input', error: err.message }; }
+
   const scratch = workDir || path.dirname(outPath);
   fs.mkdirSync(scratch, { recursive: true });
   const listingJson = path.join(scratch, 'brochure-listing.json');
   fs.writeFileSync(listingJson, `${JSON.stringify(publicListing(listing), null, 2)}\n`);
-  const siteJson = path.join(cfg.repo || REPO_ROOT, 'src', 'data', 'site.json');
+  const siteJson = path.join(repo, 'src', 'data', 'site.json');
   const maxMb = cfg.maxBrochureMb ?? 25;
 
   const argv = brochurePyArgv(cfg.brochurePyCmd);
   const args = [
     ...argv.slice(1), '-I', SCRIPT, listingJson, filesDir, siteJson, outPath,
     '--max-mb', String(maxMb), '--work', path.join(scratch, 'brochure-work'),
+    ...(unitsSheet ? ['--units-sheet'] : []),
   ];
   let res;
   try {

@@ -18,6 +18,8 @@ import http from 'node:http';
 import { createDashboardRoutes } from '../lib/dashboard/routes.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { createAudit } from '../lib/audit.mjs';
+import { createInboxStore } from '../lib/inbox/store.mjs';
+import { addTask, tasksForLead, bookViewing } from '../lib/lead-tasks.mjs';
 
 const TOKEN = 'a'.repeat(32);
 const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.azoz.uk' });
@@ -899,7 +901,11 @@ test('the spend page renders unknown campaign metrics as dashes, never fabricate
 const OWNER_PHONE = '966593296933';
 const STAFF_PHONE = '966500000001';
 
-async function withTeamRoutes(fn) {
+/**
+ * `extra` goes into createDashboardRoutes as well: an object, or a function of `{ db, team, audit }`
+ * for the options that need the store (an inbox built on it, say).
+ */
+async function withTeamRoutes(fn, extra = {}) {
   const db = openDb(':memory:');
   const team = createTeam(db);
   const owner = team.ensureOwner({ phone: OWNER_PHONE, name: 'Abdulaziz' });
@@ -912,6 +918,7 @@ async function withTeamRoutes(fn) {
     inventory, team, audit,
     sendCode: async ({ jid, text }) => { sent.push({ jid, text }); return { ok: true }; },
     log: (o) => logs.push(o),
+    ...(typeof extra === 'function' ? extra({ db, team, audit }) : extra),
   });
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
@@ -1472,4 +1479,1419 @@ test('task dates reject calendar rollover and queue pages show total and next li
   const html=await(await get('/dashboard',{cookie})).text();assert.match(html,/105 open tasks/);assert.match(html,/tasks_page=1/);
   assert.match(await(await get('/dashboard?tasks_page=1',{cookie})).text(),/Previous/);
  });
+});
+
+/* ---------------- the go-live switches and the seams for later tasks (PLAN T04) ---------------- */
+
+const GO_LIVE_SWITCHES = ['own_inbox', 'owner_as_client', 'calendar_booking', 'owner_notes', 'email_replies', 'owner_mail_copy', 'dana_brain'];
+/** Lets a hook's promise (or a fire-and-forget catch) settle before the test looks. */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+test('every go-live switch is owner-only: a staff member is refused and nothing changes', async () => {
+  await withTeamRoutes(async ({ team, audit, postForm, login }) => {
+    const staff = await login('0500000001');
+    const auditBefore = audit.recent(500).length;
+    for (const key of GO_LIVE_SWITCHES) {
+      const before = team.getSetting(key);
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: before === '1' ? '0' : '1' }, { cookie: staff });
+      assert.equal(res.status, 403, key);
+      assert.deepEqual(await res.json(), { error: 'owner_only' }, key);
+      assert.equal(team.getSetting(key), before, key);
+    }
+    assert.equal(audit.recent(500).length, auditBefore, 'a refused write is not audited as a change');
+  });
+});
+
+test('the owner flips every go-live switch from the Team page; each write is audited by key and value only', async () => {
+  await withTeamRoutes(async ({ team, audit, owner, postForm, login, get }) => {
+    const cookie = await login(OWNER_PHONE);
+    for (const key of GO_LIVE_SWITCHES) {
+      const want = team.getSetting(key) === '1' ? '0' : '1';
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: want }, { cookie });
+      assert.equal(res.status, 303, key);
+      assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting', key);
+      assert.equal(team.getSetting(key), want, key);
+      const row = audit.recent(1)[0];
+      assert.deepEqual([row.user_id, row.action, row.target, row.meta], [owner.user_id, 'setting', key, { value: want }], key);
+    }
+    const html = await (await get('/dashboard/team', { cookie })).text();
+    for (const key of GO_LIVE_SWITCHES) {
+      const now = team.getSetting(key);
+      assert.match(html, new RegExp(`name="${key}" value="${now === '1' ? '0' : '1'}"`), `${key}: the page offers the opposite of ${now}`);
+    }
+    // Two switches in one post, or a value outside '0'/'1', is refused as before.
+    const two = await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '1', dana_brain: '1' }, { cookie });
+    assert.equal(two.headers.get('location'), '/dashboard/team?error=bad_setting');
+    const bad = await postForm('/v1/admin/settings', { _dash: '1', own_inbox: 'on' }, { cookie });
+    assert.equal(bad.headers.get('location'), '/dashboard/team?error=bad_setting_value');
+    // A marker is not a switch: the Team page's form cannot post one.
+    for (const marker of ['brain_out', 'brain_usd_day', 'mail_from_ok', 'owner_summary_day']) {
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [marker]: '' }, { cookie });
+      assert.equal(res.headers.get('location'), '/dashboard/team?error=bad_setting', marker);
+    }
+  });
+});
+
+test('onSettingChanged gets (key, value) once per real change, never for a repeat or a refusal', async () => {
+  const calls = [];
+  await withTeamRoutes(async ({ postForm, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: '1' }, { cookie });
+    await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: '1' }, { cookie });
+    await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: 'yes' }, { cookie });
+    await postForm('/v1/admin/settings', { _dash: '1', owner_notes: '1' }, { cookie }); // ships on: no change
+    await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: '0' }, { cookie });
+    await postForm('/v1/admin/settings', { _dash: '1', sending_enabled: '0' }, { cookie });
+    await settle();
+    assert.deepEqual(calls, [['owner_as_client', '1'], ['owner_as_client', '0'], ['sending_enabled', '0']]);
+  }, { onSettingChanged: (key, value) => { calls.push([key, value]); } });
+});
+
+test('onSettingChanged runs only after the row and its audit are written, and never for a write that threw', async () => {
+  const seen = [];
+  await withTeamRoutes(async ({ team, postForm, login, owner }) => {
+    const cookie = await login(OWNER_PHONE);
+    const res = await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: '1' }, { cookie });
+    assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0].stored, '1', 'the setting was already saved when the hook ran');
+    assert.deepEqual(seen[0].audited, [owner.user_id, 'setting', 'owner_as_client', { value: '1' }], 'and its audit row was already written');
+    // A write that throws (the disk, say) is no change: the hook hears nothing.
+    const real = team.setSetting;
+    team.setSetting = () => { throw new Error('disk I/O error'); };
+    try {
+      const failed = await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: '0' }, { cookie });
+      assert.equal(failed.status, 500);
+    } finally {
+      team.setSetting = real;
+    }
+    await settle();
+    assert.equal(seen.length, 1, 'a write that threw tells nobody');
+    assert.equal(team.getSetting('owner_as_client'), '1');
+  }, ({ team, audit }) => ({
+    onSettingChanged: (key) => {
+      const row = audit.recent(1)[0];
+      seen.push({ stored: team.getSetting(key), audited: [row.user_id, row.action, row.target, row.meta] });
+    },
+  }));
+});
+
+test('a failing onSettingChanged is logged, never a 500: the setting is saved and the owner sees "Saved"', async () => {
+  let n = 0;
+  await withTeamRoutes(async ({ team, postForm, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    const res = await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '1' }, { cookie });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(team.getSetting('own_inbox'), '1');
+    const res2 = await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '0' }, { cookie });
+    assert.equal(res2.headers.get('location'), '/dashboard/team?ok=setting');
+    await settle();
+    const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+    assert.deepEqual(failed.map((l) => [l.hook, l.target]), [['onSettingChanged', 'own_inbox'], ['onSettingChanged', 'own_inbox']], 'a thrown error and a rejected promise alike');
+    assert.doesNotMatch(JSON.stringify(failed), /boom/, 'the log names the hook and the key, never the error\'s words');
+  }, { onSettingChanged: () => { n += 1; if (n === 1) throw new Error('boom'); return Promise.reject(new Error('boom')); } });
+});
+
+test('dash.hook_failed names the error by a known class or a system code only: a code or name holding words is logged as Error', async () => {
+  const thrown = [
+    Object.assign(new Error('x'), { code: 'cal-0123abc for 966500000000' }),
+    Object.assign(new Error('x'), { name: 'Sara Ahmed' }),
+    Object.assign(new Error('x'), { code: 'E966500000000' }),
+    Object.assign(new Error('x'), { code: 'SQLITE_BUSY' }),
+    Object.assign(new Error('x'), { code: 'ECONNRESET' }),
+    new TypeError('x'),
+    'a bare string 966500000000',
+    // Shaped like a system code, but not one: a list of real codes decides, not a pattern (Codex r2).
+    Object.assign(new Error('x'), { code: 'ERR_966500000000' }),
+    Object.assign(new Error('x'), { code: 'ERR_SARA_AHMED' }),
+    Object.assign(new Error('x'), { code: 'ESARA' }),
+    Object.assign(new Error('x'), { code: 'SQLITE_SARA' }),
+    // Real ones are still named: node:sqlite's own code, and a DNS errno.
+    Object.assign(new Error('x'), { code: 'ERR_SQLITE_ERROR' }),
+    Object.assign(new Error('x'), { code: 'EAI_AGAIN' }),
+  ];
+  let i = 0;
+  await withTeamRoutes(async ({ postForm, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    for (let k = 0; k < thrown.length; k += 1) {
+      const res = await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: k % 2 ? '0' : '1' }, { cookie });
+      assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting');
+    }
+    const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+    assert.deepEqual(failed.map((l) => l.error), [
+      'Error', 'Error', 'Error', 'SQLITE_BUSY', 'ECONNRESET', 'TypeError', 'Error',
+      'Error', 'Error', 'Error', 'Error', 'ERR_SQLITE_ERROR', 'EAI_AGAIN',
+    ]);
+    assert.doesNotMatch(JSON.stringify(logs), /966500000000|Sara|SARA|cal-0123abc|bare string/);
+  }, { onSettingChanged: () => { throw thrown[i++]; } });
+});
+
+test('a hook is called on the object it came from, so a method-style module keeps its `this`', async () => {
+  const viewing = {
+    seen: [],
+    onTaskChange(task) { this.seen.push(['task', task.task_id]); },
+    onLeadLeaving(leadId) { this.seen.push(['leaving', leadId]); },
+  };
+  await withTeamRoutes(async ({ db, postForm, login, logs }) => {
+    const leadId = seedLead(db, { phone: '966500000079', inboxState: 'in' });
+    const task = addTask(db, { leadId, kind: 'viewing', source: 'owner', details: { note: 'x' }, dueTs: Date.UTC(2026, 11, 1, 13, 30), now: Date.UTC(2026, 10, 27) });
+    const cookie = await login(OWNER_PHONE);
+    await postForm(`/v1/admin/leads/${leadId}/task`, { _dash: '1', task_id: task.task_id, status: 'cancelled' }, { cookie });
+    assert.equal((await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie })).status, 303);
+    assert.deepEqual(viewing.seen, [['task', task.task_id], ['leaving', leadId]]);
+    assert.equal(logs.filter((l) => l.evt === 'dash.hook_failed').length, 0);
+  }, ({ db }) => ({ inbox: createInboxStore(db), hooks: viewing }));
+});
+
+test('the Team page shows the AI-service banner while brain_out is set, and renders the injected ops()', async () => {
+  const at = Date.UTC(2026, 9, 3, 9, 30);
+  await withTeamRoutes(async ({ team, get, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    let html = await (await get('/dashboard/team', { cookie })).text();
+    assert.doesNotMatch(html, /AI service has not answered/);
+    assert.match(html, /<td>answers_24h<\/td><td>7<\/td>/);
+    team.setSetting('brain_out', String(at));
+    html = await (await get('/dashboard/team', { cookie })).text();
+    assert.match(html, /The AI service has not answered since 2026-10-03 12:30 Riyadh time\./);
+    // Junk that fits the 16-digit write pattern is no outage: no banner "since —".
+    team.setSetting('brain_out', '9999999999999999');
+    html = await (await get('/dashboard/team', { cookie })).text();
+    assert.doesNotMatch(html, /AI service has not answered/);
+  }, { ops: () => ({ answers_24h: 7 }) });
+});
+
+test('an ops() result that cannot be shown (a cycle) still opens the Team page', async () => {
+  const loop = { turns: 1 };
+  loop.self = loop;
+  await withTeamRoutes(async ({ get, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    const res = await get('/dashboard/team', { cookie });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /<td>loop<\/td><td>—<\/td>/);
+  }, { ops: () => ({ loop }) });
+});
+
+test('an ops() result whose value throws when read still opens the Team page: that row is a dash, the rest are shown', async () => {
+  await withTeamRoutes(async ({ get, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    const res = await get('/dashboard/team', { cookie });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /<td>count<\/td><td>—<\/td>/);
+    assert.match(html, /<td>answers_24h<\/td><td>4<\/td>/);
+    assert.doesNotMatch(html, /unavailable/);
+  }, { ops: () => ({ get count() { throw new Error('unavailable'); }, answers_24h: 4 }) });
+});
+
+test('an ops() that returns a promise is not waited for: the placeholder, and a rejection is only logged', async () => {
+  await withTeamRoutes(async ({ get, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    for (let k = 0; k < 2; k += 1) {
+      const res = await get('/dashboard/team', { cookie });
+      assert.equal(res.status, 200);
+      const html = await res.text();
+      assert.match(html, /No counts yet\./);
+      assert.doesNotMatch(html, /answers_24h/);
+    }
+    await settle();
+    assert.deepEqual(logs.filter((l) => l.evt === 'dash.hook_failed').map((l) => [l.hook, l.error]), [['ops', 'Error']], 'the rejected one, by class only');
+    assert.doesNotMatch(JSON.stringify(logs), /ops down 966/);
+  }, (() => {
+    let k = 0;
+    return { ops: () => (k++ === 0 ? Promise.resolve({ answers_24h: 9 }) : Promise.reject(new Error('ops down 966500000000'))) };
+  })());
+});
+
+test('without an ops() the Team page shows the placeholder; a throwing ops() is logged and the page still opens', async () => {
+  await withTeamRoutes(async ({ get, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    const res = await get('/dashboard/team', { cookie });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /No counts yet\./);
+  });
+  await withTeamRoutes(async ({ get, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    const res = await get('/dashboard/team', { cookie });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /No counts yet\./);
+    assert.ok(logs.some((l) => l.evt === 'dash.hook_failed' && l.hook === 'ops'));
+  }, { ops: () => { throw new Error('ops down'); } });
+});
+
+test('hooks.onTaskChange(task, patch) runs after an owner changes a task; adding one does not call it, and a failing hook is only logged', async () => {
+  const calls = [];
+  await withTeamRoutes(async ({ db, postForm, login, logs }) => {
+    const leadId = seedLead(db, { phone: '966500000071', inboxState: 'in' });
+    const task = addTask(db, { leadId, kind: 'viewing', source: 'owner', details: { note: 'x' }, dueTs: Date.UTC(2026, 11, 1, 13, 30), now: Date.UTC(2026, 10, 27) });
+    const cookie = await login(OWNER_PHONE);
+    const added = await postForm(`/v1/admin/leads/${leadId}/task`, { _dash: '1', kind: 'followup', due_at: '2026-12-02T10:00' }, { cookie });
+    assert.equal(added.status, 303);
+    assert.equal(calls.length, 0, 'a new task is not a change');
+    const res = await postForm(`/v1/admin/leads/${leadId}/task`, { _dash: '1', task_id: task.task_id, status: 'cancelled' }, { cookie });
+    assert.equal(res.headers.get('location'), `/dashboard/leads/${leadId}?ok=task`);
+    await settle();
+    assert.equal(calls.length, 1);
+    const [seen, patch] = calls[0];
+    assert.equal(seen.task_id, task.task_id);
+    assert.equal(seen.status, 'cancelled', 'the hook gets the task as saved');
+    assert.deepEqual(patch, { status: 'cancelled', dueTs: undefined });
+    const moved = await postForm(`/v1/admin/leads/${leadId}/task`, { _dash: '1', task_id: task.task_id, status: 'cancelled', due_at: '2026-12-03T12:00' }, { cookie });
+    assert.equal(moved.headers.get('location'), `/dashboard/leads/${leadId}?ok=task`, 'a failing hook does not turn a saved task into an error');
+    await settle();
+    assert.deepEqual(calls[1][1], { status: 'cancelled', dueTs: Date.parse('2026-12-03T12:00:00+03:00') });
+    assert.ok(logs.some((l) => l.evt === 'dash.hook_failed' && l.hook === 'onTaskChange'));
+    const refused = await postForm(`/v1/admin/leads/${leadId}/task`, { _dash: '1', task_id: task.task_id, status: 'nonsense' }, { cookie });
+    assert.equal(refused.headers.get('location'), `/dashboard/leads/${leadId}?error=bad_task`);
+    await settle();
+    assert.equal(calls.length, 2, 'a refused change is no change');
+  }, { hooks: { onTaskChange: (task, patch) => { calls.push([task, patch]); if (calls.length === 2) throw new Error('calendar down'); } } });
+});
+
+/** One client message in a chat's transcript, so a test can tell whether the purge has run yet. */
+const seedMessage = (inbox, leadId, key) => inbox.upsertMessage({
+  key_id: key, lead_id: leadId, jid: null, direction: 'in', sender_kind: 'client', text: 'hello', ts: Date.UTC(2026, 10, 27, 9),
+});
+
+test('hooks.onLeadLeaving(leadId) runs before "Not a client" takes the chat out, while its transcript is still there', async () => {
+  const seen = [];
+  let inbox;
+  await withTeamRoutes(async ({ db, postForm, login, logs }) => {
+    const leadId = seedLead(db, { phone: '966500000072', inboxState: 'in' });
+    seedMessage(inbox, leadId, 'K-72');
+    const cookie = await login(OWNER_PHONE);
+    const res = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+    assert.equal(res.status, 303);
+    assert.deepEqual(seen, [[leadId, 'in', 1]], 'called once, while the lead is still in and before its transcript goes');
+    assert.equal(db.getLead(leadId).inbox_state, 'out');
+    assert.equal(inbox.countMessages(leadId), 0);
+    assert.equal(logs.filter((l) => l.evt === 'dash.hook_failed').length, 0);
+  }, ({ db }) => {
+    inbox = createInboxStore(db);
+    return { inbox, hooks: { onLeadLeaving: (id) => { seen.push([id, db.getLead(id).inbox_state, inbox.countMessages(id)]); } } };
+  });
+});
+
+test('a throwing onLeadLeaving stops the purge (DESIGN §8.4: marks first, then deletes): the chat and its transcript stay, logged by name only', async () => {
+  let inbox;
+  await withTeamRoutes(async ({ db, audit, postForm, login, logs }) => {
+    const leadId = seedLead(db, { phone: '966500000073', inboxState: 'in' });
+    seedMessage(inbox, leadId, 'K-73');
+    const cookie = await login(OWNER_PHONE);
+    const auditBefore = audit.recent(500).length;
+    const res = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+    assert.equal(res.status, 500);
+    assert.equal(db.getLead(leadId).inbox_state, 'in', 'still in: nothing was purged without the mark');
+    assert.equal(inbox.countMessages(leadId), 1, 'the transcript is still there');
+    assert.equal(audit.recent(500).length, auditBefore, 'no inbox_out was audited');
+    // The same for a number that becomes a never-list one: the chat is not taken out without the mark.
+    const cousin = seedLead(db, { id: 'LEAD-20260908-aaaa0004', phone: '966500000077', inboxState: 'in' });
+    seedMessage(inbox, cousin, 'K-77');
+    const never = await postForm('/v1/admin/never', { _dash: '1', phone: '0500000077' }, { cookie });
+    assert.equal(never.status, 500);
+    assert.equal(db.getLead(cousin).inbox_state, 'in');
+    assert.equal(inbox.countMessages(cousin), 1);
+    const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+    assert.deepEqual(failed.map((l) => [l.hook, l.target, l.error]), [['onLeadLeaving', leadId, 'Error'], ['onLeadLeaving', cousin, 'Error']]);
+    assert.doesNotMatch(JSON.stringify(logs), /cal-secret|966500000073@/, 'neither the hook_failed line nor the 500 line carries the error\'s words');
+  }, ({ db }) => {
+    inbox = createInboxStore(db);
+    return { inbox, hooks: { onLeadLeaving: () => { throw new Error('cal-secret 966500000073@example.com'); } } };
+  });
+});
+
+test('hooks.onLeadLeaving(leadId) runs when a new colleague or never-list number takes a chat out of the inbox', async () => {
+  const seen = [];
+  await withTeamRoutes(async ({ db, postForm, login }) => {
+    const colleague = seedLead(db, { phone: '966500000074', inboxState: 'in' });
+    const cousin = seedLead(db, { id: 'LEAD-20260908-aaaa0003', phone: '966500000075', inboxState: 'in' });
+    const cookie = await login(OWNER_PHONE);
+    await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000074', role: 'staff' }, { cookie });
+    assert.deepEqual(seen, [[colleague, 'in']]);
+    assert.equal(db.getLead(colleague).inbox_state, 'out');
+    await postForm('/v1/admin/never', { _dash: '1', phone: '0500000075', note: 'cousin' }, { cookie });
+    assert.deepEqual(seen, [[colleague, 'in'], [cousin, 'in']]);
+    assert.equal(db.getLead(cousin).inbox_state, 'out');
+    // A number with no chat in the inbox: nothing leaves, so nothing is called.
+    await postForm('/v1/admin/never', { _dash: '1', phone: '0500000076' }, { cookie });
+    assert.equal(seen.length, 2);
+  }, ({ db }) => ({ inbox: createInboxStore(db), hooks: { onLeadLeaving: (id) => { seen.push([id, db.getLead(id).inbox_state]); } } }));
+});
+
+test('an onLeadLeaving that returns a promise is refused like a throw (it cannot be waited for): nothing leaves, nothing is kept half-done', async () => {
+  let inbox;
+  let k = 0;
+  // A resolved promise and a rejected one alike: neither has marked anything as far as the purge can tell.
+  const answers = [() => Promise.resolve(), () => Promise.reject(new Error('cal-secret 966500000080@example.com'))];
+  await withTeamRoutes(async ({ db, team, audit, postForm, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    const leadId = seedLead(db, { phone: '966500000080', inboxState: 'in' });
+    seedMessage(inbox, leadId, 'K-80');
+    const colleague = seedLead(db, { id: 'LEAD-20260908-aaaa0005', phone: '966500000081', inboxState: 'in' });
+    seedMessage(inbox, colleague, 'K-81');
+    const auditBefore = audit.recent(500).length;
+    for (let n = 0; n < answers.length; n += 1) {
+      const res = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+      assert.equal(res.status, 500, `Not a client, answer ${n}`);
+      assert.equal(db.getLead(leadId).inbox_state, 'in');
+      assert.equal(inbox.countMessages(leadId), 1, 'the transcript is still there');
+    }
+    const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000081', role: 'staff' }, { cookie });
+    assert.equal(add.status, 500);
+    assert.equal(team.getUserByPhone('966500000081'), null, 'no account without the chat leaving');
+    assert.equal(db.getLead(colleague).inbox_state, 'in');
+    assert.equal(inbox.countMessages(colleague), 1);
+    await settle();
+    assert.equal(audit.recent(500).length, auditBefore, 'no inbox_out, no team_add');
+    const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+    assert.deepEqual(failed.map((l) => [l.hook, l.target, l.error]), [
+      ['onLeadLeaving', leadId, 'TypeError'], ['onLeadLeaving', leadId, 'TypeError'], ['onLeadLeaving', colleague, 'TypeError'],
+    ], 'logged once each, when refused; a later settling adds nothing');
+    assert.doesNotMatch(JSON.stringify(logs), /cal-secret|966500000080@/);
+  }, ({ db }) => {
+    inbox = createInboxStore(db);
+    return { inbox, hooks: { onLeadLeaving: () => answers[k++ % answers.length]() } };
+  });
+});
+
+test('a failing onLeadLeaving on "Add a person" or the never list takes the whole step back: no account or never row, no audit, the candidate and the chat stay; a retry then works', async () => {
+  let inbox;
+  let failing = true;
+  await withTeamRoutes(async ({ db, team, audit, postForm, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    const colleague = seedLead(db, { phone: '966500000082', inboxState: 'in' });
+    seedMessage(inbox, colleague, 'K-82');
+    const cand = inbox.noteCandidate({ phone: '966500000082', jid: '966500000082@s.whatsapp.net', ts: Date.UTC(2026, 10, 27, 9), words: ['villa'], dir: 'in' }).cand_id;
+    const cousin = seedLead(db, { id: 'LEAD-20260908-aaaa0006', phone: '966500000083', inboxState: 'in' });
+    seedMessage(inbox, cousin, 'K-83');
+    const auditBefore = audit.recent(500).length;
+
+    const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000082', role: 'staff' }, { cookie });
+    assert.equal(add.status, 500);
+    assert.equal(team.getUserByPhone('966500000082'), null, 'the account went back with the rest');
+    assert.ok(inbox.getCandidate(cand), 'so did the candidate row');
+    assert.equal(db.getLead(colleague).inbox_state, 'in');
+    assert.equal(inbox.countMessages(colleague), 1);
+    const never = await postForm('/v1/admin/never', { _dash: '1', phone: '0500000083', note: 'cousin' }, { cookie });
+    assert.equal(never.status, 500);
+    assert.equal(team.isExcludedPhone('966500000083'), false, 'the never row went back too');
+    assert.equal(team.listNever().length, 0);
+    assert.equal(db.getLead(cousin).inbox_state, 'in');
+    assert.equal(inbox.countMessages(cousin), 1);
+    assert.equal(team.getSetting('owner_summary_day'), '', 'and the hook\'s own row writes, made before it threw');
+    assert.equal(audit.recent(500).length, auditBefore, 'no team_add, no never_add, no inbox_out');
+
+    // Once the hook works, the very same posts go through: no duplicate_phone, nothing left behind.
+    failing = false;
+    const again = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000082', role: 'staff' }, { cookie });
+    assert.equal(again.headers.get('location'), '/dashboard/team?ok=added');
+    assert.ok(team.getUserByPhone('966500000082'));
+    assert.equal(inbox.getCandidate(cand), null);
+    assert.equal(db.getLead(colleague).inbox_state, 'out');
+    assert.equal(inbox.countMessages(colleague), 0);
+    const neverAgain = await postForm('/v1/admin/never', { _dash: '1', phone: '0500000083', note: 'cousin' }, { cookie });
+    assert.equal(neverAgain.headers.get('location'), '/dashboard/team?ok=never_added');
+    assert.equal(db.getLead(cousin).inbox_state, 'out');
+    assert.deepEqual(audit.recent(4).map((r) => [r.action, r.target]).reverse(), [
+      ['team_add', team.getUserByPhone('966500000082').user_id], ['inbox_out', colleague], ['never_add', null], ['inbox_out', cousin],
+    ]);
+  }, ({ db, team }) => {
+    inbox = createInboxStore(db);
+    return {
+      inbox,
+      hooks: {
+        onLeadLeaving: () => {
+          if (!failing) return;
+          team.setSetting('owner_summary_day', '2026-11-27');
+          throw new Error('calendar down');
+        },
+      },
+    };
+  });
+});
+
+test('Not a client marks and purges in one step: a purge that fails after the hook wrote its marks takes the marks back too', async () => {
+  let inbox;
+  await withTeamRoutes(async ({ db, team, audit, postForm, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    const leadId = seedLead(db, { phone: '966500000084', inboxState: 'in' });
+    seedMessage(inbox, leadId, 'K-84');
+    const auditBefore = audit.recent(500).length;
+    const real = inbox.leaveInbox;
+    // The purge does its work, then the disk fails before the request is done.
+    inbox.leaveInbox = (id) => { real(id); throw new Error('disk I/O error'); };
+    try {
+      const res = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+      assert.equal(res.status, 500);
+    } finally {
+      inbox.leaveInbox = real;
+    }
+    assert.equal(db.getLead(leadId).inbox_state, 'in');
+    assert.equal(inbox.countMessages(leadId), 1, 'the transcript came back with the rollback');
+    assert.equal(team.getSetting('owner_summary_day'), '', 'the mark did not outlive the purge it was for');
+    assert.equal(audit.recent(500).length, auditBefore);
+  }, ({ db, team }) => {
+    inbox = createInboxStore(db);
+    return { inbox, hooks: { onLeadLeaving: () => { team.setSetting('owner_summary_day', '2026-11-27'); } } };
+  });
+});
+
+test('an onLeadLeaving that throws a falsy value (undefined, null, 0, \'\', false) stops the step like any throw', async () => {
+  let inbox;
+  let k = 0;
+  const falsy = [undefined, null, 0, '', false];
+  await withTeamRoutes(async ({ db, team, audit, postForm, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    const leadId = seedLead(db, { phone: '966500000085', inboxState: 'in' });
+    seedMessage(inbox, leadId, 'K-85');
+    const colleague = seedLead(db, { id: 'LEAD-20260908-aaaa0007', phone: '966500000086', inboxState: 'in' });
+    seedMessage(inbox, colleague, 'K-86');
+    const cousin = seedLead(db, { id: 'LEAD-20260908-aaaa0008', phone: '966500000087', inboxState: 'in' });
+    seedMessage(inbox, cousin, 'K-87');
+    const auditBefore = audit.recent(500).length;
+    for (const value of falsy) {
+      const res = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+      assert.equal(res.status, 500, `Not a client, throw ${String(value)}`);
+      assert.equal(db.getLead(leadId).inbox_state, 'in');
+      assert.equal(inbox.countMessages(leadId), 1, 'the transcript is still there');
+    }
+    const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000086', role: 'staff' }, { cookie });
+    assert.equal(add.status, 500);
+    assert.equal(team.getUserByPhone('966500000086'), null);
+    assert.equal(inbox.countMessages(colleague), 1);
+    const never = await postForm('/v1/admin/never', { _dash: '1', phone: '0500000087' }, { cookie });
+    assert.equal(never.status, 500);
+    assert.equal(team.isExcludedPhone('966500000087'), false);
+    assert.equal(inbox.countMessages(cousin), 1);
+    assert.equal(audit.recent(500).length, auditBefore);
+    const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+    assert.deepEqual(failed.map((l) => [l.hook, l.error]), Array(falsy.length + 2).fill(['onLeadLeaving', 'Error']));
+  }, ({ db }) => {
+    inbox = createInboxStore(db);
+    return { inbox, hooks: { onLeadLeaving: () => { throw falsy[k++ % falsy.length]; } } };
+  });
+});
+
+test('an async or generator onLeadLeaving is refused before it is called: none of its work can land after the step is rolled back', async () => {
+  let inbox;
+  let store;
+  let ran = 0;
+  const hooks = {};
+  // Each would write its mark only after the route has answered: an async body after an await,
+  // a generator body never (nobody steps it), so the purge would go ahead with no mark at all.
+  const mark = () => store.setSetting('owner_summary_day', '2026-11-27');
+  const variants = [
+    async function onLeadLeaving() { ran += 1; await null; mark(); },
+    async () => { ran += 1; await null; mark(); },
+    function* onLeadLeaving() { ran += 1; mark(); },
+    async function* onLeadLeaving() { ran += 1; mark(); },
+  ];
+  await withTeamRoutes(async ({ db, team, audit, postForm, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    const leadId = seedLead(db, { phone: '966500000088', inboxState: 'in' });
+    seedMessage(inbox, leadId, 'K-88');
+    const colleague = seedLead(db, { id: 'LEAD-20260908-aaaa0009', phone: '966500000089', inboxState: 'in' });
+    seedMessage(inbox, colleague, 'K-89');
+    const auditBefore = audit.recent(500).length;
+    for (const fn of variants) {
+      hooks.onLeadLeaving = fn;
+      const res = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+      assert.equal(res.status, 500);
+      await settle();
+      assert.equal(db.getLead(leadId).inbox_state, 'in');
+      assert.equal(inbox.countMessages(leadId), 1);
+    }
+    hooks.onLeadLeaving = variants[0];
+    const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000089', role: 'staff' }, { cookie });
+    assert.equal(add.status, 500);
+    await settle();
+    assert.equal(team.getUserByPhone('966500000089'), null);
+    assert.equal(inbox.countMessages(colleague), 1);
+    assert.equal(ran, 0, 'never called, so nothing of it started');
+    assert.equal(team.getSetting('owner_summary_day'), '', 'and no mark was written after the rollback');
+    assert.equal(audit.recent(500).length, auditBefore);
+    const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+    assert.deepEqual(failed.map((l) => [l.hook, l.error]), Array(variants.length + 1).fill(['onLeadLeaving', 'TypeError']));
+  }, ({ db, team }) => {
+    inbox = createInboxStore(db);
+    store = team;
+    return { inbox, hooks };
+  });
+});
+
+test('dash.hook_failed reads an error\'s code and name once each, and an error that throws when read is logged as Error, never a 500 or an unhandled rejection', async () => {
+  let codeReads = 0;
+  let nameReads = 0;
+  const secret = 'cal-secret 966500000000';
+  const made = [
+    // A known value on the first read only, the secret on any later one: one read decides and is logged
+    // (Codex r4: counted, so a second read fails here even when it would log a known value).
+    () => { throw Object.defineProperty(new Error('x'), 'code', { get: () => (++codeReads === 1 ? 'SQLITE_BUSY' : secret) }); },
+    () => { throw Object.defineProperty(new Error('x'), 'name', { get: () => (++nameReads === 1 ? 'TypeError' : secret) }); },
+    () => { throw Object.defineProperty(new Error('x'), 'code', { get() { throw new Error(secret); } }); },
+    () => { throw new Proxy(new Error('x'), { get() { throw new Error(secret); } }); },
+    () => Promise.reject(Object.defineProperty(new Error('x'), 'name', { get() { throw new Error(secret); } })),
+  ];
+  let i = 0;
+  await withTeamRoutes(async ({ postForm, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    for (let k = 0; k < made.length; k += 1) {
+      const res = await postForm('/v1/admin/settings', { _dash: '1', email_replies: k % 2 ? '0' : '1' }, { cookie });
+      assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting', `error ${k}`);
+    }
+    await settle();
+    const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+    assert.deepEqual(failed.map((l) => l.error), ['SQLITE_BUSY', 'TypeError', 'Error', 'Error', 'Error']);
+    assert.equal(codeReads, 1, 'the code is read once');
+    assert.equal(nameReads, 1, 'the name is read once');
+    assert.doesNotMatch(JSON.stringify(logs), /cal-secret/);
+  }, { onSettingChanged: () => made[i++]() });
+});
+
+test('a hook\'s thenable is watched without trusting its `then`: an async `then` that throws is logged once and never an unhandled rejection; one that rejects and then throws is logged once; one that resolves and then throws is no failure; one that resolves with a rejected promise is logged once', async () => {
+  const unhandled = [];
+  const onUnhandled = (err) => unhandled.push(err);
+  process.on('unhandledRejection', onUnhandled);
+  const secret = 'cal-secret 966500000000';
+  const made = [
+    () => ({ async then() { throw new Error(secret); } }),
+    () => ({ then(_ok, fail) { fail(new TypeError('x')); throw new Error(secret); } }),
+    () => ({ then(ok) { ok(1); throw new Error(secret); } }),
+    () => ({ then(ok) { ok(Promise.reject(new RangeError(secret))); } }),
+  ];
+  let i = 0;
+  try {
+    await withTeamRoutes(async ({ postForm, login, logs }) => {
+      const cookie = await login(OWNER_PHONE);
+      for (let k = 0; k < made.length; k += 1) {
+        const res = await postForm('/v1/admin/settings', { _dash: '1', email_replies: k % 2 ? '0' : '1' }, { cookie });
+        assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting', `thenable ${k}`);
+      }
+      await settle();
+      const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+      assert.deepEqual(failed.map((l) => [l.hook, l.target, l.error]), [
+        ['onSettingChanged', 'email_replies', 'Error'], ['onSettingChanged', 'email_replies', 'TypeError'],
+        ['onSettingChanged', 'email_replies', 'RangeError'],
+      ]);
+      assert.doesNotMatch(JSON.stringify(logs), /cal-secret/);
+    }, { onSettingChanged: () => made[i++]() });
+    await settle();
+    assert.deepEqual(unhandled, [], 'no rejection is left for Node to report');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('an onLeadLeaving thenable whose async `then` throws is refused once and leaves no unhandled rejection', async () => {
+  const unhandled = [];
+  const onUnhandled = (err) => unhandled.push(err);
+  process.on('unhandledRejection', onUnhandled);
+  let inbox;
+  try {
+    await withTeamRoutes(async ({ db, postForm, login, logs }) => {
+      const cookie = await login(OWNER_PHONE);
+      const leadId = seedLead(db, { phone: '966500000094', inboxState: 'in' });
+      seedMessage(inbox, leadId, 'K-94');
+      const res = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+      assert.equal(res.status, 500);
+      await settle();
+      assert.equal(db.getLead(leadId).inbox_state, 'in');
+      assert.equal(inbox.countMessages(leadId), 1);
+      const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+      assert.deepEqual(failed.map((l) => [l.hook, l.target, l.error]), [['onLeadLeaving', leadId, 'TypeError']]);
+      assert.doesNotMatch(JSON.stringify(logs), /cal-secret/);
+    }, ({ db }) => {
+      inbox = createInboxStore(db);
+      return { inbox, hooks: { onLeadLeaving: () => ({ async then() { throw new Error('cal-secret 966500000094'); } }) } };
+    });
+    await settle();
+    assert.deepEqual(unhandled, [], 'no rejection is left for Node to report');
+  } finally {
+    process.off('unhandledRejection', onUnhandled);
+  }
+});
+
+test('an async or generator onLeadLeaving that carries a tag of its own is still refused: by its prototype before the call, or by the iterator it hands back; the purge never runs without its marks', async () => {
+  let inbox;
+  let store;
+  let ran = 0;
+  const hooks = {};
+  const mark = () => store.setSetting('owner_summary_day', '2026-11-27');
+  // Object.prototype.toString now says "[object Function]" for each (Codex r4).
+  const tagged = (fn) => Object.defineProperty(fn, Symbol.toStringTag, { value: 'Function' });
+  const variants = [
+    tagged(function* onLeadLeaving() { ran += 1; mark(); }),
+    tagged(async function onLeadLeaving() { ran += 1; await null; mark(); }),
+    tagged(async function* onLeadLeaving() { ran += 1; mark(); }),
+    // Its prototype swapped as well, so it is called; a generator's body still has not run, and what it returns is refused.
+    Object.setPrototypeOf(tagged(function* onLeadLeaving() { ran += 1; mark(); }), Function.prototype),
+    Object.setPrototypeOf(tagged(async function* onLeadLeaving() { ran += 1; mark(); }), Function.prototype),
+  ];
+  await withTeamRoutes(async ({ db, team, audit, postForm, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    const leadId = seedLead(db, { phone: '966500000095', inboxState: 'in' });
+    seedMessage(inbox, leadId, 'K-95');
+    const colleague = seedLead(db, { id: 'LEAD-20260908-aaaa0012', phone: '966500000096', inboxState: 'in' });
+    seedMessage(inbox, colleague, 'K-96');
+    const auditBefore = audit.recent(500).length;
+    for (const [k, fn] of variants.entries()) {
+      hooks.onLeadLeaving = fn;
+      const res = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+      assert.equal(res.status, 500, `variant ${k}`);
+      await settle();
+      assert.equal(db.getLead(leadId).inbox_state, 'in', `variant ${k}: the chat stays in`);
+      assert.equal(inbox.countMessages(leadId), 1, `variant ${k}: its transcript stays`);
+    }
+    hooks.onLeadLeaving = variants[3];
+    const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000096', role: 'staff' }, { cookie });
+    assert.equal(add.status, 500);
+    await settle();
+    assert.equal(team.getUserByPhone('966500000096'), null);
+    assert.equal(inbox.countMessages(colleague), 1);
+    assert.equal(ran, 0, 'no body ran');
+    assert.equal(team.getSetting('owner_summary_day'), '', 'and no mark was written after the rollback');
+    assert.equal(audit.recent(500).length, auditBefore);
+    const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+    assert.deepEqual(failed.map((l) => [l.hook, l.error]), Array(variants.length + 1).fill(['onLeadLeaving', 'TypeError']));
+  }, ({ db, team }) => {
+    inbox = createInboxStore(db);
+    store = team;
+    return { inbox, hooks };
+  });
+});
+
+test('an onTaskChange that throws when it is read is a failed hook, not a failed save: the task is saved, the owner sees ok=task, and it is logged by name', async () => {
+  const secret = 'cal-secret 966500000000';
+  const shapes = [
+    { get onTaskChange() { throw new Error(secret); } },
+    new Proxy({}, { get(_t, key) { if (key === 'onTaskChange') throw new Error(secret); return undefined; } }),
+  ];
+  for (const hooks of shapes) {
+    await withTeamRoutes(async ({ db, postForm, login, logs }) => {
+      const leadId = seedLead(db, { phone: '966500000097', inboxState: 'in' });
+      const task = addTask(db, { leadId, kind: 'viewing', source: 'owner', details: { note: 'x' }, dueTs: Date.UTC(2026, 11, 1, 13, 30), now: Date.UTC(2026, 10, 27) });
+      const cookie = await login(OWNER_PHONE);
+      const res = await postForm(`/v1/admin/leads/${leadId}/task`, { _dash: '1', task_id: task.task_id, status: 'cancelled' }, { cookie });
+      assert.equal(res.headers.get('location'), `/dashboard/leads/${leadId}?ok=task`);
+      assert.equal(tasksForLead(db, leadId).find((t) => t.task_id === task.task_id).status, 'cancelled', 'the change is saved');
+      await settle();
+      const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
+      assert.deepEqual(failed.map((l) => [l.hook, l.target, l.error]), [['onTaskChange', task.task_id, 'Error']]);
+      assert.doesNotMatch(JSON.stringify(logs), /cal-secret/);
+    }, { hooks });
+  }
+});
+
+test('an ops() result is checked for a promise once, inside the guard: a value that throws when read again still opens the Team page', async () => {
+  let thenReads = 0;
+  const counts = new Proxy({ answers_24h: 5 }, {
+    get(target, key, receiver) {
+      if (key === 'then' && thenReads++ > 0) throw new Error('ops-secret 966500000000');
+      return Reflect.get(target, key, receiver);
+    },
+  });
+  await withTeamRoutes(async ({ get, login, logs }) => {
+    const cookie = await login(OWNER_PHONE);
+    const res = await get('/dashboard/team', { cookie });
+    assert.equal(res.status, 200);
+    assert.match(await res.text(), /<td>answers_24h<\/td><td>5<\/td>/);
+    assert.doesNotMatch(JSON.stringify(logs), /ops-secret/);
+  }, { ops: () => counts });
+});
+
+test('the audit rows of Not a client, Add a person and the never list are written after their step commits: an audit error that rolls the transaction back cannot undo the step', async () => {
+  let inbox;
+  // SQLITE_FULL, SQLITE_IOERR or SQLITE_NOMEM can make SQLite roll the whole transaction back on
+  // its own, and lib/audit.mjs swallows the insert's error (logged as audit.failed). This audit
+  // does just that for the three actions, so the step must not be inside the transaction it ends.
+  const lost = new Set(['inbox_out', 'team_add', 'never_add']);
+  await withTeamRoutes(async ({ db, team, postForm, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    const leadId = seedLead(db, { phone: '966500000090', inboxState: 'in' });
+    seedMessage(inbox, leadId, 'K-90');
+    const colleague = seedLead(db, { id: 'LEAD-20260908-aaaa0010', phone: '966500000091', inboxState: 'in' });
+    seedMessage(inbox, colleague, 'K-91');
+    const cousin = seedLead(db, { id: 'LEAD-20260908-aaaa0011', phone: '966500000092', inboxState: 'in' });
+    seedMessage(inbox, cousin, 'K-92');
+    const out = await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie });
+    assert.equal(out.headers.get('location'), '/dashboard/inbox?ok=out', 'as on main: the chat left, its audit row is lost');
+    assert.equal(db.getLead(leadId).inbox_state, 'out');
+    assert.equal(inbox.countMessages(leadId), 0);
+    const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000091', role: 'staff' }, { cookie });
+    assert.equal(add.headers.get('location'), '/dashboard/team?ok=added');
+    assert.ok(team.getUserByPhone('966500000091'), 'the account is kept');
+    assert.equal(db.getLead(colleague).inbox_state, 'out');
+    assert.equal(inbox.countMessages(colleague), 0);
+    const never = await postForm('/v1/admin/never', { _dash: '1', phone: '0500000092' }, { cookie });
+    assert.equal(never.headers.get('location'), '/dashboard/team?ok=never_added');
+    assert.equal(team.isExcludedPhone('966500000092'), true);
+    assert.equal(db.getLead(cousin).inbox_state, 'out');
+    assert.equal(inbox.countMessages(cousin), 0);
+  }, ({ db, audit }) => {
+    inbox = createInboxStore(db);
+    return {
+      inbox,
+      audit: {
+        ...audit,
+        record(entry) {
+          if (!lost.has(entry.action)) return audit.record(entry);
+          try { db.db.exec('ROLLBACK'); } catch { /* no transaction to end: the insert alone failed */ }
+          return undefined;
+        },
+      },
+    };
+  });
+});
+
+test('without hooks the routes behave exactly as before: the defaults are no-ops', async () => {
+  await withTeamRoutes(async ({ db, postForm, login, logs }) => {
+    const leadId = seedLead(db, { phone: '966500000078', inboxState: 'in' });
+    const cookie = await login(OWNER_PHONE);
+    assert.equal((await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie })).status, 303);
+    assert.equal((await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '1' }, { cookie })).headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(logs.filter((l) => l.evt === 'dash.hook_failed').length, 0);
+  }, ({ db }) => ({ inbox: createInboxStore(db) }));
+});
+
+/* ---------------- T08 (PR-A3, DESIGN §3.3): login return-to, "Let the AI answer again", the booked-task guard, the inbox rules ---------------- */
+
+/** The PLAN T08 test 1 values: none of them is a place a login returns to. */
+const BAD_NEXT = ['//evil.example', '/dashboard//x', '/dashboard/leads/../../v1', 'https://evil.example', '%2F%2Fevil', `/dashboard/leads/${'a'.repeat(81)}`];
+const withNextQuery = (next) => `next=${encodeURIComponent(next)}`;
+
+/** A code request carrying extra form fields (the login form's hidden `next`), read back off the "phone". */
+async function codeWith(h, fields = {}, opts = {}) {
+  const before = h.sent.length;
+  const res = await h.postForm('/dashboard/login/code', { _dash: '1', phone: '0593296933', ...fields }, opts);
+  await h.app.dashboard?.auth?.flush?.();
+  const code = h.sent.length > before ? (/(\d{6})/.exec(h.sent.at(-1) ?? '')?.[1] ?? null) : null;
+  return { res, code, nonce: h.cookieValue(res, 'bona_dash_try') };
+}
+
+test('T08-1 a next= that is not a lead or inbox deep link falls back to /dashboard: never carried, never set as a cookie, never followed', async () => {
+  for (const next of BAD_NEXT) {
+    await withDash({}, async (h) => {
+      const page = await (await h.get(`/dashboard/login?${withNextQuery(next)}`)).text();
+      assert.doesNotMatch(page, /name="next"/, `${next}: the login form does not carry it`);
+      const asked = await codeWith(h, { next });
+      assert.equal(asked.res.headers.get('location'), '/dashboard/login?step=code&sent=1', `${next}: the code step does not carry it`);
+      assert.equal(h.cookieValue(asked.res, 'bona_dash_next'), undefined, `${next}: no return-to cookie`);
+      const wrong = String((Number(asked.code) + 1) % 1_000_000).padStart(6, '0');
+      const missed = await h.postForm('/dashboard/login/verify', { _dash: '1', code: wrong, next }, { cookie: `bona_dash_try=${asked.nonce}` });
+      assert.equal(missed.headers.get('location'), '/dashboard/login?step=code&error=bad_code', `${next}: a wrong code does not carry it`);
+      // A cookie the server never set (a sibling subdomain can plant one) is checked the same way as the field.
+      const verified = await h.postForm('/dashboard/login/verify', { _dash: '1', code: asked.code, next },
+        { cookie: `bona_dash_try=${asked.nonce}; bona_dash_next=${encodeURIComponent(next)}` });
+      assert.equal(verified.status, 303);
+      assert.equal(verified.headers.get('location'), '/dashboard', `${next}: the verify falls back`);
+      const cookie = `bona_dash=${h.cookieValue(verified, 'bona_dash')}`;
+      const signedIn = await h.get(`/dashboard/login?${withNextQuery(next)}`, { cookie });
+      assert.equal(signedIn.status, 302);
+      assert.equal(signedIn.headers.get('location'), '/dashboard', `${next}: a signed-in login page falls back`);
+    });
+  }
+});
+
+test('T08-2 next rides the code step: the gate adds it for a deep link, both forms carry it, the code step sets a login-scoped cookie, and verify lands on it', async () => {
+  await withDash({}, async (h) => {
+    const { db, get, postForm, cookieValue, cookiesOf } = h;
+    const id = seedLead(db, { phone: '966500000081', inboxState: 'in' });
+    const deep = `/dashboard/leads/${id}`;
+
+    // The auth gate: a deep link to a lead or a chat keeps where it was going; nothing else does.
+    const gate = await get(deep);
+    assert.equal(gate.status, 302);
+    assert.equal(gate.headers.get('location'), `/dashboard/login?${withNextQuery(deep)}`);
+    assert.equal((await get(`/dashboard/inbox/${id}`)).headers.get('location'), `/dashboard/login?${withNextQuery(`/dashboard/inbox/${id}`)}`);
+    assert.equal((await get(`${deep}/`)).headers.get('location'), `/dashboard/login?${withNextQuery(deep)}`, 'a trailing slash is the same page');
+    for (const p of ['/dashboard', '/dashboard/leads', '/dashboard/inbox', '/dashboard/team', '/dashboard/spend', `/dashboard/leads/${'a'.repeat(81)}`]) {
+      assert.equal((await get(p)).headers.get('location'), '/dashboard/login', p);
+    }
+
+    // Step 1 carries it as a hidden field.
+    const first = await (await get(gate.headers.get('location'))).text();
+    assert.match(first, new RegExp(`<form method="post" action="/dashboard/login/code">[\\s\\S]*<input type="hidden" name="next" value="${deep}">[\\s\\S]*</form>`));
+
+    // The code step: in the redirect, and in a cookie scoped like the try nonce.
+    const asked = await codeWith(h, { next: deep });
+    assert.equal(asked.res.headers.get('location'), `/dashboard/login?step=code&sent=1&${withNextQuery(deep)}`);
+    const nextCookie = cookiesOf(asked.res).find((c) => c.startsWith('bona_dash_next='));
+    assert.ok(nextCookie, 'the code step sets the return-to cookie');
+    for (const flag of ['HttpOnly', 'Secure', 'SameSite=Lax', 'Path=/dashboard/login', 'Max-Age=600']) assert.ok(nextCookie.includes(flag), `${flag} missing from ${nextCookie}`);
+    assert.equal(decodeURIComponent(cookieValue(asked.res, 'bona_dash_next')), deep);
+    const browser = `bona_dash_try=${asked.nonce}; bona_dash_next=${cookieValue(asked.res, 'bona_dash_next')}`;
+
+    // Step 2 carries it too, and so does "Send another code".
+    const second = await (await get(asked.res.headers.get('location'))).text();
+    assert.match(second, new RegExp(`<form method="post" action="/dashboard/login/verify">[\\s\\S]*<input type="hidden" name="next" value="${deep}">[\\s\\S]*</form>`));
+    assert.match(second, new RegExp(`<a href="/dashboard/login\\?${withNextQuery(deep)}">Send another code</a>`));
+
+    // A wrong code keeps it in the redirect, so the page it lands on still carries it.
+    const wrong = String((Number(asked.code) + 1) % 1_000_000).padStart(6, '0');
+    const missed = await postForm('/dashboard/login/verify', { _dash: '1', code: wrong, next: deep }, { cookie: browser });
+    assert.equal(missed.headers.get('location'), `/dashboard/login?step=code&error=bad_code&${withNextQuery(deep)}`);
+
+    // The right code lands on the deep link and clears the return-to cookie with the try nonce.
+    const verified = await postForm('/dashboard/login/verify', { _dash: '1', code: asked.code, next: deep }, { cookie: browser });
+    assert.equal(verified.status, 303);
+    assert.equal(verified.headers.get('location'), deep);
+    assert.ok(cookiesOf(verified).some((c) => c.startsWith('bona_dash_next=') && c.includes('Max-Age=0') && c.includes('Path=/dashboard/login')), 'the spent return-to is cleared');
+    const cookie = `bona_dash=${cookieValue(verified, 'bona_dash')}`;
+    assert.equal((await get(deep, { cookie })).status, 200, 'and the lead opens');
+
+    // Signed in already: the login page sends a deep link straight on, and anything else to /dashboard as before.
+    const on = await get(`/dashboard/login?${withNextQuery(deep)}`, { cookie });
+    assert.equal(on.status, 302);
+    assert.equal(on.headers.get('location'), deep);
+    assert.equal((await get('/dashboard/login', { cookie })).headers.get('location'), '/dashboard');
+  });
+});
+
+test('T08-2 the cookie alone carries next through the code step when the form loses it; a new code without next forgets an old one', async () => {
+  await withDash({}, async (h) => {
+    const { db, postForm, cookieValue, cookiesOf } = h;
+    const id = seedLead(db, { phone: '966500000082', inboxState: 'in' });
+    const deep = `/dashboard/inbox/${id}`;
+    const asked = await codeWith(h, { next: deep });
+    const carried = cookieValue(asked.res, 'bona_dash_next');
+    const browser = `bona_dash_try=${asked.nonce}; bona_dash_next=${carried}`;
+    // A verify that is refused before its body is read (a foreign origin) still says where it was going.
+    const foreign = await postForm('/dashboard/login/verify', { _dash: '1', code: asked.code }, { cookie: browser, headers: { Origin: 'https://evil.example' } });
+    assert.equal(foreign.headers.get('location'), `/dashboard/login?step=code&error=forbidden&${withNextQuery(deep)}`);
+    // A code form without the field (an old tab) still lands on the deep link.
+    const verified = await postForm('/dashboard/login/verify', { _dash: '1', code: asked.code }, { cookie: browser });
+    assert.equal(verified.headers.get('location'), deep);
+
+    // A login started over without next: the old cookie is cleared at the code step, so it cannot redirect this one.
+    const plain = await codeWith(h, {}, { cookie: `bona_dash_next=${carried}` });
+    assert.equal(plain.res.headers.get('location'), '/dashboard/login?step=code&sent=1');
+    assert.ok(cookiesOf(plain.res).some((c) => c.startsWith('bona_dash_next=') && c.includes('Max-Age=0')), 'the stale return-to is cleared');
+    assert.equal(cookiesOf(plain.res).filter((c) => c.startsWith('bona_dash_next=')).length, 1, 'cleared once, never set');
+    // With no return-to anywhere the verify is as before T08: /dashboard, and no return-to cookie touched.
+    const again = await postForm('/dashboard/login/verify', { _dash: '1', code: plain.code }, { cookie: `bona_dash_try=${plain.nonce}` });
+    assert.equal(again.headers.get('location'), '/dashboard');
+    assert.equal(cookiesOf(again).filter((c) => c.startsWith('bona_dash_next=')).length, 0, 'no return-to cookie is touched when the browser has none');
+  });
+});
+
+test('T08-2 an explicitly given next that is not a return-to wins over an earlier lead\'s cookie: /dashboard, and the cookie is cleared', async () => {
+  await withDash({}, async (h) => {
+    const { db, postForm, cookieValue, cookiesOf } = h;
+    const id = seedLead(db, { phone: '966500000080', inboxState: 'in' });
+    const asked = await codeWith(h, { next: `/dashboard/leads/${id}` });
+    const browser = `bona_dash_try=${asked.nonce}; bona_dash_next=${cookieValue(asked.res, 'bona_dash_next')}`;
+    const cleared = (res) => cookiesOf(res).some((c) => c.startsWith('bona_dash_next=') && c.includes('Max-Age=0'));
+    for (const next of ['//evil.example', '']) {
+      const wrong = String((Number(asked.code) + 1) % 1_000_000).padStart(6, '0');
+      const missed = await postForm('/dashboard/login/verify', { _dash: '1', code: wrong, next }, { cookie: browser });
+      assert.equal(missed.headers.get('location'), '/dashboard/login?step=code&error=bad_code', `${JSON.stringify(next)}: not the cookie's lead`);
+      assert.ok(cleared(missed), `${JSON.stringify(next)}: the cookie goes`);
+    }
+    const verified = await postForm('/dashboard/login/verify', { _dash: '1', code: asked.code, next: 'https://evil.example' }, { cookie: browser });
+    assert.equal(verified.status, 303);
+    assert.equal(verified.headers.get('location'), '/dashboard', 'the earlier lead is not opened');
+    assert.ok(cleared(verified));
+    assert.equal(cookiesOf(verified).filter((c) => c.startsWith('bona_dash_next=')).length, 1, 'cleared once');
+  });
+});
+
+test('T08-2 an invalid next on the code step page clears an earlier lead\'s cookie, so the code then typed lands on /dashboard', async () => {
+  await withDash({}, async (h) => {
+    const id = seedLead(h.db, { phone: '966500000078', inboxState: 'in' });
+    const asked = await codeWith(h, { next: `/dashboard/leads/${id}` });
+    // What the browser keeps, and what it does with each page's Set-Cookie.
+    const jar = { bona_dash_try: asked.nonce, bona_dash_next: h.cookieValue(asked.res, 'bona_dash_next') };
+    const cookie = () => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
+    const apply = (res) => { for (const name of Object.keys(jar)) if (h.cookieValue(res, name) === null) delete jar[name]; };
+
+    // The page without a next leaves the return-to alone (an old tab still lands on the lead)...
+    const plain = await h.get('/dashboard/login?step=code', { cookie: cookie() });
+    assert.equal(h.cookieValue(plain, 'bona_dash_next'), undefined);
+    // ...but a page that names one which is not a deep link forgets the earlier lead's.
+    const page = await h.get(`/dashboard/login?step=code&${withNextQuery('//evil.example')}`, { cookie: cookie() });
+    assert.equal(page.status, 200);
+    assert.doesNotMatch(await page.text(), /name="next"/);
+    apply(page);
+    assert.equal(jar.bona_dash_next, undefined, 'the page cleared the earlier return-to');
+    const verified = await h.postForm('/dashboard/login/verify', { _dash: '1', code: asked.code }, { cookie: cookie() });
+    assert.equal(verified.status, 303);
+    assert.equal(verified.headers.get('location'), '/dashboard', 'the earlier lead is not opened');
+  });
+});
+
+test('T08-2 a code request refused by the limit decides the return-to too: without next it forgets an earlier lead\'s, with one it takes the new one', async () => {
+  for (const later of [null, 'new lead']) {
+    await withDash({}, async (h) => {
+      const a = seedLead(h.db, { phone: '966500000076', inboxState: 'in' });
+      const b = seedLead(h.db, { id: 'LEAD-20260908-aaaa0002', phone: '966500000075', inboxState: 'in' });
+      // This browser: a code from lead A's link.
+      const asked = await codeWith(h, { next: `/dashboard/leads/${a}` });
+      const jar = { bona_dash_try: asked.nonce, bona_dash_next: h.cookieValue(asked.res, 'bona_dash_next') };
+      const cookie = () => Object.entries(jar).map(([k, v]) => `${k}=${v}`).join('; ');
+      const apply = (res) => {
+        for (const name of ['bona_dash_try', 'bona_dash_next', 'bona_dash']) {
+          const v = h.cookieValue(res, name);
+          if (v === null) delete jar[name]; else if (v !== undefined) jar[name] = v;
+        }
+      };
+      // Two other browsers on the same address use up its three codes; they never touch this one's cookies,
+      // and their numbers are not this one's, so its code stays live.
+      for (const phone of ['0511111111', '0522222222']) assert.equal((await codeWith(h, { phone })).res.headers.get('location'), '/dashboard/login?step=code&sent=1', phone);
+      apply(await h.get(later ? `/dashboard/login?${withNextQuery(`/dashboard/leads/${b}`)}` : '/dashboard/login', { cookie: cookie() }));
+      const fields = later ? { next: `/dashboard/leads/${b}` } : {};
+      const limited = await codeWith(h, fields, { cookie: cookie() });
+      assert.equal(limited.res.headers.get('location'), later ? `/dashboard/login?step=code&error=rate_limited&${withNextQuery(`/dashboard/leads/${b}`)}` : '/dashboard/login?step=code&error=rate_limited');
+      assert.equal(limited.code, null, 'no new code: the earlier one is still live');
+      apply(limited.res);
+      assert.equal(jar.bona_dash_try, asked.nonce, 'the try nonce is untouched');
+      // The code form it lands on, then the earlier code typed in (the form's field as the page drew it).
+      const page = await (await h.get(limited.res.headers.get('location'), { cookie: cookie() })).text();
+      const field = /name="next" value="([^"]+)"/.exec(page)?.[1];
+      const verified = await h.postForm('/dashboard/login/verify', { _dash: '1', code: asked.code, ...(field ? { next: field } : {}) }, { cookie: cookie() });
+      assert.equal(verified.status, 303);
+      assert.equal(verified.headers.get('location'), later ? `/dashboard/leads/${b}` : '/dashboard', later ? 'the newest request\'s lead' : 'not the earlier lead');
+    });
+  }
+});
+
+test('T08-2 a finished code (five wrong tries) takes its return-to cookie with its try nonce; the page still carries next for a new code', async () => {
+  await withDash({}, async (h) => {
+    const id = seedLead(h.db, { phone: '966500000074', inboxState: 'in' });
+    const deep = `/dashboard/leads/${id}`;
+    const asked = await codeWith(h, { next: deep });
+    const browser = `bona_dash_try=${asked.nonce}; bona_dash_next=${h.cookieValue(asked.res, 'bona_dash_next')}`;
+    const wrong = String((Number(asked.code) + 1) % 1_000_000).padStart(6, '0');
+    for (let i = 0; i < 5; i += 1) {
+      const res = await h.postForm('/dashboard/login/verify', { _dash: '1', code: wrong }, { cookie: browser });
+      assert.equal(h.cookieValue(res, 'bona_dash_next'), undefined, `guess ${i + 1}: the code is still live, so is its return-to`);
+    }
+    const burnt = await h.postForm('/dashboard/login/verify', { _dash: '1', code: asked.code }, { cookie: browser });
+    assert.equal(burnt.headers.get('location'), `/dashboard/login?step=code&error=attempts&${withNextQuery(deep)}`);
+    assert.equal(h.cookieValue(burnt, 'bona_dash_try'), null);
+    assert.equal(h.cookieValue(burnt, 'bona_dash_next'), null, 'cleared with the burnt code');
+  });
+});
+
+test('T08-2 logging out forgets a return-to the browser still holds, though the browser never sends it to logout', async () => {
+  await withDash({}, async (h) => {
+    const { cookie } = await h.login();
+    const out = await h.postForm('/dashboard/logout', { _dash: '1' }, { cookie: `${cookie}; bona_dash_next=%2Fdashboard%2Fleads%2FLEAD-1` });
+    assert.equal(out.headers.get('location'), '/dashboard/login');
+    assert.equal(h.cookieValue(out, 'bona_dash_next'), null, 'cleared with the try nonce');
+    // A real browser never sends bona_dash_next to /dashboard/logout (its Path is /dashboard/login): logout clears it anyway (Codex r4).
+    const plain = await h.postForm('/dashboard/logout', { _dash: '1' }, { cookie });
+    assert.equal(h.cookieValue(plain, 'bona_dash_next'), null, 'cleared though the request could not show it');
+    const header = [plain.headers.get('set-cookie')].flat().join('\n');
+    assert.match(header, /bona_dash_next=;[^\n]*Path=\/dashboard\/login[^\n]*Max-Age=0/, 'on the path the browser keeps it under');
+  });
+});
+
+/** An inbox chat (DESIGN §3.1 rule 1: `in`, with a jid) for the T08 inbox tests. */
+function chatLead(db, { id, name, phone, ...over }) {
+  db.insertLead({
+    lead_id: id, created: Date.now() - 3_600_000, updated: Date.now(), phone_e164: phone, wa_jid: `${phone}@s.whatsapp.net`, name,
+    channel: 'whatsapp', match_method: 'ref', stage: 'new', stage_ts: Date.now() - 3_600_000,
+    inbox_state: 'in', inbox_since: Date.now() - 3_600_000, last_msg_ts: Date.now() - 60_000, ...over,
+  });
+  return id;
+}
+
+test('T08-3 "Let the AI answer again": anyone on the team clears the chat\'s stop and holds; audited, behind the marker and the origin check; nothing is sent', async () => {
+  let inbox;
+  await withTeamRoutes(async ({ db, audit, sent, postForm, login, base, logs, staffUser, owner }) => {
+    const held = { dana_off: 1, dana_test: 0, dana_hold_until: Date.now() + 86_400_000, dana_hold_reason: 'loop' };
+    const id = chatLead(db, { id: 'LEAD-20261128-aaaa0083', name: 'Held Client', phone: '966500000083', ...held });
+    const route = `/v1/admin/inbox/${id}/answer_again`;
+    const state = () => { const l = db.getLead(id); return [l.dana_off, l.dana_hold_until, l.dana_hold_reason, l.dana_test]; };
+    const raw = (headers, body = '_dash=1') => fetch(base + route, { method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...headers }, body });
+
+    assert.equal((await raw({})).status, 401, 'signed out: refused');
+    const staff = await login(STAFF_PHONE);
+    const codes = sent.length;
+    assert.equal((await raw({ Cookie: staff }, '')).status, 403, 'no marker: refused');
+    assert.equal((await raw({ Cookie: staff, Origin: 'https://evil.example' })).status, 403, 'a foreign page: refused');
+    assert.deepEqual(state(), [1, held.dana_hold_until, 'loop', 0], 'a refused post changes nothing');
+
+    const res = await postForm(route, { _dash: '1' }, { cookie: staff });
+    assert.equal(res.status, 303);
+    assert.equal(res.headers.get('location'), `/dashboard/inbox/${id}?ok=again`);
+    assert.deepEqual(state(), [0, null, null, 0], 'dana_off and both hold columns cleared; the test switch untouched');
+    const row = audit.recent(50).find((r) => r.action === 'dana_chat');
+    assert.deepEqual([row.user_id, row.target, row.meta], [staffUser.user_id, id, { dana_off: 0, dana_hold_until: null, dana_hold_reason: null }]);
+    assert.ok(logs.some((l) => l.evt === 'dash.dana_again' && l.leadId === id));
+    assert.doesNotMatch(JSON.stringify(logs.filter((l) => l.evt === 'dash.dana_again')), /Held Client|966500000083/, 'logged by lead id only');
+
+    // The owner too, over JSON with the header marker; a hold alone (no stop) is cleared the same way.
+    db.updateLead(id, { dana_hold_reason: 'cap_chat', dana_hold_until: null });
+    const ownerCookie = await login(OWNER_PHONE);
+    const json = await fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: ownerCookie }, body: '{}' });
+    assert.equal(json.status, 200);
+    assert.deepEqual(await json.json(), { ok: true, dana_off: 0, dana_hold_until: null, dana_hold_reason: null });
+    assert.deepEqual(state(), [0, null, null, 0]);
+    assert.equal(audit.recent(50).filter((r) => r.action === 'dana_chat').length, 2);
+    assert.equal(audit.recent(50).find((r) => r.action === 'dana_chat').user_id, owner.user_id);
+
+    // Rule 1: a lead that is not an inbox chat is refused like every other inbox write.
+    const out = chatLead(db, { id: 'LEAD-20261128-aaaa0084', name: 'Out Client', phone: '966500000084', inbox_state: 'out', dana_off: 1 });
+    const refused = await fetch(base + `/v1/admin/inbox/${out}/answer_again`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: staff }, body: '{}' });
+    assert.equal(refused.status, 404);
+    assert.equal(db.getLead(out).dana_off, 1);
+    assert.equal(sent.length, codes + 1, 'only the owner\'s login code went out: the button sends nothing');
+  }, ({ db }) => { inbox = createInboxStore(db); return { inbox }; });
+});
+
+test('T08-3 the thread offers "Let the AI answer again" on a stopped or held chat, to staff as well', async () => {
+  await withTeamRoutes(async ({ db, get, login }) => {
+    const id = chatLead(db, { id: 'LEAD-20261128-aaaa0085', name: 'Stopped Client', phone: '966500000085', dana_off: 1 });
+    const staff = await login(STAFF_PHONE);
+    const html = await (await get(`/dashboard/inbox/${id}`, { cookie: staff })).text();
+    assert.match(html, new RegExp(`action="/v1/admin/inbox/${id}/answer_again"`));
+    assert.match(html, />Let the AI answer again<\/button>/);
+    assert.match(html, /only if the client asked you/);
+    assert.match(await (await get(`/dashboard/inbox/${id}?ok=again`, { cookie: staff })).text(), /class="ok"/);
+  }, ({ db }) => ({ inbox: createInboxStore(db) }));
+});
+
+test('T08-4 a calendar-booked viewing: moving its time is refused with "move it in Google Calendar", its time is read-only, and Cancel still works', async () => {
+  const calls = [];
+  await withTeamRoutes(async ({ db, base, get, postForm, login }) => {
+    const leadId = seedLead(db, { phone: '966500000086', inboxState: 'in' });
+    const slot = Date.parse('2026-12-06T10:00:00+03:00');
+    const booked = bookViewing(db, { leadId, bookingId: 'BKG-t08', listingId: 'BONA-W012', slotStart: '2026-12-06T10:00:00+03:00', dueTs: slot, now: Date.parse('2026-11-28T09:00:00Z') });
+    const plain = addTask(db, { leadId, kind: 'followup', source: 'owner', details: { note: 'call back' }, dueTs: slot + 86_400_000 });
+    const cookie = await login(OWNER_PHONE);
+    const route = `/v1/admin/leads/${leadId}/task`;
+
+    const moved = await postForm(route, { _dash: '1', task_id: booked.task_id, status: 'confirmed', due_at: '2026-12-07T12:00' }, { cookie });
+    assert.equal(moved.status, 303);
+    assert.equal(moved.headers.get('location'), `/dashboard/leads/${leadId}?error=calendar_booked`);
+    const json = await fetch(base + route, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: cookie }, body: JSON.stringify({ task_id: booked.task_id, status: 'confirmed', due_at: '2026-12-07T12:00' }) });
+    assert.equal(json.status, 409);
+    assert.deepEqual(await json.json(), { error: 'calendar_booked' });
+    assert.equal(tasksForLead(db, leadId).find((t) => t.task_id === booked.task_id).due_ts, slot, 'the time is the calendar\'s');
+    assert.equal(calls.length, 0, 'a refused move is no change');
+    const banner = await (await get(`/dashboard/leads/${leadId}?error=calendar_booked`, { cookie })).text();
+    assert.match(banner, /<div class="err">[^<]*move it in Google Calendar; Bona follows the calendar[^<]*<\/div>/);
+
+    // The page: the booked task has no time field, says where to move it, and keeps its status (Cancel).
+    const page = await (await get(`/dashboard/leads/${leadId}`, { cookie })).text();
+    const card = (taskId) => page.slice(page.lastIndexOf('<div class="card"', page.indexOf(`value="${taskId}"`)), page.indexOf('</form>', page.indexOf(`value="${taskId}"`)));
+    assert.doesNotMatch(card(booked.task_id), /name="due_at"/, 'the booked time is read-only');
+    assert.match(card(booked.task_id), /move it in Google Calendar; Bona follows the calendar/);
+    assert.match(card(booked.task_id), /<option value="cancelled">cancelled<\/option>/, 'Cancel stays');
+    assert.match(card(plain.task_id), /name="due_at"/, 'a task the owner made keeps its time field');
+
+    // Cancel (no time sent) goes through and reaches the viewing seam as before.
+    const cancelled = await postForm(route, { _dash: '1', task_id: booked.task_id, status: 'cancelled' }, { cookie });
+    assert.equal(cancelled.headers.get('location'), `/dashboard/leads/${leadId}?ok=task`);
+    assert.equal(tasksForLead(db, leadId).find((t) => t.task_id === booked.task_id).status, 'cancelled');
+    assert.equal(calls.length, 1);
+    // A wrong status on a booked task is still the old bad_task, not the calendar message.
+    assert.equal((await postForm(route, { _dash: '1', task_id: booked.task_id, status: 'nonsense' }, { cookie })).headers.get('location'), `/dashboard/leads/${leadId}?error=bad_task`);
+  }, { hooks: { onTaskChange: (task, patch) => { calls.push([task.task_id, patch]); } } });
+});
+
+test('T08-4 a booked viewing with no time on its task still says to move it in Google Calendar, never "for Not scheduled"', async () => {
+  await withTeamRoutes(async ({ db, get, login }) => {
+    const leadId = seedLead(db, { phone: '966500000079', inboxState: 'in' });
+    const task = addTask(db, { leadId, kind: 'viewing', source: 'dana', details: {}, dueTs: null });
+    db.db.prepare('UPDATE lead_tasks SET details = ? WHERE task_id = ?').run(JSON.stringify({ booking_id: 'BKG-t08b', listing_id: 'BONA-W012' }), task.task_id);
+    const page = await (await get(`/dashboard/leads/${leadId}`, { cookie: await login(OWNER_PHONE) })).text();
+    const form = page.slice(page.indexOf(`value="${task.task_id}"`), page.indexOf('</form>', page.indexOf(`value="${task.task_id}"`)));
+    assert.match(form, /Booked on the calendar\. To change the time, move it in Google Calendar; Bona follows the calendar\./);
+    assert.doesNotMatch(form, /Not scheduled|name="due_at"/);
+  });
+});
+
+test('T08-5 the inbox list hides a chat with inbox_via set while Bona\'s number is not checked; a chat joined by proof is listed either way; the lead page stays', async () => {
+  let numberOk = false;
+  let inbox;
+  await withTeamRoutes(async ({ db, get, login }) => {
+    chatLead(db, { id: 'LEAD-20261128-aaaa0087', name: 'Own Number Client', phone: '966500000087', inbox_via: 'own_number' });
+    chatLead(db, { id: 'LEAD-20261128-aaaa0088', name: 'Owner Test Chat', phone: '966500000088', inbox_via: 'owner_test' });
+    chatLead(db, { id: 'LEAD-20261128-aaaa0089', name: 'Proof Client', phone: '966500000089', inbox_via: null });
+    const owner = await login(OWNER_PHONE);
+    const staff = await login(STAFF_PHONE);
+    // Newer than both people's accounts, so it is unread for each of them.
+    inbox.upsertMessage({ key_id: 'K-87', lead_id: 'LEAD-20261128-aaaa0087', jid: null, direction: 'in', sender_kind: 'client', text: 'hello', ts: Date.now() + 5_000 });
+    const list = async (cookie) => (await get('/dashboard/inbox', { cookie })).text();
+
+    for (const cookie of [owner, staff]) {
+      const off = await list(cookie);
+      assert.match(off, /Proof Client/);
+      assert.doesNotMatch(off, /Own Number Client|Owner Test Chat/, 'hidden while ownNumberOk() is false');
+      assert.doesNotMatch(off, /Inbox<span class="c">/, 'and its unread message is not on the badge');
+    }
+    assert.equal((await get('/dashboard/leads/LEAD-20261128-aaaa0087', { cookie: owner })).status, 200, 'it stays on the Leads page');
+
+    numberOk = true;
+    for (const cookie of [owner, staff]) {
+      const on = await list(cookie);
+      assert.match(on, /Proof Client/);
+      assert.match(on, /Own Number Client/);
+      assert.match(on, /Owner Test Chat/);
+      assert.match(on, /Inbox<span class="c">1<\/span>/);
+    }
+
+    numberOk = () => { throw new Error('link state unreadable'); };
+    const failing = await list(owner);
+    assert.doesNotMatch(failing, /Own Number Client/, 'an ownNumberOk() that throws reads as false');
+    assert.match(failing, /Proof Client/);
+  }, ({ db }) => {
+    inbox = createInboxStore(db);
+    return { inbox, ownerTest: { ownNumberOk() { return typeof numberOk === 'function' ? numberOk() : numberOk; } } };
+  });
+});
+
+test('T08-5 while Bona\'s number is not checked an inbox_via chat cannot be opened, read from WhatsApp or answered (DESIGN §13.2); once checked, all of it works', async () => {
+  let numberOk = false;
+  const refreshes = [];
+  const replies = [];
+  await withTeamRoutes(async ({ db, base, get, postForm, login }) => {
+    const via = chatLead(db, { id: 'LEAD-20261128-aaaa0098', name: 'Own Number Client', phone: '966500000098', inbox_via: 'own_number', dana_off: 1 });
+    const proof = chatLead(db, { id: 'LEAD-20261128-aaaa0099', name: 'Proof Client', phone: '966500000099' });
+    const owner = await login(OWNER_PHONE);
+    const staff = await login(STAFF_PHONE);
+    const json = (p, body, cookie) => fetch(base + p, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: cookie }, body: JSON.stringify(body) });
+    const openChatLink = new RegExp(`href="/dashboard/inbox/${via}"`);
+
+    for (const cookie of [owner, staff]) {
+      const thread = await get(`/dashboard/inbox/${via}`, { cookie });
+      assert.equal(thread.status, 404, 'the thread answers not-in-inbox');
+      assert.match(await thread.text(), /That chat is not in the Bona inbox/);
+      assert.equal((await postForm(`/v1/admin/inbox/${via}/reply`, { _dash: '1', text: 'hello', send_id: 'a'.repeat(24), seen_rev: '0' }, { cookie })).status, 404, 'a reply is refused');
+      assert.equal((await json(`/v1/admin/inbox/${via}/handler`, { user_id: '' }, cookie)).status, 404);
+      assert.equal((await json(`/v1/admin/inbox/${via}/dana`, { dana_off: '0' }, cookie)).status, 404);
+      assert.equal((await json(`/v1/admin/inbox/${via}/answer_again`, {}, cookie)).status, 404);
+      assert.equal((await get(`/v1/admin/inbox/pulse?lead=${via}`, { cookie })).status, 404, 'its pulse says nothing either');
+    }
+    assert.deepEqual([refreshes, replies], [[], []], 'no Evolution read and nothing sent');
+    assert.equal(db.getLead(via).dana_off, 1, 'nothing written');
+    const leadPage = await (await get(`/dashboard/leads/${via}`, { cookie: owner })).text();
+    assert.doesNotMatch(leadPage, openChatLink, 'the lead page offers no "Open chat" for it');
+    assert.match(leadPage, /hidden from the inbox until Bona’s WhatsApp number is checked/);
+    // A chat joined by proof is untouched by the guard.
+    assert.equal((await get(`/dashboard/inbox/${proof}`, { cookie: staff })).status, 200);
+    assert.match(await (await get(`/dashboard/leads/${proof}`, { cookie: owner })).text(), new RegExp(`href="/dashboard/inbox/${proof}"`));
+
+    numberOk = true;
+    refreshes.length = 0;
+    assert.equal((await get(`/dashboard/inbox/${via}`, { cookie: staff })).status, 200, 'checked: the thread opens');
+    assert.deepEqual(refreshes, [via], 'and is read from WhatsApp as any chat is');
+    const sent = await postForm(`/v1/admin/inbox/${via}/reply`, { _dash: '1', text: 'hello', send_id: 'b'.repeat(24), seen_rev: '0' }, { cookie: staff });
+    assert.equal(sent.headers.get('location'), `/dashboard/inbox/${via}?ok=sent`);
+    assert.equal(replies.length, 1);
+    assert.equal((await get(`/v1/admin/inbox/pulse?lead=${via}`, { cookie: staff })).status, 200);
+    assert.equal((await json(`/v1/admin/inbox/${via}/answer_again`, {}, staff)).status, 200);
+    assert.match(await (await get(`/dashboard/leads/${via}`, { cookie: owner })).text(), openChatLink);
+  }, ({ db }) => ({
+    inbox: createInboxStore(db),
+    ownerTest: { ownNumberOk: () => numberOk },
+    backfill: { refresh: async (lead) => { refreshes.push(lead.lead_id); } },
+    sender: { reply: async (o) => { replies.push(o); return { ok: true, sendId: o.sendId }; } },
+  }));
+});
+
+test('T08-5 an older proof-joined chat behind 1,001 newer unread own-number chats is still listed, on the badge and opened by an alert while the guard is on', async () => {
+  let inbox;
+  await withTeamRoutes(async ({ db, get, login }) => {
+    const owner = await login(OWNER_PHONE);
+    const t = Date.now() + 10_000;
+    const proof = chatLead(db, { id: 'LEAD-20261128-eeee0000', name: 'Proof Client', phone: '966500020000', last_msg_ts: t });
+    inbox.upsertMessage({ key_id: 'K-proof', lead_id: proof, jid: null, direction: 'in', sender_kind: 'client', text: 'hello', ts: t });
+    db.transaction(() => {
+      for (let i = 1; i <= 1001; i += 1) {
+        const n = String(i).padStart(4, '0');
+        const id = chatLead(db, { id: `LEAD-20261128-dddd${n}`, name: `Own ${n}`, phone: `96650002${n}`, inbox_via: 'own_number', last_msg_ts: t + i });
+        inbox.upsertMessage({ key_id: `K-own-${n}`, lead_id: id, jid: null, direction: 'in', sender_kind: 'client', text: 'hi', ts: t + i });
+      }
+    });
+    const list = await (await get('/dashboard/inbox', { cookie: owner })).text();
+    assert.match(list, /Proof Client/, 'the list: the store leaves the own-number chats out before its limit');
+    assert.doesNotMatch(list, /Own \d{4}/);
+    assert.match(list, /Inbox<span class="c">1<\/span>/, 'the badge counts its unread message');
+    const open = await get('/dashboard/push/open', { cookie: owner });
+    assert.equal(open.status, 302);
+    assert.equal(open.headers.get('location'), `/dashboard/inbox/${proof}`, 'an alert opens it');
+  }, ({ db }) => { inbox = createInboxStore(db); return { inbox, ownerTest: { ownNumberOk: () => false } }; });
+});
+
+test('T08-5 a reply that waits on its WhatsApp refresh is refused when the identity check fails meanwhile: nothing is sent', async () => {
+  let numberOk = true;
+  const replies = [];
+  await withTeamRoutes(async ({ db, postForm, login }) => {
+    const via = chatLead(db, { id: 'LEAD-20261128-ffff0001', name: 'Own Number Client', phone: '966500000071', inbox_via: 'own_number' });
+    const proof = chatLead(db, { id: 'LEAD-20261128-ffff0002', name: 'Proof Client', phone: '966500000072' });
+    const staff = await login(STAFF_PHONE);
+    const reply = (leadId, sendId) => postForm(`/v1/admin/inbox/${leadId}/reply`, { _dash: '1', text: 'hello', send_id: sendId, seen_rev: '0' }, { cookie: staff });
+    const res = await reply(via, 'c'.repeat(24));
+    assert.equal(res.status, 404, 'checked again after the refresh, right before the send');
+    assert.match(await res.text(), /That chat is not in the Bona inbox/);
+    assert.equal(replies.length, 0, 'nothing sent');
+    // A chat joined by proof is not the guard's: the same flip does not stop its reply.
+    numberOk = true;
+    const ok = await reply(proof, 'd'.repeat(24));
+    assert.equal(ok.headers.get('location'), `/dashboard/inbox/${proof}?ok=sent`);
+    assert.deepEqual(replies.map((r) => r.leadId), [proof]);
+  }, ({ db }) => ({
+    inbox: createInboxStore(db),
+    ownerTest: { ownNumberOk: () => numberOk },
+    // The identity probe reports a mismatch while the refresh is out at WhatsApp.
+    backfill: { refresh: async () => { numberOk = false; } },
+    sender: { reply: async (o) => { replies.push(o); return { ok: true, sendId: o.sendId }; } },
+  }));
+});
+
+test('T08-5 while the number is not checked the owner cannot Move, Add or move a chat to check in for a hidden own-number client: refused before any WhatsApp history read', async () => {
+  let numberOk = false;
+  const reads = [];
+  let inbox;
+  await withTeamRoutes(async ({ db, get, postForm, login }) => {
+    const out = chatLead(db, { id: 'LEAD-20261128-ffff0003', name: 'Own Out Client', phone: '966500000073', inbox_via: 'own_number', inbox_state: 'out' });
+    const cand = inbox.noteCandidate({ phone: '966500000073', jid: '966500000073@s.whatsapp.net', name: 'Own Out Client', ts: Date.now(), words: ['villa'], dir: 'in' }).cand_id;
+    const cookie = await login(OWNER_PHONE);
+    const moved = await postForm(`/v1/admin/inbox/${out}/move`, { _dash: '1' }, { cookie });
+    assert.equal(moved.headers.get('location'), `/dashboard/leads/${out}?error=number_unchecked`);
+    const added = await postForm('/v1/admin/inbox/add', { _dash: '1', phone: '0500000073' }, { cookie });
+    assert.equal(added.headers.get('location'), '/dashboard/inbox?error=number_unchecked');
+    const fromList = await postForm(`/v1/admin/inbox/candidates/${cand}/move`, { _dash: '1' }, { cookie });
+    assert.equal(fromList.headers.get('location'), '/dashboard/inbox?tab=unsure&error=number_unchecked');
+    assert.deepEqual(reads, [], 'no history read from the personal number');
+    assert.equal(db.getLead(out).inbox_state, 'out', 'nothing moved');
+    assert.equal(inbox.getCandidate(cand).state, 'open', 'the chat to check stays');
+    assert.match(await (await get(`/dashboard/leads/${out}?error=number_unchecked`, { cookie })).text(), /<div class="err">[^<]*until Bona’s WhatsApp number is checked/);
+
+    numberOk = true;
+    const now = await postForm(`/v1/admin/inbox/${out}/move`, { _dash: '1' }, { cookie });
+    assert.equal(now.status, 303);
+    assert.equal(db.getLead(out).inbox_state, 'in', 'checked: Move works as today');
+    assert.deepEqual(reads, [out]);
+  }, ({ db }) => {
+    inbox = createInboxStore(db);
+    return { inbox, ownerTest: { ownNumberOk: () => numberOk }, backfill: { refresh: async () => {}, history: async (lead) => { reads.push(lead.lead_id); } } };
+  });
+});
+
+test('T08-5 without an ownerTest the routes fail closed: an inbox_via chat is not listed, a proof chat is', async () => {
+  await withTeamRoutes(async ({ db, get, login }) => {
+    chatLead(db, { id: 'LEAD-20261128-aaaa0090', name: 'Own Number Client', phone: '966500000090', inbox_via: 'own_number' });
+    chatLead(db, { id: 'LEAD-20261128-aaaa0091', name: 'Proof Client', phone: '966500000091' });
+    const html = await (await get('/dashboard/inbox', { cookie: await login(OWNER_PHONE) })).text();
+    assert.match(html, /Proof Client/);
+    assert.doesNotMatch(html, /Own Number Client/);
+  }, ({ db }) => ({ inbox: createInboxStore(db) }));
+});
+
+/** An owner_notes alert row as the notes ledger writes one (PR-B2: kind alert, the lead, `al:old_out_wrote:<lead>:<day>`). */
+function oldOutRow(db, { leadId = null, key, created, status = 'sent' }) {
+  db.db.prepare(`INSERT INTO owner_notes (note_id, kind, lead_id, dedupe_key, due_ts, status, send_id, meta, created, updated)
+    VALUES (?, 'alert', ?, ?, ?, ?, NULL, ?, ?, ?)`).run(`NOTE-${key}`, leadId, key, created, status, JSON.stringify({ alert: 'old_out_wrote' }), created, created);
+}
+
+test('T08-6 "Chats to check" lists the old out leads that wrote in the last 30 days: the lead row\'s name, the time, no text, and Move', async () => {
+  let inbox;
+  await withTeamRoutes(async ({ db, get, postForm, login }) => {
+    const t = Date.now();
+    const old = chatLead(db, { id: 'LEAD-20261128-aaaa0092', name: 'Old Out Client', phone: '966500000092', inbox_state: 'out' });
+    inbox.upsertMessage({ key_id: 'K-92', lead_id: old, jid: null, direction: 'in', sender_kind: 'client', text: 'secret villa words', ts: t - 7_200_000 });
+    oldOutRow(db, { leadId: old, key: `al:old_out_wrote:${old}:2026-11-27`, created: t - 26 * 3_600_000 });
+    oldOutRow(db, { leadId: old, key: `al:old_out_wrote:${old}:2026-11-28`, created: t - 2 * 3_600_000, status: 'dropped' });
+    const stale = chatLead(db, { id: 'LEAD-20261128-aaaa0093', name: 'Long Ago Client', phone: '966500000093', inbox_state: 'out' });
+    oldOutRow(db, { leadId: stale, key: `al:old_out_wrote:${stale}:2026-10-01`, created: t - 31 * 86_400_000 });
+    const back = chatLead(db, { id: 'LEAD-20261128-aaaa0094', name: 'Moved Back Client', phone: '966500000094', inbox_state: 'in' });
+    oldOutRow(db, { leadId: back, key: `al:old_out_wrote:${back}:2026-11-28`, created: t - 3_600_000 });
+    const colleague = chatLead(db, { id: 'LEAD-20261128-aaaa0095', name: 'Colleague Client', phone: STAFF_PHONE, inbox_state: 'out' });
+    oldOutRow(db, { leadId: colleague, key: `al:old_out_wrote:${colleague}:2026-11-28`, created: t - 3_600_000 });
+    oldOutRow(db, { key: 'al:old_out_wrote:CND-mf3k2a-1a2b:2026-11-28', created: t - 3_600_000 });
+    const other = chatLead(db, { id: 'LEAD-20261128-aaaa0096', name: 'Other Alert Client', phone: '966500000096', inbox_state: 'out' });
+    oldOutRow(db, { leadId: other, key: 'al:breaker:493000', created: t - 3_600_000 });
+
+    const cookie = await login(OWNER_PHONE);
+    const res = await get('/dashboard/inbox?tab=unsure', { cookie });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.match(html, /<bdi>Old Out Client<\/bdi>/, 'the name comes from the lead row');
+    assert.match(html, /wrote 2\sh ago/, 'the newest of its rows');
+    assert.match(html, new RegExp(`action="/v1/admin/inbox/${old}/move"`), 'and its Move button');
+    assert.doesNotMatch(html, /secret villa words/, 'never what they wrote');
+    assert.doesNotMatch(html, /966500000092/, 'never the number');
+    assert.equal(html.match(/Old Out Client/g).length, 1, 'one row a lead, however many days it wrote');
+    for (const gone of ['Long Ago Client', 'Moved Back Client', 'Colleague Client', 'Other Alert Client', 'CND-mf3k2a']) assert.doesNotMatch(html, new RegExp(gone), gone);
+    assert.match(html, /Unsure · 1<\/a>/, 'the tab counts it');
+    assert.match(await (await get('/dashboard/inbox', { cookie })).text(), /Unsure · 1<\/a>/, 'and so does the inbox list\'s tab');
+
+    // Move brings it in, as today, and it leaves the list.
+    const moved = await postForm(`/v1/admin/inbox/${old}/move`, { _dash: '1' }, { cookie });
+    assert.equal(moved.status, 303);
+    assert.equal(db.getLead(old).inbox_state, 'in');
+    assert.doesNotMatch(await (await get('/dashboard/inbox?tab=unsure', { cookie })).text(), /Old Out Client/);
+  }, ({ db }) => { inbox = createInboxStore(db); return { inbox }; });
+});
+
+test('T08-6 "Chats to check" finds an eligible old out lead behind 200 newer rows that are no longer out, or are a never-list number', async () => {
+  for (const crowd of ['moved back in', 'never list']) {
+    let inbox;
+    await withTeamRoutes(async ({ db, team, get, login }) => {
+      const t = Date.now();
+      const eligible = chatLead(db, { id: 'LEAD-20261128-bbbb0000', name: 'Eligible Old Client', phone: '966500001000', inbox_state: 'out' });
+      oldOutRow(db, { leadId: eligible, key: `al:old_out_wrote:${eligible}:2026-11-20`, created: t - 8 * 86_400_000 });
+      for (let i = 1; i <= 201; i += 1) {
+        const n = String(i).padStart(4, '0');
+        const phone = `96650000${1000 + i}`;
+        const id = chatLead(db, { id: `LEAD-20261128-cccc${n}`, name: `Crowd ${n}`, phone, inbox_state: crowd === 'moved back in' ? 'in' : 'out' });
+        if (crowd === 'never list') team.addNever({ phone });
+        oldOutRow(db, { leadId: id, key: `al:old_out_wrote:${id}:2026-11-28`, created: t - 3_600_000 - i });
+      }
+      const html = await (await get('/dashboard/inbox?tab=unsure', { cookie: await login(OWNER_PHONE) })).text();
+      assert.match(html, /<bdi>Eligible Old Client<\/bdi>/, `${crowd}: the eligible lead is still listed`);
+      assert.doesNotMatch(html, /Crowd \d{4}/, `${crowd}: none of the crowd is`);
+      assert.match(html, /Unsure · 1<\/a>/);
+    }, ({ db }) => { inbox = createInboxStore(db); return { inbox }; });
+  }
+});
+
+test('T08-6 an old_out_wrote alert the owner has handled (moved in, then Not a client again) is not listed again; a newer one is', async () => {
+  let inbox;
+  await withTeamRoutes(async ({ db, owner, get, postForm, login }) => {
+    const t = Date.now();
+    const old = chatLead(db, { id: 'LEAD-20261128-ffff0004', name: 'Handled Client', phone: '966500000074', inbox_state: 'out' });
+    // His Not a client from before the move: older than the alert, so the alert stands.
+    db.db.prepare('INSERT INTO audit_log (id, ts, user_id, action, target, meta) VALUES (?, ?, ?, ?, ?, NULL)').run('AUD-t08-old', t - 40 * 86_400_000, owner.user_id, 'inbox_out', old);
+    oldOutRow(db, { leadId: old, key: `al:old_out_wrote:${old}:2026-11-27`, created: t - 2 * 3_600_000 });
+    const cookie = await login(OWNER_PHONE);
+    const tab = async () => (await get('/dashboard/inbox?tab=unsure', { cookie })).text();
+    assert.match(await tab(), /<bdi>Handled Client<\/bdi>/);
+
+    assert.equal((await postForm(`/v1/admin/inbox/${old}/move`, { _dash: '1' }, { cookie })).status, 303);
+    assert.equal((await postForm(`/v1/admin/inbox/${old}/out`, { _dash: '1' }, { cookie })).status, 303);
+    assert.equal(db.getLead(old).inbox_state, 'out');
+    const handled = await tab();
+    assert.doesNotMatch(handled, /Handled Client/, 'marked Not a client again: the older alert is handled');
+    assert.doesNotMatch(handled, /Unsure · \d/);
+
+    oldOutRow(db, { leadId: old, key: `al:old_out_wrote:${old}:2026-11-28`, created: Date.now() + 1000 });
+    assert.match(await tab(), /<bdi>Handled Client<\/bdi>/, 'an alert raised after that dismissal is listed');
+  }, ({ db }) => { inbox = createInboxStore(db); return { inbox }; });
+});
+
+test('T08-7 an enquiry whose note was skipped (a merge into an existing contact) reads "No note: an existing contact" on the lead page', async () => {
+  await withTeamRoutes(async ({ db, get, login }) => {
+    const leadId = seedLead(db, { phone: '966500000097', inboxState: 'in' });
+    const t = Date.now();
+    const receipt = db.db.prepare('INSERT INTO enquiry_receipts (event_id, payload_hash, lead_id, created, notify_status) VALUES (?, ?, ?, ?, ?)');
+    receipt.run('evt-t08-skipped', 'h1', leadId, t - 4000, 'skipped');
+    receipt.run('evt-t08-sent', 'h2', leadId, t - 3000, 'sent');
+    receipt.run('evt-t08-pending', 'h3', leadId, t - 2000, 'pending');
+    receipt.run('evt-t08-uncertain', 'h4', leadId, t - 1000, 'uncertain');
+    // The ledger's other two (PR-B2): dropped (owner notes off, or no longer sendable) and over (the day's limit).
+    receipt.run('evt-t08-dropped', 'h5', leadId, t - 900, 'dropped');
+    receipt.run('evt-t08-over', 'h6', leadId, t - 800, 'over');
+    const html = await (await get(`/dashboard/leads/${leadId}`, { cookie: await login(OWNER_PHONE) })).text();
+    assert.equal(html.match(/No note: an existing contact/g)?.length, 1);
+    assert.equal(html.match(/No note sent: owner notes were off, or it could no longer go/g)?.length, 1);
+    assert.equal(html.match(/No note of its own: over the day’s limit, so it is in the daily summary/g)?.length, 1);
+    assert.equal(html.match(/Accepted by WhatsApp; not proof of delivery/g)?.length, 1);
+    assert.equal(html.match(/Awaiting acknowledgement/g)?.length, 1);
+    assert.equal(html.match(/Not confirmed — check WhatsApp before resending/g)?.length, 1, 'skipped, dropped and over are no longer read as "not confirmed"');
+  });
 });

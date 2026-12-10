@@ -20,8 +20,32 @@ export const ROLES = ['owner', 'staff'];
  * the Bona inbox from the day it goes live, but no reply reaches a client until the owner
  * turns replies on (design D14). `dana_enabled` ships '0' for the same reason: Dana answers
  * nobody on WhatsApp until the owner turns her on, after a test on one chat (§6, P4-3).
+ *
+ * The full-automation switches (2026-11-27 DESIGN §5.1) all ship so that a deploy changes
+ * nothing a client or the owner sees: `own_inbox` (every chat on Bona's own number joins
+ * the inbox), `owner_as_client` (the owner's test switch), `calendar_booking`,
+ * `email_replies` and `dana_brain` (legacy chats move from the Retell agent to the AI
+ * service) ship '0'; `owner_notes` and `owner_mail_copy` ship '1' because they only
+ * gate queues that do not exist until their own tasks land. The markers below them are
+ * code state, never buttons: `owner_summary_day` (the daily summary's day), `mail_cursor`
+ * and `mail_since` (the mail poller), `mail_from_ok` (the reply sender checked),
+ * `dana_month_alerted` / `brain_month_alerted` (the month alerts), `brain_out` (since when
+ * the AI service has not answered), the restart-safe spend counters `brain_usd_day` /
+ * `brain_usd_month` (micro-USD; the website chat adds to them through `addBrainSpend`, T28),
+ * `owner_command_ts`, the time of the newest owner
+ * `#dana …` command applied to each switch (lib/owner-test.mjs, PR-A2: `<switch>:<ms>`
+ * pairs, comma-separated), so a restart never lets an older command undo a newer one, and
+ * `greeting_seen`, the Greeting/Away detector's memory of the sent texts the owner's test chat
+ * drops (lib/inbox/ingest.mjs, PR-A2): `<text hash>.<chat hash>.<ms>` marks, comma-separated,
+ * at most 500, so a restart forgets no copy the transcript does not keep. Hashes and times
+ * only: never a text, a number or a lead id.
  */
-export const SETTINGS_DEFAULTS = { sending_enabled: '1', inbox_replies: '0', dana_enabled: '0', retell_funds_out: '', retell_funds_alerted: '' };
+export const SETTINGS_DEFAULTS = {
+  sending_enabled: '1', inbox_replies: '0', dana_enabled: '0', retell_funds_out: '', retell_funds_alerted: '',
+  own_inbox: '0', owner_as_client: '0', calendar_booking: '0', owner_notes: '1', email_replies: '0', owner_mail_copy: '1', dana_brain: '0',
+  owner_summary_day: '', mail_cursor: '', mail_since: '', mail_from_ok: '', dana_month_alerted: '',
+  brain_out: '', brain_usd_day: '', brain_usd_month: '', brain_month_alerted: '', owner_command_ts: '', greeting_seen: '',
+};
 /**
  * A stored instant: `''` (none) or a whole ms timestamp. The Retell funds watch
  * (lib/dana-funds.mjs, 2026-10-05 design R2) keeps two of these: `retell_funds_out`, when
@@ -30,13 +54,69 @@ export const SETTINGS_DEFAULTS = { sending_enabled: '1', inbox_replies: '0', dan
  */
 const INSTANT = /^(?:|\d{1,16})$/;
 /**
- * The values each setting may hold: a list, or a pattern the whole value must match. A key
- * with no entry here accepts any string.
+ * The latest instant a reader takes from a stored INSTANT: the last date a Date can hold
+ * (8.64e15 ms), less a day so a time-zone shift still renders. Sixteen digits can say more,
+ * and a value past it is junk, not an outage.
+ */
+const MAX_INSTANT_MS = 8.64e15 - 86_400_000;
+/** A calendar month and day, shape only (`2026-02-31` passes; the code writing it uses a real clock). */
+const MONTH = String.raw`\d{4}-(?:0[1-9]|1[0-2])`;
+const DAY = String.raw`${MONTH}-(?:0[1-9]|[12]\d|3[01])`;
+/** A whole number written the one way: no sign, no leading zero, no exponent, at most 15 digits. */
+const COUNT = String.raw`(?:0|[1-9]\d{0,14})`;
+const SWITCH = Object.freeze(['0', '1']);
+/** One Greeting/Away mark (lib/inbox/ingest.mjs): a text hash, a chat hash, the copy's time. */
+const GREETING_MARK = String.raw`[A-Za-z0-9_-]{16}\.[A-Za-z0-9_-]{11}\.\d{1,16}`;
+/**
+ * The values each setting may hold: a list, or a pattern the whole value must match. Every
+ * key has an entry (team.test.mjs checks it), so none accepts any string.
  */
 export const SETTINGS_ALLOWED = {
-  sending_enabled: ['0', '1'], inbox_replies: ['0', '1'], dana_enabled: ['0', '1'],
+  sending_enabled: SWITCH, inbox_replies: SWITCH, dana_enabled: SWITCH,
   retell_funds_out: INSTANT, retell_funds_alerted: INSTANT,
+  own_inbox: SWITCH, owner_as_client: SWITCH, calendar_booking: SWITCH, owner_notes: SWITCH,
+  email_replies: SWITCH, owner_mail_copy: SWITCH, dana_brain: SWITCH,
+  owner_summary_day: new RegExp(`^(?:|${DAY})$`),
+  // A JMAP Email state string: opaque, so any visible ASCII, but never a blank or a control.
+  mail_cursor: /^[\x21-\x7e]{0,256}$/,
+  mail_since: INSTANT, mail_from_ok: INSTANT, brain_out: INSTANT,
+  // The month alerts fire at 80% and at 100%: the month, and the level last sent.
+  dana_month_alerted: new RegExp(`^(?:|${MONTH}(?::(?:80|100))?)$`),
+  brain_month_alerted: new RegExp(`^(?:|${MONTH}(?::(?:80|100))?)$`),
+  brain_usd_day: new RegExp(`^(?:|${DAY}:${COUNT})$`),
+  brain_usd_month: new RegExp(`^(?:|${MONTH}:${COUNT})$`),
+  // `<switch>:<ms>` pairs, comma-separated, one per switch a command has set (six today).
+  owner_command_ts: /^(?:|[a-z_]{1,32}:\d{1,16}(?:,[a-z_]{1,32}:\d{1,16}){0,15})$/,
+  // 16 + 11 base64url characters (two truncated SHA-256 hashes) and a time, at most 500 marks (ingest's GREETING_MARKS).
+  greeting_seen: new RegExp(`^(?:|${GREETING_MARK}(?:,${GREETING_MARK}){0,499})$`),
 };
+/** The owner's on/off switches: each one is '0' or '1' and nothing else, and fails closed. */
+export const SWITCH_KEYS = Object.keys(SETTINGS_ALLOWED).filter((k) => SETTINGS_ALLOWED[k] === SWITCH);
+/** The most a spend counter holds (COUNT: 15 digits of micro-USD). */
+const MAX_SPEND_MICRO = 999_999_999_999_999;
+/**
+ * A spend counter addBrainSpend may add to or start again: '' (none yet) or `<period>:<digits>`, the shapes the brain
+ * reads (lib/brain.mjs readSpend). Any other value (set by hand, or damaged) is never read as 0 or written over (T28
+ * fix round 3, Codex 2): the add is refused whole (TeamError spend_unreadable).
+ */
+const SPEND_SHAPE = { brain_usd_day: /^(?:|\d{4}-\d{2}-\d{2}:\d{1,15})$/, brain_usd_month: /^(?:|\d{4}-\d{2}:\d{1,15})$/ };
+/**
+ * addBrainSpend's one statement per counter (T28): adds to a `<period>:<digits>` value of the same period in SQL, else
+ * (another period, an empty value, no row) writes `<period>:<micro>`. A value that is not a counter never gets here
+ * (addBrainSpend refuses it first, SPEND_SHAPE). Numbers bind as REAL in
+ * node:sqlite, hence the casts.
+ */
+const ADD_SPEND_SQL = `INSERT INTO settings (key, value, updated, updated_by) VALUES ($key, $period || ':' || CAST($micro AS INTEGER), $ts, $by)
+  ON CONFLICT(key) DO UPDATE SET
+    value = CASE
+      WHEN substr(settings.value, 1, length($period) + 1) = $period || ':'
+        AND length(settings.value) BETWEEN length($period) + 2 AND length($period) + 16
+        AND length(CAST(settings.value AS BLOB)) = length(settings.value)
+        AND substr(settings.value, length($period) + 2) NOT GLOB '*[^0-9]*'
+      THEN $period || ':' || min(CAST(substr(settings.value, length($period) + 2) AS INTEGER) + CAST($micro AS INTEGER), ${MAX_SPEND_MICRO})
+      ELSE excluded.value END,
+    updated = excluded.updated, updated_by = excluded.updated_by
+  RETURNING value`;
 export const MAX_NAME = 80;
 export const MAX_NEVER_NOTE = 120;
 
@@ -85,10 +165,39 @@ function cleanName(raw, fallback = '') {
 
 /**
  * @param {ReturnType<import('./db.mjs').openDb>} store
- * @param {{ now?: () => number, log?: (e: object) => void }} [o]
+ * @param {{ now?: () => number, log?: (e: object) => void,
+ *           ownerTest?: object|(() => object|null)|null }} [o]
+ *   `ownerTest` is lib/owner-test.mjs (2026-11-27 DESIGN §3.2, PR-A2), or a function that returns
+ *   it: index.mjs builds it after the team, which it reads. While its `active()` is true, the
+ *   owner's own number (its `ownerDigits()`, BONA_OWNER_JID) and his users-row lid (its
+ *   `ownerLid()`) are not excluded, so his test chat is a client's chat; every other team number,
+ *   another owner-role account included, stays excluded, and the never list still wins. Left
+ *   out, or answering anything but true, nothing changes.
  */
-export function createTeam(store, { now = () => Date.now(), log = () => {} } = {}) {
+export function createTeam(store, { now = () => Date.now(), log = () => {}, ownerTest = null } = {}) {
   const { db, transaction } = store;
+  /** The test switch, read on every call; a missing one, or one that throws, is no switch. */
+  const testSwitch = () => {
+    try {
+      const t = typeof ownerTest === 'function' ? ownerTest() : ownerTest;
+      return t && t.active?.() === true ? t : null;
+    } catch { return null; }
+  };
+  /** The owner's digits while his test is in force, else null (fail closed: he stays excluded). */
+  function exceptPhone() {
+    const t = testSwitch();
+    if (!t) return null;
+    try { return normalisePhone(t.ownerDigits?.() ?? '') ?? null; } catch { return null; }
+  }
+  /** The owner's users-row lid while his test is in force, else null (isExcludedLead below reads it). */
+  function exceptLid() {
+    const t = testSwitch();
+    if (!t) return null;
+    try {
+      const lid = t.ownerLid?.();
+      return typeof lid === 'string' && lid ? lid : null;
+    } catch { return null; }
+  }
   const stmts = new Map();
   const prep = (sql) => {
     let s = stmts.get(sql);
@@ -220,12 +329,15 @@ export function createTeam(store, { now = () => Date.now(), log = () => {} } = {
   /**
    * True for any team number (active or not) and any never-list number. Normalises
    * whatever it is given first, so a loosely formatted number still matches; anything
-   * that does not parse as a phone number is `false`, never a thrown error.
+   * that does not parse as a phone number is `false`, never a thrown error. The one
+   * exception is the owner's own number while his test switch is in force (`ownerTest`
+   * above): then only the never list counts for it.
    */
   function isExcludedPhone(phone) {
     const digits = normalisePhone(phone);
     if (!digits) return false;
-    return Boolean(prep('SELECT 1 FROM users WHERE phone_e164 = ?').get(digits) || prep('SELECT 1 FROM never_list WHERE phone_e164 = ?').get(digits));
+    const member = digits !== exceptPhone() && prep('SELECT 1 FROM users WHERE phone_e164 = ?').get(digits);
+    return Boolean(member || prep('SELECT 1 FROM never_list WHERE phone_e164 = ?').get(digits));
   }
 
   /* -------------------- switches -------------------- */
@@ -244,17 +356,103 @@ export function createTeam(store, { now = () => Date.now(), log = () => {} } = {
       .run(String(key), String(value), now(), by);
     return getSetting(key);
   }
+  /**
+   * Sets `key` to `value` (as setSetting does) and runs `fn` in ONE transaction (T28 fix round 3, Codex 1): both stay only
+   * when the setting reads back as `value` and `fn` then answers anything but false. A write that reads back otherwise
+   * (the store ignored it without an error: fix round 4, Codex 1) never runs `fn`; it and an `fn` that answers false
+   * leave nothing (rolled back), and the answer is false. True when it committed. A throw of the write, of `fn` or of
+   * the commit rolls everything back and is thrown again (never answered false). The website's month alert (lib/brain.mjs
+   * webMonthAlert) writes its marker and queues the owner note this way, so a failed note, a failed write or a crash
+   * between the two never leaves the marker without the note. Never inside another transaction (it would join it and
+   * could not roll back alone): refused (TeamError in_transaction).
+   */
+  function setSettingWith(key, value, fn, { by = null } = {}) {
+    if (db.isTransaction) throw new TeamError('in_transaction');
+    const undo = new TeamError('not_done');
+    try {
+      return transaction(() => {
+        if (setSetting(key, value, { by }) !== String(value)) throw undo;
+        if (fn() === false) throw undo;
+        return true;
+      }, { immediate: true });
+    } catch (err) {
+      if (err === undo) return false;
+      throw err;
+    }
+  }
+  /**
+   * Adds `micro` (micro-USD) to both restart-safe spend counters, `brain_usd_day` for `day` and `brain_usd_month` for
+   * `month`, in ONE transaction, each with one SQL statement that adds to the stored value (ADD_SPEND_SQL), never a
+   * read in code and a write after it, so no stale read can undo it (T28: the website chat counts each request at its
+   * most before it is sent, lib/brain.mjs). Both counters take it or neither does: an add that would bring either to the
+   * 15-digit cap is refused whole (TeamError spend_cap, nothing written). A counter that holds another day or
+   * month, or none, starts this period at `micro`. A value that is not `<period>:<digits>` (SPEND_SHAPE) is never
+   * read as 0 or written over: the add is refused whole (TeamError spend_unreadable, nothing written; fix round 3).
+   * Returns the new totals { dayMicro, monthMicro }. Only route web calls it: WhatsApp and email keep their own save
+   * (setSetting).
+   */
+  function addBrainSpend({ day, month, micro, by = null } = {}) {
+    const add = Number(micro);
+    if (!Number.isSafeInteger(add) || add < 0 || add > MAX_SPEND_MICRO) throw new TeamError('bad_setting_value');
+    const parts = [['brain_usd_day', String(day ?? '')], ['brain_usd_month', String(month ?? '')]];
+    for (const [key, period] of parts) if (!SETTINGS_ALLOWED[key].test(`${period}:${add}`)) throw new TeamError('bad_setting_value');
+    const ts = now();
+    const values = transaction(() => {
+      // Read inside the same IMMEDIATE transaction as the add: no other write can come between them.
+      for (const [key] of parts) {
+        const row = prep('SELECT value FROM settings WHERE key = ?').get(key);
+        if (row && !SPEND_SHAPE[key].test(String(row.value ?? ''))) throw new TeamError('spend_unreadable');
+      }
+      const out = parts.map(([key, period]) => prep(ADD_SPEND_SQL).get({ key, period, micro: add, ts, by }).value);
+      // A total at the cap was clipped by the statement (or is the cap): the request is refused whole, so the throw rolls
+      // both counters back and neither is charged (Codex 2, 7 Dec: the other counter used to keep its part).
+      for (const v of out) if (Number(/:(\d{1,15})$/.exec(String(v))?.[1]) >= MAX_SPEND_MICRO) throw new TeamError('spend_cap');
+      return out;
+    }, { immediate: true });
+    const [dayMicro, monthMicro] = values.map((v, i) => {
+      const m = /:(\d{1,15})$/.exec(String(v));
+      if (!m || !SETTINGS_ALLOWED[parts[i][0]].test(String(v))) throw new TeamError('bad_setting_value');
+      return Number(m[1]);
+    });
+    return { dayMicro, monthMicro };
+  }
   /** Fail closed: only an exact `'1'` is ON. Anything else — including old or corrupt data — is OFF. */
   const sendingEnabled = () => getSetting('sending_enabled') === '1';
   /** Replies to clients from the dashboard: fails closed the same way, and ships off. */
   const repliesEnabled = () => getSetting('inbox_replies') === '1';
   /** Dana on WhatsApp: fails closed like the other two, and ships off (P4-3). */
   const danaEnabled = () => getSetting('dana_enabled') === '1';
+  /**
+   * Any switch, read the same fail-closed way: true only for a key in SWITCH_KEYS whose
+   * stored value is exactly '1'. A marker, an unknown key or corrupt data is off.
+   */
+  const isOn = (key) => SWITCH_KEYS.includes(key) && getSetting(key) === '1';
+  // The full-automation switches (DESIGN §5.1). Each is read by the module its task builds;
+  // until then nothing reads them, so flipping one changes nothing.
+  const ownInboxEnabled = () => isOn('own_inbox');
+  const ownerAsClientEnabled = () => isOn('owner_as_client');
+  const calendarBookingEnabled = () => isOn('calendar_booking');
+  const ownerNotesEnabled = () => isOn('owner_notes');
+  const emailRepliesEnabled = () => isOn('email_replies');
+  const ownerMailCopyEnabled = () => isOn('owner_mail_copy');
+  const danaBrainEnabled = () => isOn('dana_brain');
+  /**
+   * Since when the AI service has not answered (ms), or null while it is fine: the `brain_out`
+   * marker. A value that is not a safe whole number a clock can show reads as null, so the
+   * Team page never claims an outage "since —" from junk.
+   */
+  function brainOutSince() {
+    const v = getSetting('brain_out');
+    const n = Number(v);
+    return typeof v === 'string' && /^\d{1,16}$/.test(v) && Number.isSafeInteger(n) && n > 0 && n <= MAX_INSTANT_MS ? n : null;
+  }
 
   return {
     ensureOwner, getUser, getUserByPhone, listUsers, addUser, deactivateUser, reactivateUser, setRole, touchLogin,
-    addNever, removeNever, listNever, isExcludedPhone,
-    getSetting, setSetting, sendingEnabled, repliesEnabled, danaEnabled,
+    addNever, removeNever, listNever, isExcludedPhone, exceptLid,
+    getSetting, setSetting, setSettingWith, addBrainSpend, sendingEnabled, repliesEnabled, danaEnabled,
+    isOn, ownInboxEnabled, ownerAsClientEnabled, calendarBookingEnabled, ownerNotesEnabled, emailRepliesEnabled,
+    ownerMailCopyEnabled, danaBrainEnabled, brainOutSince,
   };
 }
 
@@ -328,7 +526,9 @@ function phoneOfJid(jid) {
  * a colleague's by `learnTeamLid`. The Bona inbox's one exclusion test (§3.5, P2-7): the
  * dashboard routes refuse such a chat, ingest refuses its records, and the daily upkeep
  * takes it out of the inbox. A lid's own digits are an opaque id, never read as a phone
- * number.
+ * number. While the owner's test switch is in force, his own users-row lid is not a
+ * colleague's (`team.exceptLid()`, 2026-11-27 DESIGN §3.2): the same exception his number gets
+ * in `isExcludedPhone`. isTeamLid itself is unchanged.
  *
  * It decides from the identifier fields of the object it is handed — `phone_e164`,
  * `wa_jid`, `wa_lid` — and nothing else: it never reads the row again by `lead_id`.
@@ -341,7 +541,8 @@ function phoneOfJid(jid) {
  */
 export function isExcludedLead(team, store, lead) {
   if (!lead) return false;
-  return team.isExcludedPhone(lead.phone_e164)
-    || team.isExcludedPhone(phoneOfJid(lead.wa_jid))
-    || isTeamLid(store, lead.wa_lid);
+  if (team.isExcludedPhone(lead.phone_e164) || team.isExcludedPhone(phoneOfJid(lead.wa_jid))) return true;
+  if (!isTeamLid(store, lead.wa_lid)) return false;
+  const except = typeof team.exceptLid === 'function' ? team.exceptLid() : null;
+  return !(except && lead.wa_lid === except);
 }

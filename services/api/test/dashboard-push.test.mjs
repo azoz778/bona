@@ -13,6 +13,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { createApp } from '../index.mjs';
 import { openDb, tokenHash } from '../lib/db.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
@@ -375,13 +376,17 @@ test('/health says whether alerts are configured, and nothing more about them', 
   await withPush(async (h) => {
     const health = await (await fetch(h.base + '/health')).json();
     assert.deepEqual(health.push, { configured: true });
-    assert.deepEqual(health.dana, { configured: false, enabled: false, fundsOut: false }, 'no WhatsApp agent id here: Dana is not configured, and she ships off');
+    assert.deepEqual(health.dana, {
+      configured: false, enabled: false, brainOk: false, brainBackup: false, fundsOut: false, breaker: false, latencyOk: null,
+    }, 'no WhatsApp agent id here: Dana is not configured, and she ships off');
   });
   await withPush({ configured: false }, async (h) => {
     assert.deepEqual((await (await fetch(h.base + '/health')).json()).push, { configured: false });
   });
   await withPush({ config: { waChatAgentId: 'agent_wa' }, appOptions: { danaOnMock: true } }, async (h) => {
-    assert.deepEqual((await (await fetch(h.base + '/health')).json()).dana, { configured: true, enabled: false, fundsOut: false }, 'provisioned, still off');
+    assert.deepEqual((await (await fetch(h.base + '/health')).json()).dana, {
+      configured: true, enabled: false, brainOk: false, brainBackup: false, fundsOut: false, breaker: false, latencyOk: null,
+    }, 'provisioned, still off');
   });
 });
 
@@ -513,7 +518,8 @@ test('funds: the Team page carries the red banner only while the flag is set; /h
     assert.doesNotMatch(await page(), /Retell credit ran out/);
     assert.equal((await (await fetch(h.base + '/health')).json()).dana.fundsOut, false);
     outOfCredit(h, Date.UTC(2026, 9, 3, 9, 30));
-    assert.match(await page(), /<div class="err">Dana can’t answer: Retell credit ran out at 2026-10-03 12:30 Riyadh time\./);
+    // The Team page's banner is nameless (PLAN T04); the inbox list above keeps today's words.
+    assert.match(await page(), /<div class="err">The AI assistant can’t answer the chats on the Retell agent: Retell credit ran out at 2026-10-03 12:30 Riyadh time\./);
     assert.equal((await (await fetch(h.base + '/health')).json()).dana.fundsOut, true);
     h.team.setSetting('retell_funds_out', '');
     assert.doesNotMatch(await page(), /Retell credit ran out/);
@@ -537,4 +543,34 @@ test('funds: the app wires the watch into Dana — a 402 from Retell flags the o
     assert.equal((await (await fetch(h.base + '/health')).json()).dana.fundsOut, true);
     assert.ok(h.logs.some((l) => l.evt === 'dana.funds_out'));
   });
+});
+
+/* ---------------- PR-INT (PLAN T14): the push text for the AI service (reason brain) ---------------- */
+
+test('T14 the worker shows the AI-service text for a push whose kind is brain; the Retell funds text stays for the website chat', async () => {
+  const src = fs.readFileSync(new URL('../lib/dashboard/assets/sw.js', import.meta.url), 'utf8');
+  const run = async (kind) => {
+    const shown = [];
+    const handlers = {};
+    const self = {
+      addEventListener(name, fn) { handlers[name] = fn; },
+      registration: { async showNotification(title, options) { shown.push([title, options]); } },
+      clients: { async claim() {}, async matchAll() { return []; }, async openWindow() { return null; } },
+      skipWaiting() {},
+    };
+    const fetch = async () => ({ ok: true, json: async () => ({ kind }) });
+    vm.runInNewContext(src, { self, URL, MessageChannel, setTimeout, clearTimeout, AbortSignal, fetch }, { filename: 'sw.js' });
+    let pending = Promise.resolve();
+    handlers.push({ waitUntil(p) { pending = Promise.resolve(p); } });
+    await pending;
+    return shown;
+  };
+  const brain = await run('brain');
+  assert.equal(brain.length, 1);
+  assert.equal(brain[0][0], 'Bona: the AI assistant is not answering (OpenAI credit or key)');
+  assert.equal(brain[0][1].tag, 'bona-brain', 'its own tag: it hides no other kind');
+  assert.doesNotMatch(JSON.stringify(brain), /Dana|Retell/);
+  const funds = await run('funds');
+  assert.equal(funds[0][0], 'Bona: Dana is out of Retell credit', 'the website chat\'s Retell text, unchanged until T28');
+  assert.equal((await run('something-else'))[0][0], 'New Bona message');
 });

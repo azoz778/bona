@@ -445,8 +445,12 @@ test('Changes (D1): the September and October lines are gone, the 26 November li
   const d1 = checkD1Line(policy, today());
   if (!d1) return;
   const { en, ar } = d1;
-  if (nov26) for (const [locale, line] of [['en', en], ['ar', ar]]) {
-    assert.equal(changes.body[locale].indexOf(line), changes.body[locale].findIndex((p) => isNov26(locale, p)) + 1, `${locale}: right after the 26 November line`);
+  // Dated lines run oldest first, so the D1 line comes after the 26 November line, and after the 8 December
+  // one (the controller's name, PR #116), which D1 keeps.
+  for (const locale of ['en', 'ar']) {
+    const days = changes.body[locale].filter((p) => DATED_LINE.test(p)).map((p) => isoOf(p.match(/^(\d{1,2}) (\S+) (\d{4}):/u), locale));
+    assert.deepEqual(days, [...days].sort(), `${locale}: the Changes lines in date order`);
+    if (today() < '2027-01-07') assert.ok(days.includes('2026-12-08'), `${locale}: the 8 December line`);
   }
   assert.match(en, /its replies are now produced with OpenAI instead of Retell, and it no longer uses a personal name\./);
   assert.match(en, /We rewrote “WhatsApp conversations with our team” for Bona’s own number, added “Viewings booked by our AI assistant” \(it can book a viewing into Bona’s viewing calendar, a Google Calendar\), and added to “The data we hold, and why” the WhatsApp notes the owner of Bona receives about new enquiries, hand-overs and bookings\./);
@@ -639,7 +643,7 @@ test('no personal name (D1): Bona’s AI assistant is nameless on the privacy pa
   assert.deepEqual(site.concierge.name, { en: 'Bona’s AI assistant', ar: 'مساعدة بونا الذكية' }, 'the panel label (Concierge.astro falls back to the old name without it)');
   const { ui } = await import('../../src/lib/i18n.ts');
   const concierge = Object.entries(ui).filter(([k]) => k.startsWith('concierge'));
-  assert.ok(concierge.length >= 40, 'the concierge strings');
+  assert.ok(concierge.length >= 25, 'the concierge strings'); // the voice call's strings went with T28
   for (const [k, v] of concierge) assert.ok(!named(v.en) && !named(v.ar), `ui.${k} names the assistant: ${v.en} / ${v.ar}`);
   // The matcher itself: whole words, with the Arabic prefixes, and not a listing that contains the letters.
   for (const yes of ['Dana', 'dana.', 'دانة', 'ودانة', 'مع دانة', 'دانا']) assert.ok(named(yes), yes);
@@ -710,11 +714,10 @@ test('the site copy around the assistant (D1): nameless, it answers at any hour,
     conciergeOfflineTitle: ['Bona’s assistant is resting', 'مساعدة بونا في استراحة'],
     conciergeAskDana: ['Ask the AI assistant', 'اسأل المساعدة الذكية'],
     conciergeAskAboutHome: ['Ask the AI assistant about this home', 'اسأل المساعدة الذكية عن هذا المنزل'],
-    conciergeCallLive: ['Bona’s assistant is listening', 'مساعدة بونا تستمع إليك'],
-    conciergeCallSpeaking: ['Bona’s assistant is speaking', 'مساعدة بونا تتحدّث'],
-    conciergeAiNote: ['This is Bona’s AI assistant, an AI concierge. Conversations may be recorded and transcribed for quality.', 'مساعدة بونا الذكية تعمل بالذكاء الاصطناعي. قد تُسجَّل المحادثات وتُفرَّغ نصياً لأغراض الجودة.'],
   };
   for (const [k, [en, ar]] of Object.entries(EXPECT)) assert.deepEqual(ui[k], { en, ar }, `ui.${k}`);
+  // T28 (PR #111) took the voice call off the panel: the two call-state strings are gone, and the AI note is
+  // T28's, with no recording in it (concierge-call-link.test.mjs pins its words).
   // The consent banner's privacy link opens the section that describes the site's own records.
   const consent = fs.readFileSync(new URL('../../src/components/Consent.astro', import.meta.url), 'utf8');
   const anchor = consent.match(/localePath\(locale, '\/privacy\/'\)\}#([\w-]+)`/)?.[1];

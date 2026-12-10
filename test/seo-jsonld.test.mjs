@@ -21,7 +21,9 @@ import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import { liveSummary, localFaq, recordFor, sheetDateText, sheetVars } from '../src/lib/units-summary.mjs';
+import { isBedLabel, parsePublishedUnits } from '../services/api/lib/published-units.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
@@ -196,13 +198,47 @@ test('one BreadcrumbList per page, and the JSON-LD on every indexable page parse
   }
 });
 
+// ---- image URLs in the JSON-LD are absolute ------------------------------------------------------------
+// GEO audit 8 Dec 2026: listing `image`, ItemList `image` and the tour `thumbnailUrl` were "/listings/…"
+// paths. Search engines resolve them against the page, but other readers of the JSON-LD (AI answer
+// engines, feeds) take the value as is. Every image-bearing key, at any depth, must be an https URL.
+
+const IMAGE_KEYS = new Set(['image', 'thumbnailUrl', 'contentUrl', 'logo']);
+/** An absolute https URL with a host, written exactly as the URL parser serialises it ("https://", "https:/x",
+ * "/x" or strings the parser would repair, such as a backslash or a tab after "https://", are not). */
+const isAbsoluteHttps = (u) => { try { const x = new URL(u); return x.protocol === 'https:' && x.hostname !== '' && x.href === u; } catch { return false; } };
+const typesOf = (n) => (Array.isArray(n['@type']) ? n['@type'] : [n['@type']]);
+function relativeImageUrls(node, where = '', out = []) {
+  if (Array.isArray(node)) { node.forEach((n, i) => relativeImageUrls(n, `${where}[${i}]`, out)); return out; }
+  if (!node || typeof node !== 'object') return out;
+  for (const [k, v] of Object.entries(node)) {
+    const imageValue = IMAGE_KEYS.has(k) || (k === 'url' && typesOf(node).includes('ImageObject'));
+    if (imageValue) for (const u of Array.isArray(v) ? v : [v]) if (typeof u === 'string' && !isAbsoluteHttps(u)) out.push(`${where}.${k}: ${u}`);
+    if (v && typeof v === 'object') relativeImageUrls(v, `${where}.${k}`, out);
+  }
+  return out;
+}
+
+test('self-check: the absolute-image assertion can fail', () => {
+  assert.deepEqual(relativeImageUrls([{ image: ['/listings/x/01.jpg', 'https://bona-real-estate.com/a.jpg', 'https://', 'https:///x.jpg', 'https://\\x.jpg', 'https://\t/x.jpg', 'http://bona-real-estate.com/b.jpg'], thumbnailUrl: '/t.jpg',
+    primaryImageOfPage: { '@type': 'ImageObject', url: 'og.jpg' }, logo: { '@type': ['ImageObject', 'Thing'], url: '/logo.png' }, url: '/not-an-image/' }], '/p/'),
+  ['/p/[0].image: /listings/x/01.jpg', '/p/[0].image: https://', '/p/[0].image: https:///x.jpg', '/p/[0].image: https://\\x.jpg', '/p/[0].image: https://\t/x.jpg', '/p/[0].image: http://bona-real-estate.com/b.jpg', '/p/[0].thumbnailUrl: /t.jpg',
+    '/p/[0].primaryImageOfPage.url: og.jpg', '/p/[0].logo.url: /logo.png']);
+});
+
+test('every image URL in the JSON-LD is an absolute https URL, on every indexable page', () => {
+  const bad = indexable.flatMap((p) => relativeImageUrls(p.graph ?? [], p.route));
+  assert.deepEqual(bad.slice(0, 10), [], `${bad.length} relative image URL(s) in the JSON-LD`);
+});
+
 // ---- homepage snippet --------------------------------------------------------------------------------
 
 test('the homepage title names Bona Real Estate and Jeddah once; the hero keeps the tagline', () => {
   const en = page('/');
   const ar = page('/ar/');
   assert.equal(en.title, 'Bona Real Estate — Jeddah');
-  assert.equal(ar.title, 'بونا — جدة');
+  // Arabic: nameAr (no Arabic legal name on file) plus what the site has; "بونا — جدة" was too short for Bing (8 Dec 2026).
+  assert.equal(ar.title, 'بونا — عقارات للبيع في جدة');
   // The hero puts each tagline word in its own span. Join those spans, so the
   // check is the tagline itself and not the missing space characters between them.
   const heroWords = (html) => {
@@ -212,10 +248,21 @@ test('the homepage title names Bona Real Estate and Jeddah once; the hero keeps 
   assert.equal(heroWords(en.html), 'Exceptional homes, quietly.');
   assert.equal(heroWords(ar.html), 'منازل استثنائية، بهدوء.');
   assert.match(en.html, /property="og:title" content="Bona Real Estate — Jeddah"/);
-  assert.match(ar.html, /property="og:title" content="بونا — جدة"/);
+  assert.match(ar.html, /property="og:title" content="بونا — عقارات للبيع في جدة"/);
 });
 
 test('the land index names Jeddah in the title, H1 and description', () => {
+  // The land index is built only while the site lists a plot (src/pages/properties/[slug].astro: kindsPresent()), and
+  // the deploy's TK sync can take every plot off (TK sends no price for any of them, or prices them all over the cap).
+  // The site must still deploy then, without the index and without an llms.txt entry for it. Codex review of PR #108,
+  // fix round after 500a6c0 (finding 4): this test failed on such a build, stopped the deploy, and the old site went on
+  // listing the plots. validate.mjs keeps `kind` in step with `type`, so `kind` says which listings are plots.
+  if (!listingsSource.some((l) => l.kind === 'land')) {
+    for (const route of ['/properties/land/', '/ar/properties/land/']) assert.ok(!byRoute.has(route), `no plot is listed, yet ${route} was built`);
+    const llms = readFileSync(path.join(dist, 'llms.txt'), 'utf8');
+    assert.ok(!llms.includes(`${SITE}/properties/land/`), 'no plot is listed, yet llms.txt links the land index');
+    return;
+  }
   const en = page('/properties/land/');
   const ar = page('/ar/properties/land/');
   assert.equal(en.title, 'Land & Plots for Sale in Jeddah — Bona');
@@ -236,18 +283,70 @@ test('the notes restate cited answers, and llms.txt says when to use the site', 
   assert.equal(index.h1, 'Notes');
   assert.match(index.html, /\/journal\/licensed-brokerage\//);
   const article = page('/journal/licensed-brokerage/');
-  assert.match(article.h1, /licensed brokerage/);
+  // FAL 1100313556 is the broker's licence, not Bona's (owner 2026-12-08): the note says Bona works through him.
+  assert.match(article.h1, /licensed broker\b/);
   assert.match(article.html, /1100313556/);
   assert.match(article.html, /href="\/faq\/#licence"/);
   const ar = page('/ar/journal/non-saudi-ownership-jeddah/');
   assert.equal(ar.dir, 'rtl');
-  assert.match(ar.h1, /النطاقات الرسمية/);
+  assert.match(ar.h1, /غير السعودي/);
+  // The note once said a non-Saudi could buy "only" inside the zones; Art. 2(3) gives a legal resident one home
+  // outside them (owner 2026-12-08), so neither title may say "only" again.
+  assert.doesNotMatch(ar.h1, /فقط/);
+  assert.doesNotMatch(page('/journal/non-saudi-ownership-jeddah/').h1, /\bonly\b/i);
   const llms = readFileSync(path.join(dist, 'llms.txt'), 'utf8');
   assert.match(llms, /## When to use Bona/);
   assert.match(llms, /Do not use this site for a valuation/);
   const line = llms.split('\n').find((l) => l.includes(`](${SITE}/journal/licensed-brokerage/)`));
   assert.ok(line, 'llms.txt has no entry for the licence note');
   assert.equal(line.match(/^- \[([^\]]+)\]\(/)?.[1], article.h1);
+});
+
+test('every fixed page has a search description of 100–155 characters', () => {
+  // Bing Webmaster (2026-12-08) flagged 13 category, contact and journal pages as "meta description too
+  // short": they reused a one-line visible intro of 53–99 characters. Single listing pages (the route rule of
+  // listingSkipReason: a listings.json slug that is not a reserved section) are left out because their
+  // description comes from listing data the intake writes, and a data edit must never fail a deploy.
+  // metaDescription() cuts anything over 155 characters (ending it in "…"), so this check
+  // catches short descriptions; over-long source copy is caught by the source test below for property indexes.
+  const listingSlug = (route) => route.match(/^\/(?:ar\/)?properties\/([^/]+)\/$/)?.[1];
+  const isListing = (route) => { const slug = listingSlug(route); return Boolean(slug) && listingSkipReason(slug) === null; };
+  const fixed = indexable.filter((p) => !isListing(p.route));
+  assert.ok(fixed.length >= 30, `expected at least 30 fixed pages, found ${fixed.length}`);
+  const bad = fixed
+    .filter((p) => !p.description || p.description.length < 100 || p.description.length > 155)
+    .map((p) => `${p.route} (${p.description?.length ?? 0} chars)`);
+  assert.deepEqual(bad, [], `descriptions outside 100–155 characters: ${bad.join(', ')}`);
+});
+
+test('every property index description is 100–155 characters, including indexes not built today', async () => {
+  // /properties/buildings/ (and any other kind or category index) is built as soon as the intake publishes a
+  // listing of that kind, so its description is checked from the copy itself, not only from dist/.
+  const { ui } = await import('../src/lib/i18n.ts');
+  const page = readFileSync(path.join(root, 'src/components/pages/PropertiesPage.astro'), 'utf8');
+  const wiring = {
+    forSaleMetaDesc: 'buy', forRentMetaDesc: 'rent', offPlanMetaDesc: "'off-plan'", internationalMetaDesc: 'international',
+    housesPageMetaDesc: 'house', apartmentsPageMetaDesc: 'apartment', landPageMetaDesc: 'land', buildingsPageMetaDesc: 'building',
+  };
+  for (const key of ['propertiesMetaDesc', ...Object.keys(wiring)]) {
+    assert.ok(ui[key], `ui.${key} is missing from src/lib/i18n.ts`);
+    for (const lang of ['en', 'ar']) {
+      // Measured the way metaDescription() renders it: whitespace runs collapsed, ends trimmed.
+      const len = (ui[key][lang] ?? '').replace(/\s+/g, ' ').trim().length;
+      assert.ok(len >= 100 && len <= 155, `ui.${key} (${lang}) is ${len} chars`);
+    }
+  }
+  // Each index maps to its own description, and the <meta> description is built from those mappings.
+  // Whitespace is removed first, so reformatting the page never fails this check; a trailing comma after the
+  // meta entry (`meta: ui.x, }`) is allowed too.
+  const code = page.replace(/\s+/g, '');
+  for (const [key, entry] of Object.entries(wiring)) {
+    const esc = entry.replace(/[-']/g, (c) => `\\${c}`);
+    assert.match(code, new RegExp(`${esc}:\\{[^}]*\\bmeta:ui\\.${key},?\\}`), `${entry} does not use ui.${key} as its meta`);
+  }
+  assert.ok(code.includes('constmetaDesc=metaDescription(kind?t(kindCopy[kind].meta,locale):all?t(ui.propertiesMetaDesc,locale):t(copy[category!].meta,locale));'),
+    'PropertiesPage.astro no longer builds metaDesc from the meta keys');
+  assert.match(code, /<Base[^>]*description=\{metaDesc\}/);
 });
 
 test('the homepage meta description fits a conventional snippet and keeps the positioning', () => {
@@ -387,6 +486,33 @@ test('Organization sameAs lists only verified, live profiles', () => {
   }
 });
 
+// The FAL brokerage licence is the founder's personal licence, not Bona's (owner 2026-12-08): the graph must
+// not credit it to the organisation on any page, and the founder Person keeps it.
+test('the FAL licence is credited to the founder Person, never to the Bona organisation', () => {
+  const site = JSON.parse(readFileSync(path.join(root, 'src', 'data', 'site.json'), 'utf8'));
+  const about = JSON.parse(readFileSync(path.join(root, 'src', 'data', 'about.json'), 'utf8'));
+  const fal = about.team?.[0]?.licence ?? site.advertiser?.fal ?? site.licences.fal;
+  assert.ok(fal, 'no FAL number in about.json or site.json');
+  for (const p of pages) {
+    // Any organisation-typed node, not only the RealEstateAgent one (a node typed just Organization counts too).
+    for (const org of new Set([...nodesOf(p, 'RealEstateAgent'), ...nodesOf(p, 'Organization')])) {
+      assert.equal(org.hasCredential, undefined, `${p.route}: the organisation carries a credential`);
+      // schema.org identifier may be a PropertyValue, a plain string or number, or an array of either.
+      const ids = [org.identifier ?? []].flat(Infinity);
+      const isFal = (i) => (i !== null && typeof i === 'object')
+        ? /FAL/i.test(String(i.propertyID ?? '')) || String(i.value ?? '').includes(String(fal))
+        : String(i).includes(String(fal));
+      assert.ok(!ids.some(isFal), `${p.route}: the organisation carries the FAL number as an identifier`);
+    }
+  }
+  for (const route of ['/', '/ar/']) {
+    const [person] = nodesOf(page(route), 'Person');
+    assert.ok(person, `${route}: no founder Person node`);
+    assert.equal(person.hasCredential?.identifier, String(fal), `${route}: the founder Person lost the FAL credential`);
+    assert.equal(person.hasCredential?.credentialCategory, 'license');
+  }
+});
+
 // ---- project pages: unit sheet + listing FAQ (2026-10-02) -------------------------------------------
 // Expectations are DERIVED from the sheet date and the listing status, exactly as the build decides them
 // (units-summary.mjs::liveSummary). A hard-coded "the table must be there" would fail the daily deploy the
@@ -441,6 +567,175 @@ for (const [route, lang] of [['/properties/darco-prime-waterfront-al-shati/', 'e
     assert.equal(nodesOf(p, 'ItemPage')[0]?.['@id'], `${url}#webpage`, 'the automatic ItemPage node must survive');
   });
 }
+
+// ---- the units table's machine-readable copy (2026-11-27) -------------------------------------------------------
+// The units table's container carries data-units-summary: the summary the table prints, as JSON. bona-api's
+// search_units quotes exactly that from the LIVE page (services/api/lib/published-units.mjs; DESIGN §4.5), so it must
+// be on every page with the table, on no other, say what the cells say and carry nothing the page does not print.
+// Every comparison is a boolean (figures stay out of the log).
+
+const UNITS_ATTR_RE = /\sdata-units-summary="([^"]*)"/g;
+
+// Every figure the units block prints is parsed out of its WHOLE cell and compared exactly with the attribute's value.
+// A substring check would let a cell "SAR 1,700,000" pass for an attribute saying 700,000, and search_units would
+// quote 700,000. The parsing is written here, not borrowed from the page's formatters, so it checks them too.
+const NUM = String.raw`(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?`;
+const toNum = (s) => Number(s.replace(/,/g, ''));
+/** A cell that is one number and nothing else, else null. */
+const cellNumber = (cell) => (new RegExp(`^${NUM}$`).test(cell) ? toNum(cell) : null);
+/** An area cell, "80.5" or "80.5–95" and nothing else, as [min, max], else null. */
+function cellArea(cell) {
+  const m = cell.match(new RegExp(`^(${NUM})(?:–(${NUM}))?$`));
+  return m ? [toNum(m[1]), toNum(m[2] ?? m[1])] : null;
+}
+/** A cash cell, "SAR 700,000" / "700,000 ر.س" and nothing else, as a number, else null. The summary search_units
+    quotes carries no currency (the unit sheet is in SAR), so the page must print SAR. */
+function cellCash(cell, lang) {
+  const m = cell.match(lang === 'ar' ? new RegExp(`^(${NUM}) ر\\.س$`) : new RegExp(`^SAR (${NUM})$`));
+  return m ? toNum(m[1]) : null;
+}
+/** Month names as sheetDateText prints them, January first. */
+const MONTHS = Object.fromEntries(['en', 'ar'].map((lang) => [lang,
+  Array.from({ length: 12 }, (_, i) => sheetDateText(`2000-${String(i + 1).padStart(2, '0')}`, lang).replace(/ 2000$/, ''))]));
+const dateCore = (lang) => `(?:(\\d{1,2}) )?(${MONTHS[lang].join('|')}) (\\d{4})`;
+const isoOf = (m, lang) => {
+  const mm = String(MONTHS[lang].indexOf(m[2]) + 1).padStart(2, '0');
+  return m[1] ? `${m[3]}-${mm}-${m[1].padStart(2, '0')}` : `${m[3]}-${mm}`;
+};
+/** Every date written in a text ("2 September 2026", "June 2028"), as the ISO date it names ("2026-09-02", "2028-06"). */
+const datesIn = (s, lang) => [...s.matchAll(new RegExp(`(?<![\\d.,])${dateCore(lang)}(?!\\d)`, 'g'))].map((m) => isoOf(m, lang));
+/** A cell that is one date and nothing else, as its ISO date, else null. */
+const cellDate = (cell, lang) => { const m = cell.match(new RegExp(`^${dateCore(lang)}$`)); return m ? isoOf(m, lang) : null; };
+const HANDOVER_LABEL = { en: 'Expected handover', ar: 'التسليم المتوقع' }; // ui.factHandover in src/lib/i18n.ts
+
+/** What a units block (the data-project-details section's inner HTML) prints differently from its
+    data-units-summary: a list of labels such as 'row 0 "from" price', never a figure. */
+function unitsBlockMismatches(block, data, lang) {
+  const out = [];
+  const body = block.match(/<tbody>([\s\S]*?)<\/tbody>/)?.[1] ?? '';
+  const rows = [...body.matchAll(/<tr[^>]*>([\s\S]*?)<\/tr>/g)].map((m) => [...m[1].matchAll(/<t[hd][^>]*>([\s\S]*?)<\/t[hd]>/g)].map((c) => text(c[1])));
+  if (rows.length !== data.rows.length + 1) return ['row count'];
+  const expect = [...data.rows.map((r) => [r.label[lang], r]), [null, data]];
+  expect.forEach(([label, r], i) => {
+    const name = label === null ? 'total row' : `row ${i}`;
+    if (rows[i].length !== 4) { out.push(`${name} cells`); return; }
+    const [cLabel, cArea, cCash, cCount] = rows[i];
+    if (label !== null && cLabel !== label) out.push(`${name} label`);
+    const area = cellArea(cArea);
+    if (!area || area[0] !== r.areaMin || area[1] !== r.areaMax) out.push(`${name} area`);
+    if (cellCash(cCash, lang) !== r.cashFrom) out.push(`${name} "from" price`);
+    if (cellNumber(cCount) !== r.count) out.push(`${name} count`);
+  });
+  // The note under the table names exactly one date, the sheet's; the handover fact is exactly that date.
+  const note = block.match(/<p[^>]*data-units-note[^>]*>([\s\S]*?)<\/p>/)?.[1];
+  if (!isDeepStrictEqual(note == null ? [] : datesIn(text(note), lang), data.updated ? [data.updated] : [])) out.push('sheet date');
+  const handover = [...block.matchAll(/<dt[^>]*>([\s\S]*?)<\/dt>\s*<dd[^>]*>([\s\S]*?)<\/dd>/g)]
+    .filter((m) => text(m[1]) === HANDOVER_LABEL[lang]).map((m) => cellDate(text(m[2]), lang));
+  if (!isDeepStrictEqual(handover, data.delivery ? [data.delivery] : [])) out.push('handover');
+  return out;
+}
+
+// The checker itself, on a units block in ProjectDetails.astro's markup with example figures: the exact block passes
+// and every wrong figure is caught, including a cell that merely contains the attribute's figure (1,700,000 vs 700,000).
+const EXAMPLE_UNITS = {
+  listingId: 'BONA-W000', count: 4, areaMin: 80.5, areaMax: 140, cashFrom: 700000, delivery: '2028-06', updated: '2026-09-02',
+  rows: [
+    { label: { en: '1 bedroom', ar: 'غرفة نوم واحدة' }, count: 3, areaMin: 80.5, areaMax: 95, cashFrom: 700000 },
+    { label: { en: '2 bedrooms', ar: 'غرفتا نوم' }, count: 1, areaMin: 140, areaMax: 140, cashFrom: 1250000 },
+  ],
+};
+const EXAMPLE_CELLS = {
+  en: {
+    rows: [['1 bedroom', '80.5–95', 'SAR 700,000', '3'], ['2 bedrooms', '140', 'SAR 1,250,000', '1'], ['All units', '80.5–140', 'SAR 700,000', '4']],
+    note: 'Cash prices and availability from the developer’s unit sheet dated 2 September 2026. The developer also offers instalment plans.',
+    handover: 'June 2028',
+  },
+  ar: {
+    rows: [['غرفة نوم واحدة', '80.5–95', '700,000 ر.س', '3'], ['غرفتا نوم', '140', '1,250,000 ر.س', '1'], ['جميع الوحدات', '80.5–140', '700,000 ر.س', '4']],
+    note: 'أسعار الكاش والتوافر من كشف وحدات المطور بتاريخ 2 سبتمبر 2026. يقدم المطور أيضاً خطط تقسيط.',
+    handover: 'يونيو 2028',
+  },
+};
+function unitsBlockHtml(lang, { rows, note, handover }) {
+  const tr = rows.map(([l, a, ...more]) => `<tr class="border-b"><th scope="row" class="py-3">${l}</th><td class="py-3"><span dir="ltr">${a}</span></td>${more.map((c) => `<td class="py-3">${c}</td>`).join('')}</tr>`).join('');
+  return `<h2 class="label">Units</h2><div class="mt-5" data-units-summary="{}"><table><thead><tr><th scope="col">Type</th></tr></thead><tbody>${tr}</tbody></table></div>`
+    + (note == null ? '' : `<p class="mt-4" data-units-note>${note}</p>`) + '<dl><div><dt>Developer</dt><dd>Example Developer</dd></div>'
+    + (handover == null ? '' : `<div><dt class="text-xs">${HANDOVER_LABEL[lang]}</dt><dd class="mt-1">${handover}</dd></div>`) + '</dl>';
+}
+const withCell = (cells, i, j, v) => ({ ...cells, rows: cells.rows.map((r, ri) => (ri === i ? r.map((c, ci) => (ci === j ? v : c)) : r)) });
+
+test('the units-block check compares every printed figure exactly: a cell saying SAR 1,700,000 is not 700,000', () => {
+  for (const lang of ['en', 'ar']) {
+    assert.deepEqual(unitsBlockMismatches(unitsBlockHtml(lang, EXAMPLE_CELLS[lang]), EXAMPLE_UNITS, lang), [], `${lang}: the exact block`);
+  }
+  const { en, ar } = EXAMPLE_CELLS;
+  const cases = [
+    ['en', withCell(en, 0, 2, 'SAR 1,700,000'), ['row 0 "from" price']],
+    ['en', withCell(en, 2, 2, 'SAR 1,700,000'), ['total row "from" price']],
+    ['ar', withCell(ar, 0, 2, '1,700,000 ر.س'), ['row 0 "from" price']],
+    ['en', withCell(en, 0, 2, 'SAR 700,000.5'), ['row 0 "from" price']],
+    ['en', withCell(en, 0, 2, 'SAR 700,000 / month'), ['row 0 "from" price']],
+    ['en', withCell(en, 0, 2, 'AED 700,000'), ['row 0 "from" price']],
+    ['en', withCell(en, 0, 0, '1 bedrooms'), ['row 0 label']],
+    ['en', withCell(en, 0, 1, '180.5–95'), ['row 0 area']],
+    ['en', withCell(en, 0, 1, '80.5–95.5'), ['row 0 area']],
+    ['en', withCell(en, 1, 1, '1,140'), ['row 1 area']],
+    ['en', withCell(en, 0, 3, '13'), ['row 0 count']],
+    ['en', withCell(en, 2, 3, '14'), ['total row count']],
+    ['en', { ...en, rows: en.rows.slice(1) }, ['row count']],
+    ['en', { ...en, note: en.note.replace('2 September', '12 September') }, ['sheet date']],
+    ['ar', { ...ar, note: ar.note.replace('2 سبتمبر', '12 سبتمبر') }, ['sheet date']],
+    ['en', { ...en, note: en.note.replace('2026', '20261') }, ['sheet date']],
+    ['en', { ...en, handover: '30 June 2028' }, ['handover']],
+    ['ar', { ...ar, handover: '30 يونيو 2028' }, ['handover']],
+    ['en', { ...en, note: null }, ['sheet date']],
+    ['en', { ...en, handover: null }, ['handover']],
+    ['en', en, ['handover'], { ...EXAMPLE_UNITS, delivery: null }],
+    ['en', { ...en, handover: null }, [], { ...EXAMPLE_UNITS, delivery: null }],
+    ['en', { ...en, rows: [...en.rows.slice(0, 2), [...en.rows[2], '4']] }, ['total row cells']],
+  ];
+  for (const [lang, cells, want, data = EXAMPLE_UNITS] of cases) {
+    assert.deepEqual(unitsBlockMismatches(unitsBlockHtml(lang, cells), data, lang), want, `${lang}: ${want.join(', ') || 'no mismatch'}`);
+  }
+});
+
+test('data-units-summary is on every units table and nowhere else, says what the table\'s cells say, and the API reads it back', () => {
+  let withTable = 0;
+  for (const p of pages) {
+    const sections = [...p.html.matchAll(/<section[^>]*data-project-details[^>]*>([\s\S]*?)<\/section>/g)];
+    const all = [...p.html.matchAll(UNITS_ATTR_RE)];
+    const inTables = sections.flatMap((sec) => [...sec[1].matchAll(UNITS_ATTR_RE)]);
+    assert.equal(all.length, sections.length, `${p.route}: one data-units-summary per units table, and none without one`);
+    assert.equal(inTables.length, all.length, `${p.route}: the attribute sits inside the units block`);
+    if (!sections.length) continue;
+    withTable += 1;
+    const slug = p.route.replace(/^\/(?:ar\/)?properties\//, '').replace(/\/$/, '');
+    const listing = listingsSource.find((l) => l.slug === slug);
+    assert.ok(listing, `${p.route}: a units table on a page that is not a listing`);
+    const json = decode(inTables[0][1]);
+    const data = JSON.parse(json);
+    assert.deepEqual(Object.keys(data).sort(), ['areaMax', 'areaMin', 'cashFrom', 'count', 'delivery', 'listingId', 'rows', 'updated'], `${p.route}: attribute keys`);
+    for (const r of data.rows) {
+      assert.deepEqual(Object.keys(r).sort(), ['areaMax', 'areaMin', 'cashFrom', 'count', 'label'], `${p.route}: row keys`);
+      assert.deepEqual(Object.keys(r.label).sort(), ['ar', 'en'], `${p.route}: label keys`);
+    }
+    assert.ok(data.listingId === listing.id, `${p.route}: the attribute names this page's listing`);
+    assert.ok(!/"(key|ref|units|plan|plans|cash|half|year|twoYear|price[^"]*)"\s*:/.test(json), `${p.route}: a unit, plan or instalment key in the attribute`);
+    assert.ok(!/\bB\d{2}-\d+\b/.test(json), `${p.route}: a unit reference in the attribute`);
+    // The table's body rows cell by cell (one per summary row, then the total), the sheet date and the handover.
+    const lang = p.lang === 'ar' ? 'ar' : 'en';
+    assert.deepEqual(unitsBlockMismatches(sections[0][1], data, lang), [], `${p.route}: the units block prints what data-units-summary says`);
+    // bona-api's reader takes exactly this from the built page. It refuses a row label that is not a whole bedroom
+    // count (a malformed sheet: "null bedrooms"); that only makes search_units say "not published", so it does not
+    // fail the deploy, but any other refusal or difference is a format drift between the page and the API.
+    const read = parsePublishedUnits(p.html, listing.id);
+    const oddLabel = !data.rows.every((r) => isBedLabel(r.label));
+    assert.ok(read === null ? oddLabel : isDeepStrictEqual(read, data), `${p.route}: search_units reads the attribute back exactly`);
+  }
+  // Not a vacuous pass: while the Darco sheet is live, both of its pages carry the table.
+  const darco = listingsSource.find((l) => l.id === 'BONA-W014');
+  if (darco && liveFor(darco).live && !liveFor(darco).boundary) assert.ok(withTable >= 2, 'the Darco pages carry the units table');
+});
 
 test('a listing without a unit sheet or faq has neither block', () => {
   const plain = listingsSource.find((l) => !l.faq && l.id !== 'BONA-W014');

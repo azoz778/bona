@@ -615,7 +615,7 @@ export function isPublishable(l, withdrawals = []) {
 export const LAND_PRICE_CAP = 50_000_000;
 
 /** A land listing: by `kind` (the built form) or by `type` (curated/intake rows before build). */
-const isLandKind = (l) => l?.kind === 'land' || ['land', 'plot'].includes(String(l?.type ?? '').toLowerCase());
+export const isLandKind = (l) => l?.kind === 'land' || ['land', 'plot'].includes(String(l?.type ?? '').toLowerCase());
 
 /**
  * May this listing be published, as far as the LAND cap is concerned?
@@ -633,6 +633,51 @@ export function isLandPublic(l) {
   if (!isLandKind(l)) return true;
   const sar = sarAmount(l.price);
   return sar !== null && sar < LAND_PRICE_CAP;
+}
+
+/**
+ * Owner decision 2026-12-06 ("Remove going forward"): a plot the land cap keeps off the site keeps its
+ * exact pin and its pin-centred satellite stills out of this PUBLIC repo as well. Leaving them out of
+ * listings.json was not enough: anyone could read the pin in scripts/curate/listings.source.mjs, and
+ * Pages served every file in public/land/ at /land/<name>.jpg whether a page linked it or not. Their
+ * exact locations stay in the owner's private data (src/data/LISTING-SCHEMA.md, "Land over the cap").
+ *
+ * Returns one line per problem (empty = nothing leaks):
+ *   - a land listing failing isLandPublic() that carries a `map`, or names a /land/ still;
+ *   - a file in public/land/ that no land listing UNDER the cap names (an orphan is served all the same).
+ *
+ * @param {object}   input
+ * @param {object[]} input.listings  every committed listing that could be land, in any shape: curated
+ *   LISTINGS entries (stills as `{ local }`), scripts/curate/inbox/*.json — hidden and withdrawn ones
+ *   too, they are committed all the same — (images as `{ src }`) and built listings (`kind: 'land'`).
+ * @param {string[]} input.landFiles the names of the files in public/land/.
+ * @returns {string[]}
+ */
+export function overCapLandLeaks({ listings = [], landFiles = [] } = {}) {
+  const STILL = '/land/';
+  const stillsOf = (l) => (Array.isArray(l?.images) ? l.images : [])
+    .map((e) => (e && typeof e === 'object' && !Array.isArray(e) ? (e.local ?? e.src) : null))
+    .filter((s) => typeof s === 'string' && s.startsWith(STILL));
+  const problems = [];
+  const named = new Set();
+  for (const l of listings) {
+    if (!isLandKind(l)) continue;
+    if (isLandPublic(l)) {
+      for (const s of stillsOf(l)) named.add(s.slice(STILL.length));
+      continue;
+    }
+    const who = [l.id, l.sourceRef].filter(Boolean).join(' / ') || l.slug || '(unnamed plot)';
+    if (l.map !== null && l.map !== undefined) {
+      problems.push(`${who}: over the land cap, so its exact pin may not be committed — set \`map: null\` (the pin stays in the owner's private data)`);
+    }
+    for (const s of stillsOf(l)) {
+      problems.push(`${who}: over the land cap, so its satellite still ${s} may not be committed — drop it from \`images\` and delete public${s}`);
+    }
+  }
+  for (const f of landFiles) {
+    if (!named.has(f)) problems.push(`public/land/${f}: no land listing under the cap names this still, and Pages serves it to anyone — delete it (an over-cap plot's stills stay in the owner's private data)`);
+  }
+  return problems;
 }
 
 // ---- REGA advertising licence ------------------------------------------------------------

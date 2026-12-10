@@ -8,22 +8,24 @@ import Icon from '../Icon.astro';
 import site from '../../data/site.json';
 import { localePath, t, ui, waLink, type Locale, count, countForms_ } from '../../lib/i18n';
 import { listings, ordered, categories, categoryLabel, categorySlug, typesIn, typeLabel, kindOf, kindSlug, categoriesIn, type Listing, type Kind , nonEmptyCategories } from '../../lib/listings';
-import { breadcrumbJsonLd , collectionPageJsonLd } from '../../lib/seo';
+import { breadcrumbJsonLd , collectionPageJsonLd, metaDescription } from '../../lib/seo';
 interface Props { locale: Locale; category?: Listing['category']; kind?: Kind }
 const { locale, category, kind } = Astro.props;
 const all = !category && !kind;
 const items = ordered(listings.filter(l => (!category || l.category === category) && (!kind || kindOf(l) === kind)));
 const path = localePath(locale, kind ? `/properties/${kindSlug[kind]}/` : all ? '/properties/' : `/properties/${categorySlug[category!]}/`);
 const copy = {
-  buy: { title: ui.forSaleTitle, intro: ui.forSaleIntro }, rent: { title: ui.forRentTitle, intro: ui.forRentIntro },
-  'off-plan': { title: ui.offPlanTitle, intro: ui.offPlanIntro }, international: { title: ui.internationalTitle, intro: ui.internationalIntro },
+  buy: { title: ui.forSaleTitle, intro: ui.forSaleIntro, meta: ui.forSaleMetaDesc }, rent: { title: ui.forRentTitle, intro: ui.forRentIntro, meta: ui.forRentMetaDesc },
+  'off-plan': { title: ui.offPlanTitle, intro: ui.offPlanIntro, meta: ui.offPlanMetaDesc }, international: { title: ui.internationalTitle, intro: ui.internationalIntro, meta: ui.internationalMetaDesc },
 } as const;
 const kindCopy = {
-  house: { title: ui.housesPageTitle, intro: ui.housesPageIntro }, apartment: { title: ui.apartmentsPageTitle, intro: ui.apartmentsPageIntro },
-  land: { title: ui.landPageTitle, intro: ui.landPageIntro }, building: { title: ui.buildingsPageTitle, intro: ui.buildingsPageIntro },
+  house: { title: ui.housesPageTitle, intro: ui.housesPageIntro, meta: ui.housesPageMetaDesc }, apartment: { title: ui.apartmentsPageTitle, intro: ui.apartmentsPageIntro, meta: ui.apartmentsPageMetaDesc },
+  land: { title: ui.landPageTitle, intro: ui.landPageIntro, meta: ui.landPageMetaDesc }, building: { title: ui.buildingsPageTitle, intro: ui.buildingsPageIntro, meta: ui.buildingsPageMetaDesc },
 } as const;
 const title = kind ? t(kindCopy[kind].title, locale) : all ? t(ui.properties, locale) : t(copy[category!].title, locale);
 const intro = kind ? t(kindCopy[kind].intro, locale) : all ? t(ui.propertiesIntro, locale) : t(copy[category!].intro, locale);
+// Search description: longer than the visible intro (Bing flags descriptions under ~100 characters as too short).
+const metaDesc = metaDescription(kind ? t(kindCopy[kind].meta, locale) : all ? t(ui.propertiesMetaDesc, locale) : t(copy[category!].meta, locale));
 const types = typesIn(items);
 const chipCats = kind ? categoriesIn(items) : nonEmptyCategories();
 const crumbs = [{ name: t(ui.home, locale), path: localePath(locale, '/') }, { name: t(ui.properties, locale), path: localePath(locale, '/properties/') }];
@@ -33,7 +35,7 @@ const arForms = JSON.stringify(countForms_('residence').ar);
 const chipCls = 'chip';
 const landOffMarketWa = kind === 'land' ? waLink(site.whatsapp.wa, t(ui.landOffMarketMessage, locale)) : null;
 ---
-<Base title={`${title} — ${locale === 'ar' ? site.nameAr : site.name}`} description={intro} locale={locale} path={path} image={items.find((x) => !x.photoNote)?.images?.[0]?.src} jsonLd={[breadcrumbJsonLd(crumbs), collectionPageJsonLd({ locale, path, title, description: intro, listings: items, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
+<Base title={`${title} — ${locale === 'ar' ? site.nameAr : site.name}`} description={metaDesc} locale={locale} path={path} image={items.find((x) => !x.photoNote)?.images?.[0]?.src} jsonLd={[breadcrumbJsonLd(crumbs), collectionPageJsonLd({ locale, path, title, description: intro, listings: items, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
   <section class="section-tight pt-12 lg:pt-16" data-properties data-mode={kind ? 'kind' : all ? 'all' : 'category'} data-category={category ?? ''} data-count-many={t(ui.residencesCount, locale)} data-count-one={t(ui.residenceCountOne, locale)} data-count-ar={locale === 'ar' ? arForms : undefined}>
     <div class="wrap">
       <SectionHead as="h1" title={title} intro={intro} />

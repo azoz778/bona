@@ -18,7 +18,7 @@ const kianBuilding = (n, district) => ({ name: { en: `Kian Al-Masiah — Buildin
 export const LISTINGS = [
   // ───────────────────────────── BUY ─────────────────────────────
   {
-    slug: 'private-beach-villa-durrat-al-arous', sourceRef: 'VIL-013', status: 'available', category: 'buy', type: 'villa', featured: true,
+    slug: 'private-beach-villa-durrat-al-arous', sourceRef: 'VIL-013', status: 'sold', category: 'buy', type: 'villa', featured: false, // sold (owner, 2026-12-07)
     title: { en: 'Private Beach Villa, Durrat Al Arous', ar: 'فيلا بشاطئ خاص، درة العروس' },
     location: loc({ en: 'Durrat Al Arous', ar: 'درة العروس' }),
     price: { amount: 8000000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -125,7 +125,7 @@ export const LISTINGS = [
     slug: 'contemporary-villa-al-khalidiyah', sourceRef: 'VIL-038', status: 'available', category: 'buy', type: 'villa', featured: true,
     title: { en: 'Contemporary Villa, Al Khalidiyah', ar: 'فيلا عصرية، الخالدية' },
     location: loc({ en: 'Al Khalidiyah', ar: 'الخالدية' }),
-    price: { amount: 6700000, currency: 'SAR', from: false, period: null, onRequest: false },
+    price: { amount: 7150000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: 5, baths: 8, areaSqm: 640, plotSqm: 375, yearBuilt: null, floors: 3 },
     folder: 'ultra-modern-luxury-villa-al-khalidiyah',
     images: [[16, 'facade_night'], [25, 'pool_night'], [8, 'pool'], [2, 'entrance'], [74, 'hall'], [78, 'living'], [82, 'kitchen'], [96, 'staircase'], [45, 'bathroom'], [88, 'terrace']],
@@ -1179,6 +1179,11 @@ export const LISTINGS = [
     listedAt: '2026-03-21',
   },
   // Land — only plots with an exact pin (Google Maps links in the API descriptions). Stills: scripts/curate/land-stills.mjs.
+  // A plot OVER the land cap (rules.mjs isLandPublic: SAR 50,000,000 and above) carries `map: null` and `images: []`
+  // here, and has no still in public/land/: this repo is public, so its exact pin and stills stay in the owner's private
+  // data (owner 2026-12-06; LISTING-SCHEMA.md "Land over the cap"). build.mjs and scripts/test/land-overcap-private.test.mjs
+  // refuse one that comes back. To publish such a plot after its price comes under the cap, restore its pin and stills
+  // in the same change (the checks follow the current price). Keep every entry in place either way: ids are positional.
   {
     slug: 'plot-285-al-shati', sourceRef: 'LND-006', status: 'available', category: 'buy', type: 'land', featured: false,
     title: { en: 'Residential Plot 285, Al Shati', ar: 'قطعة أرض رقم 285، الشاطئ' },
@@ -1236,8 +1241,8 @@ export const LISTINGS = [
     location: loc({ en: 'King Abdulaziz Road', ar: 'طريق الملك عبدالعزيز' }),
     price: { amount: 198000000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 12000, yearBuilt: null, floors: null },
-    map: { lat: 21.676273027428692, lng: 39.10955018232159 },
-    images: [{ local: '/land/LND-007.jpg', room: 'satellite' }, { local: '/land/LND-007-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'Twelve thousand square metres on King Abdulaziz Road, held as four separate deeds of 3,000 square metres each. The land presents a 50-metre frontage to the road with a depth of 60 metres.',
@@ -1260,8 +1265,8 @@ export const LISTINGS = [
     location: loc({ en: 'Al Shati 2', ar: 'الشاطئ 2' }),
     price: { amount: 145314000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 24219, yearBuilt: null, floors: null },
-    map: { lat: 21.58758602662076, lng: 39.120119218923584 },
-    images: [{ local: '/land/LND-008.jpg', room: 'satellite' }, { local: '/land/LND-008-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A plot of 24,219 square metres in Al Shati 2, bounded by three 32-metre streets to the east, north and south. The scale and the three open frontages suit a single large scheme.',
@@ -1284,8 +1289,8 @@ export const LISTINGS = [
     location: loc({ en: 'North Abhur', ar: 'أبحر الشمالية' }),
     price: { amount: 100937500, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 11875.69, yearBuilt: null, floors: null },
-    map: { lat: 21.7373889, lng: 39.0723056 },
-    images: [{ local: '/land/LND-010.jpg', room: 'satellite' }, { local: '/land/LND-010-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A block of 11,875.69 square metres on Prince Abdullah Al-Faisal Street in North Abhur, just north of Jeddah Tower. The land is open on four sides: a 15-metre street to the north, the 52-metre Prince Mishal Street to the south, a 32-metre street to the east and the 52-metre Prince Abdullah Al-Faisal Street to the west.',
@@ -1308,8 +1313,8 @@ export const LISTINGS = [
     location: loc({ en: 'Jeddah Corniche', ar: 'كورنيش جدة' }),
     price: { amount: 578784000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 36174, yearBuilt: null, floors: null },
-    map: { lat: 21.61218999611435, lng: 39.10883716393323 },
-    images: [{ local: '/land/LND-011.jpg', room: 'satellite' }, { local: '/land/LND-011-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A site of 36,174 square metres with a long frontage on Corniche Road and direct exposure to the Jeddah waterfront. Zoned for commercial and residential use, it is one of the largest single holdings offered on the Corniche.',
@@ -1332,8 +1337,8 @@ export const LISTINGS = [
     location: loc({ en: 'Jeddah Corniche', ar: 'كورنيش جدة' }),
     price: { amount: 123737500, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 9899, yearBuilt: null, floors: null },
-    map: { lat: 21.56158454023218, lng: 39.1116602857581 },
-    images: [{ local: '/land/LND-012.jpg', room: 'satellite' }, { local: '/land/LND-012-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A Corniche-side plot of 9,899 square metres, open on four streets and directly exposed to the Jeddah waterfront. It is zoned for commercial and residential use.',
@@ -1356,8 +1361,8 @@ export const LISTINGS = [
     location: loc({ en: 'North Abhur', ar: 'أبحر الشمالية' }),
     price: { amount: 50000000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 8800, yearBuilt: null, floors: null },
-    map: { lat: 21.768665307588044, lng: 39.13062949365097 },
-    images: [{ local: '/land/LND-013.jpg', room: 'satellite' }, { local: '/land/LND-013-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A plot of 8,800 square metres directly on Abdullah Al Faisal Road in North Abhur, permitted for commercial use and residential villas. It has four frontages: 60 metres on a 52-metre road, 148 metres on a 36-metre road, 148 metres on a 20-metre road and 60 metres on a 15-metre road.',
@@ -1380,8 +1385,8 @@ export const LISTINGS = [
     location: loc({ en: 'Al Hamra', ar: 'الحمراء' }),
     price: { amount: 50000000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 9950.39, yearBuilt: null, floors: null },
-    map: { lat: 21.530123603246512, lng: 39.16459296552526 },
-    images: [{ local: '/land/LND-014.jpg', room: 'satellite' }, { local: '/land/LND-014-z15.jpg', room: 'satellite_wide' }],
+    map: null,
+    images: [],
     description: {
       en: [
         'A city-centre block of 9,950.39 square metres in Al Hamra, open on four sides: the 30-metre Al Hamra Street to the north, the 20-metre Hail Street to the west, and 10-metre streets to the south and east. A surveying decision has already been issued for the licensing process.',
@@ -1541,5 +1546,29 @@ export const LISTINGS = [
       ar: ['300 متر مربع للقطعة', 'اثنتا عشرة قطعة، تبقّت عشر', '2,150,000 ريال سعودي للقطعة', 'نحو 7,167 ريالاً للمتر المربع', 'حي الخالدية'],
     },
     listedAt: '2026-08-26',
+  },
+  {
+    slug: 'plot-444-sqm-durrat-al-basateen', sourceRef: 'LND-025', status: 'available', category: 'buy', type: 'land', featured: false,
+    title: { en: 'South-Facing Plot of 444 sqm, Durrat Al Basateen', ar: 'أرض بواجهة جنوبية بمساحة 444 متراً مربعاً، درة البساتين' },
+    location: loc({ en: 'Durrat Al Basateen', ar: 'درة البساتين' }),
+    price: { amount: 3552000, currency: 'SAR', from: false, period: null, onRequest: false },
+    specs: { beds: null, baths: null, areaSqm: null, plotSqm: 444, yearBuilt: null, floors: null },
+    map: { lat: 21.6345135, lng: 39.1227325 },
+    images: [{ local: '/land/LND-025.jpg', room: 'satellite' }, { local: '/land/LND-025-z15.jpg', room: 'satellite_wide' }],
+    description: {
+      en: [
+        'A residential plot of 444 square metres in Durrat Al Basateen, north Jeddah, with a 12-metre frontage on a 16-metre south-facing street and a depth of 37 metres. The district is a villa neighbourhood close to the coast.',
+        'The asking price is SAR 3,552,000, at SAR 8,000 per square metre. The satellite frames show the plot and the surrounding blocks.',
+      ],
+      ar: [
+        'قطعة أرض سكنية بمساحة 444 متراً مربعاً في درة البساتين شمال جدة، بواجهة 12 متراً على شارع جنوبي بعرض 16 متراً وعمق 37 متراً. الحي منطقة فلل قريبة من الساحل.',
+        'السعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.',
+      ],
+    },
+    highlights: {
+      en: ['444 sqm', '12 m frontage on a 16 m south-facing street', '37 m depth', 'SAR 8,000 per sqm'],
+      ar: ['444 متراً مربعاً', 'واجهة 12 متراً على شارع جنوبي بعرض 16 متراً', 'عمق 37 متراً', '8,000 ريال للمتر المربع'],
+    },
+    listedAt: '2026-12-05',
   },
 ];

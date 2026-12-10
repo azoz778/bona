@@ -98,7 +98,9 @@ export const ui = {
   home: s('Home', 'الرئيسية'),
   privateRealEstate: s('Private real estate, Jeddah', 'عقارات خاصة، جدة'),
   allRightsReserved: s('All rights reserved.', 'جميع الحقوق محفوظة.'),
-  regaLicence: s('REGA FAL licence', 'رخصة فال — الهيئة العامة للعقار'),
+  regaLicence: s('REGA FAL', 'رخصة فال'),
+  // The FAL licence is the broker's own (site.json → advertiser), not Bona's: Bona has no CR yet.
+  footerBroker: s('Bona works through its licensed broker, {name}', 'تعمل بونا عبر وسيطها المرخّص {name}'),
   crNumber: s('CR', 'س.ت'),
   footerNav: s('Navigate', 'التنقل'),
   footerContact: s('Contact', 'التواصل'),
@@ -136,6 +138,7 @@ export const ui = {
   // Properties
   properties: s('Properties', 'العقارات'),
   propertiesIntro: s('Every residence Bona currently represents, in Jeddah, Riyadh and a few places further afield.', 'كل المساكن التي تمثّلها بونا حالياً، في جدة والرياض ووجهات أبعد قليلاً.'),
+  propertiesMetaDesc: s('Villas, penthouses, apartments and land represented by Bona in Jeddah and Riyadh, plus a small selection abroad. Enquire about any home on WhatsApp.', 'فلل وبنتهاوس وشقق وأراضٍ تمثّلها بونا في جدة والرياض، ومجموعة صغيرة خارج المملكة. استفسر عن أي عقار مباشرة عبر واتساب أو الهاتف.'),
   all: s('All', 'الكل'),
   allTypes: s('All types', 'كل الأنواع'),
   type: s('Type', 'النوع'),
@@ -148,15 +151,19 @@ export const ui = {
   noMatches: s('No residences match these filters.', 'لا توجد عقارات تطابق هذه الخيارات.'),
   clearFilters: s('Clear filters', 'مسح الخيارات'),
   forSaleTitle: s('Homes for sale', 'عقارات للبيع'),
-  forSaleIntro: s('Villas, penthouses and apartments for sale in Jeddah and Riyadh, represented by Bona.', 'فلل وبنتهاوس وشقق للبيع في جدة والرياض، تمثّلها بونا.'),
+  forSaleIntro: s('Villas, apartments and land for sale in Jeddah, represented by Bona.', 'فلل وشقق وأراضٍ للبيع في جدة، تمثّلها بونا.'),
+  forSaleMetaDesc: s('Villas, apartments and land for sale in Jeddah, represented by Bona. Browse the homes and plots on offer and enquire about any of them on WhatsApp.', 'فلل وشقق وأراضٍ للبيع في جدة تمثّلها بونا. تصفّح العقارات المعروضة واستفسر عن أي منها مباشرة عبر واتساب أو الهاتف.'),
   forRentTitle: s('Homes for rent', 'عقارات للإيجار'),
   forRentIntro: s('Furnished and unfurnished residences to rent, chosen with the same care as the homes we sell.', 'مساكن للإيجار، مفروشة وغير مفروشة، اخترناها بالعناية نفسها التي نختار بها ما نبيعه.'),
+  forRentMetaDesc: s('Looking to rent a home in Jeddah? Tell Bona on WhatsApp what you need, the districts you prefer and when you plan to move in.', 'تبحث عن منزل للإيجار في جدة؟ أخبر بونا عبر واتساب بما تحتاجه والأحياء التي تفضّلها وموعد انتقالك المتوقع.'),
   // EN names what the page's own intro is about — branded residences — which is also the query it
   // ranks ~22 for (Search Console, 2026-09-24). The Arabic title is untouched: its queries are project names.
   offPlanTitle: s('Off-plan and branded residences', 'مشاريع على الخارطة'),
   offPlanIntro: s('Branded residences and new developments from developers we know and trust.', 'مساكن بعلامات عالمية ومشاريع جديدة من مطوّرين نعرفهم ونثق بهم.'),
+  offPlanMetaDesc: s('Off-plan apartments and villas in branded residences and new developments, from developers Bona knows and trusts. Compare projects and unit types with us.', 'شقق وفلل على الخارطة في مساكن بعلامات عالمية ومشاريع جديدة من مطوّرين نعرفهم ونثق بهم. قارن المشاريع وأنواع الوحدات، واسأل بونا عبر واتساب.'),
   internationalTitle: s('International', 'عقارات دولية'),
   internationalIntro: s('A small selection abroad: Dubai, the Côte d’Azur, the Costa del Sol and Oman, through partners we have worked with for years.', 'مجموعة صغيرة خارج المملكة: دبي والريفييرا الفرنسية وكوستا ديل سول وعُمان، عبر شركاء نعمل معهم منذ سنوات.'),
+  internationalMetaDesc: s('A small selection of homes abroad, offered through partners Bona has worked with for years. Ask us on WhatsApp about buying a home outside Saudi Arabia.', 'مجموعة صغيرة من العقارات خارج المملكة نعرضها عبر شركاء نعمل معهم منذ سنوات. اسأل بونا عبر واتساب عن شراء منزل خارج السعودية.'),
 
   // Listing detail
   reference: s('Reference', 'الرقم المرجعي'),
@@ -200,6 +207,10 @@ export const ui = {
   faqSectionTitle: s('Questions', 'أسئلة شائعة'),
   // Unit models from a development brochure (UnitModels.astro)
   residencesPrices: s('Residences & prices', 'النماذج والأسعار'),
+  // A listing priced by the developer's unit sheet (units.json): the models table carries no prices, and points to the sheet's table.
+  residences: s('Residences', 'النماذج'),
+  residencesTableLabel: s('Residences table', 'جدول النماذج'),
+  modelsSheetNote: s('Cash prices and availability by unit type are in {link} below.', 'أسعار الكاش والتوافر حسب نوع الوحدة في قسم {link} أدناه.'),
   layoutCol: s('Layout', 'النموذج'),
   bedroomsCol: s('Bedrooms', 'غرف النوم'),
   bathroomsCol: s('Bathrooms', 'دورات المياه'),
@@ -223,19 +234,19 @@ export const ui = {
   // About
   aboutTitle: s('The house', 'الدار'),
   aboutMetaTitle: s('About Bona, a private real estate boutique in Jeddah', 'عن بونا، بوتيك عقاري خاص في جدة'),
-  aboutMetaDesc: s('Bona is an independent luxury real estate boutique in Jeddah with a small, curated portfolio and principal-level handling, working across Saudi Arabia and select international markets.', 'بونا بوتيك عقاري فاخر مستقل في جدة، بمحفظة صغيرة منتقاة وتعامل على مستوى الشركاء، يعمل في المملكة ووجهات دولية مختارة.'),
+  aboutMetaDesc: s('Bona is an independent luxury real estate boutique in Jeddah: a small, curated portfolio and principal-level handling, in Saudi Arabia and abroad.', 'بونا بوتيك عقاري فاخر مستقل في جدة، بمحفظة صغيرة منتقاة وتعامل على مستوى الشركاء، يعمل في المملكة وخارجها عبر وسيط مرخّص من الهيئة العامة للعقار.'),
 
   // Sell
   sellTitle: s('Sell with Bona', 'بِع مع بونا'),
   sellMetaTitle: s('Sell your home with Bona, Jeddah', 'بِع منزلك مع بونا، جدة'),
-  sellMetaDesc: s('Discreet marketing, qualified buyers, an off-market network and one point of contact. List your villa, penthouse or apartment with Bona in Jeddah.', 'تسويق بتحفّظ ومشترون جادّون وشبكة خارج السوق وجهة تواصل واحدة. اعرض فيلتك أو البنتهاوس أو شقتك مع بونا في جدة.'),
+  sellMetaDesc: s('Discreet marketing, qualified buyers, an off-market network and one point of contact. List your villa, penthouse or apartment with Bona in Jeddah.', 'تسويق بتحفّظ ومشترون جادّون وشبكة خارج السوق وجهة تواصل واحدة. اعرض فيلتك أو البنتهاوس أو شقتك مع بونا في جدة، وسنتواصل معك شخصياً.'),
   howItWorks: s('How it works', 'كيف نعمل'),
   sellerEnquiry: s('Tell us about your property', 'أخبرنا عن عقارك'),
 
   // Contact
   contactTitle: s('Contact', 'تواصل معنا'),
   contactMetaTitle: s('Contact Bona, Jeddah', 'تواصل مع بونا، جدة'),
-  contactMetaDesc: s('Reach Bona on WhatsApp or by phone, or visit us in Al Rawdah, Jeddah. Every private enquiry is followed up personally.', 'تواصل مع بونا عبر واتساب أو الهاتف، أو زرنا في حي الروضة بجدة. ونتابع كل استفسار خاص بأنفسنا.'),
+  contactMetaDesc: s('Reach Bona on WhatsApp or by phone, Sunday to Thursday 10:00–19:00. Viewings and meetings in Jeddah by appointment; every enquiry gets a personal reply.', 'تواصل مع بونا عبر واتساب أو الهاتف، من الأحد إلى الخميس 10:00–19:00. المعاينات واللقاءات في جدة بموعد مسبق، ونردّ على كل استفسار خاص بأنفسنا.'),
   contactIntro: s('Write to us the way you would write to a friend who happens to know every good house in Jeddah.', 'راسلنا كما تراسل صديقاً يعرف كل بيت جيد في جدة.'),
   phone: s('Phone', 'الهاتف'),
   email: s('Email', 'البريد الإلكتروني'),
@@ -293,10 +304,13 @@ export const ui = {
   // Properties — kind pages
   housesPageTitle: s('Houses', 'المنازل'),
   housesPageIntro: s('Villas, mansions, duplexes and private houses represented by Bona: for sale, for rent and off-plan.', 'فلل وقصور ودوبلكس ومنازل خاصة تمثّلها بونا: للبيع وللإيجار وعلى الخارطة.'),
+  housesPageMetaDesc: s('Villas, mansions, duplexes and private houses in Jeddah and beyond, represented by Bona. Browse the homes on offer and enquire about any on WhatsApp.', 'فلل وقصور ودوبلكس ومنازل خاصة في جدة وخارجها تمثّلها بونا. تصفّح المنازل المعروضة واستفسر عن أي منها مباشرة عبر واتساب.'),
   apartmentsPageTitle: s('Apartments', 'الشقق'),
   apartmentsPageIntro: s('Apartments, penthouses and units in branded developments, in Jeddah, Riyadh and abroad.', 'شقق وبنتهاوس ووحدات في مشاريع بعلامات عالمية، في جدة والرياض وخارج المملكة.'),
+  apartmentsPageMetaDesc: s('Apartments, penthouses and units in branded developments in Jeddah, Riyadh and abroad, represented by Bona. Browse the homes and enquire on WhatsApp.', 'شقق وبنتهاوس ووحدات في مشاريع بعلامات عالمية في جدة والرياض وخارج المملكة، تمثّلها بونا. تصفّح المعروض واستفسر عبر واتساب.'),
   landPageTitle: s('Land & Plots for Sale in Jeddah', 'أراضٍ وقطع للبيع في جدة'),
   landPageIntro: s('Plots for private houses and development projects in Jeddah, with aerial views and location maps.', 'قطع أراضٍ للمنازل الخاصة ومشاريع التطوير في جدة، مع صور جوية وخرائط للموقع.'),
+  landPageMetaDesc: s('Residential plots and development land for sale in Jeddah, represented by Bona, with aerial views and location maps. Ask us on WhatsApp for plot details.', 'قطع أراضٍ سكنية وأراضٍ للتطوير في جدة تمثّلها بونا، مع صور جوية وخرائط للموقع. اطلب تفاصيل أي قطعة مباشرة عبر واتساب.'),
   landOffMarketTitle: s('Beyond what is listed', 'أراضٍ خارج السوق'),
   landOffMarketText: s(
     'Bona also holds a further selection of larger land, kept off-market out of respect for its owners. Write to us and a principal will share what is available, in confidence.',
@@ -309,6 +323,7 @@ export const ui = {
   videoLabel: s('Video {n} — {title}', 'الفيديو {n} — {title}'),
   buildingsPageTitle: s('Buildings', 'العمارات'),
   buildingsPageIntro: s('Residential and mixed-use buildings offered as whole assets.', 'عمارات سكنية ومتعددة الاستخدام تُعرض كأصول كاملة.'),
+  buildingsPageMetaDesc: s('Residential, mixed-use and office buildings and units represented by Bona. Enquire on WhatsApp for the details and viewing times of any property here.', 'عمارات ومكاتب ووحدات سكنية وتجارية ومتعددة الاستخدام تمثّلها بونا. استفسر عبر واتساب عن تفاصيل أي عقار معروض هنا ومواعيد معاينته.'),
   viewPill: s('View', 'عرض'),
   project: s('Project', 'المشروع'),
   developer: s('Developer', 'المطوّر'),
@@ -336,7 +351,7 @@ export const ui = {
   toursTitle: s('Virtual tours', 'جولات افتراضية'),
   toursIntro: s('Walk through these residences in 3D before you visit. New tours are added as homes are scanned.', 'تجوّل في هذه المساكن بتقنية ثلاثية الأبعاد قبل زيارتها. تُضاف جولات جديدة كلما صُوّر منزل.'),
   toursMetaTitle: s('Virtual 3D tours of homes in Jeddah', 'جولات افتراضية ثلاثية الأبعاد لمنازل في جدة'),
-  toursMetaDesc: s('Matterport 3D walkthroughs of villas, apartments and residences represented by Bona in Jeddah. Explore room by room before you visit.', 'جولات ماتربورت ثلاثية الأبعاد في فلل وشقق ومساكن تمثّلها بونا في جدة. استكشف غرفةً غرفة قبل الزيارة.'),
+  toursMetaDesc: s('Matterport 3D walkthroughs of villas, apartments and residences represented by Bona in Jeddah. Explore room by room before you visit.', 'جولات ماتربورت ثلاثية الأبعاد في فلل وشقق ومساكن تمثّلها بونا في جدة. تنقّل بين الغرف واستكشف كل مسكن من هاتفك قبل أن تحجز موعد المعاينة.'),
   toursEmpty: s('No virtual tours are available at the moment. New scans are added regularly.', 'لا تتوفر جولات افتراضية حالياً. تُضاف جولات جديدة بانتظام.'),
 
   // FAQ
@@ -344,7 +359,7 @@ export const ui = {
   navJournal: s('Notes', 'ملاحظات'),
   journalFaqLink: s('The short answer is on the questions page.', 'الإجابة المختصرة في صفحة الأسئلة.'),
   faqMetaTitle: s('Buying property in Jeddah — frequently asked questions', 'شراء عقار في جدة — الأسئلة الشائعة'),
-  faqMetaDesc: s('Can non-Saudis buy in Jeddah, what RETT and brokerage fees apply, how viewings and Najiz transfers work — answered plainly by a REGA-licensed Jeddah brokerage.', 'هل يستطيع غير السعوديين الشراء في جدة، وما ضريبة التصرفات العقارية وأتعاب الوساطة، وكيف تتم المعاينة والإفراغ عبر ناجز — إجابات مباشرة من وساطة مرخّصة في جدة.'),
+  faqMetaDesc: s('Can non-Saudis buy in Jeddah, what RETT and brokerage fees apply, how viewings and Najiz transfers work: plain answers from Bona and its licensed broker.', 'هل يستطيع غير السعوديين الشراء في جدة، وما ضريبة التصرفات العقارية وأتعاب الوساطة، وكيف تتم المعاينة والإفراغ عبر ناجز — إجابات من بونا ووسيطها المرخّص.'),
   faqStillAsking: s('Still deciding?', 'ما زلت تفاضل؟'),
   faqStillAskingBody: s('If your question is about one particular home — its zone status, its deed, its payment schedule — send us the reference on WhatsApp and you will get an answer about that home, not a general one.', 'إن كان سؤالك عن منزل بعينه — وضعه النظامي، أو صكّه، أو جدول دفعاته — فأرسل لنا رقمه على واتساب لتصلك إجابة عن ذلك المنزل تحديداً، لا إجابة عامة.'),
 
@@ -372,14 +387,13 @@ export const ui = {
   thumbnails: s('Thumbnails', 'الصور المصغّرة'),
   goToImage: s('Go to image {n}', 'الانتقال إلى الصورة {n}'),
 
-  // Concierge: Bona’s AI assistant on the website (chat + browser voice call), with no personal name
-  // (design 2026-11-26 §10, D1). Shared by the panel markup and its client script.
+  // Concierge: the chat with Bona's AI assistant on the website, with no personal name (design 2026-11-26 §10), and a
+  // "Call us" link to Bona's phone line where the browser voice call was (PLAN T28). Shared by the panel markup and its
+  // client script.
   conciergeOpen: s('Concierge', 'الكونسيرج'),
   conciergeRole: s('Bona concierge', 'كونسيرج بونا'),
   conciergeClose: s('Close the concierge', 'إغلاق الكونسيرج'),
-  conciergeTabs: s('Concierge', 'الكونسيرج'),
-  conciergeTabChat: s('Chat', 'محادثة'),
-  conciergeTabCall: s('Call', 'مكالمة'),
+  conciergeCallUs: s('Call us', 'اتصل بنا'),
   conciergeConversation: s('Conversation with Bona’s AI assistant', 'المحادثة مع مساعدة بونا الذكية'),
   conciergeYou: s('You', 'أنت'),
   conciergeTyping: s('Bona’s assistant is typing', 'مساعدة بونا تكتب'),
@@ -400,24 +414,7 @@ export const ui = {
   conciergeAskDana: s('Ask the AI assistant', 'اسأل المساعدة الذكية'),
   conciergeAskAboutHome: s('Ask the AI assistant about this home', 'اسأل المساعدة الذكية عن هذا المنزل'),
   conciergeAskAboutHomeMsg: s('Tell me about {title} ({id}).', 'حدّثيني عن {title} ({id}).'),
-  conciergeCallIntro: s('A voice conversation in your browser, in Arabic or English. The microphone is used only while the call is running.', 'محادثة صوتية داخل المتصفح، بالعربية أو الإنجليزية. لا يُستخدم الميكروفون إلا أثناء المكالمة.'),
-  conciergeCallStart: s('Start the call', 'ابدأ المكالمة'),
-  conciergeCallIdle: s('Ready when you are', 'جاهزة متى شئت'),
-  conciergeCallPermission: s('Waiting for the microphone…', 'في انتظار إذن الميكروفون…'),
-  conciergeCallConnecting: s('Connecting…', 'جارٍ الاتصال…'),
-  conciergeCallLive: s('Bona’s assistant is listening', 'مساعدة بونا تستمع إليك'),
-  conciergeCallSpeaking: s('Bona’s assistant is speaking', 'مساعدة بونا تتحدّث'),
-  conciergeCallEnded: s('Call ended', 'انتهت المكالمة'),
-  conciergeCallNotConnected: s('We could not connect', 'تعذّر الاتصال'),
-  conciergeCallEnd: s('End call', 'إنهاء المكالمة'),
-  conciergeCallMute: s('Mute', 'كتم الصوت'),
-  conciergeCallUnmute: s('Unmute', 'إلغاء الكتم'),
-  conciergeCallTimer: s('Call duration', 'مدة المكالمة'),
-  conciergeCallMentioned: s('Mentioned properties', 'عقارات ذُكرت في المكالمة'),
-  conciergeMicDenied: s('The microphone is blocked for this site. Allow it in your browser, or reach us another way.', 'الميكروفون محجوب لهذا الموقع. اسمح به من إعدادات المتصفح، أو تواصل معنا بطريقة أخرى.'),
-  conciergeCallUnsupported: s('This browser cannot place a voice call. Call us or write on WhatsApp instead.', 'هذا المتصفح لا يدعم المكالمات الصوتية. اتصل بنا أو راسلنا عبر واتساب.'),
-  conciergeCallFailed: s('The call could not be connected. Call us or write on WhatsApp instead.', 'تعذّر إجراء المكالمة. اتصل بنا أو راسلنا عبر واتساب.'),
-  conciergeAiNote: s('This is Bona’s AI assistant, an AI concierge. Conversations may be recorded and transcribed for quality.', 'مساعدة بونا الذكية تعمل بالذكاء الاصطناعي. قد تُسجَّل المحادثات وتُفرَّغ نصياً لأغراض الجودة.'),
+  conciergeAiNote: s('This is Bona’s AI assistant. Conversations may be stored for quality.', 'هذه مساعدة بونا الذكية، وتعمل بالذكاء الاصطناعي. قد تُحفظ المحادثات لأغراض الجودة.'),
 
   // 404
   notFoundTitle: s('This page has moved on', 'هذه الصفحة لم تعد هنا'),
@@ -435,9 +432,6 @@ export const ui = {
   consentEssential: s('Essential only', 'الضرورية فقط'),
   consentSettings: s('Cookie settings', 'إعدادات ملفات تعريف الارتباط'),
   consentPrivacy: s('Privacy and cookies', 'الخصوصية وملفات تعريف الارتباط'),
-
-  // Concierge — storage notice under the chat composer
-  conciergeNotice: s('Conversations are stored to handle your enquiry', 'تُحفظ المحادثات لمتابعة استفسارك'),
 
   // REGA advertising block on listing pages (RegaBlock.astro)
   regaAdvertiser: s('Advertiser', 'المُعلن'),

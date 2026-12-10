@@ -78,6 +78,7 @@ function printEnrichReport(r) {
   const cur = e.currency;
   const why = {
     'owner-price': 'the owner\'s own price stays; the models are published without prices',
+    'units-sheet': 'the developer\'s unit sheet (src/data/units.json) prices this listing: its price stays; the models are published without prices',
     'currency-mismatch': `${cur?.established ? `the brochure prices its models in ${cur.reading}` : `the reading established no currency (its ${cur?.reading ?? 'none'} is a default, or the property is abroad)`}, `
       + `the listing is in ${cur?.listing ?? 'no currency'}: the models are published without prices`,
     unit: 'one specific unit: its own price stays',

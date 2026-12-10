@@ -1,4 +1,4 @@
-/* The visitor's attribution handle, as sent with `/v1/chat/session` and `/v1/call/token` (spec §3.4, contract C4).
+/* The visitor's attribution handle, as sent with `/v1/chat/session` (spec §3.4, contract C4).
    Read from window.BONA_ATTR, which src/scripts/attribution.js maintains; when that script did not run (blocked,
    very old browser) the result is undefined and the request bodies stay exactly as they were. */
 

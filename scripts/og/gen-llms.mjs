@@ -98,6 +98,12 @@ const listingLine = (l) => {
   return `- [${l.title.en}](${listingUrl(l)}): ${typeLabel[l.type] || l.type}, ${l.location.district.en}, ${l.location.city.en} — ${catLabel[l.category] || l.category}, ${fmtPrice(l.price)}${extra.length ? `, ${extra.join(', ')}` : ''}`;
 };
 const founder = (about.team || [])[0];
+// FAL is the licensed broker's own licence (site.json → advertiser), not Bona's; say so wherever it is named.
+const broker = site.advertiser?.name?.en ? site.advertiser : null;
+const falNo = broker?.fal || site.licences.fal;
+const brokerLine = broker
+  ? `Bona works through its licensed broker, ${broker.name.en} (REGA FAL ${falNo}).`
+  : `REGA FAL licence ${falNo}.`;
 
 /* Announce a future domain only when it is genuinely a different host. Comparing hostnames rather than
    using endsWith: "https://notbona.sa".endsWith("bona.sa") is true, which would silently suppress the line. */
@@ -115,7 +121,7 @@ const short = `# ${site.name} (${site.nameAr})
 
 > ${site.description.en}
 
-Bona is a REGA-licensed real estate brokerage (FAL licence ${site.licences.fal}) based in ${site.address.en.street}, ${site.address.en.city}, Saudi Arabia${founder ? `, founded in ${(about.stats || []).find((s) => /^\d{4}$/.test(String(s.value)))?.value || '2026'} by ${founder.name.en} (${founder.role.en})` : ''}. Bilingual site: English at ${base}/ and Arabic at ${base}/ar/. Enquiries are handled on WhatsApp ${site.whatsapp.display} (${wa}). Prices shown are the seller's asking prices — Bona never publishes valuations or automated estimates.
+Bona is a private real estate boutique based in ${site.address.en.street}, ${site.address.en.city}, Saudi Arabia${founder ? `, founded in ${(about.stats || []).find((s) => /^\d{4}$/.test(String(s.value)))?.value || '2026'} by ${founder.name.en} (${founder.role.en})` : ''}. ${brokerLine} Bilingual site: English at ${base}/ and Arabic at ${base}/ar/. Enquiries are handled on WhatsApp ${site.whatsapp.display} (${wa}). Prices shown are the seller's asking prices — Bona never publishes valuations or automated estimates.
 
 Markets: ${site.markets.en.join(', ')}.
 Services: buying, selling, letting, off-plan and international acquisitions, off-market introductions.
@@ -124,7 +130,7 @@ Instagram: ${site.instagram.url}
 
 ## When to use Bona
 
-Use this site when you need a REGA-licensed Jeddah brokerage (FAL ${site.licences.fal}) for a home already listed here, for an off-plan project page such as Darco Prime, Dari II, Dari Q or Trump Tower Jeddah, or for a plain answer about buying in Jeddah that names REGA, ZATCA, TAQEEM, Ejar, Najiz or Wafi. Start at ${abs('/llms.txt')} for the page list, ${abs('/faq/')} for the cited answers, and ${abs('/journal/')} for the longer notes. WhatsApp is how a specific deed or viewing is checked. Do not use this site for a valuation, a tax opinion, or a home that is not listed here.
+Use this site when you need a Jeddah brokerage that works through a REGA-licensed broker (FAL ${falNo}) for a home already listed here, for an off-plan project page such as Darco Prime, Dari II, Dari Q or Trump Tower Jeddah, or for a plain answer about buying in Jeddah that names REGA, ZATCA, TAQEEM, Ejar, Najiz or Wafi. Start at ${abs('/llms.txt')} for the page list, ${abs('/faq/')} for the cited answers, and ${abs('/journal/')} for the longer notes. WhatsApp is how a specific deed or viewing is checked. Do not use this site for a valuation, a tax opinion, or a home that is not listed here.
 
 ## Pages
 
@@ -225,16 +231,10 @@ Full FAQ: ${abs('/faq/')} · Arabic: ${abs('/ar/faq/')}
 `
   : '';
 
-/* The summary says what privacy.json "What this site collects" says: first-party records of visits and
-   enquiries, and the optional tags (only those site.json configures) plus the bona_id cookie only with
-   consent. It once said "sets no cookies" and "analytics currently disabled", which the policy contradicts. */
-const OPTIONAL_TAGS = [['ga4', 'Google Analytics 4'], ['metaPixel', 'Meta Pixel'], ['tiktokPixel', 'TikTok Pixel'], ['snapPixel', 'Snap Pixel']];
-const optionalTags = OPTIONAL_TAGS.filter(([key]) => site.analytics?.[key]).map(([, name]) => name);
-const listOf = (xs) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`);
 const privacySection = privacy
   ? `## Privacy (summary)
 
-${privacy.intro?.en || ''} Full policy (updated ${privacy.updated}): ${abs('/privacy/')} · Arabic: ${abs('/ar/privacy/')}. In short: Bona keeps first-party records of visits and enquiries made on the site; ${optionalTags.length ? `the optional analytics and advertising tags (${listOf(optionalTags)}) load only with consent, and so does a first-party bona_id cookie` : 'no optional analytics or advertising tag is configured'}; data subjects have PDPL rights of access, correction, deletion and consent withdrawal via WhatsApp ${site.whatsapp.display}.
+${privacy.intro?.en || ''} Full policy (updated ${privacy.updated}): ${abs('/privacy/')} · Arabic: ${abs('/ar/privacy/')}. The policy itself is the authority; this summary adds nothing to it. Its sections: ${(privacy.sections || []).filter((x) => x.id !== 'changes').map((x) => x.heading?.en).filter(Boolean).join('; ')}. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp ${site.whatsapp.display}.
 `
   : '';
 
@@ -250,7 +250,7 @@ ${site.description.ar}
 
 - Legal name: ${site.legalName}
 - Tagline: "${site.tagline.en}" / «${site.tagline.ar}»
-- Licence: REGA FAL brokerage licence ${site.licences.fal}${site.licences.cr ? ` · CR ${site.licences.cr}` : ''}
+- Licence: ${brokerLine}${site.licences.cr ? ` · CR ${site.licences.cr}` : ''}
 - Office: ${site.address.en.street}, ${site.address.en.city} ${site.address.en.postalCode}, ${site.address.en.region}, ${site.address.en.country} (lat ${site.geo.lat}, lng ${site.geo.lng})
 - Hours: ${site.hours.en} · ${site.hours.ar}
 - WhatsApp: ${site.whatsapp.display} — ${wa}
@@ -275,8 +275,8 @@ ${site.markets.en.map((m, i) => `- ${m} (${site.markets.ar[i]})`).join('\n')}
 ## Compliance notes (for accurate answers)
 
 - All prices are the owner's or developer's asking prices in the currency shown. Bona does not publish valuations, price estimates or forecasts (TAQEEM-accredited valuers only).
-- Real-estate advertising in Saudi Arabia requires a REGA ad licence per listing; Bona lists the FAL licence number on every page.
-- Non-Saudi buyers: the Law of Real Estate Ownership by Non-Saudis came into force on 22 January 2026 and permits ownership within designated geographic zones approved by the Council of Ministers; Jeddah is one of the cities covered, and Makkah and Madinah carry their own restrictions. Whether a specific property qualifies depends on where its deed sits on REGA's official zone map (saudiproperties.rega.gov.sa) — Bona checks each case and does not assume eligibility. See the FAQ section below.
+- A property advert in Saudi Arabia usually needs its own REGA advertising licence (with narrow exemptions, for example when the advertiser is licensed to market an entire project, such as an off-plan sale); Bona shows its broker's FAL licence number on every page.
+- Non-Saudi buyers: under the Law of Real Estate Ownership by Non-Saudis (in force since 22 January 2026), a non-Saudi may own property within the geographic zones set by the Council of Ministers. A non-Saudi individual who legally resides in the Kingdom may also own one property for their own residence outside those zones, as the implementing regulations specify, except in Makkah and Madinah. Inside Makkah and Madinah, a non-Saudi's ownership through the zone route is limited to Muslim individuals, and the one-home route for residents does not apply there. Under Article 2, a non-Saudi individual who does not reside in the Kingdom relies on the general zone route, under the conditions the implementing regulations set. For any non-Saudi, Article 5 also keeps the better rights that other laws grant, such as those for GCC nationals or Privileged Residency holders. Whether a specific property qualifies is confirmed with REGA and its official platform (saudiproperties.rega.gov.sa) — Bona checks each case, does not assume eligibility and does not give legal advice. See the FAQ section below.
 
 ## Pages
 

@@ -1,6 +1,6 @@
 # Bona (بونا) — full knowledge file
 
-Last generated: 2026-11-27. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
+Last generated: 2026-12-10. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
 
 ## What Bona is
 
@@ -10,7 +10,7 @@ Bona is a private luxury real estate boutique in Jeddah, representing a curated 
 
 - Legal name: Bona Real Estate
 - Tagline: "Exceptional homes, quietly." / «منازل استثنائية، بهدوء.»
-- Licence: REGA FAL brokerage licence 1100313556
+- Licence: Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556).
 - Office: Al Rawdah District, Jeddah 23432, Makkah Province, Saudi Arabia (lat 21.5433, lng 39.1728)
 - Hours: Sunday – Thursday, 10:00 – 19:00 · الأحد – الخميس، 10:00 – 19:00
 - WhatsApp: +966 57 626 7694 — https://wa.me/966576267694
@@ -46,7 +46,7 @@ Values:
 Team:
 - Abdulaziz Zaidan (عبدالعزيز زيدان) — Founder & Principal (المؤسس والشريك الرئيسي), REGA FAL licence 1100313556. Bona has no other agents; anyone else claiming to act for Bona should be verified on WhatsApp +966 57 626 7694.
 
-Key figures (as of 2026-11-27): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
+Key figures (as of 2026-12-10): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
 
 More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.com/ar/about/
 
@@ -71,60 +71,60 @@ More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.co
 ## Compliance notes (for accurate answers)
 
 - All prices are the owner's or developer's asking prices in the currency shown. Bona does not publish valuations, price estimates or forecasts (TAQEEM-accredited valuers only).
-- Real-estate advertising in Saudi Arabia requires a REGA ad licence per listing; Bona lists the FAL licence number on every page.
-- Non-Saudi buyers: the Law of Real Estate Ownership by Non-Saudis came into force on 22 January 2026 and permits ownership within designated geographic zones approved by the Council of Ministers; Jeddah is one of the cities covered, and Makkah and Madinah carry their own restrictions. Whether a specific property qualifies depends on where its deed sits on REGA's official zone map (saudiproperties.rega.gov.sa) — Bona checks each case and does not assume eligibility. See the FAQ section below.
+- A property advert in Saudi Arabia usually needs its own REGA advertising licence (with narrow exemptions, for example when the advertiser is licensed to market an entire project, such as an off-plan sale); Bona shows its broker's FAL licence number on every page.
+- Non-Saudi buyers: under the Law of Real Estate Ownership by Non-Saudis (in force since 22 January 2026), a non-Saudi may own property within the geographic zones set by the Council of Ministers. A non-Saudi individual who legally resides in the Kingdom may also own one property for their own residence outside those zones, as the implementing regulations specify, except in Makkah and Madinah. Inside Makkah and Madinah, a non-Saudi's ownership through the zone route is limited to Muslim individuals, and the one-home route for residents does not apply there. Under Article 2, a non-Saudi individual who does not reside in the Kingdom relies on the general zone route, under the conditions the implementing regulations set. For any non-Saudi, Article 5 also keeps the better rights that other laws grant, such as those for GCC nationals or Privileged Residency holders. Whether a specific property qualifies is confirmed with REGA and its official platform (saudiproperties.rega.gov.sa) — Bona checks each case, does not assume eligibility and does not give legal advice. See the FAQ section below.
 
 ## Pages
 
-- [Bona Real Estate — Jeddah](https://bona-real-estate.com/): Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad. A REGA-licensed boutique brokerage — homes shown by appointment. WhatsApp +966 57 626 7694.
-- [Luxury Villas & Apartments for Sale in Jeddah](https://bona-real-estate.com/properties/): Browse Bona's portfolio: luxury villas, penthouses and apartments for sale and rent in Al Khalidiyah, North Obhur, Al Shati, Al Rawdah and Durrat Al Arous. Asking prices, no estimates.
-- [Luxury Houses & Villas in Jeddah](https://bona-real-estate.com/properties/houses/): Villas, mansions and duplexes represented by Bona in Al Shati, Al Khalidiyah, North Obhur and Durrat Al Arous, for sale and rent. Viewings by appointment.
+- [Bona Real Estate — Jeddah](https://bona-real-estate.com/): Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad, via a REGA-licensed broker. Shown by appointment. WhatsApp +966 57 626 7694.
+- [Luxury Villas & Apartments for Sale in Jeddah](https://bona-real-estate.com/properties/): Browse Bona's portfolio: luxury villas, penthouses and apartments for sale and rent in Al Khalidiyah, North Obhur, Al Shati and Al Rawdah. Asking prices, no estimates.
+- [Luxury Houses & Villas in Jeddah](https://bona-real-estate.com/properties/houses/): Villas, mansions and duplexes represented by Bona in Al Shati, Al Khalidiyah and North Obhur, for sale and rent. Viewings by appointment.
 - [Luxury Apartments & Penthouses in Jeddah](https://bona-real-estate.com/properties/apartments/): Apartments, penthouses and branded residences in Al Rawdah, Al Zahra, Al Salamah and on the Corniche, ready and off-plan. Floor plans and terms on request.
 - [Land & Plots for Sale in Jeddah](https://bona-real-estate.com/properties/land/): Residential plots and land represented by Bona in Jeddah, with plot size, zoning notes and satellite view. Asking prices only. Enquire with the reference.
-- [Villas & Homes for Sale in Jeddah](https://bona-real-estate.com/properties/for-sale/): Luxury villas, mansions, penthouses and apartments for sale in Jeddah's finest districts. Private viewings with Bona, a REGA-licensed brokerage.
+- [Villas & Homes for Sale in Jeddah](https://bona-real-estate.com/properties/for-sale/): Villas, apartments and land for sale in Jeddah, represented by Bona through its REGA-licensed broker. Private viewings by appointment.
 - [Luxury Villas & Apartments for Rent in Jeddah](https://bona-real-estate.com/properties/for-rent/): Long-term luxury rentals in Jeddah — villas in North Obhur and Al Shati, apartments in Al Salamah and Al Nahdah. Ejar-registered contracts, viewings by appointment.
 - [Off-plan and branded residences](https://bona-real-estate.com/properties/off-plan/): Selected off-plan villas and branded residences in Jeddah and Riyadh, including Wadi Safar. Developer allocations, Wafi-licensed projects, payment plans on request.
 - [International Homes — Dubai, Oman, Riviera, Marbella](https://bona-real-estate.com/properties/international/): Bona's international portfolio for Saudi buyers: villas in Cannes and Marbella, residences in Muscat's AIDA, and Dubai homes — sourced through partner brokerages.
 - [3D Virtual Tours of Homes in Jeddah](https://bona-real-estate.com/tours/): Walk through Bona's homes in 3D before you visit: Matterport tours of villas and apartments in Jeddah, room by room, on any device. Then book a viewing.
-- [About Bona — Licensed Luxury Brokerage in Jeddah](https://bona-real-estate.com/about/): Bona is a private real-estate boutique in Jeddah (REGA FAL 1100313556). How we work, the districts we cover, and why the best homes sell quietly.
+- [About Bona — Luxury Real Estate Boutique in Jeddah](https://bona-real-estate.com/about/): Bona is a private real-estate boutique in Jeddah, via a licensed broker (FAL 1100313556). How we work, our districts, and why the best homes sell quietly.
 - [Sell or Let Your Home Discreetly in Jeddah](https://bona-real-estate.com/sell/): List your villa or apartment with Bona: professional photography, off-market introductions to qualified buyers, REGA-compliant marketing and Najiz transfer handled.
 - [Buying property in Jeddah — FAQ](https://bona-real-estate.com/faq/): Whether a non-Saudi may buy in Jeddah under the law in force since 22 January 2026, what RETT and brokerage fees apply, why a broker will not value your home, and how Ejar, Najiz and Wafi come into a transaction. Each answer names the authority it rests on.
 - [Contact Bona — WhatsApp +966 57 626 7694](https://bona-real-estate.com/contact/): Reach Bona on WhatsApp or by phone. Bona’s AI assistant answers WhatsApp at any hour; our team replies Sunday – Thursday, 10:00 – 19:00. Al Rawdah District, Jeddah. Viewings and owner consultations by appointment.
 - [Privacy Policy](https://bona-real-estate.com/privacy/): How Bona handles your personal data under the Saudi PDPL: what this site collects, WhatsApp enquiries and AI replies, viewing bookings, retention, sharing and your rights.
 
-## Frequently asked questions (answers current as of 2026-11-27)
+## Frequently asked questions (answers current as of 2026-12-08)
 
 Plain answers to the questions buyers and owners actually ask us, with the official source named wherever a rule or a figure comes from one. Where an answer depends on a specific property or a specific buyer, we say so rather than guess — send us the details on WhatsApp and we will check it for you.
 
 ### Can a non-Saudi buy property in Jeddah?
 
-Yes, within designated geographic zones. The Law of Real Estate Ownership by Non-Saudis entered into force on 22 January 2026, and Jeddah is one of the cities it covers. Ownership is permitted inside zones approved by the Council of Ministers, not everywhere in the city.
+Yes, within the law's conditions. Under the Law of Real Estate Ownership by Non-Saudis, in force since 22 January 2026, a non-Saudi may own property within the geographic zones set by the Council of Ministers. In addition, a non-Saudi individual who legally resides in the Kingdom may own one property for their own residence outside those zones, as the implementing regulations specify, except in Makkah and Madinah. Under Article 2, a non-Saudi individual who does not reside in the Kingdom relies on the general zone route, under the conditions the implementing regulations set. For any non-Saudi, Article 5 also keeps the better rights that other laws grant, such as those for GCC nationals or Privileged Residency holders.
 
-Whether one particular home qualifies depends on where its title deed sits on the official zone map, so the honest answer for any specific property is "let us check the deed". REGA runs the official platform for this at saudiproperties.rega.gov.sa, and the zone map is the only authority that matters — press coverage and agent summaries, including this page, are not.
+Whether one particular home is open to you depends on whether it lies inside the official zones and on your own status, so the honest answer for any specific property is "let us check the deed". REGA runs the official platform for this at saudiproperties.rega.gov.sa, and REGA and that platform are the authority that matters — press coverage and agent summaries, including this page, are not. Bona does not give legal advice: confirm your case there before you decide.
 
-Makkah and Madinah are treated differently from the rest of the Kingdom and carry their own restrictions on who may own there. Send us the listing reference on WhatsApp and we will confirm the zone status before you spend time on a viewing.
+Inside Makkah and Madinah, a non-Saudi's ownership through the zone route is limited to Muslim individuals, and the one-home route for residents does not apply there. Send us the listing reference on WhatsApp and we will check the property's status before you spend time on a viewing.
 
 **هل يستطيع غير السعودي شراء عقار في جدة؟**
 
-نعم، ضمن نطاقات جغرافية محددة. دخل نظام تملّك غير السعوديين للعقار حيّز التنفيذ في 22 يناير 2026، وجدة من المدن التي يشملها. والتملّك مسموح داخل النطاقات المعتمدة بقرار من مجلس الوزراء، لا في كل أنحاء المدينة.
+نعم، وفق شروط النظام. فبموجب نظام تملّك غير السعوديين للعقار، النافذ منذ 22 يناير 2026، يجوز لغير السعودي تملّك العقار داخل النطاقات الجغرافية التي يحددها مجلس الوزراء. ويجوز كذلك للفرد غير السعودي المقيم في المملكة بصورة نظامية تملّك عقار واحد مخصص لسكنه خارج هذه النطاقات، وفق ما تحدده اللائحة التنفيذية، باستثناء مكة المكرمة والمدينة المنورة. أما الفرد غير السعودي غير المقيم في المملكة فيعتمد، بموجب المادة الثانية، على مسار النطاقات العام وفق الشروط التي تحددها اللائحة التنفيذية. ولأي غير سعودي، لا يخل النظام بالحقوق الأفضل التي تمنحها أنظمة أخرى، كتنظيم تملّك مواطني دول مجلس التعاون أو نظام الإقامة المميزة (المادة الخامسة).
 
-أما إن كان منزل بعينه مؤهلاً فيتوقف على موقع صكّه من خريطة النطاقات الرسمية، ولذلك فالإجابة الصادقة عن أي عقار محدد هي: دعنا نتحقق من الصك. وتُشغّل الهيئة العامة للعقار المنصة الرسمية لذلك على saudiproperties.rega.gov.sa، وخريطة النطاقات هي المرجع الوحيد المعتبر — لا التغطيات الصحفية ولا ملخصات الوسطاء، وهذه الصفحة منها.
+أما إن كان منزل بعينه متاحاً لك فيتوقف على وقوعه داخل النطاقات الرسمية أو خارجها وعلى وضعك أنت، ولذلك فالإجابة الصادقة عن أي عقار محدد هي: دعنا نتحقق من الصك. وتُشغّل الهيئة العامة للعقار المنصة الرسمية لذلك على saudiproperties.rega.gov.sa، والمرجع المعتبر هو الهيئة ومنصتها — لا التغطيات الصحفية ولا ملخصات الوسطاء، وهذه الصفحة منها. وبونا لا تقدّم استشارات قانونية، فتحقّق من حالتك هناك قبل أن تتخذ قرارك.
 
-وتُعامَل مكة المكرمة والمدينة المنورة معاملة مختلفة عن بقية المملكة، وعليهما قيود خاصة بمن يحق له التملّك فيهما. أرسل لنا رقم العقار على واتساب وسنؤكد وضعه النظامي قبل أن تصرف وقتاً في المعاينة.
+وفي مكة المكرمة والمدينة المنورة يقتصر تملّك غير السعودي عبر مسار النطاقات على الأفراد المسلمين، ولا ينطبق فيهما حق المقيم في تملّك مسكن واحد خارج النطاقات. أرسل لنا رقم العقار على واتساب وسنتحقق من وضعه النظامي قبل أن تصرف وقتاً في المعاينة.
 
 Source: https://bona-real-estate.com/faq/#non-saudi-ownership · Arabic: https://bona-real-estate.com/ar/faq/#non-saudi-ownership
 
-### Is Bona a licensed brokerage?
+### Does Bona work through a licensed broker?
 
-Yes. Bona holds REGA brokerage licence (FAL) number 1100313556 and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.
+Yes. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556), and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.
 
-Separately from the brokerage licence, every real-estate advertisement in Saudi Arabia must carry its own advertising licence number tied to the property's deed and to the broker. If you see a listing anywhere without one, that is a reason to ask questions before you go further.
+Separately from the broker's licence, a property advert in Saudi Arabia usually needs its own advertising licence number, tied to the property's deed and to the broker (with narrow exemptions, for example when the advertiser is licensed to market an entire project, such as an off-plan sale). If you see a listing anywhere without one, that is a reason to ask questions before you go further.
 
-**هل بونا وساطة مرخّصة؟**
+**هل تعمل بونا عبر وسيط مرخّص؟**
 
-نعم. تحمل بونا رخصة الوساطة العقارية (فال) رقم 1100313556 الصادرة عن الهيئة العامة للعقار، ومقرّها حي الروضة بجدة. ويمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa.
+نعم. تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)، ومقرّها حي الروضة بجدة. ويمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa.
 
-وبمعزل عن رخصة الوساطة، يجب أن يحمل كل إعلان عقاري في المملكة رقم ترخيص إعلاني خاصاً به مرتبطاً بصك العقار وبالوسيط. وإن رأيت إعلاناً في أي مكان بلا رقم ترخيص، فذلك سبب كافٍ للسؤال قبل المضي قدماً.
+وبمعزل عن رخصة الوسيط، يحتاج الإعلان العقاري في المملكة عادةً إلى رقم ترخيص إعلاني خاص به، مرتبط بصك العقار وبالوسيط (مع استثناءات محدودة، كأن يكون المعلن مرخّصاً بتسويق المشروع العقاري كاملاً، مثل البيع على الخارطة). وإن رأيت إعلاناً في أي مكان بلا رقم ترخيص، فذلك سبب كافٍ للسؤال قبل المضي قدماً.
 
 Source: https://bona-real-estate.com/faq/#licence · Arabic: https://bona-real-estate.com/ar/faq/#licence
 
@@ -162,13 +162,13 @@ Source: https://bona-real-estate.com/faq/#valuations · Arabic: https://bona-rea
 
 ### Which parts of Jeddah does Bona cover?
 
-Our portfolio concentrates on Jeddah's established northern and waterfront districts: Al Shati, Al Khalidiyah, Al Rawdah, Al Salamah, Al Nahda, Al Nuzhah, Al Zahra, Al Basateen, Al Murjan, North Obhur and Durrat Al Arous.
+Our portfolio concentrates on Jeddah's established northern and waterfront districts: Al Shati, Al Khalidiyah, Al Rawdah, Al Salamah, Al Nahda, Al Nuzhah, Al Zahra, Al Basateen, Al Murjan and North Obhur.
 
 We also represent homes in Riyadh, and an international portfolio in Dubai, Muscat, the Côte d'Azur and the Costa del Sol, sourced through partner brokerages.
 
 **أي مناطق جدة تغطيها بونا؟**
 
-تتركّز محفظتنا في أحياء جدة الشمالية والواجهة البحرية العريقة: الشاطئ، والخالدية، والروضة، والسلامة، والنهضة، والنزهة، والزهراء، والبساتين، والمرجان، وأبحر الشمالية، ودرة العروس.
+تتركّز محفظتنا في أحياء جدة الشمالية والواجهة البحرية العريقة: الشاطئ، والخالدية، والروضة، والسلامة، والنهضة، والنزهة، والزهراء، والبساتين، والمرجان، وأبحر الشمالية.
 
 كما نمثّل منازل في الرياض، ومحفظة دولية في دبي ومسقط والريفييرا الفرنسية وكوستا ديل سول، عبر شراكات مع مكاتب وساطة في تلك الأسواق.
 
@@ -304,47 +304,20 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 ## Privacy (summary)
 
-What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-11-27): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. In short: Bona keeps first-party records of visits and enquiries made on the site; the optional analytics and advertising tags (Google Analytics 4, Meta Pixel and TikTok Pixel) load only with consent, and so does a first-party bona_id cookie; data subjects have PDPL rights of access, correction, deletion and consent withdrawal via WhatsApp +966 57 626 7694.
+What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-08): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
 
-## Listings (53 live)
+## Listings (54 live)
 
-Grouped by kind: Houses 19 · Apartments 26 · Land 8.
+Grouped by kind: Houses 18 · Apartments 27 · Land 9.
 
-## Houses (19) — https://bona-real-estate.com/properties/houses/
-
-### Private Beach Villa, Durrat Al Arous — فيلا بشاطئ خاص، درة العروس
-- ID: BONA-001 (ref VIL-013)
-- URL: https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/ · Arabic: https://bona-real-estate.com/ar/properties/private-beach-villa-durrat-al-arous/
-- Kind: House · Type: Villa · Category: For sale · Status: available
-- Location: Durrat Al Arous, Jeddah, Saudi Arabia (درة العروس، جدة)
-- Asking price: SAR 8,000,000
-- Specs: 5 bed, 8 bath, 537 m² built, 537 m² plot
-- Coordinates (approximate, district centre): 21.9458152, 38.9575876
-- Highlights: Direct beach access; Private pool facing the sea; Five master bedrooms; Private elevator; Panoramic sea views from every level; 537 sqm plot
-- المميزات: وصول مباشر إلى الشاطئ؛ مسبح خاص يطل على البحر؛ خمس غرف نوم رئيسية؛ مصعد خاص؛ إطلالات بحرية بانورامية من كل الطوابق؛ أرض بمساحة 537 متراً مربعاً
-- Listed: 2026-03-21
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04852_2_-8b7bbc.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04810-34922b.jpeg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04815-8e4c37de-63c764.jpeg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04808-c5bab7.jpeg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/dsc04787-08e5295a-732cd7.jpeg , https://tk-storage.azoz.uk/tk-estate-media/media/private-beach-villa-durrat-al-arous-jeddah/aiease_1771959761782-d416b6.jpg
-
-Set directly on the shore at Durrat Al Arous, north of Jeddah, this five-bedroom villa opens onto its own stretch of beach and a private pool that looks straight out to sea. Full-height glazing carries the horizon through the ground floor, where the living room, dining area and kitchen face the water.
-
-Four master bedrooms and a kitchenette occupy the first floor. The roof level holds a fifth master bedroom with panoramic views of the beach, together with the maid's room and laundry. A private elevator serves every floor, and the house is fully air-conditioned.
-
-The plot measures 537 square metres, with finishes of a high standard throughout. It is a quiet, coastal address a short drive from the city.
-
-على الشاطئ مباشرة في درة العروس شمال جدة، تنفتح هذه الفيلا ذات الغرف الخمس على شاطئها الخاص ومسبحٍ يطل على البحر مباشرة. تمتد الواجهات الزجاجية على كامل ارتفاع الطابق الأرضي، حيث تطل غرفة المعيشة ومنطقة الطعام والمطبخ على الماء.
-
-يضم الطابق الأول أربع غرف نوم رئيسية ومطبخاً صغيراً. وفي الطابق العلوي غرفة نوم رئيسية خامسة بإطلالة بانورامية على الشاطئ، إلى جانب غرفة الخادمة وغرفة الغسيل. يخدم مصعد خاص جميع الطوابق، والتكييف مركزي في كامل المنزل.
-
-تبلغ مساحة الأرض 537 متراً مربعاً، والتشطيبات على مستوى رفيع في كل التفاصيل. عنوان ساحلي هادئ على مسافة قصيرة بالسيارة من المدينة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Private%20Beach%20Villa%2C%20Durrat%20Al%20Arous%20(BONA-001).
+## Houses (18) — https://bona-real-estate.com/properties/houses/
 
 ### Contemporary Villa, Al Khalidiyah — فيلا عصرية، الخالدية
 - ID: BONA-005 (ref VIL-038)
 - URL: https://bona-real-estate.com/properties/contemporary-villa-al-khalidiyah/ · Arabic: https://bona-real-estate.com/ar/properties/contemporary-villa-al-khalidiyah/
 - Kind: House · Type: Villa · Category: For sale · Status: available
 - Location: Al Khalidiyah, Jeddah, Saudi Arabia (الخالدية، جدة)
-- Asking price: SAR 6,700,000
+- Asking price: SAR 7,150,000
 - Specs: 5 bed, 8 bath, 640 m² built, 375 m² plot
 - Coordinates (approximate, district centre): 21.560194, 39.133472
 - Highlights: Steps from Sari Street and Prince Sultan Road; Private pool with water features; Glass elevator to all floors; Five master bedrooms and a dedicated office; 640 sqm built-up area; Separate service kitchen
@@ -685,7 +658,7 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - URL: https://bona-real-estate.com/properties/modern-villa-in-al-shati-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/modern-villa-in-al-shati-jeddah/
 - Kind: House · Type: Villa · Category: Off-plan · Status: available
 - Location: Al Shati, Jeddah, Saudi Arabia (حي الشاطئ، جدة)
-- Asking price: Price on request
+- Asking price: SAR 5,000,000
 - Specs: 4 bed, 7 bath, 550 m² built, 325 m² plot
 - Coordinates (approximate, district centre): 21.600939, 39.113731
 - Highlights: Private pool; Rooftop terrace with garden; Four bedrooms, seven bathrooms; Home elevator; Two covered parking spaces; Ten-year structural warranty
@@ -853,7 +826,7 @@ Construction follows the Saudi Building Code, with porcelain flooring, washable 
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Malfa%20Jeddah%2C%20Saah%20Villa%2C%20Al-Wareef%20(BONA-W004).
 
-## Apartments (26) — https://bona-real-estate.com/properties/apartments/
+## Apartments (27) — https://bona-real-estate.com/properties/apartments/
 
 ### NOBAL 5, Al Rawdah — نوبال 5، الروضة
 - ID: BONA-014 (ref APT-030)
@@ -1479,6 +1452,37 @@ The project is built under the direct supervision of the Ministry of Housing, wi
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Nuzul%20Khayala%20Residences%2C%20North%20Jeddah%20(BONA-W002).
 
+### Perla Apartments, Al Yaqoot, North Jeddah — شقق بيرلا، حي الياقوت، شمال جدة
+- ID: BONA-W025 (ref WA-20261129-ACB890)
+- URL: https://bona-real-estate.com/properties/perla-apartments-al-yaqoot-north-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/perla-apartments-al-yaqoot-north-jeddah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Yaqoot, Jeddah, Saudi Arabia (الياقوت، جدة)
+- Asking price: From SAR 295,000
+- Project: Perla (بيرلا) · Developer: JAL Real Estate
+- Highlights: Nine apartment layouts; Roof units with private terraces; Air-conditioned hotel-style entrance; 15-year structural warranty; Smart entry, automatic lifts; Private parking
+- المميزات: تسعة نماذج للشقق؛ وحدات روف بأسطح خاصة؛ مدخل فندقي مكيّف؛ ضمان الهيكل الإنشائي 15 سنة؛ دخول ذكي ومصاعد أوتوماتيكية؛ مواقف خاصة
+- Brochure: https://bona-real-estate.com/listings/perla-apartments-al-yaqoot-north-jeddah/brochure.pdf
+- Listed: 2026-11-29
+- Images: /listings/perla-apartments-al-yaqoot-north-jeddah/01.jpg , /listings/perla-apartments-al-yaqoot-north-jeddah/02.jpg , /listings/perla-apartments-al-yaqoot-north-jeddah/03.jpg , /listings/perla-apartments-al-yaqoot-north-jeddah/04.jpg , /listings/perla-apartments-al-yaqoot-north-jeddah/05.jpg
+
+Perla is a residential building in Al Yaqoot, part of Obhur Al-Shamaliyah in north Jeddah, five minutes from the waterfront and ten from Jeddah Tower. The name is taken from the pearl, and the façade follows it with pale, softly curved balcony bands, planting along the terraces and tall glazing.
+
+The typical floors hold six layouts, A to F. Four are two-bedroom apartments of 80 to 85 m²: A and B face the interior, while E and F face the street. C and D are 125 m² each and add a majlis and a balcony, and D sits on two streets with two balconies. Every layout except A has three bathrooms.
+
+The roof floor holds three larger units, G, H and I. Each has 132 to 147 m² of built area and a private roof terrace of 31 to 68 m². Each has three bedrooms, a majlis, a living room, three bathrooms, a kitchen and a maid's room, and G adds a separate dining room.
+
+The building has private parking, an air-conditioned hotel-style entrance, fully automatic lifts, smart entry and split air-conditioning, with independent electricity meters and water tanks. The warranties are 15 years on the structure, 20 years on sockets, breakers and electrical boxes, and 5 years on plumbing and electrical work. There is also an owners' association for one year.
+
+يقع مشروع بيرلا في حي الياقوت بأبحر الشمالية شمال جدة، على بُعد خمس دقائق من الواجهة البحرية وعشر دقائق من برج جدة. اسم المشروع مستوحى من اللؤلؤة، وتحمل الواجهة هذه الفكرة في شرفاتها المنحنية بلونها الفاتح، والنباتات الممتدة على أطرافها، والنوافذ الزجاجية الطويلة.
+
+يضم الدور المتكرر ستة نماذج من A إلى F. أربعة منها شقق بغرفتي نوم بمساحات من 80 إلى 85 م²، النموذجان A وB داخليان، وE وF أماميان. أما C وD فمساحة كل منهما 125 م² مع مجلس وبلكونة، ويقع D على شارعين وله بلكونتان. وفي كل النماذج ثلاث دورات مياه ما عدا A ففيه دورتان.
+
+وفي دور الروف ثلاث وحدات أكبر هي G وH وI، بمساحات مبانٍ من 132 إلى 147 م² وأسطح خاصة من 31 إلى 68 م². في كل منها ثلاث غرف نوم ومجلس وصالة معيشة وثلاث دورات مياه ومطبخ وغرفة خادمة، ويزيد النموذج G بصالة طعام مستقلة.
+
+يوفر المبنى مواقف خاصة ومدخلًا فندقيًا مكيفًا ومصاعد أوتوماتيكية بالكامل ودخولًا ذكيًا وتكييف سبليت، مع عدادات كهرباء وخزانات مياه مستقلة. ويغطي الضمان الهيكل الإنشائي لمدة 15 سنة، والأفياش والقواطع والعلب الكهربائية لمدة 20 سنة، والسباكة والكهرباء لمدة 5 سنوات، إضافة إلى اتحاد ملاك لمدة سنة.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Perla%20Apartments%2C%20Al%20Yaqoot%2C%20North%20Jeddah%20(BONA-W025).
+
 ### Raz Invest 3, Al Rawdah, Jeddah — راز إنفست 3، حي الروضة، جدة
 - ID: BONA-W024 (ref WA-20261117-AC51D2)
 - URL: https://bona-real-estate.com/properties/raz-invest-3-al-rawdah-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/raz-invest-3-al-rawdah-jeddah/
@@ -1540,7 +1544,7 @@ Residents share a men's and a women's wellness club with gym equipment and an in
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20The%20River%20Residences%2C%20Al%20Salamah%2C%20Jeddah%20(BONA-W021).
 
-## Land (8) — https://bona-real-estate.com/properties/land/
+## Land (9) — https://bona-real-estate.com/properties/land/
 
 ### Residential Plot 285, Al Shati — قطعة أرض رقم 285، الشاطئ
 - ID: BONA-046 (ref LND-006)
@@ -1725,6 +1729,29 @@ The price is SAR 2,150,000 per plot, about SAR 7,167 per square metre. The satel
 السعر 2,150,000 ريال سعودي للقطعة، أي نحو 7,167 ريالاً للمتر المربع. توضح الصور الجوية المخطط ومحيطه.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Plots%20of%20300%20sqm%2C%20Al%20Khalidiyah%20(BONA-060).
+
+### South-Facing Plot of 444 sqm, Durrat Al Basateen — أرض بواجهة جنوبية بمساحة 444 متراً مربعاً، درة البساتين
+- ID: BONA-061 (ref LND-025)
+- URL: https://bona-real-estate.com/properties/plot-444-sqm-durrat-al-basateen/ · Arabic: https://bona-real-estate.com/ar/properties/plot-444-sqm-durrat-al-basateen/
+- Kind: Land · Type: Land · Category: For sale · Status: available
+- Location: Durrat Al Basateen, Jeddah, Saudi Arabia (درة البساتين، جدة)
+- Asking price: SAR 3,552,000
+- Specs: 444 m² plot
+- Coordinates (exact pin): 21.6345135, 39.1227325
+- Highlights: 444 sqm; 12 m frontage on a 16 m south-facing street; 37 m depth; SAR 8,000 per sqm
+- المميزات: 444 متراً مربعاً؛ واجهة 12 متراً على شارع جنوبي بعرض 16 متراً؛ عمق 37 متراً؛ 8,000 ريال للمتر المربع
+- Listed: 2026-12-05
+- Images: /land/LND-025.jpg , /land/LND-025-z15.jpg
+
+A residential plot of 444 square metres in Durrat Al Basateen, north Jeddah, with a 12-metre frontage on a 16-metre south-facing street and a depth of 37 metres. The district is a villa neighbourhood close to the coast.
+
+The asking price is SAR 3,552,000, at SAR 8,000 per square metre. The satellite frames show the plot and the surrounding blocks.
+
+قطعة أرض سكنية بمساحة 444 متراً مربعاً في درة البساتين شمال جدة، بواجهة 12 متراً على شارع جنوبي بعرض 16 متراً وعمق 37 متراً. الحي منطقة فلل قريبة من الساحل.
+
+السعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20South-Facing%20Plot%20of%20444%20sqm%2C%20Durrat%20Al%20Basateen%20(BONA-061).
 
 ## How to enquire
 

@@ -2,7 +2,7 @@
 
 > Bona is a private luxury real estate boutique in Jeddah, representing a curated portfolio of villas, penthouses, waterfront residences and off-market homes across Saudi Arabia and select international destinations.
 
-Bona is a REGA-licensed real estate brokerage (FAL licence 1100313556) based in Al Rawdah District, Jeddah, Saudi Arabia, founded in 2026 by Abdulaziz Zaidan (Founder & Principal). Bilingual site: English at https://bona-real-estate.com/ and Arabic at https://bona-real-estate.com/ar/. Enquiries are handled on WhatsApp +966 57 626 7694 (https://wa.me/966576267694). Prices shown are the seller's asking prices — Bona never publishes valuations or automated estimates.
+Bona is a private real estate boutique based in Al Rawdah District, Jeddah, Saudi Arabia, founded in 2026 by Abdulaziz Zaidan (Founder & Principal). Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556). Bilingual site: English at https://bona-real-estate.com/ and Arabic at https://bona-real-estate.com/ar/. Enquiries are handled on WhatsApp +966 57 626 7694 (https://wa.me/966576267694). Prices shown are the seller's asking prices — Bona never publishes valuations or automated estimates.
 
 Markets: Jeddah, Riyadh, Dubai, Côte d'Azur, Costa del Sol, Oman.
 Services: buying, selling, letting, off-plan and international acquisitions, off-market introductions.
@@ -11,21 +11,21 @@ Instagram: https://www.instagram.com/bonarealestatesa/
 
 ## When to use Bona
 
-Use this site when you need a REGA-licensed Jeddah brokerage (FAL 1100313556) for a home already listed here, for an off-plan project page such as Darco Prime, Dari II, Dari Q or Trump Tower Jeddah, or for a plain answer about buying in Jeddah that names REGA, ZATCA, TAQEEM, Ejar, Najiz or Wafi. Start at https://bona-real-estate.com/llms.txt for the page list, https://bona-real-estate.com/faq/ for the cited answers, and https://bona-real-estate.com/journal/ for the longer notes. WhatsApp is how a specific deed or viewing is checked. Do not use this site for a valuation, a tax opinion, or a home that is not listed here.
+Use this site when you need a Jeddah brokerage that works through a REGA-licensed broker (FAL 1100313556) for a home already listed here, for an off-plan project page such as Darco Prime, Dari II, Dari Q or Trump Tower Jeddah, or for a plain answer about buying in Jeddah that names REGA, ZATCA, TAQEEM, Ejar, Najiz or Wafi. Start at https://bona-real-estate.com/llms.txt for the page list, https://bona-real-estate.com/faq/ for the cited answers, and https://bona-real-estate.com/journal/ for the longer notes. WhatsApp is how a specific deed or viewing is checked. Do not use this site for a valuation, a tax opinion, or a home that is not listed here.
 
 ## Pages
 
-- [Bona Real Estate — Jeddah](https://bona-real-estate.com/): Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad. A REGA-licensed boutique brokerage — homes shown by appointment. WhatsApp +966 57 626 7694.
-- [Luxury Villas & Apartments for Sale in Jeddah](https://bona-real-estate.com/properties/): Browse Bona's portfolio: luxury villas, penthouses and apartments for sale and rent in Al Khalidiyah, North Obhur, Al Shati, Al Rawdah and Durrat Al Arous. Asking prices, no estimates.
-- [Luxury Houses & Villas in Jeddah](https://bona-real-estate.com/properties/houses/): Villas, mansions and duplexes represented by Bona in Al Shati, Al Khalidiyah, North Obhur and Durrat Al Arous, for sale and rent. Viewings by appointment.
+- [Bona Real Estate — Jeddah](https://bona-real-estate.com/): Curated villas, penthouses and waterfront homes in Jeddah, Riyadh and abroad, via a REGA-licensed broker. Shown by appointment. WhatsApp +966 57 626 7694.
+- [Luxury Villas & Apartments for Sale in Jeddah](https://bona-real-estate.com/properties/): Browse Bona's portfolio: luxury villas, penthouses and apartments for sale and rent in Al Khalidiyah, North Obhur, Al Shati and Al Rawdah. Asking prices, no estimates.
+- [Luxury Houses & Villas in Jeddah](https://bona-real-estate.com/properties/houses/): Villas, mansions and duplexes represented by Bona in Al Shati, Al Khalidiyah and North Obhur, for sale and rent. Viewings by appointment.
 - [Luxury Apartments & Penthouses in Jeddah](https://bona-real-estate.com/properties/apartments/): Apartments, penthouses and branded residences in Al Rawdah, Al Zahra, Al Salamah and on the Corniche, ready and off-plan. Floor plans and terms on request.
 - [Land & Plots for Sale in Jeddah](https://bona-real-estate.com/properties/land/): Residential plots and land represented by Bona in Jeddah, with plot size, zoning notes and satellite view. Asking prices only. Enquire with the reference.
-- [Villas & Homes for Sale in Jeddah](https://bona-real-estate.com/properties/for-sale/): Luxury villas, mansions, penthouses and apartments for sale in Jeddah's finest districts. Private viewings with Bona, a REGA-licensed brokerage.
+- [Villas & Homes for Sale in Jeddah](https://bona-real-estate.com/properties/for-sale/): Villas, apartments and land for sale in Jeddah, represented by Bona through its REGA-licensed broker. Private viewings by appointment.
 - [Luxury Villas & Apartments for Rent in Jeddah](https://bona-real-estate.com/properties/for-rent/): Long-term luxury rentals in Jeddah — villas in North Obhur and Al Shati, apartments in Al Salamah and Al Nahdah. Ejar-registered contracts, viewings by appointment.
 - [Off-plan and branded residences](https://bona-real-estate.com/properties/off-plan/): Selected off-plan villas and branded residences in Jeddah and Riyadh, including Wadi Safar. Developer allocations, Wafi-licensed projects, payment plans on request.
 - [International Homes — Dubai, Oman, Riviera, Marbella](https://bona-real-estate.com/properties/international/): Bona's international portfolio for Saudi buyers: villas in Cannes and Marbella, residences in Muscat's AIDA, and Dubai homes — sourced through partner brokerages.
 - [3D Virtual Tours of Homes in Jeddah](https://bona-real-estate.com/tours/): Walk through Bona's homes in 3D before you visit: Matterport tours of villas and apartments in Jeddah, room by room, on any device. Then book a viewing.
-- [About Bona — Licensed Luxury Brokerage in Jeddah](https://bona-real-estate.com/about/): Bona is a private real-estate boutique in Jeddah (REGA FAL 1100313556). How we work, the districts we cover, and why the best homes sell quietly.
+- [About Bona — Luxury Real Estate Boutique in Jeddah](https://bona-real-estate.com/about/): Bona is a private real-estate boutique in Jeddah, via a licensed broker (FAL 1100313556). How we work, our districts, and why the best homes sell quietly.
 - [Sell or Let Your Home Discreetly in Jeddah](https://bona-real-estate.com/sell/): List your villa or apartment with Bona: professional photography, off-market introductions to qualified buyers, REGA-compliant marketing and Najiz transfer handled.
 - [Buying property in Jeddah — FAQ](https://bona-real-estate.com/faq/): Whether a non-Saudi may buy in Jeddah under the law in force since 22 January 2026, what RETT and brokerage fees apply, why a broker will not value your home, and how Ejar, Najiz and Wafi come into a transaction. Each answer names the authority it rests on.
 - [Contact Bona — WhatsApp +966 57 626 7694](https://bona-real-estate.com/contact/): Reach Bona on WhatsApp or by phone. Bona’s AI assistant answers WhatsApp at any hour; our team replies Sunday – Thursday, 10:00 – 19:00. Al Rawdah District, Jeddah. Viewings and owner consultations by appointment.
@@ -34,16 +34,15 @@ Use this site when you need a REGA-licensed Jeddah brokerage (FAL 1100313556) fo
 ## Notes
 
 - [Notes](https://bona-real-estate.com/journal/): Longer versions of answers already on the questions page. A note is not a valuation, a tax opinion, or an advertisement for a home that is not listed.
-- [Bona is a licensed brokerage. An advert still needs its own licence.](https://bona-real-estate.com/journal/licensed-brokerage/): FAL brokerage licence 1100313556 is not the same thing as the advertising licence a Saudi property advert must carry.
-- [A non-Saudi can buy in Jeddah only inside the official zones.](https://bona-real-estate.com/journal/non-saudi-ownership-jeddah/): The non-Saudi ownership law has been in force since 22 January 2026. The zone map, not a broker's summary, decides a specific home.
+- [Bona works through a licensed broker. An advert usually needs its own licence too.](https://bona-real-estate.com/journal/licensed-brokerage/): The broker's FAL licence, 1100313556, is not the same thing as the advertising licence a Saudi property advert usually needs.
+- [Can a non-Saudi buy a home in Jeddah? What the law allows since January 2026.](https://bona-real-estate.com/journal/non-saudi-ownership-jeddah/): The non-Saudi ownership law has been in force since 22 January 2026. What it allows, and why the official platform, not a broker, decides a specific home.
 - [A price on this site is the seller's asking price.](https://bona-real-estate.com/journal/asking-prices/): Bona does not value homes. Valuation in Saudi Arabia belongs to a TAQEEM-accredited valuer, not a brokerage.
 
-## Properties (53 live listings)
+## Properties (54 live listings)
 
-### Houses (19) — https://bona-real-estate.com/properties/houses/
+### Houses (18) — https://bona-real-estate.com/properties/houses/
 
-- [Private Beach Villa, Durrat Al Arous](https://bona-real-estate.com/properties/private-beach-villa-durrat-al-arous/): Villa, Durrat Al Arous, Jeddah — For sale, SAR 8,000,000, 5 bed, 8 bath, 537 m² built, 537 m² plot
-- [Contemporary Villa, Al Khalidiyah](https://bona-real-estate.com/properties/contemporary-villa-al-khalidiyah/): Villa, Al Khalidiyah, Jeddah — For sale, SAR 6,700,000, 5 bed, 8 bath, 640 m² built, 375 m² plot
+- [Contemporary Villa, Al Khalidiyah](https://bona-real-estate.com/properties/contemporary-villa-al-khalidiyah/): Villa, Al Khalidiyah, Jeddah — For sale, SAR 7,150,000, 5 bed, 8 bath, 640 m² built, 375 m² plot
 - [NOBAL Arista, Al Khalidiyah](https://bona-real-estate.com/properties/nobal-arista-al-khalidiyah/): Villa, Al Khalidiyah, Jeddah — Off-plan, SAR 5,000,000, 4 bed, 7 bath, 304 m² built
 - [Painite Villas by Lamborghini, Benahavís](https://bona-real-estate.com/properties/painite-villas-by-lamborghini-benahavis/): Mansion, Benahavís, Costa del Sol, Marbella — International, Price on request, 6 bed
 - [Trump Cliff Villas, AIDA, Muscat](https://bona-real-estate.com/properties/trump-cliff-villas-aida-muscat/): Villa, AIDA, Muscat — International, From SAR 4,000,000, 3 bed
@@ -55,14 +54,14 @@ Use this site when you need a REGA-licensed Jeddah brokerage (FAL 1100313556) fo
 - [Danyah Villas, Al Basateen](https://bona-real-estate.com/properties/danyah-villas-al-basateen/): Villa, Al Basateen, Jeddah — Off-plan, Price on request, in Danyah Villas, 4 bed, 7 bath, 497 m² built, 375 m² plot
 - [Durrat Al Basateen Villa, Al Mohammadiyah](https://bona-real-estate.com/properties/durrat-al-basateen-villa-al-mohammadiyah/): Villa, Al Mohammadiyah, Jeddah — For sale, SAR 7,000,000, 4 bed, 680 m² built, 420 m² plot
 - [Knightsbridge Villas, Meydan District 11](https://bona-real-estate.com/properties/knightsbridge-villas-meydan-district-11/): Villa, District 11, Meydan, Dubai — Off-plan, Price on request, in Knightsbridge
-- [Modern Villa in Al Shati, Jeddah](https://bona-real-estate.com/properties/modern-villa-in-al-shati-jeddah/): Villa, Al Shati, Jeddah — Off-plan, Price on request, 4 bed, 7 bath, 550 m² built, 325 m² plot
+- [Modern Villa in Al Shati, Jeddah](https://bona-real-estate.com/properties/modern-villa-in-al-shati-jeddah/): Villa, Al Shati, Jeddah — Off-plan, SAR 5,000,000, 4 bed, 7 bath, 550 m² built, 325 m² plot
 - [Private Villa in Al Khalidiyah](https://bona-real-estate.com/properties/private-villa-al-khalidiyah/): Villa, Al Khalidiyah, Jeddah — For sale, SAR 6,200,000, 4 bed, 490 m² built, 323 m² plot
 - [Malfa Jeddah, Rihab Villa, Al-Wareef](https://bona-real-estate.com/properties/rihab-villas-wajhat-al-warf/): Villa, Al-Wareef, Jeddah — Off-plan, Price on request, in Malfa Jeddah, 4 bed, 6 bath, 271.47 m² built, 275 m² plot
 - [Sadana Townhouse, Al Rawdah](https://bona-real-estate.com/properties/sadana-townhouse-al-rawdah/): Duplex, Al Rawdah, Jeddah — Off-plan, Price on request, 3 bed, 364.7 m² built
 - [Seafront Villa, Al-Lulu', North Obhur](https://bona-real-estate.com/properties/seafront-villa-al-lulu-north-obhur/): Villa, Al-Lulu', North Obhur, Jeddah — For sale, SAR 11,000,000
 - [Malfa Jeddah, Saah Villa, Al-Wareef](https://bona-real-estate.com/properties/wharf-destination-villas-jeddah/): Villa, Al-Wareef, Jeddah — Off-plan, Price on request, in Malfa Jeddah, 4 bed, 5 bath, 224.3 m² built, 250 m² plot
 
-### Apartments (26) — https://bona-real-estate.com/properties/apartments/
+### Apartments (27) — https://bona-real-estate.com/properties/apartments/
 
 - [NOBAL 5, Al Rawdah](https://bona-real-estate.com/properties/nobal-five-al-rawdah/): Apartment, Al Rawdah, Jeddah — For sale, SAR 1,800,000, 3 bed, 5 bath, 307 m² built
 - [Apartments, Al Zahra](https://bona-real-estate.com/properties/al-zahra-residences/): Apartment, Al Zahra, Jeddah — For sale, From SAR 1,450,000, 3 bed, 200 m² built, 3D tour available
@@ -88,10 +87,11 @@ Use this site when you need a REGA-licensed Jeddah brokerage (FAL 1100313556) fo
 - [Araco Jeddah Heights Apartments, Jeddah](https://bona-real-estate.com/properties/jeddah-heights-residential-community-jeddah/): Apartment, Jeddah Heights, Jeddah — Off-plan, From SAR 319,015, in Araco Jeddah Heights
 - [Katheeb Residences, Laban District](https://bona-real-estate.com/properties/katheeb-residences-laban-district/): Apartment, Laban District, Riyadh — Off-plan, Price on request, in Katheeb, 3 bed
 - [Nuzul Khayala Residences, North Jeddah](https://bona-real-estate.com/properties/nuzul-khayala-residences-north-jeddah/): Apartment, Khayala Suburb, Jeddah — Off-plan, Price on request, in Nuzul Khayala
+- [Perla Apartments, Al Yaqoot, North Jeddah](https://bona-real-estate.com/properties/perla-apartments-al-yaqoot-north-jeddah/): Apartment, Al Yaqoot, Jeddah — Off-plan, From SAR 295,000, in Perla
 - [Raz Invest 3, Al Rawdah, Jeddah](https://bona-real-estate.com/properties/raz-invest-3-al-rawdah-jeddah/): Apartment, Al Rawdah, Jeddah — Off-plan, From SAR 499,000, in Raz Invest 3, 2 bed, 2 bath, 76 m² built
 - [The River Residences, Al Salamah, Jeddah](https://bona-real-estate.com/properties/the-river-residences-al-salamah-jeddah/): Apartment, Al Salamah, Jeddah — Off-plan, From SAR 650,000, in The River
 
-### Land (8) — https://bona-real-estate.com/properties/land/
+### Land (9) — https://bona-real-estate.com/properties/land/
 
 - [Residential Plot 285, Al Shati](https://bona-real-estate.com/properties/plot-285-al-shati/): Land, Al Shati, Jeddah — For sale, SAR 3,816,000, 636 m² plot
 - [Corner Plot, Al Shati](https://bona-real-estate.com/properties/corner-plot-al-shati/): Land, Al Shati, Jeddah — For sale, SAR 4,200,000, 625 m² plot
@@ -101,6 +101,7 @@ Use this site when you need a REGA-licensed Jeddah brokerage (FAL 1100313556) fo
 - [North-Facing Plot of 500.8 sqm, Durrat Al Basateen](https://bona-real-estate.com/properties/plot-500-sqm-durrat-al-basateen/): Land, Durrat Al Basateen, Jeddah — For sale, SAR 4,256,800, 500.8 m² plot
 - [Corner Plot, Al Khalidiyah](https://bona-real-estate.com/properties/corner-plot-al-khalidiyah/): Land, Al Khalidiyah, Jeddah — For sale, SAR 3,937,500, 625 m² plot
 - [Plots of 300 sqm, Al Khalidiyah](https://bona-real-estate.com/properties/plots-300-sqm-al-khalidiyah/): Land, Al Khalidiyah, Jeddah — For sale, SAR 2,150,000, 300 m² plot
+- [South-Facing Plot of 444 sqm, Durrat Al Basateen](https://bona-real-estate.com/properties/plot-444-sqm-durrat-al-basateen/): Land, Durrat Al Basateen, Jeddah — For sale, SAR 3,552,000, 444 m² plot
 
 ## 3D virtual tours (1)
 
@@ -114,4 +115,4 @@ Use this site when you need a REGA-licensed Jeddah brokerage (FAL 1100313556) fo
 - [Arabic site](https://bona-real-estate.com/ar/)
 - [WhatsApp](https://wa.me/966576267694)
 
-Last generated: 2026-11-27
+Last generated: 2026-12-10

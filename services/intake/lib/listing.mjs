@@ -8,6 +8,7 @@ import {
   LOCAL_LISTING_SRC, LOCAL_LISTING_THUMB, modelsProblems, subsidisedPriceProblems, videoEntryProblems, withdrawnAdvertising, withdrawnNotice,
 } from '../../../scripts/curate/rules.mjs';
 import { isFigure } from './model-prices.mjs';
+import { recordFor } from '../../../src/lib/units-summary.mjs';
 
 export const INBOX_DIR = path.join('scripts', 'curate', 'inbox');
 export const INDEX_FILE = '_index.json';
@@ -507,6 +508,26 @@ export function enrichMetaFor(repo, id) {
   return { enrich: { id: l.id, slug: l.slug, existing: l } };
 }
 
+/** The developer unit sheet(s) the site publishes ("Units and prices", src/components/ProjectDetails.astro). */
+export const UNITS_FILE = path.join('src', 'data', 'units.json');
+
+/**
+ * Is `id` priced by a developer unit sheet in `repo` (src/data/units.json — today Darco, BONA-W014, curated by the
+ * owner)? Then the sheet's table is the listing's price list, and `--enrich` never writes a unit-model price beside
+ * it (enrichHeadline `unitsSheet`; the page shows no model prices either, UnitModels.astro). The same test as the
+ * page: a record with that `listingId`. No file: false. A file that is not JSON refuses the run, because it may name
+ * this listing.
+ */
+export function unitsSheetFor(repo, id) {
+  const file = path.join(repo, UNITS_FILE);
+  if (!fs.existsSync(file)) return false;
+  let data;
+  try { data = JSON.parse(fs.readFileSync(file, 'utf8')); } catch (e) {
+    throw new Error(`src/data/units.json is not valid JSON (${e.message}) — nothing was touched`);
+  }
+  return recordFor(data, id) !== null;
+}
+
 const hasEnrichment = (k, v) => (k === 'models' ? Array.isArray(v) && v.length > 0 : hasItems(v));
 
 /**
@@ -545,6 +566,9 @@ const sakani = (p, other) => (isFigure(p?.subsidisedAmount)
  * kept a confirmed price). In order:
  *   - the owner set the price by WhatsApp (`_intake.edits` has 'price'): his price stays and the
  *     models lose theirs — the same rule as a caption price or a later `price <id>`;
+ *   - `unitsSheet` (the caller's finding, unitsSheetFor: a developer unit sheet in src/data/units.json prices the
+ *     listing): the price stays and the models lose theirs — the page prints the sheet's prices, and a brochure
+ *     figure (or "On request") beside them would contradict it (Darco, BONA-W014);
  *   - `currencyMismatch` (the caller's finding, pipeline.mjs: the reading's model prices are in another
  *     currency than the listing's, or in one the reading did not establish — model-prices.mjs
  *     modelPriceCurrency): the price stays and the models lose theirs — the site prints every model
@@ -559,13 +583,14 @@ const sakani = (p, other) => (isFigure(p?.subsidisedAmount)
  *     not — what the validator requires of a headline taken from models); otherwise REFUSED with both
  *     figures, and nothing changes.
  * @returns {{price:object, dropModelPrices:boolean, refuse:string|null,
- *            decision:'owner-price'|'currency-mismatch'|'unit'|'single-property'|'no-model-prices'|'adopted'|'kept'|'refused'}}
+ *            decision:'owner-price'|'units-sheet'|'currency-mismatch'|'unit'|'single-property'|'no-model-prices'|'adopted'|'kept'|'refused'}}
  */
-export function enrichHeadline(existing, models, alignedPrice, { currencyMismatch = false } = {}) {
+export function enrichHeadline(existing, models, alignedPrice, { currencyMismatch = false, unitsSheet = false } = {}) {
   const current = existing?.price ?? null;
   const keep = (decision, dropModelPrices = false) => ({ price: current, dropModelPrices, refuse: null, decision });
   const edits = existing?._intake?.edits;
   if (Array.isArray(edits) && edits.includes('price')) return keep('owner-price', true);
+  if (unitsSheet) return keep('units-sheet', true);
   if (currencyMismatch) return keep('currency-mismatch', true);
   if (existing?.unit !== null && existing?.unit !== undefined) return keep('unit');
   const priced = (Array.isArray(models) ? models : []).some((m) => isFigure(m?.price));

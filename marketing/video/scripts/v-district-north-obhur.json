@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "id": "v-district-north-obhur",
+  "kind": "district-guide",
+  "listingId": null,
+  "title": {
+    "ar": "دليل الأحياء · أبحر الشمالية",
+    "en": "District guide · North Obhur"
+  },
+  "voice": {
+    "engine": "elevenlabs",
+    "voiceName": "Ali",
+    "voiceId": "MI88rOZjXbH22N8KHXUo",
+    "model": "eleven_multilingual_v2"
+  },
+  "lines": [
+    {
+      "ar": "دليل بونا السريع: أبحر الشمالية.",
+      "en": "Bona's quick guide: North Obhur.",
+      "sources": [
+        {
+          "ref": "scripts/social/lib/editorial.mjs#DISTRICT_NOTES.obhur",
+          "quote": "أبحر الشمالية"
+        }
+      ]
+    },
+    {
+      "ar": "هي الساحل شمال جدة: خِيران ومراسٍ ومجمعات على الماء.",
+      "en": "The coast north of Jeddah: creeks, marinas and communities on the water.",
+      "sources": [
+        {
+          "ref": "scripts/social/lib/editorial.mjs#DISTRICT_NOTES.obhur",
+          "quote": "الساحل شمال جدة، خِيران ومراسٍ ومجمعات على الماء"
+        }
+      ]
+    },
+    {
+      "ar": "ابدأ بمسارك اليومي، وقارن الوصول والخدمات.",
+      "en": "Start with your daily route and compare access and services.",
+      "sources": [
+        {
+          "ref": "scripts/social/make-approval-packages.mjs#northCopy",
+          "quote": "ابدأ بمسارك اليومي"
+        },
+        {
+          "ref": "scripts/social/make-approval-packages.mjs#northCopy",
+          "quote": "قارن الوصول والخدمات"
+        }
+      ]
+    },
+    {
+      "ar": "عاين الموقع أكثر من مرة، وفي أوقات مختلفة.",
+      "en": "Visit more than once, at different times.",
+      "sources": [
+        {
+          "ref": "scripts/social/make-approval-packages.mjs#northCopy",
+          "quote": "عاين الموقع أكثر من مرة"
+        }
+      ]
+    },
+    {
+      "ar": "وتحقّق من معنى «إطلالة بحرية»: اسأل عمّا قد يُبنى أمامها.",
+      "en": "Check what \"sea view\" means: ask what may be built in front of it.",
+      "sources": [
+        {
+          "ref": "scripts/social/make-approval-packages.mjs#northCopy",
+          "quote": "تحقّق من معنى «إطلالة بحرية»"
+        },
+        {
+          "ref": "scripts/social/make-approval-packages.mjs#northCopy",
+          "quote": "اسأل عمّا قد يُبنى أمامها"
+        }
+      ]
+    }
+  ],
+  "background": [
+    {
+      "kind": "brand",
+      "palette": "north"
+    }
+  ],
+  "caption": {
+    "ar": "دليل بونا السريع لأبحر الشمالية: ابدأ بمسارك اليومي، عاين الموقع أكثر من مرة، وتحقّق من معنى «إطلالة بحرية» قبل أن تقرر.",
+    "en": "Bona's quick guide to North Obhur: start with your daily route, visit more than once, and check what \"sea view\" means before you decide.",
+    "sources": [
+      {
+        "ref": "scripts/social/make-approval-packages.mjs#northCopy",
+        "quote": "عاين الموقع أكثر من مرة"
+      }
+    ],
+    "hashtags": [
+      "#بونا",
+      "#عقارات_جدة",
+      "#جدة",
+      "#أبحر_الشمالية"
+    ]
+  }
+}
