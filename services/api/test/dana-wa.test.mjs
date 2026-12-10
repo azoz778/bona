@@ -255,6 +255,13 @@ test('answerFrom, a brain chat: a home the reply is not about is never linked un
   const named = run([...searched('t8', [B, A]), { role: 'agent', content: `${A.title.en} has 2 bedrooms.` }]);
   assert.equal(named.links, 1, 'the home it names is linked');
   assert.ok(named.text.endsWith(url(A)));
+  // One home's title inside another's ("… apartment" in "… apartment — corner"): only the one the reply names.
+  const pair = inventory.all().flatMap((a) => inventory.all().filter((b) => a !== b && b.title.en !== a.title.en && b.title.en.includes(a.title.en)).map((b) => [a, b]))[0];
+  assert.ok(pair, 'the catalogue still has such a pair');
+  const [short, long] = pair;
+  const longOnly = run([...searched('t9', [short, long]), { role: 'agent', content: `${long.title.en} is available.` }]);
+  assert.deepEqual([longOnly.links, longOnly.text.endsWith(url(long))], [1, true]);
+  assert.equal(run([...searched('t10', [short, long]), { role: 'agent', content: `${long.title.en}, or ${short.title.en}.` }]).links, 2);
   // A link that is not a home's (a map, another page) leaves the one home found as it was.
   assert.equal(run([...searched('t6', [B]), { role: 'agent', content: 'See https://maps.google.com/?q=1,2' }]).links, 1);
 });

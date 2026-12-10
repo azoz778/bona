@@ -405,14 +405,27 @@ const HOME_LINK_RE = /https?:\/\/[^\s/]+\/(?:ar\/)?properties\/[a-z0-9]/i;
  */
 function cardsAbout(body, found, read) {
   if (HOME_LINK_RE.test(body)) return [];
-  const only = found.length === 1 && !read.size;
-  return found.filter((c) => only || read.has(String(c?.id ?? '').toUpperCase()) || names(body, c));
+  if (found.length === 1 && !read.size) return found;
+  const hit = named(body, found);
+  return found.filter((c) => hit.has(c) || read.has(String(c?.id ?? '').toUpperCase()));
 }
 
-/** Whether a reply names a home: its id, or its title in either language. */
-function names(body, card) {
-  const b = body.toLowerCase();
-  return [card?.id, card?.title?.en, card?.title?.ar].some((x) => typeof x === 'string' && x.trim() !== '' && b.includes(x.trim().toLowerCase()));
+/** The cards whose home the reply names, by id or title. A title inside a longer matched one is not its own mention
+ *  ("Building 113 — 4-bedroom apartment" within "… — corner"), unless the reply also has it apart from that one. */
+function named(body, cards) {
+  const left = { text: body.toLowerCase() };
+  const keys = cards.flatMap((c) => [c?.id, c?.title?.en, c?.title?.ar].filter((x) => typeof x === 'string' && x.trim() !== '')
+    .map((x) => ({ c, key: x.trim().toLowerCase() }))).sort((x, y) => y.key.length - x.key.length || (x.key < y.key ? -1 : x.key > y.key ? 1 : 0));
+  const hit = new Set();
+  for (let i = 0; i < keys.length;) {
+    const { key } = keys[i];
+    const same = [];
+    while (i < keys.length && keys[i].key === key) same.push(keys[i++].c);
+    if (!left.text.includes(key)) continue;
+    same.forEach((c) => hit.add(c));
+    left.text = left.text.replaceAll(key, ' ');
+  }
+  return hit;
 }
 
 /** The listing ids listing_details was called for, upper case. */
