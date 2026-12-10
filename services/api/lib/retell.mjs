@@ -124,7 +124,8 @@ export function createRetellClient({ apiKey, baseUrl = RETELL_BASE, fetchImpl = 
     createWebCall: (body) => request('POST', '/v3/create-web-call', { body }),
     getCall: (callId) => request('GET', `/v2/get-call/${encodeURIComponent(callId)}`),
 
-    listAgents: () => request('GET', '/list-agents'),
+    /** One page: `{ items, has_more, pagination_key? }`. GET /list-agents is retired (400 "Legacy agent list endpoints"). */
+    listAgents: (body = {}) => request('POST', '/v2/list-agents', { body }),
     getAgent: (agentId) => request('GET', `/get-agent/${encodeURIComponent(agentId)}`),
     createAgent: (body) => request('POST', '/create-agent', { body }),
     updateAgent: (agentId, body) => request('PATCH', `/update-agent/${encodeURIComponent(agentId)}`, { body }),
@@ -157,7 +158,7 @@ export function createRetellClient({ apiKey, baseUrl = RETELL_BASE, fetchImpl = 
     deleteKnowledgeBase: (kbId) => request('DELETE', `/delete-knowledge-base/${encodeURIComponent(kbId)}`),
 
     listVoices: () => request('GET', '/list-voices'),
-    async ping() { await request('GET', '/list-agents'); return { ok: true }; },
+    async ping() { await live.listAgents(); return { ok: true }; },
   };
 
   return mock ? mockClient : live;
