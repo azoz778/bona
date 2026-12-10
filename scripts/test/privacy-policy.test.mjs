@@ -33,10 +33,10 @@ const riyadhDay = (ms = Date.now()) => new Date(ms + 3 * 3_600_000).toISOString(
 const today = () => riyadhDay();
 const plusDays = (iso, n) => new Date(Date.parse(`${iso}T00:00:00Z`) + n * 86_400_000).toISOString().slice(0, 10);
 // The day D1 merged, written once. Its Changes line (EN and AR) carries this date, the version dates at
-// the top of privacy.json and faq.json are on or after it, and the line stays for 30 days from it. The
-// branch carries a placeholder: at the go-live rebase this constant, both `updated` fields and both
-// Changes lines move to the merge day in one commit (PLAN §3 step 9b).
-const D1_RELEASED = '2026-11-27';
+// the top of privacy.json and faq.json are on or after it, and the line stays for 30 days from it. If
+// the go-live slips to another day, this constant, both `updated` fields and both Changes lines move to
+// that day in one commit (PLAN §3 step 9b).
+const D1_RELEASED = '2026-12-10';
 const section = (id) => policy.sections.find((s) => s.id === id);
 const body = (s, locale) => s.body[locale].join(' ');
 
