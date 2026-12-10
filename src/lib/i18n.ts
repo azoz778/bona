@@ -133,7 +133,7 @@ export const ui = {
   followOnInstagram: s('Follow the house on Instagram', 'تابع الدار على إنستغرام'),
   instagramBandText: s('New residences, walkthroughs and a little of Jeddah, most days.', 'مساكن جديدة وجولات ولمحات من جدة، في أغلب الأيام.'),
   speakWithUs: s('Speak with us', 'تحدّث معنا'),
-  contactBandText: s('WhatsApp is the fastest way to reach us. We reply personally, usually within the hour.', 'واتساب أسرع طريقة للوصول إلينا. نردّ شخصياً، وغالباً خلال ساعة.'),
+  contactBandText: s('WhatsApp is the fastest way to reach us. Bona’s AI assistant answers at any hour, and a principal follows up personally.', 'واتساب أسرع طريقة للوصول إلينا. تردّ مساعدة بونا الذكية، التي تعمل بالذكاء الاصطناعي، في أي وقت، ويتابع معك أحد شركاء الدار بنفسه.'),
 
   // Properties
   properties: s('Properties', 'العقارات'),
@@ -180,7 +180,7 @@ export const ui = {
   brochure: s('Download brochure', 'تحميل الكتيّب'),
   virtualTour: s('Virtual tour', 'جولة افتراضية'),
   enquireWhatsApp: s('Enquire on WhatsApp', 'استفسر عبر واتساب'),
-  enquiryPanelText: s('One message and a principal will come back to you personally.', 'رسالة واحدة، ويردّ عليك أحد شركاء الدار شخصياً.'),
+  enquiryPanelText: s('One message: Bona’s AI assistant answers straight away, and a principal follows up personally.', 'رسالة واحدة: تردّ مساعدة بونا الذكية، التي تعمل بالذكاء الاصطناعي، فوراً، ويتابع معك أحد شركاء الدار بنفسه.'),
   similarResidences: s('Similar residences', 'مساكن مشابهة'),
   sold: s('Sold', 'مباع'),
   reserved: s('Reserved', 'محجوز'),
@@ -364,7 +364,7 @@ export const ui = {
   faqStillAskingBody: s('If your question is about one particular home — its zone status, its deed, its payment schedule — send us the reference on WhatsApp and you will get an answer about that home, not a general one.', 'إن كان سؤالك عن منزل بعينه — وضعه النظامي، أو صكّه، أو جدول دفعاته — فأرسل لنا رقمه على واتساب لتصلك إجابة عن ذلك المنزل تحديداً، لا إجابة عامة.'),
 
   // Privacy
-  privacyMetaDesc: s('How Bona handles the personal information you share with us, on this site and on WhatsApp.', 'كيف تتعامل بونا مع المعلومات الشخصية التي تشاركها معنا، على هذا الموقع وعبر واتساب.'),
+  privacyMetaDesc: s('How Bona handles the personal information you share with us, on this site, on WhatsApp and by phone.', 'كيف تتعامل بونا مع المعلومات الشخصية التي تشاركها معنا، على هذا الموقع وعبر واتساب والهاتف.'),
   lastUpdated: s('Last updated', 'آخر تحديث'),
   onThisPage: s('On this page', 'في هذه الصفحة'),
   privacyContactTitle: s('Questions about your data', 'أسئلة حول بياناتك'),
@@ -409,7 +409,7 @@ export const ui = {
   conciergeQuickViewingMsg: s('I would like to book a viewing.', 'أرغب في حجز موعد لمعاينة عقار.'),
   conciergeQuickHumanMsg: s('I would like to speak with someone from Bona.', 'أرغب في التحدّث مع أحد من بونا.'),
   conciergeOfflineTitle: s('Bona’s assistant is resting', 'مساعدة بونا في استراحة'),
-  conciergeOfflineText: s('The concierge is not reachable at the moment. Write to us on WhatsApp and a principal will reply personally.', 'الكونسيرج غير متاح في هذه اللحظة. راسلنا عبر واتساب وسيردّ عليك أحد شركاء الدار شخصياً.'),
+  conciergeOfflineText: s('The concierge is not reachable at the moment. Write to us on WhatsApp; ask for a person there and one of us will reply.', 'الكونسيرج غير متاح في هذه اللحظة. راسلنا عبر واتساب، واطلب التحدث إلى شخص ليردّ عليك أحدنا.'),
   conciergeRetry: s('Try again', 'إعادة المحاولة'),
   conciergeAskDana: s('Ask the AI assistant', 'اسأل المساعدة الذكية'),
   conciergeAskAboutHome: s('Ask the AI assistant about this home', 'اسأل المساعدة الذكية عن هذا المنزل'),
