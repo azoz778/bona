@@ -112,6 +112,11 @@ test('search: "buy" finds every home for sale, off-plan and abroad included, rea
     const top = search(all, { kind: 'house', category: 'buy', district: 'Jeddah', query }).slice(0, 3);
     assert.ok(top.length === 3 && top.every((l) => l.category === 'buy'), query);
   }
+  // They still match: what is left of a plain request ("buy", "want") is in no home's text.
+  for (const [kind, query] of [['house', 'I want to buy a villa'], ['apartment', 'أبغى أشتري شقة'], ['apartment', 'I want a ready apartment']]) {
+    const hits = search(all, { kind, category: 'buy', query });
+    assert.ok(hits.length > 0 && hits[0].category === 'buy', query);
+  }
   // It never hides a home: "ready" is often the client's own state.
   for (const query of ['I am ready to buy a villa in Al Shati', 'أبغى فيلا في الشاطئ والمبلغ جاهز']) {
     assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ', query }).some((l) => l.id === 'BONA-W012'), query);

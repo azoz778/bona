@@ -415,7 +415,7 @@ const STATUS_RANK = { available: 0, reserved: 1, sold: 2 };
  */
 const FOR_SALE = new Set(['buy', 'off-plan', 'international']);
 const inCategory = (listing, category) => listing.category === category || (category === 'buy' && FOR_SALE.has(listing.category));
-/** Words that must not rank homes in a `buy` search. "Ready" is as often the client ("I am ready to buy") or a date
+/** Words that match a home as any other word does, but must not rank it in a `buy` search. "Ready" is as often the client ("I am ready to buy") or a date
  *  ("ready 2027"); a word for the kind already filtered on is in some homes' texts and not in others'. */
 const wordSet = (words) => new Set(words.flatMap((w) => tokenise(w)));
 const READY_WORDS = wordSet(['ready', 'جاهز', 'جاهزة']);
@@ -442,8 +442,8 @@ export function search(listings, q = {}) {
   const minPrice = parsePriceValue(q.minPrice);
   const maxPrice = parsePriceValue(q.maxPrice);
   const beds = Number.isFinite(Number(q.beds)) && q.beds !== null && q.beds !== '' ? Number(q.beds) : null;
-  const tokens = (q.query ? tokenise(q.query) : [])
-    .filter((t) => category !== 'buy' || !(READY_WORDS.has(t) || KIND_WORDS[kind ?? typeKind]?.has(t)));
+  const tokens = q.query ? tokenise(q.query) : [];
+  const ranking = category === 'buy' ? tokens.filter((t) => !READY_WORDS.has(t) && !KIND_WORDS[kind ?? typeKind]?.has(t)) : tokens;
 
   const scored = [];
   for (const l of listings) {
@@ -474,9 +474,9 @@ export function search(listings, q = {}) {
       } else score += 2;
     }
     if (tokens.length) {
-      const matched = tokens.filter((t) => hay.includes(t)).length;
-      if (!matched) continue;
-      score += matched * 2 + (matched === tokens.length ? 2 : 0);
+      if (!tokens.some((t) => hay.includes(t))) continue;
+      const matched = ranking.filter((t) => hay.includes(t)).length;
+      score += matched * 2 + (matched === ranking.length ? 2 : 0);
     }
     if (l.featured) score += 1;
     if (category === 'buy' && l.category === 'buy') score += 2; // above a featured home that is not ready
