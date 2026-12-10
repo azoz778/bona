@@ -102,6 +102,12 @@ test('search: "buy" finds every home for sale, off-plan and abroad included, rea
   assert.deepEqual(search(list, { category: 'off-plan' }).map((l) => l.id), ['X-OFF']);
   assert.deepEqual(search(list, { category: 'international' }).map((l) => l.id), ['X-ABROAD']);
   assert.deepEqual(search(list, { category: 'rent' }).map((l) => l.id), ['X-RENT']);
+  // A featured home that is not ready never passes a ready one, and "ready" keeps off-plan out.
+  assert.deepEqual(search([{ ...list[0], featured: true }, list[2]], { category: 'buy' }).map((l) => l.id), ['X-READY', 'X-OFF']);
+  for (const query of ['ready apartment', 'شقة جاهزة']) {
+    const hits = search(all, { kind: 'apartment', category: 'buy', query, limit: 20 });
+    assert.ok(hits.length > 0 && hits.every((l) => l.category === 'buy'), query);
+  }
   // The live case (10 Dec 2026): a villa to buy in Al Shati is the off-plan BONA-W012, not "nothing".
   assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ' }).some((l) => l.id === 'BONA-W012'));
 });

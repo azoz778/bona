@@ -229,14 +229,14 @@ test('answerFrom: markers and markdown gone, cards become links, request_human i
   assert.deepEqual(answerFrom(null, { inventory, siteUrl: SITE, language: 'en' }), { text: '', handover: false, links: 0 });
 });
 
-test('answerFrom: a home the reply did not point at is never linked beside the one it did', () => {
+test('answerFrom, a brain chat: a home the reply is not about is never linked under it', () => {
   const [A, B, C] = inventory.all();
   const url = (l) => inventory.card(l).url.en;
   const searched = (id, rows) => [
     { role: 'tool_call_invocation', tool_call_id: id, name: 'search_properties', arguments: JSON.stringify({ query: 'bedrooms' }) },
     { role: 'tool_call_result', tool_call_id: id, content: JSON.stringify({ count: rows.length, results: rows.map((l) => ({ id: l.id, slug: l.slug })) }) },
   ];
-  const run = (messages) => answerFrom({ messages }, { inventory, siteUrl: SITE, language: 'en' });
+  const run = (messages) => answerFrom({ messages }, { inventory, siteUrl: SITE, language: 'en', ownLinksOnly: true });
   // The live case (10 Dec 2026): "how many rooms?" about A also searched, and B was linked under A's answer.
   const own = run([...searched('t1', [B, A]), { role: 'agent', content: `It has 4 bedrooms.\n${url(A)}` }]);
   assert.equal(own.text, `It has 4 bedrooms.\n${url(A)}`, "the reply's own link stands alone");
@@ -250,7 +250,12 @@ test('answerFrom: a home the reply did not point at is never linked beside the o
   const readToo = run([details, ...searched('t5', [B, A]), { role: 'agent', content: 'It has 4 bedrooms.' }]);
   assert.equal(readToo.links, 1);
   assert.ok(readToo.text.endsWith(url(A)));
-  // A link that is not a home's (a map, another page) leaves the search cards as they were.
+  // Several homes came back, the reply has no link and names none of them: it may be about any, so none is linked.
+  assert.deepEqual(run([...searched('t7', [B, A]), { role: 'agent', content: 'It has 2 bedrooms.' }]).links, 0);
+  const named = run([...searched('t8', [B, A]), { role: 'agent', content: `${A.title.en} has 2 bedrooms.` }]);
+  assert.equal(named.links, 1, 'the home it names is linked');
+  assert.ok(named.text.endsWith(url(A)));
+  // A link that is not a home's (a map, another page) leaves the one home found as it was.
   assert.equal(run([...searched('t6', [B]), { role: 'agent', content: 'See https://maps.google.com/?q=1,2' }]).links, 1);
 });
 
@@ -1613,7 +1618,7 @@ test('T12 commit hook: afterPreSend only after preSend passes; the bubbles go te
 test('T12 links: MAX_LINKS 2; the first message has no link unless the client sent a Ref, a listing id or a URL', async () => {
   assert.equal(MAX_LINKS, 2);
   const homes = inventory.all().slice(0, 3);
-  const turnWith = () => brainReply('Here are some homes.', { tools: [{ name: 'search_properties', result: { results: homes.map((l) => ({ id: l.id, slug: l.slug })) } }] });
+  const turnWith = () => brainReply(`Here are some homes: ${homes.map((l) => l.title.en).join(', ')}.`, { tools: [{ name: 'search_properties', result: { results: homes.map((l) => ({ id: l.id, slug: l.slug })) } }] });
   const first = bh({ turns: [turnWith(), turnWith()] });
   await ask(first, 'any villas?');
   assert.equal((first.sent()[0].match(/https:\/\//g) ?? []).length, 0, 'a first message: no link');

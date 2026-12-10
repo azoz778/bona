@@ -397,6 +397,24 @@ function resultIds(messages) {
 /** A home's page in a reply's text (either language). */
 const HOME_LINK_RE = /https?:\/\/[^\s/]+\/(?:ar\/)?properties\/[a-z0-9]/i;
 
+/**
+ * The homes to link under a brain chat's reply. A search returns more than the reply is about ("how many rooms?"
+ * answered for one home, with another's link under it, 10 Dec 2026), and the prompt already has the model write
+ * the link of every home it offers. So: a reply that links a home gets no other; without a link, only a home it is
+ * clearly about: one it names, one whose details this turn read, or the only one the turn returned.
+ */
+function cardsAbout(body, found, read) {
+  if (HOME_LINK_RE.test(body)) return [];
+  const only = found.length === 1 && !read.size;
+  return found.filter((c) => only || read.has(String(c?.id ?? '').toUpperCase()) || names(body, c));
+}
+
+/** Whether a reply names a home: its id, or its title in either language. */
+function names(body, card) {
+  const b = body.toLowerCase();
+  return [card?.id, card?.title?.en, card?.title?.ar].some((x) => typeof x === 'string' && x.trim() !== '' && b.includes(x.trim().toLowerCase()));
+}
+
 /** The listing ids listing_details was called for, upper case. */
 function detailIds(messages) {
   const ids = new Set();
@@ -434,7 +452,7 @@ export function requestKind(turn) {
 }
 
 /** The completion as WhatsApp text, and whether the model asked for a person (P4-10, P4-11). */
-export function answerFrom(completion, { inventory, siteUrl, language, maxLinks = MAX_LINKS }) {
+export function answerFrom(completion, { inventory, siteUrl, language, maxLinks = MAX_LINKS, ownLinksOnly = false }) {
   const messages = Array.isArray(completion?.messages) ? completion.messages : [];
   const handover = messages.some((m) => m?.role === 'tool_call_invocation' && m?.name === HANDOVER_TOOL);
   const r = extractActions(messages, { inventory, siteUrl, maxCards: Math.max(MAX_LINKS, maxLinks) });
@@ -444,13 +462,9 @@ export function answerFrom(completion, { inventory, siteUrl, language, maxLinks 
   // Only homes a tool actually returned — never the widget's local fallback search, which
   // would link homes Dana never described.
   const returned = resultIds(messages);
-  // A search returns more than the reply is about ("how many rooms?" answered for one home, with another's link
-  // under it, 10 Dec 2026): a reply that links a home of its own gets no other, and one written after reading
-  // particular homes' details may link only those.
-  const read = detailIds(messages);
-  const cards = HOME_LINK_RE.test(body) ? [] : r.actions.filter((a) => a.type === 'show_listing').map((a) => a.listing)
-    .filter((c) => returned.has(c?.id) || returned.has(c?.slug))
-    .filter((c) => !read.size || read.has(String(c?.id ?? '').toUpperCase()));
+  const found = r.actions.filter((a) => a.type === 'show_listing').map((a) => a.listing)
+    .filter((c) => returned.has(c?.id) || returned.has(c?.slug));
+  const cards = ownLinksOnly ? cardsAbout(body, found, detailIds(messages)) : found;
   const { text, links } = withLinks(body, cards, language, { max: maxLinks });
   return { text, handover, links };
 }
@@ -1951,7 +1965,7 @@ export function createDana({
     // legacy chat keeps main's handling (up to LEGACY_MAX_LINKS cards, any message; r2 R1).
     const firstMessage = !introducedOf(lead);
     const maxLinks = !viaBrain ? LEGACY_MAX_LINKS : firstMessage ? (clientPointed(batch) ? 1 : 0) : MAX_LINKS;
-    const { text, handover: asked, links: cardLinks } = answerFrom(turn, { inventory, siteUrl, language, maxLinks });
+    const { text, handover: asked, links: cardLinks } = answerFrom(turn, { inventory, siteUrl, language, maxLinks, ownLinksOnly: viaBrain });
     if (asked) {
       const kind = requestKind(turn);
       if (STOP_KINDS.has(kind)) return stopChat(lead, language, kind, coversTs, { viaBrain });
