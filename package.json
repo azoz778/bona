@@ -11,7 +11,8 @@
     "check": "astro check",
     "test": "node --test scripts/test/*.test.mjs",
     "test:regression": "astro build && node --test test/regression-baseline.test.mjs",
-    "test:dist": "node --test test/*.test.mjs"
+    "test:dist": "node --test test/*.test.mjs",
+    "validate": "node scripts/ci/validate-baseline.mjs"
   },
   "dependencies": {
     "@astrojs/sitemap": "^3.7.4",
