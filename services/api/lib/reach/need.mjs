@@ -31,7 +31,7 @@ import { minimise } from '../brain/minimise.mjs';
 
 export const NEED_PER_RUN = 200;
 /** Part of the cache key: a change to the prompt or to the text below bumps it, and every enquiry is read again. */
-export const NEED_VERSION = 'reach-need-v1';
+export const NEED_VERSION = 'reach-need-v2';
 const INTENTS = new Set(['buy', 'invest', 'rent', 'sell', 'unknown']);
 /** Brain codes after which no later call of the run can succeed (a timeout too: 200 slow calls would take 50 min). */
 const STOP_CODES = new Set(['off', 'budget', 'quota', 'auth', 'down', 'rate', 'timeout']);
@@ -90,6 +90,78 @@ export function enquiryText(c) {
   return parts.join('\n');
 }
 
+/**
+ * A `sell` answer is believed only with words for it (11 Dec dry run: 5 of 5 "sellers" were buyers). TK's tagger tags a
+ * buyer who asked about a property advertised "for sale" as `Sell` (a `Buying` record, then a `Sell` one four minutes
+ * later at the listing's price; it adds a record every 35 min, so the five newest are often all `Sell`), and it tags a
+ * landlord `Rent` like a renter. So tags are no evidence that someone sells; the notes (or a free-text interest) must say
+ * it, as the reader's prompt asks:
+ * - SELLER_RE: a verb of selling or letting out with the person as its subject ("wants to sell", «يبيعها», «يرغب في
+ *   بيع», «لديه فيلا للبيع», "landlord"), not negated just before (NEGATION_RE), or a search for a buyer or a tenant
+ *   (SELLER_SEARCH_RE). Owning alone is no evidence (buyers own homes too); nor is "the owner", «المالك يبيع».
+ * - and nothing against it, read broadly (a wrong drop only means one person is not contacted): no buying tag
+ *   (BUY_TAG_RE), and no buying, searching or asking words in the notes (BUY_NOTE_RE: «بشراء», «يدور على», "asked
+ *   about", «مهتم», «استفسر»), once the seller's own search for a buyer or tenant is taken out.
+ * Otherwise the need is `unknown` and the person is not contacted: a doubtful seller is cheaper to miss than a buyer
+ * asked "are you still thinking of selling?". Every field is read plain first (plainText): Arabic without diacritics or
+ * tatweel, one alef, ى as ي, zero-width marks out, spaces collapsed, lower case.
+ */
+const W = '(?<!\\p{L})';
+const E = '(?!\\p{L})';
+const SEARCH_AR = '(?:يبحث|تبحث|ابحث|نبحث|يبحثون|يدور|تدور|ادور|ندور|يدورون)';
+const SELLER_SEARCH_SRC = `\\b(?:looking|searching|seeking) for (?:a |an |the )?(?:[a-z]+ )?(?:buyer|purchaser|tenant)s?\\b|\\bfind (?:a |an )?(?:[a-z]+ )?(?:buyer|purchaser|tenant)s?\\b|${W}[وف]?${SEARCH_AR} (?:عن |علي )?(?:مشتري|مستاجر)(?:ين|ون)?${E}`;
+const SELLER_SEARCH_RE = new RegExp(SELLER_SEARCH_SRC, 'gu');
+const BUY_TAG_RE = /\b(?:buy|buyer|buying|purchas\w*|off[- ]?plan)\b|شراء|مشتري(?!ات)/u;
+const BUY_NOTE_RE = new RegExp([
+  "\\b(?:buy|buyer|buyers|buying|purchase|purchasing|(?:looking|searching|hunting) for|asked (?:about|if|whether|for|to see)|inquir\\w*|enquir\\w*|interested in(?! (?:selling|letting|renting out|leasing out)))\\b",
+  '(?<!عرض )(?<!عرض ال)شراء',
+  `${W}[وف]?[لس]?(?:اشتري|يشتري|نشتري|تشتري)(?:ها|ه|هم|ون|ين|ان)?${E}`,
+  `${W}[وف]?${SEARCH_AR}${E}`,
+  `${W}[وف]?(?:مهتم|استفسر|يستفسر|استفسار|سال|يسال|تسال|سالت)\\p{L}*`,
+].join('|'), 'u');
+const SELLER_RE = new RegExp([
+  '\\b(?:wants?|wanting|plans?|planning|would like|needs?|ready|hopes?|hoping|trying|intends?|intending|looking) to (?:sell|rent out|lease out|let out|let (?:it|his [a-z]+|her [a-z]+|their [a-z]+|the [a-z]+) out)\\b',
+  '\\bselling (?:his|her|my|their|our) (?:own )?(?:villa|house|home|flat|apartment|land|plot|property|building|unit|duplex|floor)\\b',
+  '\\blandlord\\b',
+  // "Has a flat to let" at a sentence start, or with he/she/the client as subject; never "you/TK have villas for sale".
+  '(?:^|[.;,!?] ?|\\b(?:he|she|client|customer) )(?:has|owns?) (?:a |an |\\w+ )?(?:\\w+ ){0,2}(?:for rent|for sale|to let)\\b',
+  `${W}(?<!المالك )(?<!مالك )(?<!بكم )[وف]?[لس]?(?:ابيع|يبيع|نبيع|تبيع|اؤجر|يؤجر|نؤجر|تؤجر|اوجر|يوجر|نوجر)(?:ها|ه|هم)?${E}`,
+  `${W}[وف]?(?:يرغب في|يرغب ب|يريد|ينوي|يبي|يبغي|ناوي|حاب|يود) (?:ال)?(?:بيع|تاجير)${E}`,
+  `${W}[وف]?(?:عند(?:ه|ها|ي)|لدي(?:ه|ها)?) (?:\\S+ ){1,3}(?:للبيع|للايجار)${E}`,
+].join('|'), 'gu');
+/** A negation in the few words before a seller phrase ("does not want to sell", «ما يبي يبيع»). */
+const NEGATION_RE = /(?:\bnot\b|n't\b|\bnever\b|\bno longer\b|(?<!\p{L})(?:لا|ما|مو|ليس|مش|لن|لم|مب|غير)(?!\p{L}))[^.,;!?،؛]{0,24}$/u;
+
+/** A field as the checks read it (see above); '' for anything that is not a string. */
+function plainText(v) {
+  if (typeof v !== 'string') return '';
+  return v.normalize('NFKC').replace(/[ً-ٰٟـ]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ى/g, 'ي')
+    .replace(/\p{Cf}+/gu, '').replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/** True when the text says the person sells or lets out (SELLER_RE not negated, or SELLER_SEARCH_RE). */
+function saysSelling(t) {
+  if (new RegExp(SELLER_SEARCH_SRC, 'u').test(t)) return true;
+  for (const m of t.matchAll(SELLER_RE)) {
+    if (!NEGATION_RE.test(t.slice(Math.max(0, m.index - 40), m.index))) return true;
+  }
+  return false;
+}
+
+/** True when the candidate's own record supports a `sell` answer: words for it, and nothing against it (see above). */
+export function sellerBelieved(c) {
+  const tags = [c?.interest, ...(Array.isArray(c?.interests) ? c.interests.map((r) => r?.intent) : [])].map(plainText);
+  if (tags.some((t) => BUY_TAG_RE.test(t.replace(SELLER_SEARCH_RE, ' ')))) return false;
+  const words = [plainText(c?.memory), plainText(c?.interest)];
+  if (!words.some(saysSelling)) return false;
+  return !words.some((t) => BUY_NOTE_RE.test(t.replace(SELLER_SEARCH_RE, ' ')));
+}
+
+/** The need as the planner may use it: a `sell` the record does not support becomes `unknown` (the cache keeps the model's own answer). */
+function believed(need, c) {
+  return need.intent === 'sell' && !sellerBelieved(c) ? { ...need, intent: 'unknown' } : need;
+}
+
 /** The cache key of a text: sha256 of the reader's version and the text, hex. */
 export const sourceHash = (text) => createHash('sha256').update(`${NEED_VERSION}\n${text}`).digest('hex');
 
@@ -130,7 +202,7 @@ export function createNeeds({ store, brain, perRun = NEED_PER_RUN, now = Date.no
       const row = getRow.get(c.phone);
       if (row && row.src_hash === hash) {
         const cached = parseNeed(row.need);
-        if (cached) { run.hits += 1; return cached; }
+        if (cached) { run.hits += 1; return believed(cached, c); }
       }
       if (run.stopped || run.calls >= perRun) { run.capped += 1; return null; }
       run.calls += 1;
@@ -143,7 +215,7 @@ export function createNeeds({ store, brain, perRun = NEED_PER_RUN, now = Date.no
         return null;
       }
       putRow.run(c.phone, hash, JSON.stringify(need), now());
-      return need;
+      return believed(need, c);
     } catch {
       run.failed += 1;
       return null;

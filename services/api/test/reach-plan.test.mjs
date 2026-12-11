@@ -383,6 +383,21 @@ test('the note text helpers: budgets in M and K, the line clipped, no control ch
   assert.equal(budgetText({ budgetMax: 3_500_000 }), '<= 3.5M');
   assert.equal(budgetText({ budgetMin: 800_000 }), '>= 800K');
   assert.equal(budgetText({ budgetMin: 1_000_000, budgetMax: 2_000_000 }), '1M-2M');
+  // 11 Dec dry run: a 1,450,000 budget read '<= 1.5M' (rounded up past the budget). Up to three decimals now.
+  assert.equal(budgetText({ budgetMax: 1_450_000 }), '<= 1.45M');
+  assert.equal(budgetText({ budgetMax: 12_500_000 }), '<= 12.5M');
+  assert.equal(budgetText({ budgetMin: 7_150_000 }), '>= 7.15M');
+  // Codex r1 P3: never past the cap by rounding, never '1000K'.
+  assert.equal(budgetText({ budgetMax: 1_005_000 }), '<= 1.005M');
+  assert.equal(budgetText({ budgetMax: 999_999 }), '<= 999K');
+  // Codex r2 P3: a cap is rounded down and a floor up (never a wider budget than the one read).
+  assert.equal(budgetText({ budgetMax: 1_005_500 }), '<= 1.005M');
+  assert.equal(budgetText({ budgetMin: 1_005_500 }), '>= 1.006M');
+  assert.equal(budgetText({ budgetMin: 999_001 }), '>= 1M');
+  assert.equal(budgetText({ budgetMax: 999_400 }), '<= 999K');
+  // Claude r1 P3: 1,455,000 was '1.46M' (past the cap); a narrow range keeps both ends apart.
+  assert.equal(budgetText({ budgetMax: 1_455_000 }), '<= 1.455M');
+  assert.equal(budgetText({ budgetMin: 1_450_000, budgetMax: 1_454_000 }), '1.45M-1.454M');
   assert.equal(budgetText({}), '');
   const text = reachListText({ day: '2026-12-12', dry: false, rows: [{ item_no: 1, first_name: 'A\u0000‮B', intent: 'buy', need: JSON.stringify(buyer({ districts: ['x'.repeat(100)] })), best_listing: 'BONA-T01', score: 90, status: 'planned' }] });
   assert.doesNotMatch(text, /[\u0000‮]/);

@@ -31,10 +31,14 @@ export function dayLabel(day) {
   return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
 
-/** An amount in SAR as the owner reads it: 3.5M, 800K. */
-function amount(v) {
-  if (v >= 1e6) return `${(Math.round(v / 1e5) / 10).toString()}M`;
-  if (v >= 1e3) return `${Math.round(v / 1e3)}K`;
+/**
+ * An amount in SAR as the owner reads it: 3.5M, 1.45M, 1.005M, 800K (to the thousand). `round` is the direction: a cap is
+ * rounded down and a floor up, so the note never shows a budget wider than the one read (1,005,500 max is 1.005M).
+ */
+function amount(v, round = Math.round) {
+  const k = round(v / 1e3);
+  if (k >= 1000) return `${k / 1e3}M`;
+  if (v >= 1e3) return `${k}K`;
   return String(Math.round(v));
 }
 
@@ -43,9 +47,9 @@ export function budgetText(need) {
   const ok = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
   const lo = ok(need?.budgetMin) ? need.budgetMin : null;
   const hi = ok(need?.budgetMax) ? need.budgetMax : null;
-  if (lo && hi) return lo === hi ? amount(hi) : `${amount(Math.min(lo, hi))}-${amount(Math.max(lo, hi))}`;
-  if (hi) return `<= ${amount(hi)}`;
-  if (lo) return `>= ${amount(lo)}`;
+  if (lo && hi) return lo === hi ? amount(hi) : `${amount(Math.min(lo, hi), Math.ceil)}-${amount(Math.max(lo, hi), Math.floor)}`;
+  if (hi) return `<= ${amount(hi, Math.floor)}`;
+  if (lo) return `>= ${amount(lo, Math.ceil)}`;
   return '';
 }
 

@@ -7,7 +7,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { openDb } from '../lib/db.mjs';
 import { createFakeBrain } from '../lib/brain/fake.mjs';
-import { createNeeds, enquiryText, sourceHash, NEED_PER_RUN } from '../lib/reach/need.mjs';
+import { createHash } from 'node:crypto';
+import { createNeeds, enquiryText, sourceHash, sellerBelieved, NEED_PER_RUN } from '../lib/reach/need.mjs';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 12, 6, 0, 0);
@@ -56,7 +57,7 @@ test('a cache miss makes one call and stores the need; the same input again is a
 });
 
 test('a changed enquiry is a miss: one new call, and the row is replaced', async () => {
-  const other = { ...NEED, intent: 'sell', kinds: ['apartment'] };
+  const other = { ...NEED, intent: 'invest', kinds: ['apartment'] };
   const h = harness({ reachNeed: [{ need: NEED }, { need: other }] });
   await h.needs.needFor(cand(1));
   assert.deepEqual(await h.needs.needFor(cand(1, { budget: '5m' })), other);
@@ -135,4 +136,108 @@ test('Codex r2 P0: in free text every standalone 7-8 digit run is a phone, even 
   assert.match(text, /Notes \(newest first\): call me at \[phone\]; he said \[phone\] is fine/, 'a plain-digit price in free text is lost: accepted');
   // A 7-8 digit run in a budget field that does not end in 000 is still a phone.
   assert.match(enquiryText(cand(9, { budget: '55551234' })), /^Budget: \[phone\]$/m);
+});
+
+// 11 Dec dry run on real data: 5 of 5 needs read as `sell` were buyers. TK's tagger had tagged them `Sell` after a
+// `Buy`/`Buying` record (the ad said "for sale"), at the advertised price, and the reader preferred the newest record.
+const SELL = { ...NEED, intent: 'sell', kinds: ['house'], districts: [], budgetMax: 9_000_000, bedsMin: null, summary_en: 'Villa for sale, asking SAR 9M', summary_ar: 'فيلا للبيع' };
+const tagged = (i, o = {}) => cand(i, { interest: '', budget: '', location: '', memory: '', interests: [], ...o });
+const rec = (intent, o = {}) => ({ intent, type: 'villa', location: '', budget: '9000000', bedrooms: '', size: '', requirements: '', at: NOW - 160 * DAY, ...o });
+
+test('dry run 11 Dec: a `sell` answer the record does not support is unknown (not contacted): buying tags, buying or searching words, no words for selling', async () => {
+  const notBelieved = [
+    // A buying tag anywhere (the observed pattern: Buying, then Sell at the ad's price).
+    tagged(1, { interests: [rec('Sell', { type: 'apartment', budget: '1450000' }), rec('Buying', { type: 'شقة', bedrooms: '3', size: '200' })], memory: 'wants to sell' }),
+    tagged(2, { interest: 'Buying', interests: [rec('Sell'), rec('Sell')], memory: 'wants to sell' }),
+    tagged(3, { interests: [rec('Sell'), rec('BUY')], memory: 'يبي يبيعها' }),
+    tagged(4, { interest: 'Off-Plan', interests: [rec('Sell')], memory: 'Owns a villa' }),
+    // Buying or searching words in the notes (Codex r1: "buyer", doubled spaces, Arabic diacritics).
+    tagged(5, { interests: [rec('Sell')], memory: '[name] is looking for a villa in Al Khalidiyah' }),
+    tagged(6, { interests: [rec('Sell')], memory: 'Buyer interested in a villa advertised for sale' }),
+    tagged(7, { interests: [rec('Sell')], memory: 'Is looking  for a villa' }),
+    tagged(8, { interests: [rec('Sell')], memory: 'يَبْحَث عن فيلا' }),
+    tagged(9, { interests: [rec('Sell')], memory: 'يرغب في شراء فيلا ويملك شقة' }),
+    tagged(10, { interests: [rec('Sell')], memory: 'owns a flat, wants to buy a villa' }),
+    // Claude r1 P2-3: `Sell` tags only (TK adds one every 35 min) and nothing that says selling.
+    tagged(17, { interests: [rec('Sell'), rec('Sell'), rec('Sell'), rec('Sell'), rec('Sell')] }),
+    tagged(18, { interests: [rec('Sell')], memory: 'يدور على فيلا في المرجان' }),
+    tagged(19, { interests: [rec('Sell')], memory: 'استفسر عن الفيلا المعروضة للبيع' }),
+    tagged(25, { interests: [rec('Sell')], memory: 'Asked about the 9M villa in Al Murjan' }),
+    tagged(26, { interest: 'Selling', interests: [rec('Sell')] }),
+    // Round 2 (Codex r2 P1, Claude r2 P2-A/B): a buyer's note that talks about the ad's owner, «for sale», negations,
+    // attached Arabic forms, «يدور على», a partial word, a zero-width mark inside a word.
+    ...[
+      'Asked whether the owner of the villa would accept a lower price',
+      'Does not own a property and does not want to sell',
+      'يملك شقة ويدور على فيلا في المرجان',
+      'يملك شقة ومهتم بشراء فيلا',
+      'يملك شقة ويريد أن يشتريها بالتقسيط',
+      'يبحث عن مشتريات عقارية جديدة',
+      'pur\u200Bchase a villa, wants to sell his flat',
+      'العميل يملك شقة ويرغب بشراء فيلا في المرجان',
+      'مهتم بشراء الفيلا التي يبيعها المالك في المرجان',
+      'يملك شقة وجاهز للشراء',
+      'يملك شقة وسيشتري فيلا',
+      'The customer asked if you have any villas for sale in Obhur.',
+      'Ahmed asked if the owner is selling his villa below 9M',
+      'Ahmed wants to let his wife see the villa first',
+      'سأل العميل هل عندهم فلل للبيع',
+      'المالك يبيعها بتسعة ملايين',
+      'ويملك ميزانية ٩ مليون',
+      'ما يبي يبيع الحين',
+    ].map((memory, i) => tagged(40 + i, { interests: [rec('Sell'), rec('Sell'), rec('Sell')], memory })),
+  ];
+  for (const c of notBelieved) {
+    assert.equal(sellerBelieved(c), false, c.phone);
+    const h = harness({ reachNeed: [{ need: SELL }] });
+    assert.deepEqual(await h.needs.needFor(c), { ...SELL, intent: 'unknown' }, c.phone);
+    assert.equal(JSON.parse(h.rows()[0].need).intent, 'sell', 'the cache keeps the model\'s own answer');
+    // A hit is judged the same way: no call, still unknown.
+    assert.equal((await h.needs.needFor(c)).intent, 'unknown');
+    assert.equal(h.brain.reachNeedCalls.length, 1);
+  }
+});
+
+test('dry run 11 Dec: a real seller or landlord stays `sell` (words that say so; «ابيع» is not «ابي», «اشتريت» is not «اشتري»)', async () => {
+  const sellers = [
+    tagged(11, { interest: 'Selling', interests: [rec('Sell')], memory: 'Owns a villa in Obhur and wants to sell it' }),
+    tagged(12, { interests: [rec('Sell')], memory: 'عنده فيلا في أبحر ويبغى يبيعها' }),
+    tagged(13, { interests: [rec('Sell')], memory: 'أبيع شقتي في الروضة' }),
+    // Claude r1 P2-1: TK tags a landlord `Rent` like a renter; a rent tag is no evidence either way.
+    tagged(14, { interests: [rec('Rent')], memory: 'Has an apartment for rent in Al Rawdah' }),
+    tagged(15, { interests: [rec('Renting'), rec('إيجار')], memory: 'يبي يؤجر شقته في الروضة' }),
+    // Codex r1 P2 / Claude r1 P2-2: an owner's own search for a buyer or tenant, past purchases, a purchase offer.
+    tagged(20, { interests: [rec('Sell')], memory: 'Owns a villa and is looking for a buyer' }),
+    tagged(22, { interests: [rec('Sell')], memory: 'Has a flat to let and is looking for tenants' }),
+    tagged(23, { interests: [rec('Sell')], memory: 'عنده شقة مؤجرة ويبحث عن مشتري' }),
+    tagged(24, { interests: [rec('Sell')], memory: 'يدور على مستأجر لشقته' }),
+    tagged(27, { interests: [rec('Sell')], memory: 'اشتريت الأرض قبل ٣ سنوات ويبغى يبيعها' }),
+    tagged(28, { interests: [rec('Sell')], memory: 'Purchased the villa in 2015, wants to sell' }),
+    tagged(29, { interests: [rec('Sell')], memory: 'جاه عرض شراء ويبي يبيعها' }),
+    // Round 2: the formal Arabic of TK's notes, a search for a tenant with an adjective, the interest field.
+    tagged(31, { interests: [rec('Sell')], memory: 'يرغب في بيع فيلته في أبحر' }),
+    tagged(32, { interests: [rec('Sell')], memory: 'لديه شقة للإيجار في الروضة' }),
+    tagged(33, { interests: [rec('Sell')], memory: 'Has a flat to let and is looking for a new tenant' }),
+    tagged(34, { interests: [rec('Sell')], interest: 'Looking for a buyer for my villa' }),
+    tagged(35, { interests: [rec('Sell')], memory: 'Landlord with two flats in Al Rawdah' }),
+  ];
+  for (const c of sellers) {
+    assert.equal(sellerBelieved(c), true, c.phone);
+    const h = harness({ reachNeed: [{ need: SELL }] });
+    assert.deepEqual(await h.needs.needFor(c), SELL, c.phone);
+  }
+  // Only `sell` is ever changed: a buyer stays a buyer, a renter a renter.
+  const h = harness({ reachNeed: [{ need: NEED }, { need: { ...NEED, intent: 'rent' } }] });
+  assert.deepEqual(await h.needs.needFor(cand(16)), NEED);
+  assert.equal((await h.needs.needFor(tagged(30, { interests: [rec('Sell')], memory: 'يبحث عن شقة للإيجار' }))).intent, 'rent');
+});
+
+test('the reader is v2: a need cached by v1 (the prompt that preferred the newest `Sell` tag) is read again', async () => {
+  const c = cand(21);
+  const h = harness({ reachNeed: [{ need: NEED }] });
+  const v1 = createHash('sha256').update(`reach-need-v1\n${enquiryText(c)}`).digest('hex');
+  h.store.db.prepare('INSERT INTO reach_needs (tk_key, src_hash, need, created) VALUES (?, ?, ?, ?)').run(c.phone, v1, JSON.stringify({ ...NEED, intent: 'sell' }), NOW);
+  assert.deepEqual(await h.needs.needFor(c), NEED);
+  assert.equal(h.brain.reachNeedCalls.length, 1, 'a v1 row is a miss');
+  assert.equal(h.rows()[0].src_hash, sourceHash(enquiryText(c)));
 });

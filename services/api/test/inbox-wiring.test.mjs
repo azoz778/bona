@@ -2920,7 +2920,7 @@ test('T18a isolation: a check that keeps throwing is one ops.alert_failed line a
 
 test('Bona Reach wiring: the switch is off by default (the tick reads nothing); a dry run reads TK, asks Bona\'s proven instance with lids and queues its dry list; an unproven instance is a failed check and an alert', async () => {
   const tkCalls = [];
-  const tkSource = { configured: () => true, candidates: async () => { tkCalls.push(1); return [{ phone: '966500000201', tkId: 'tk-1', firstName: 'Example', language: 'ar', leadCreatedTs: T14 - 300 * DAY, lastInboundTs: T14 - 90 * DAY, interest: 'sell', budget: '', location: '', interests: [], memory: '' }]; } };
+  const tkSource = { configured: () => true, candidates: async () => { tkCalls.push(1); return [{ phone: '966500000201', tkId: 'tk-1', firstName: 'Example', language: 'ar', leadCreatedTs: T14 - 300 * DAY, lastInboundTs: T14 - 90 * DAY, interest: 'sell', budget: '', location: '', interests: [], memory: 'Owns a villa in Obhur and wants to sell it' }]; } };
   const SELL = { intent: 'sell', kinds: ['house'], districts: ['Obhur'], city: 'Jeddah', budgetMin: null, budgetMax: null, bedsMin: null, summary_en: 'Selling a villa', summary_ar: 'بيع فيلا' };
   const h = rig14({ tkSource, brain: createFakeBrain({ reachNeed: [{ need: SELL }] }) });
   try {
