@@ -7,6 +7,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
 import { createApp } from '../index.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
@@ -1299,7 +1301,16 @@ test('application enquiry wiring sends one mocked private Telegram alert after d
  });
 });
 
-test('the form acknowledgement deadline: the server waits (form note + Telegram abort) fit inside the browser’s wait, with room to spare',async()=>{
+// The VPS runs this suite (deploy.sh) in a sparse checkout of services/ and src/data only, with no website source: the
+// next test, which reads it, is skipped there, by name. Anywhere else (the PC, a worktree, CI) a missing
+// src/lib/enquiry-client.mjs still fails it. Sparse is git's own word (core.sparseCheckout true): a pattern file left by
+// `git sparse-checkout disable` is not enough (Codex, PR 139 r2), and a checkout git cannot read counts as not sparse.
+const REPO_ROOT=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'../../..');
+function isSparseCheckout(root){
+ try{return execFileSync('git',['-C',root,'config','--bool','core.sparseCheckout'],{encoding:'utf8',stdio:['ignore','pipe','ignore'],timeout:10_000}).trim()==='true';}catch{return false;}
+}
+const NO_WEBSITE_SRC=isSparseCheckout(REPO_ROOT)&&!fs.existsSync(path.join(REPO_ROOT,'src/lib/enquiry-client.mjs'));
+test('the form acknowledgement deadline: the server waits (form note + Telegram abort) fit inside the browser’s wait, with room to spare',{skip:NO_WEBSITE_SRC?'sparse checkout with no website source (the VPS: services/ and src/data only)':false},async()=>{
  const {FORM_NOTIFY_WAIT_MS}=await import('../lib/owner-notes.mjs');
  const {TELEGRAM_TIMEOUT_MS}=await import('../lib/telegram-handoff.mjs');
  const {ENQUIRY_TIMEOUT_MS}=await import('../../../src/lib/enquiry-client.mjs');
