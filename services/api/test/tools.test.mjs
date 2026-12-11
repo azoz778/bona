@@ -6,7 +6,7 @@ import path from 'node:path';
 import { inspect, isDeepStrictEqual } from 'node:util';
 import { createToolHandlers, tokenMatches, extractToken, conversationId, conversationLocale, toolArgs, leadKey, HANDOVER_TOOL, TOOL_NAMES, FULL_UNIT_ROW_SOURCES, UNITS_NOTE, UNITS_NOT_PUBLISHED_NOTE, BLOCKED_BROCHURES, BROCHURE_HEAD_MS, BROCHURE_CACHE_MS, BROCHURE_MAX_BYTES, BROCHURE_FAIL_CACHE_MS, HANDOVER_KINDS, WA_ONLY_TOOLS, PDF_PER_CHAT_MS, PDF_PROMISE_MS } from '../lib/tools.mjs';
 import { saveNeeds as realSaveNeeds } from '../lib/lead-tasks.mjs';
-import { createInventory, readInventoryFile, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
+import { createInventory, kindOf, readInventoryFile, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { createUnits, WORKTREE_UNITS } from '../lib/units.mjs';
 import { createPublishedUnits } from '../lib/published-units.mjs';
 import { parseCatalogue } from '../lib/published-listings.mjs';
@@ -1344,6 +1344,34 @@ test('the WhatsApp tool note does not offer the number on the brain path; the co
       const web = JSON.parse(await h.tools.run('search_properties', { chat: { chat_id: 'web', metadata }, args: { district: 'Atlantis' } }));
       assert.ok(web.note.includes(`WhatsApp ${site.whatsapp.display}`), web.note);
     }
+  } finally { h.cleanup(); }
+});
+
+test('website chat (bona-web, in-process): words that match no home widen to the rest of the request, with an honest note; other routes keep their no-match note (owner 11 Dec 2026)', async () => {
+  const h = harness();
+  try {
+    const ask = (metadata, args, opts) => h.tools.run('search_properties', { chat: { chat_id: 'web:w1', metadata }, args }, opts).then(JSON.parse);
+    const web = await ask({ source: 'bona-web' }, { query: 'zzqx qqvv' }, { inProcess: true });
+    assert.equal(web.count, 5);
+    assert.equal(web.exact, false);
+    assert.match(web.note, /not an exact match/i);
+    assert.match(web.note, /never estimate/i);
+    // The rest of the request still holds: only the words are dropped.
+    const flats = await ask({ source: 'bona-web' }, { query: 'zzqx qqvv', kind: 'apartment' }, { inProcess: true });
+    assert.ok(flats.count > 0 && flats.results.every((r) => kindOf(h.deps.inventory.find(r.id)) === 'apartment'), JSON.stringify(flats.results.map((r) => r.type)));
+    // Nothing fits the rest either: the honest no-match note, as before.
+    const none = await ask({ source: 'bona-web' }, { query: 'zzqx', district: 'Atlantis' }, { inProcess: true });
+    assert.equal(none.count, 0);
+    assert.equal(none.exact, undefined);
+    // An exact hit is unchanged: no flag.
+    const hit = await ask({ source: 'bona-web' }, { query: 'villa in Al Khalidiyah' }, { inProcess: true });
+    assert.ok(hit.count > 0);
+    assert.equal(hit.exact, undefined);
+    // Every other caller keeps today's answer: the HTTP route and the WhatsApp brain.
+    const http = await ask({ source: 'bona-web' }, { query: 'zzqx qqvv' });
+    assert.equal(http.count, 0);
+    const wa = await h.tools.run('search_properties', { chat: { chat_id: 'wa:x', metadata: { source: 'bona-whatsapp', lead_id: B4_LEAD } }, args: { query: 'zzqx qqvv' } }, { inProcess: true }).then(JSON.parse);
+    assert.equal(wa.count, 0);
   } finally { h.cleanup(); }
 });
 

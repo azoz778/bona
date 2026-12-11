@@ -242,7 +242,18 @@ export function createToolHandlers({
   const recentLeads = new Map();
 
   async function search_properties(args, ctx) {
-    const listings = inventory.search({ ...normaliseSearchArgs(args), limit: 5 });
+    const wanted = normaliseSearchArgs(args);
+    let listings = inventory.search({ ...wanted, limit: 5 });
+    // The website chat (T28, the brain's in-process route) only: words that match no home are dropped and the rest of the
+    // request is searched again (owner 11 Dec 2026: the website bot "doesn't have information about any of the
+    // properties" — a general question as free text emptied the whole portfolio). The rows say they are not an exact
+    // match; nothing that fits the rest either keeps the no-match note. Every other caller keeps today's answer.
+    let exact = true;
+    if (!listings.length && wanted.query !== undefined && ctx.inProcess === true && (ctx.attr?.source ?? null) === WEB_SOURCE) {
+      const { query: _words, ...rest } = wanted;
+      listings = inventory.search({ ...rest, limit: 5 });
+      exact = listings.length === 0;
+    }
     // Today's row for every caller on the HTTP route (the concierge, the legacy WhatsApp agent, the phone line);
     // the brain's in-process route gets the brochure flag and the pin too (PR-B4), except the website chat (T28),
     // which keeps the concierge's row: no pin can reach the website model. A held brochure is no brochure to the
@@ -254,6 +265,14 @@ export function createToolHandlers({
     // Only the brain's in-process WhatsApp route gets the new note: the legacy Retell WhatsApp agent's sessions say
     // source bona-whatsapp too (dana-wa.mjs), and every HTTP caller keeps main's note byte for byte (strict inert).
     const onWhatsApp = ctx.inProcess === true && (ctx.attr?.source ?? null) === WA_SOURCE;
+    if (!exact) {
+      return {
+        count: results.length,
+        exact: false,
+        results,
+        note: 'Not an exact match: no home in Bona inventory has the words of this request, so these are other available homes that fit the rest of it. Say so in one short clause, offer them, and ask one question to narrow the search. Quote these prices exactly; never estimate.',
+      };
+    }
     return {
       count: results.length,
       results,

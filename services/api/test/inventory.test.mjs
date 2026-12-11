@@ -75,6 +75,21 @@ test('search: English free text finds the right district', () => {
   assert.ok(hits.length <= 5, 'default limit is 5');
 });
 
+test('search: words that name no home (what, homes, properties, real estate, بيت, عقارات) do not empty the portfolio (owner 11 Dec 2026)', () => {
+  // A visitor's general question used to reach search as free text; a word no listing holds ("what", "homes", "properties")
+  // left 0 or 1 home of the whole portfolio, and the website chat answered that Bona had nothing.
+  for (const q of ['what do you have', 'what homes do you have', 'show me your properties', 'listings', 'real estate',
+    'any properties available now', 'tell me about your luxury homes', 'I want to buy a home', 'investment', 'وش المتوفر', 'ايش العقارات المتوفرة', 'بيت', 'ابغى اشتري بيت']) {
+    assert.deepEqual(tokenise(q), [], q);
+    assert.equal(search(all, { query: q }).length, 5, q);
+  }
+  // A listing id typed in the question finds that home; the brand name alone names none.
+  assert.equal(search(all, { query: 'Is BONA-W010 about 1,250 square feet? What is the price?' })[0].id, 'BONA-W010');
+  assert.deepEqual(tokenise('what does Bona have, بونا'), ['does']);
+  // A word that does name something still narrows the search.
+  assert.equal(search(all, { query: 'what villas do you have in Al Khalidiyah' })[0].location.district.en, 'Al Khalidiyah');
+});
+
 test('search: Arabic free text finds the right district', () => {
   const hits = search(all, { query: 'شقة في النزهة' });
   assert.ok(hits.length > 0);

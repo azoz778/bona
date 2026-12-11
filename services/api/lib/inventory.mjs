@@ -136,7 +136,18 @@ const STOPWORDS = new Set([
   'looking', 'look', 'show', 'find', 'please', 'about', 'is', 'are', 'of', 'to', 'and',
   'al', 'and', 'any', 'you', 'have', 'do', 'got', 'near',
   'في', 'من', 'على', 'عن', 'الى', 'ابغى', 'ابي', 'اريد', 'ودي', 'عندكم', 'عندك', 'لو', 'سمحت', 'ممكن', 'هل', 'ال',
-]);
+  // Words of a general question that name no home (owner 11 Dec 2026): "what homes do you have", "real estate", "بيت",
+  // "ايش العقارات المتوفرة". As free text each one left 0 or 1 home of the whole portfolio, because a query word must
+  // appear in a listing. Arabic as normalise() folds it (ة -> ه).
+  'what', 'whats', 'which', 'there', 'your', 'our', 'some', 'anything', 'something', 'available', 'now', 'currently',
+  'today', 'tell', 'see', 'can', 'get', 'options', 'offers', 'best', 'luxury', 'property', 'properties', 'listing',
+  'listings', 'home', 'homes', 'real', 'estate', 'buy', 'buying', 'purchase', 'invest', 'investment', 'investing',
+  'وش', 'ايش', 'شو', 'ماذا', 'متوفر', 'متوفره', 'المتوفر', 'المتوفره', 'متاح', 'متاحه', 'المتاح', 'المتاحه', 'حاليا',
+  'الحين', 'الان', 'عقار', 'عقارات', 'العقار', 'العقارات', 'بيت', 'بيوت', 'البيت', 'اشتري', 'شراء', 'للشراء',
+  // The brand names no home (every id starts with it, and the haystack now holds the id).
+  'bona', 'بونا',
+  // Folded as the tokens are: 'ابغى', 'على', 'الى' never matched a token ('ابغي', 'علي', 'الي') before this.
+].map((w) => normalise(w)));
 
 /** Query tokens worth matching on. Drops stopwords and 1–2 character noise. */
 export function tokenise(query) {
@@ -386,6 +397,8 @@ export function exactListing(listings, ref) {
 
 function haystack(listing) {
   const parts = [
+    // The id (BONA-W010 folds to "bona w010"): a client who types it finds that home (owner 11 Dec 2026).
+    listing.id,
     listing.title?.en, listing.title?.ar,
     listing.location?.district?.en, listing.location?.district?.ar,
     listing.location?.city?.en, listing.location?.city?.ar,

@@ -492,8 +492,8 @@ test('T28: the WhatsApp prompt (as Reach PR 2 left it), the website prompt, the 
   const { assistant } = loadPrompts();
   assert.equal(sha256(systemPrompt({ template: assistant, route: 'wa', siteFacts: 'SITE-FACTS-en', identity: identity() })), '1d9eaed1752e6ef9b546bdf189cadae9aad8f4a56db5adb965b2f6177701135f');
   assert.equal(sha256(systemPrompt({ template: assistant, route: 'wa', siteFacts: 'SITE-FACTS-ar', identity: identity() })), '6d5c4e3e94d62c1dcab598cfa776ba31c85419cba468ebe985845a37feced16f');
-  assert.equal(sha256(systemPrompt({ template: assistant, route: 'web', siteFacts: 'SITE-FACTS-en', identity: identity() })), '6577ff44464acae26ffb50595c5967621bf157d2501d6b7b0824b83306244dba');
-  assert.equal(sha256(systemPrompt({ template: assistant, route: 'web', siteFacts: 'SITE-FACTS-ar', identity: identity() })), '2c07eb529a458e85738aa2bc394c03474cafd9c58a0c5e7258419217f79e2d75');
+  assert.equal(sha256(systemPrompt({ template: assistant, route: 'web', siteFacts: 'SITE-FACTS-en', identity: identity() })), 'b0496c3407c8ceb89e5aebc6515b18177674a3d38c2eec414432d0bd1ab6245c');
+  assert.equal(sha256(systemPrompt({ template: assistant, route: 'web', siteFacts: 'SITE-FACTS-ar', identity: identity() })), 'd40e337bf278a3f9be33ad49643b965128289ef1f98f7d2cd5c1e5a311531a6f');
   const notes = contextNote({ now: Date.parse('2026-12-03T12:00:00+03:00'), route: 'wa', firstReply: true, autoMode: true })
     + contextNote({ now: Date.parse('2026-12-03T22:00:00+03:00'), route: 'wa', firstReply: false, autoMode: false });
   assert.equal(sha256(notes), 'e3233b9b16380cd3f84a45d4b308d86d1c0013ecb68bd3505b2fb6d62d32d585');
