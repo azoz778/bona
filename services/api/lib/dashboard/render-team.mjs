@@ -172,10 +172,11 @@ const GO_LIVE = [
  * off), the same fail-closed reading as the three switches before it. `ops` is the injected
  * `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
  */
-export function teamPage({ me, users = [], never = [], sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaConfigured = false, danaTests = 0, fundsOut = null, brainOut = null, switches = {}, ops = {}, ok = null, error = null }) {
+export function teamPage({ me, users = [], never = [], sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, reachSeen = '', fundsOut = null, brainOut = null, switches = {}, ops = {}, ok = null, error = null }) {
   // Fails closed like the setting itself: only a real `true` from team.repliesEnabled() is on.
   const repliesOn = repliesEnabled === true;
   const danaOn = danaEnabled === true;
+  const reachOn = reachEnabled === true;
   const tests = Number.isInteger(danaTests) && danaTests > 0 ? danaTests : 0;
   const flash = knownError(error)
     ? `<div class="err">${esc(messageFor(error))}</div>`
@@ -247,6 +248,14 @@ ${post('/v1/admin/settings', sendingEnabled ? 'Turn sending off' : 'Turn sending
     ? "On. Everyone on the team can answer Bona inbox chats from the dashboard; the reply goes from Bona's WhatsApp number (while sending above is on)."
     : 'Off. Nobody can send a client a message from the dashboard yet; the team can still read the inbox, and login codes still go.'}</p>
 ${post('/v1/admin/settings', repliesOn ? 'Turn replies off' : 'Turn replies on', { inbox_replies: repliesOn ? '0' : '1' })}
+
+<h2 style="margin-top:28px">Bona Reach: old TK leads</h2>
+<p class="sub">${reachOn
+    ? 'On. Saturday to Thursday from 08:30 (at once if you turn it on later, until 17:00), a list of up to 10 old TK leads comes to your WhatsApp: people whose needs fit Bona’s listings, and owners who want to sell or let. Two hours after that list reaches you, Bona’s number sends each of them one message, between 10:30 and 19:30, unless you write #dana reach stop (all of today) or #dana reach skip with their list numbers (for example #dana reach skip 3 7). Nobody is written to twice. Turning it off holds the messages not sent yet; turned on again the same day, the rest of that day’s list goes out.'
+    : reachPaused === true
+      ? 'Paused by the system for safety (a WhatsApp alert says why). No list is planned and nothing is sent until you turn it on again.'
+      : 'Off. No daily list is planned and no old TK lead is written to.'}</p>
+${post('/v1/admin/settings', reachOn ? 'Turn Bona Reach off' : 'Turn Bona Reach on', { reach_enabled: reachOn ? '0' : '1', reach_seen: typeof reachSeen === 'string' ? reachSeen : '' })}
 
 <h2 style="margin-top:28px">The AI assistant on WhatsApp</h2>
 <p class="sub">${danaOn

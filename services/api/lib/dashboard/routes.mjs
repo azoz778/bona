@@ -945,6 +945,11 @@ export function createDashboardRoutes({
       danaEnabled: team.danaEnabled(),
       danaConfigured: Boolean(app?.dana?.configured),
       danaTests: inbox ? inbox.countDanaTests() : 0,
+      // Bona Reach (old TK leads, lib/reach/): its switch, and whether the system paused it.
+      reachEnabled: team.reachEnabled(),
+      reachPaused: team.reachPausedBySystem(),
+      // The stamp the Reach form carries back ('' when unreadable: the post is then refused as stale).
+      reachSeen: (() => { try { return team.reachStamp(); } catch { return ''; } })(),
       // Since when Retell has refused Dana for lack of credit (2026-10-05 R2): the red banner.
       fundsOut: fundsOutSince(team),
       // Since when the AI service has not answered (the `brain_out` marker): its own banner.
@@ -1256,7 +1261,7 @@ export function createDashboardRoutes({
    * (`brain_out`, `owner_summary_day`, `mail_from_ok`, …) are not here, so the form can never
    * set one; code and, later, their own audited actions do.
    */
-  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', ...GO_LIVE_SWITCHES];
+  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES];
 
   function saveSetting(ctx) {
     const { fields, me } = ctx;
@@ -1274,7 +1279,28 @@ export function createDashboardRoutes({
       // have defeated that check by handing it only ever '0' or '1' to approve.
       const value = asText(fields[key]);
       const before = team.getSetting(key);
-      const after = team.setSetting(key, value, { by: me.user_id });
+      let after = before;
+      if (key === 'reach_enabled') {
+        // Bona Reach (lib/reach/) sends to clients, so its switch changes only on the word of a page that showed it as it
+        // is now (PR 138 reviews r1-r2):
+        // - the form carries the switch's stamp as the page drew it (`reach_seen`, team.reachStamp). A post whose stamp
+        //   is no longer the row's comes from a page drawn before the last change (another tab, the form sent again after
+        //   the system paused Reach, a `#dana reach` command since). When the switch already holds what it asks (a double
+        //   tap, a retried post) it is answered as saved; otherwise it changes nothing and is refused (reach_changed), and
+        //   the page shows the state now. So a system pause is undone only by an owner who saw it.
+        // - Only a real change writes, and it stamps `updated` at its own time like every Team-page switch: a post that
+        //   changes nothing never moves the order of the owner's words, so a `#dana reach on|off` keeps its place.
+        // - A repeat writes no `updated` either: Reach reads it as the owner's last resume (lib/reach/send.mjs counts the
+        //   failures and declines that pause it from then), as a repeated `#dana reach on` leaves it.
+        let seen = null;
+        try { seen = team.reachStamp(); } catch { seen = null; }
+        if (before !== value) {
+          if (seen === null || asText(fields.reach_seen) !== seen) throw new TeamError('reach_changed');
+          after = team.setSetting(key, value, { by: me.user_id });
+        }
+      } else {
+        after = team.setSetting(key, value, { by: me.user_id });
+      }
       audit?.record({ userId: me.user_id, action: 'setting', target: key, meta: { value } });
       if (after !== before) changed = [key, after];
     }, 'setting');

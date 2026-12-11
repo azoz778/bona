@@ -113,6 +113,35 @@ test('the AI assistant switch: off by default with the way to test it on one cha
   assert.match(bare, /The AI assistant is not set up for WhatsApp yet, so nothing would be sent either way\./);
 });
 
+test('the Bona Reach switch: off by default, on with what it does, and a system pause said as such', () => {
+  const off = teamPage({ me: OWNER, users: [OWNER] });
+  assert.match(off, /<h2[^>]*>Bona Reach: old TK leads<\/h2>/);
+  assert.match(off, /Off\. No daily list is planned and no old TK lead is written to\./);
+  assert.match(off, /name="reach_enabled" value="1"/);
+  assert.match(off, /Turn Bona Reach on/);
+  assert.doesNotMatch(off, /name="reach_enabled" value="0"/);
+  const on = teamPage({ me: OWNER, users: [OWNER], reachEnabled: true });
+  assert.match(on, /On\. Saturday to Thursday from 08:30 \(at once if you turn it on later, until 17:00\), a list of up to 10 old TK leads/);
+  assert.match(on, /#dana reach stop/);
+  assert.match(on, /#dana reach skip 3 7/);
+  assert.match(on, /Nobody is written to twice\./);
+  assert.match(on, /name="reach_enabled" value="0"/);
+  assert.match(on, /Turn Bona Reach off/);
+  assert.doesNotMatch(on, /name="reach_enabled" value="1"/);
+  assert.match(teamPage({ me: OWNER, users: [OWNER], reachEnabled: 'yes' }), /name="reach_enabled" value="1"/, 'only a real true counts as on');
+  // The form carries the stamp the page was drawn with, and nothing else when there is none.
+  assert.match(teamPage({ me: OWNER, users: [OWNER], reachSeen: '1797000000123' }), /name="reach_enabled" value="1"><input type="hidden" name="reach_seen" value="1797000000123">/);
+  assert.match(off, /name="reach_seen" value=""/);
+  assert.match(teamPage({ me: OWNER, users: [OWNER], reachSeen: 5 }), /name="reach_seen" value=""/, 'only text is carried');
+  const paused = teamPage({ me: OWNER, users: [OWNER], reachEnabled: false, reachPaused: true });
+  assert.match(paused, /Paused by the system for safety/);
+  assert.match(paused, /name="reach_enabled" value="1"/);
+  assert.doesNotMatch(paused, /Off\. No daily list/);
+  // On wins over a stale pause flag: the page never says paused while the switch is on.
+  assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER], reachEnabled: true, reachPaused: true }), /Paused by the system/);
+  assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER], reachPaused: 'yes' }), /Paused by the system/, 'only a real true is a pause');
+});
+
 test('the assistant copy is nameless and true on either engine: no personal name, no provider, no viewing promise', () => {
   // DESIGN §4.1 and brain/DESIGN-brain.md: clients see "Bona's AI assistant", never a name.
   // The same copy must hold while a chat is on the Retell agent and once it is on the AI

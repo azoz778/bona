@@ -442,6 +442,22 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
   /** Bona Reach plans its daily list (lib/reach/index.mjs); a dry run (`#dana reach dry`) needs no switch. */
   const reachEnabled = () => isOn('reach_enabled');
   /**
+   * The `reach_enabled` row's `updated` (ms) as text, '0' when it was never written. The Team page's Bona Reach form
+   * carries it, and a post that would change the switch with a stamp that is no longer the row's is refused
+   * (lib/dashboard/routes.mjs: a stale page, or one sent again after a system pause, must not switch it). Throws when it cannot be read.
+   */
+  const reachStamp = () => String(Number(prep('SELECT updated FROM settings WHERE key = ?').get('reach_enabled')?.updated ?? 0) || 0);
+  /**
+   * True while Bona Reach is off because the system paused it (lib/reach/send.mjs writes '0' by 'system'), not because
+   * an owner turned it off: the Team page says so. Fails closed to false (no row, another writer, an unreadable row).
+   */
+  const reachPausedBySystem = () => {
+    try {
+      const row = prep('SELECT value, updated_by FROM settings WHERE key = ?').get('reach_enabled');
+      return row?.value === '0' && row?.updated_by === 'system';
+    } catch { return false; }
+  };
+  /**
    * Since when the AI service has not answered (ms), or null while it is fine: the `brain_out`
    * marker. A value that is not a safe whole number a clock can show reads as null, so the
    * Team page never claims an outage "since —" from junk.
@@ -457,7 +473,7 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     addNever, removeNever, listNever, isExcludedPhone, exceptLid,
     getSetting, setSetting, setSettingWith, addBrainSpend, sendingEnabled, repliesEnabled, danaEnabled,
     isOn, ownInboxEnabled, ownerAsClientEnabled, calendarBookingEnabled, ownerNotesEnabled, emailRepliesEnabled,
-    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, brainOutSince,
+    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, reachPausedBySystem, reachStamp, brainOutSince,
   };
 }
 

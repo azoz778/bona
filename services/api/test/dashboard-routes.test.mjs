@@ -1532,6 +1532,84 @@ test('the owner flips every go-live switch from the Team page; each write is aud
   });
 });
 
+test('the Bona Reach switch: owner-only, flipped and audited from the Team page, a stale page changes nothing, a system pause shown', async () => {
+  const calls = [];
+  await withTeamRoutes(async ({ db, team, audit, owner, postForm, login, get }) => {
+    const seenOn = (html) => /name="reach_enabled" value="[01]"><input type="hidden" name="reach_seen" value="(\d*)">/.exec(html)?.[1];
+    const page = async (cookie) => (await get('/dashboard/team', { cookie })).text();
+    const row = () => db.db.prepare("SELECT value, updated, updated_by FROM settings WHERE key = 'reach_enabled'").get();
+    const staff = await login('0500000001');
+    const refused = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: '0' }, { cookie: staff });
+    assert.equal(refused.status, 403);
+    assert.equal(team.getSetting('reach_enabled'), '0', 'ships off, and a staff member cannot turn it on');
+
+    const cookie = await login(OWNER_PHONE);
+    const first = await page(cookie);
+    assert.match(first, /name="reach_enabled" value="1"/);
+    assert.equal(seenOn(first), '0', 'never written: the stamp is 0');
+    const on = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: seenOn(first) }, { cookie });
+    assert.equal(on.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(team.reachEnabled(), true);
+    const audited = audit.recent(1)[0];
+    assert.deepEqual([audited.user_id, audited.action, audited.target, audited.meta], [owner.user_id, 'setting', 'reach_enabled', { value: '1' }]);
+    const second = await page(cookie);
+    assert.match(second, /name="reach_enabled" value="0"/);
+    assert.equal(seenOn(second), team.reachStamp());
+
+    // The same form sent again (a double tap, a retried post): the switch already holds it, so it is answered as saved
+    // and writes nothing, not even the resume time.
+    const stampAfterOn = row().updated;
+    const again = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: seenOn(first) }, { cookie });
+    assert.equal(again.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.deepEqual([row().value, row().updated], ['1', stampAfterOn]);
+    // A repeat with the current stamp (only a hand-made post) is the same, and audited like any repeat.
+    db.db.prepare("UPDATE settings SET updated = 1000 WHERE key = 'reach_enabled'").run();
+    const audits = audit.recent(500).length;
+    const repeat = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: '1000' }, { cookie });
+    assert.equal(repeat.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(row().updated, 1000, 'the resume time stays');
+    assert.equal(audit.recent(500).length, audits + 1);
+
+    // An old page that would change it is refused and changes nothing; the page then says why.
+    const stale = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: seenOn(second) }, { cookie });
+    assert.equal(stale.headers.get('location'), '/dashboard/team?error=reach_changed');
+    assert.deepEqual([row().value, row().updated], ['1', 1000]);
+    assert.match(await (await get('/dashboard/team?error=reach_changed', { cookie })).text(), /Bona Reach changed since this page was opened/);
+
+    // The system's pause (lib/reach/send.mjs) is shown as one; a form drawn before it cannot undo it, a fresh one can.
+    const before = await page(cookie);
+    team.setSetting('reach_enabled', '0', { by: 'system' });
+    db.db.prepare("UPDATE settings SET updated = updated + 1 WHERE key = 'reach_enabled'").run(); // a later instant, whatever the clock
+    const pausedHtml = await page(cookie);
+    assert.match(pausedHtml, /Paused by the system for safety/);
+    assert.match(pausedHtml, /name="reach_enabled" value="1"/);
+    const replay = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: seenOn(first) }, { cookie });
+    assert.equal(replay.headers.get('location'), '/dashboard/team?error=reach_changed', 'the original "on" sent again does not resume');
+    assert.equal(team.reachPausedBySystem(), true);
+    const offFromOld = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: seenOn(before) }, { cookie });
+    assert.equal(offFromOld.headers.get('location'), '/dashboard/team?ok=setting', 'already off: saved, nothing written');
+    assert.equal(team.reachPausedBySystem(), true);
+    const resume = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: seenOn(pausedHtml) }, { cookie });
+    assert.equal(resume.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(team.reachEnabled(), true);
+    assert.equal(row().updated_by, owner.user_id);
+    const off = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: seenOn(await page(cookie)) }, { cookie });
+    assert.equal(off.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(team.reachEnabled(), false);
+    assert.equal(team.reachPausedBySystem(), false, 'an owner off is not a pause');
+    assert.match(await page(cookie), /Off\. No daily list is planned/);
+    const bad = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: 'on', reach_seen: team.reachStamp() }, { cookie });
+    assert.equal(bad.headers.get('location'), '/dashboard/team?error=bad_setting_value');
+    const none = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1' }, { cookie });
+    assert.equal(none.headers.get('location'), '/dashboard/team?error=reach_changed', 'no stamp, no change');
+    assert.equal(team.reachEnabled(), false);
+    // Nothing here ever wrote the WhatsApp commands' order marker: only a real change orders the owner's words.
+    assert.equal(team.getSetting('owner_command_ts'), '');
+    await settle();
+    assert.deepEqual(calls, [['reach_enabled', '1'], ['reach_enabled', '1'], ['reach_enabled', '0']], 'the hook hears real changes only');
+  }, { onSettingChanged: (key, value) => { calls.push([key, value]); } });
+});
+
 test('onSettingChanged gets (key, value) once per real change, never for a repeat or a refusal', async () => {
   const calls = [];
   await withTeamRoutes(async ({ postForm, login }) => {
