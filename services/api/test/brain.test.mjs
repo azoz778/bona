@@ -2541,3 +2541,78 @@ test('brain_spend stop: the payload the brain sends gives the spend-stop note in
     assert.doesNotMatch(sent.at(-1) ?? '', /check-in level/, which);
   }
 });
+
+/* ---------------- Bona Reach: the need of an old TK enquiry (lib/reach/need.mjs) ---------------- */
+
+function promptDirWithReach(text = 'Read the enquiry. Answer JSON only.') {
+  const dir = fs.mkdtempSync(path.join(tmpRoot, 'prompts-'));
+  fs.copyFileSync(new URL('../prompts/assistant.md', import.meta.url), path.join(dir, 'assistant.md'));
+  if (text !== null) fs.writeFileSync(path.join(dir, 'reach-need.md'), text);
+  return dir;
+}
+const NEED_JSON = {
+  intent: 'buy', kinds: ['house'], districts: ['Al Shati'], city: 'Jeddah', budgetMin: null, budgetMax: 3500000, bedsMin: 4,
+  summary_en: 'A villa in Al Shati up to 3.5M', summary_ar: 'فيلا في الشاطئ حتى 3.5 مليون',
+};
+const ENQUIRY = { key: '966500000101', text: 'interest: villa; budget: 3.5m; location: Al Shati; call me on 0500000101 or +966 50 000 0101' };
+
+test('reachNeed: no tools, no site facts, strict json_schema with enums on the classifier model, minimised input, its own cache key', async () => {
+  const h = harness({ promptDir: promptDirWithReach(), script: [reply(JSON.stringify(NEED_JSON))] });
+  assert.deepEqual(await h.brain.reachNeed(ENQUIRY), { need: NEED_JSON });
+  const body = h.calls[0].body;
+  assert.equal(body.model, 'gpt-6.1-terra');
+  for (const k of ['tools', 'tool_choice', 'parallel_tool_calls']) assert.equal(k in body, false, k);
+  assert.equal(body.text.format.type, 'json_schema');
+  assert.equal(body.text.format.name, 'reach_need');
+  assert.equal(body.text.format.strict, true);
+  const schema = body.text.format.schema;
+  assert.equal(schema.additionalProperties, false);
+  assert.deepEqual(schema.required, ['intent', 'kinds', 'districts', 'city', 'budgetMin', 'budgetMax', 'bedsMin', 'summary_en', 'summary_ar']);
+  assert.deepEqual(schema.properties.intent.enum, ['buy', 'invest', 'rent', 'sell', 'unknown']);
+  assert.deepEqual(schema.properties.kinds.items.enum, ['house', 'apartment', 'land', 'building']);
+  assert.equal(body.store, false);
+  assert.equal(body.prompt_cache_key, 'bona-reach-need-v1');
+  assert.equal(body.instructions, 'Read the enquiry. Answer JSON only.');
+  assert.deepEqual(body.input.map((m) => m.role), ['user']);
+  assert.equal(h.calls[0].raw.includes('SITE-FACTS'), false);
+  assert.doesNotMatch(h.calls[0].raw, /0500000101|966 50 000 0101|966500000101/, 'no phone reaches the model');
+  assert.match(body.safety_identifier, /^[0-9a-f]{32}$/);
+});
+
+test('reachNeed cleans what comes back: kinds and districts kept to the schema, numbers sane, summaries one line of 80; junk fails closed', async () => {
+  const dir = promptDirWithReach();
+  const messy = { ...NEED_JSON, kinds: ['house', 'house', 'land'], districts: ['  Al Shati ', '', 'x'.repeat(200), 'a', 'b', 'c', 'd'], city: '   ',
+    budgetMin: -5, budgetMax: 1e13, bedsMin: 40, summary_en: `two\nlines ${'e'.repeat(200)}`, summary_ar: 'ع'.repeat(200) };
+  const h = harness({ promptDir: dir, script: [reply(JSON.stringify(messy))] });
+  const { need } = await h.brain.reachNeed(ENQUIRY);
+  assert.deepEqual(need.kinds, ['house', 'land']);
+  assert.deepEqual(need.districts, ['Al Shati', 'x'.repeat(60), 'a', 'b', 'c']);
+  assert.equal(need.city, null);
+  assert.equal(need.budgetMin, null);
+  assert.equal(need.budgetMax, null);
+  assert.equal(need.bedsMin, null);
+  assert.equal(Array.from(need.summary_en).length, 80);
+  assert.doesNotMatch(need.summary_en, /\n/);
+  assert.equal(Array.from(need.summary_ar).length, 80);
+  const cases = [
+    [reply('not json'), { error: 'bad_response' }],
+    [reply(JSON.stringify({ ...NEED_JSON, intent: 'lease' })), { error: 'bad_response' }],
+    [reply(JSON.stringify({ ...NEED_JSON, kinds: 'house' })), { error: 'bad_response' }],
+    [refused('no'), { error: 'refusal' }],
+    [http(500, {}), { error: 'down' }],
+    [QUOTA, { error: 'quota' }],
+  ];
+  for (const [resp, want] of cases) {
+    const c = harness({ promptDir: dir, script: [resp, reply(JSON.stringify(NEED_JSON))] });
+    assert.deepEqual(await c.brain.reachNeed(ENQUIRY), want, JSON.stringify(want));
+    assert.equal(c.calls.length, 1, 'no backup and no retry');
+  }
+  const none = harness({ promptDir: promptDirWithReach(null) });
+  assert.equal(none.brain.configured, true, 'the reply brain does not need the reach prompt');
+  assert.deepEqual(await none.brain.reachNeed(ENQUIRY), { error: 'off' });
+  assert.equal(none.calls.length, 0);
+  const broke = harness({ promptDir: dir });
+  broke.team.setSetting('brain_usd_day', '2026-11-26:20000000');
+  assert.deepEqual(await broke.brain.reachNeed(ENQUIRY), { error: 'budget' });
+  assert.deepEqual(await harness({ promptDir: dir }).brain.reachNeed({ key: 'k', text: '   ' }), { error: 'empty' }, 'nothing to read: no call');
+});

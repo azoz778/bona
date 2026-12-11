@@ -60,7 +60,10 @@ import { createInboxStore, RETENTION_MS, CANDIDATE_KEEP_MS, DISMISSED_KEEP_MS } 
 import { createIngest } from './lib/inbox/ingest.mjs';
 import { createBackfill, JOIN_HISTORY_MS } from './lib/inbox/backfill.mjs';
 import { loggableName, loggableCode } from './lib/inbox/loggable.mjs';
-import { bareJid } from './lib/evolution.mjs';
+import { bareJid, whatsappNumbers } from './lib/evolution.mjs';
+import { createReach } from './lib/reach/index.mjs';
+import { createTkSource } from './lib/reach/tk-source.mjs';
+import { createNeeds } from './lib/reach/need.mjs';
 import { createPusher, vapidKeys, VAPID_SUBJECT_RE } from './lib/push.mjs';
 import { createAlerts } from './lib/alerts.mjs';
 import { createDana } from './lib/dana-wa.mjs';
@@ -133,13 +136,15 @@ const HEALTH_ERROR_CODES = new Set(['auth', 'forbidden', 'not_found', 'timeout',
  * The workers PR-INT puts on a clock (PLAN T14): the owner notes' pass, the daily summary's minute (with
  * the calendar's 05:00 reconcile, and T18a's two alert checks, `app.opsAlerts`), the hold and backlog sweep,
  * the viewing worker, the brain's free GET /v1/models probe, and the daily upkeep. The link probe keeps its own
- * 10-minute loop (lib/wa-link.mjs).
+ * 10-minute loop (lib/wa-link.mjs). Bona Reach's planner (2026-12-11, lib/reach/index.mjs) looks once a minute
+ * whether the day's list is due; it plans at most once a Riyadh day and sends nothing (PR 1).
  */
 export const TIMERS = Object.freeze([
   ['notes', 5_000], ['summary', 60_000], ['sweep', 60_000], ['viewing', 5 * 60_000], ['brainProbe', 15 * 60_000], ['upkeep', INBOX_UPKEEP_EVERY_MS],
   // The identity watch (PR-INT r1): a link probe every 30 s until the instance is proven once (then the probe's own
   // 10-minute loop), and a wake for the chats Dana refused as `identity` meanwhile.
   ['identity', 30_000],
+  ['reach', 60_000],
 ]);
 /** The calendar's daily reconcile hour, Riyadh time (DESIGN §8.4); it also runs before the summary builds. */
 const RECONCILE_HOUR = 5;
@@ -440,6 +445,7 @@ export function createApp(options = {}) {
   const waLink = options.waLink ?? createWaLink({ env: cfg.env ?? {}, alerts, fetchImpl, now: clock, log });
   // Built lazily below and read through these references, so each module can hold the others it needs.
   let notes = null;
+  let reach = null;
   let viewing = null;
   let brain = null;
   let tools = null;
@@ -447,7 +453,8 @@ export function createApp(options = {}) {
   // The owner's test switch, the per-lead auto mode and his `#dana …` commands (DESIGN §2, §3.2, PR-A2), with the
   // store, the inbox (the switch's lifecycle), the notes (his replies), the viewing module and the brain's health.
   ownerTest = options.ownerTest ?? createOwnerTest({
-    cfg, team, wa, link: waLink, db, inbox: inboxStore, audit, notes: () => notes, viewing: () => viewing, brain: () => brain, log, now: clock,
+    cfg, team, wa, link: waLink, db, inbox: inboxStore, audit, notes: () => notes, viewing: () => viewing, brain: () => brain,
+    reach: () => reach, log, now: clock,
   });
   // Viewing bookings (DESIGN §8, PR-B1) on the shared inventory; nothing is bookable until calendar_booking and a calendar.
   viewing = options.viewing ?? createViewing({ db, cfg, team, ownerTest, inventory, fetchImpl, log, now: clock });
@@ -548,6 +555,23 @@ export function createApp(options = {}) {
   // Each subscribes by its `onPurge(leadId)` (PR-B1: the lead's booked rows to cancel_pending;
   // PR-B2: the lead's owner_notes rows). A module without one has nothing to forget.
   purgeSubscribers.push((leadId) => viewing.onPurge?.(leadId), (leadId) => notes.onPurge?.(leadId));
+  // Bona Reach (2026-12-11, PR 1: the daily list of old TK leads, planned and shown to the owner; NOTHING is sent).
+  // TK's view is read with its own file, ~/.secrets/bona-reach.env (no unit change; without it the planner alerts once
+  // a day and makes no list). The WhatsApp check asks only Bona's own instance, once it is proven Bona's (DESIGN §5.3):
+  // a shared or personal instance, or one not yet proven, is a failed check, so no list that day.
+  const reachCheck = (numbers) => {
+    if (wa.ownNumberFrom !== 'instance' || waLink.identityOk?.() !== true) {
+      return Promise.reject(Object.assign(new Error('reach: Bona\'s own instance is not proven'), { code: 'identity' }));
+    }
+    return whatsappNumbers({ baseUrl: wa.baseUrl, apiKey: wa.apiKey, instance: wa.instance, numbers, lids: true, fetchImpl });
+  };
+  reach = options.reach ?? createReach({
+    db, settings: team, inventory,
+    tkSource: options.tkSource ?? createTkSource({ env: cfg.env ?? {}, fetchImpl, now: clock }),
+    need: createNeeds({ store: db, brain, perRun: cfg.reachNeedPerRun, now: clock, log }),
+    evolution: { checkNumbers: reachCheck }, notes: () => notes, clock, log,
+    config: { ownerDigits, selfDigits },
+  });
   // The Greeting/Away alert (ingest's detector) reaches the owner only while the new automation is on (PR-INT r4,
   // strict inert): own_inbox '1', the owner's test, or dana_brain '1'. Otherwise two staff replies alike are a
   // journal line, never a new WhatsApp note.
@@ -688,7 +712,7 @@ export function createApp(options = {}) {
   const app = {
     cfg, inventory, publishedListings, store, db, retell, tools, limiters, fanout, budget, team, audit, sender,
     inboxStore, ingest, backfill, alerts, dana, funds, handoffTelegram,
-    ownerTest, notes, viewing, waLink, pacing, pushPolicy, danaCommit, mail, brain,
+    ownerTest, notes, viewing, waLink, pacing, pushPolicy, danaCommit, mail, brain, reach,
     poller: options.poller ?? null,
   };
 
@@ -1096,6 +1120,7 @@ export function createApp(options = {}) {
       return out;
     }),
     upkeep: () => app.inboxMaintenance(),
+    reach: tick('reach', () => reach.tick?.()),
   };
   let running = null;
   /**

@@ -46,6 +46,12 @@
  * reply says the test switch needs Bona's own number. `#dana live off` never touches dana_enabled: `#dana off` is the one
  * that stops the assistant (critic round 2 #10). An ignored command gets no reply.
  *
+ * Bona Reach (2026-12-11; lib/reach/index.mjs): `#dana reach on|off` is the `reach_enabled` switch, through the
+ * same path and guards as every switch. `#dana reach dry|status|stop` and `#dana reach skip 3 7` (item numbers 1-99,
+ * up to ten, spaces or commas: the one command with words of its own) only call the reach module (`deps.reach`,
+ * handed in like notes) and send back the reply it returns; no setting is written. Without the module, or when it
+ * throws, the reply says Bona Reach is not available.
+ *
  * The lifecycle: `onSettingChanged(key, value)`. The Team page's saveSetting calls it once per
  * real change (routes.mjs), and an applied command does the same. Only owner_as_client has one:
  *   - on: the owner's lead (by his phone), if there is one, is reopened (store.reopenOwnerTest,
@@ -93,9 +99,17 @@ export const COMMANDS = Object.freeze({
   'email off': { code: 'email_off', key: 'email_replies', value: '0' },
   'brain on': { code: 'brain_on', key: 'dana_brain', value: '1' },
   'brain off': { code: 'brain_off', key: 'dana_brain', value: '0' },
+  'reach on': { code: 'reach_on', key: 'reach_enabled', value: '1' },
+  'reach off': { code: 'reach_off', key: 'reach_enabled', value: '0' },
+  'reach dry': { code: 'reach_dry' },
+  'reach status': { code: 'reach_status' },
+  'reach stop': { code: 'reach_stop' },
   status: { code: 'status' },
   summary: { code: 'summary' },
 });
+/** `#dana reach skip 3 7` (Bona Reach): the words after `reach skip`, item numbers 1-99 with spaces or commas between. */
+const REACH_SKIP_RE = /^reach skip ([0-9][0-9 ,]*)$/;
+const MAX_SKIP_ITEMS = 10;
 
 /** Invisible marks a phone keyboard may slip in (bidi marks, the zero-width space, a BOM): never part of a command. */
 const INVISIBLE = /[\u200B-\u200F\u2066-\u2069\uFEFF]/g;
@@ -134,7 +148,12 @@ export function parseCommand(text) {
   const words = text.replace(INVISIBLE, '').trim().toLowerCase().split(/\s+/);
   if (words[0] !== '#dana' || words.length < 2) return null;
   const rest = words.slice(1).join(' ');
-  return Object.hasOwn(COMMANDS, rest) ? COMMANDS[rest] : null;
+  if (Object.hasOwn(COMMANDS, rest)) return COMMANDS[rest];
+  const skip = REACH_SKIP_RE.exec(rest);
+  if (!skip) return null;
+  const items = skip[1].split(/[ ,]+/).filter(Boolean);
+  if (!items.length || items.length > MAX_SKIP_ITEMS || !items.every((x) => /^[1-9][0-9]?$/.test(x))) return null;
+  return { code: 'reach_skip', items: [...new Set(items.map(Number))] };
 }
 
 const isLid = (jid) => typeof jid === 'string' && jid.endsWith('@lid');
@@ -172,13 +191,14 @@ const errCode = (err) => String(err?.code ?? err?.name ?? 'error').slice(0, 40);
  * @param {object|(() => object)} [deps.notes]    lib/owner-notes.mjs: `command(recId, text)`, `summary({ test, ts })`
  * @param {object|(() => object)} [deps.viewing]  lib/viewing.mjs: `cancelForLead(leadId)`
  * @param {object|(() => object)} [deps.brain]    lib/brain.mjs: `health()` for the status line
+ * @param {object|(() => object)} [deps.reach]    lib/reach/index.mjs: requestDry, statusText, stop, skip (each returns its reply)
  * @param {(e: object) => void} [deps.log]
  * @param {() => number} [deps.now]
  * @returns {OwnerTest}
  */
 export function createOwnerTest({
   cfg = null, team = null, wa = null, link = null, db = null, inbox = null, audit = null,
-  notes = null, viewing = null, brain = null, log = () => {}, now = () => Date.now(),
+  notes = null, viewing = null, brain = null, reach = null, log = () => {}, now = () => Date.now(),
 } = {}) {
   const w = wa ?? (cfg?.env ? waConfig(cfg.env) : null);
   const ownerDigits = () => (w ? normalisePhone(bareJid(w.ownerJid)) : null);
@@ -374,6 +394,7 @@ export function createOwnerTest({
       `Booking: ${onOff(on('calendar_booking'))}`,
       `Email replies: ${onOff(on('email_replies'))}`,
       `OpenAI for every chat: ${onOff(on('dana_brain'))}`,
+      `Bona Reach (old TK leads): ${onOff(on('reach_enabled'))}`,
       `Bona's number: ${ownNumberOk() ? 'checked ✓' : 'not checked ✗'} · WhatsApp link: ${linkUp ? '✓' : '✗'}`,
       aiLine(),
     ].join('\n');
@@ -399,6 +420,10 @@ export function createOwnerTest({
         return `${COMMAND_HEADER}\nBooking: ${onOff(value)}`;
       case 'email_replies':
         return `${COMMAND_HEADER}\nEmail replies: ${onOff(value)}`;
+      case 'reach_enabled':
+        return value
+          ? `${COMMAND_HEADER}\nBona Reach: ON. The list of old TK leads is planned Sat-Thu from 08:30 and comes to you here. Nothing is sent to anyone yet.`
+          : `${COMMAND_HEADER}\nBona Reach: OFF. No daily list is planned.`;
       default:
         // dana_brain: the chats outside test and live mode move from Retell to OpenAI (DESIGN §5.1).
         return value
@@ -431,6 +456,22 @@ export function createOwnerTest({
     }
   }
 
+  /** `#dana reach dry|status|stop|skip …`: the reach module does it and words the reply. */
+  function reachCommand(rec, c) {
+    const r = use(reach);
+    let text = null;
+    try {
+      if (c.code === 'reach_dry') text = r?.requestDry?.();
+      else if (c.code === 'reach_status') text = r?.statusText?.();
+      else if (c.code === 'reach_stop') text = r?.stop?.();
+      else if (c.code === 'reach_skip') text = r?.skip?.(c.items);
+    } catch (err) {
+      say({ level: 'error', evt: 'owner_test.reach_failed', cmd: c.code, error: errCode(err) });
+      text = null;
+    }
+    reply(rec, typeof text === 'string' && text.trim() ? text : `${COMMAND_HEADER}\nBona Reach: not available.`);
+  }
+
   const markSeen = (rec) => {
     try { db.waSeenAdd(rec.id, rec.ts); } catch { /* the poller marks a consumed record too */ }
   };
@@ -459,6 +500,7 @@ export function createOwnerTest({
       markSeen(rec);
       say({ evt: 'owner_test.command', cmd: c.code });
       if (c.code === 'status') reply(rec, statusText());
+      else if (c.code.startsWith('reach_')) reachCommand(rec, c);
       else summaryCommand(rec);
       return true;
     }

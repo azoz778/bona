@@ -15,9 +15,10 @@
  *                                 wins over bona-services.env; NOT in deploy/vps/lib.sh
  *                                 SECRET_FILES, so sync-secrets.sh never overwrites it.
  *
- * Two files are deliberately NOT here: `bona-brain.env` (the AI key) and `bona-mail.env` (the
- * mailbox password). Each is read only by the module that needs it, so neither key ever sits
- * in `cfg.env`, which every tool handler sees.
+ * Three files are deliberately NOT here: `bona-brain.env` (the AI key), `bona-mail.env` (the
+ * mailbox password) and `bona-reach.env` (Bona Reach's read token for TK's lead view,
+ * lib/reach/tk-source.mjs). Each is read only by the module that needs it, so no such key ever
+ * sits in `cfg.env`, which every tool handler sees.
  *
  * Values are never logged. `process.env` always wins over a file so systemd
  * (`EnvironmentFile=`) and one-off overrides stay authoritative.

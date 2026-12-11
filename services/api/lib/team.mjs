@@ -25,7 +25,8 @@ export const ROLES = ['owner', 'staff'];
  * nothing a client or the owner sees: `own_inbox` (every chat on Bona's own number joins
  * the inbox), `owner_as_client` (the owner's test switch), `calendar_booking`,
  * `email_replies` and `dana_brain` (legacy chats move from the Retell agent to the AI
- * service) ship '0'; `owner_notes` and `owner_mail_copy` ship '1' because they only
+ * service) ship '0', and so does `reach_enabled` (Bona Reach, 2026-12-11: the daily list of
+ * old TK leads, lib/reach/index.mjs; its owner commands are `#dana reach on|off`); `owner_notes` and `owner_mail_copy` ship '1' because they only
  * gate queues that do not exist until their own tasks land. The markers below them are
  * code state, never buttons: `owner_summary_day` (the daily summary's day), `mail_cursor`
  * and `mail_since` (the mail poller), `mail_from_ok` (the reply sender checked),
@@ -43,6 +44,7 @@ export const ROLES = ['owner', 'staff'];
 export const SETTINGS_DEFAULTS = {
   sending_enabled: '1', inbox_replies: '0', dana_enabled: '0', retell_funds_out: '', retell_funds_alerted: '',
   own_inbox: '0', owner_as_client: '0', calendar_booking: '0', owner_notes: '1', email_replies: '0', owner_mail_copy: '1', dana_brain: '0',
+  reach_enabled: '0',
   owner_summary_day: '', mail_cursor: '', mail_since: '', mail_from_ok: '', dana_month_alerted: '',
   brain_out: '', brain_usd_day: '', brain_usd_month: '', brain_month_alerted: '', owner_command_ts: '', greeting_seen: '',
 };
@@ -76,6 +78,7 @@ export const SETTINGS_ALLOWED = {
   retell_funds_out: INSTANT, retell_funds_alerted: INSTANT,
   own_inbox: SWITCH, owner_as_client: SWITCH, calendar_booking: SWITCH, owner_notes: SWITCH,
   email_replies: SWITCH, owner_mail_copy: SWITCH, dana_brain: SWITCH,
+  reach_enabled: SWITCH,
   owner_summary_day: new RegExp(`^(?:|${DAY})$`),
   // A JMAP Email state string: opaque, so any visible ASCII, but never a blank or a control.
   mail_cursor: /^[\x21-\x7e]{0,256}$/,
@@ -85,7 +88,7 @@ export const SETTINGS_ALLOWED = {
   brain_month_alerted: new RegExp(`^(?:|${MONTH}(?::(?:80|100))?)$`),
   brain_usd_day: new RegExp(`^(?:|${DAY}:${COUNT})$`),
   brain_usd_month: new RegExp(`^(?:|${MONTH}:${COUNT})$`),
-  // `<switch>:<ms>` pairs, comma-separated, one per switch a command has set (six today).
+  // `<switch>:<ms>` pairs, comma-separated, one per switch a command has set (seven today, reach_enabled the seventh).
   owner_command_ts: /^(?:|[a-z_]{1,32}:\d{1,16}(?:,[a-z_]{1,32}:\d{1,16}){0,15})$/,
   // 16 + 11 base64url characters (two truncated SHA-256 hashes) and a time, at most 500 marks (ingest's GREETING_MARKS).
   greeting_seen: new RegExp(`^(?:|${GREETING_MARK}(?:,${GREETING_MARK}){0,499})$`),
@@ -436,6 +439,8 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
   const emailRepliesEnabled = () => isOn('email_replies');
   const ownerMailCopyEnabled = () => isOn('owner_mail_copy');
   const danaBrainEnabled = () => isOn('dana_brain');
+  /** Bona Reach plans its daily list (lib/reach/index.mjs); a dry run (`#dana reach dry`) needs no switch. */
+  const reachEnabled = () => isOn('reach_enabled');
   /**
    * Since when the AI service has not answered (ms), or null while it is fine: the `brain_out`
    * marker. A value that is not a safe whole number a clock can show reads as null, so the
@@ -452,7 +457,7 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     addNever, removeNever, listNever, isExcludedPhone, exceptLid,
     getSetting, setSetting, setSettingWith, addBrainSpend, sendingEnabled, repliesEnabled, danaEnabled,
     isOn, ownInboxEnabled, ownerAsClientEnabled, calendarBookingEnabled, ownerNotesEnabled, emailRepliesEnabled,
-    ownerMailCopyEnabled, danaBrainEnabled, brainOutSince,
+    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, brainOutSince,
   };
 }
 

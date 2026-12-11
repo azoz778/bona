@@ -865,6 +865,8 @@ export async function fetchInstance({
 const PROBE_NUMBER_RE = /^\d{8,15}$/;
 /** The most numbers one probe asks about; the guard asks about one. */
 const MAX_PROBE_NUMBERS = 10;
+/** A whole `…@lid` id: digits, then @lid, nothing around them (whatsappNumbers `lids`). */
+const LID_JID_RE = /^\d{6,20}@lid$/;
 
 /**
  * Whether WhatsApp answers through the instance, for the link probe (DESIGN §5.3, G3):
@@ -883,12 +885,17 @@ const MAX_PROBE_NUMBERS = 10;
  * name Evolution adds is dropped, and nothing of the answer goes on an error (it echoes the
  * number). A non-array answer is a `bad_response` error.
  *
- * @param {{ baseUrl: string, apiKey: string, instance: string, numbers: string[],
+ * `lids: true` (Bona Reach, lib/reach/index.mjs) adds `lid` to each entry: the `…@lid` id WhatsApp
+ * answered with (the `jid`, or Evolution's `lid` field when it is one), else null. Reach keeps it so
+ * the reply of a person it wrote to is recognised however WhatsApp addresses it. Off by default, so
+ * the link probe's answer is exactly what it was.
+ *
+ * @param {{ baseUrl: string, apiKey: string, instance: string, numbers: string[], lids?: boolean,
  *           fetchImpl?: typeof globalThis.fetch, timeoutMs?: number, signal?: AbortSignal|null }} o
- * @returns {Promise<Array<{ digits: string, exists: boolean }>>}
+ * @returns {Promise<Array<{ digits: string, exists: boolean, lid?: string|null }>>}
  */
 export async function whatsappNumbers({
-  baseUrl, apiKey, instance, numbers, fetchImpl = globalThis.fetch, timeoutMs = 10_000, signal = null,
+  baseUrl, apiKey, instance, numbers, lids = false, fetchImpl = globalThis.fetch, timeoutMs = 10_000, signal = null,
 } = {}) {
   if (!baseUrl) throw new TypeError('evolution: baseUrl required');
   if (typeof instance !== 'string' || !instance) throw new TypeError('evolution: instance required');
@@ -904,8 +911,9 @@ export async function whatsappNumbers({
     body: JSON.stringify({ numbers }),
   }, `POST ${route}`, { fetchImpl, timeoutMs, signal });
   if (!Array.isArray(json)) throw probeError(`POST ${route} -> HTTP ${status} but the answer is not a list`, status, 'bad_response');
-  return json.filter(isPlainObject).map((row) => ({
-    digits: bareJid(typeof row.number === 'string' && row.number ? row.number : row.jid),
-    exists: row.exists === true,
-  }));
+  return json.filter(isPlainObject).map((row) => {
+    const out = { digits: bareJid(typeof row.number === 'string' && row.number ? row.number : row.jid), exists: row.exists === true };
+    if (lids) out.lid = [row.jid, row.lid].find((v) => typeof v === 'string' && LID_JID_RE.test(v)) ?? null;
+    return out;
+  });
 }

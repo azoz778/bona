@@ -110,6 +110,10 @@ test('BONA_WA_LINKED_AT parses an ISO instant with an offset; anything else is n
 test('BONA_DANA_TURNS_MONTH_ALERT defaults to 1500 and takes only a positive whole number', () => {
   assert.equal(cfgOf({}).danaTurnsMonthAlert, 1500);
   assert.equal(cfgOf({ BONA_DANA_TURNS_MONTH_ALERT: '2000' }).danaTurnsMonthAlert, 2000);
+  // Bona Reach: the need reads a plan may make (lib/reach/need.mjs), 200 unless set to a positive count.
+  assert.equal(cfgOf({}).reachNeedPerRun, 200);
+  assert.equal(cfgOf({ BONA_REACH_NEED_PER_RUN: '50' }).reachNeedPerRun, 50);
+  assert.equal(cfgOf({ BONA_REACH_NEED_PER_RUN: '-3' }).reachNeedPerRun, 200);
   for (const bad of ['', 'lots', '0', '-5', '1.5', '1e3', '0x10', ' ']) {
     assert.equal(cfgOf({ BONA_DANA_TURNS_MONTH_ALERT: bad }).danaTurnsMonthAlert, 1500, JSON.stringify(bad));
   }

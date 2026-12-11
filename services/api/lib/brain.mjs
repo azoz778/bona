@@ -91,7 +91,7 @@
  * brain.call {route, model, ms, code, inTok, cachedTok, outTok, reasoningTok} (the tokens the provider reported; on
  * route web they never reach the counters), brain.meter_failed {kind: 'read'|'write'},
  * brain.turn {leadId, model, backup, rounds, tools, ms, usd, code}, brain.guard {leadId, kind},
- * brain.bad_tool {name}, brain.probe {ok, code}. `turn()` and `classify()` never reject.
+ * brain.bad_tool {name}, brain.probe {ok, code}. `turn()`, `classify()` and `reachNeed()` never reject.
  */
 import path from 'node:path';
 import { loadEnvFile } from './env.mjs';
@@ -157,6 +157,39 @@ const CLASSIFY_FORMAT = Object.freeze({
   },
 });
 const CLASSES = new Set(['client', 'not_client', 'unsure']);
+
+/**
+ * Bona Reach (lib/reach/need.mjs): what an old TK enquiry asks for, as fixed fields the matcher can compare. Strict:
+ * every field is required, the intent and the kinds are enums, a value the enquiry does not give is null (or []).
+ */
+const REACH_INTENTS = Object.freeze(['buy', 'invest', 'rent', 'sell', 'unknown']);
+const REACH_KINDS = Object.freeze(['house', 'apartment', 'land', 'building']);
+const REACH_NEED_FORMAT = Object.freeze({
+  type: 'json_schema',
+  json_schema: {
+    name: 'reach_need',
+    strict: true,
+    schema: {
+      type: 'object', additionalProperties: false,
+      required: ['intent', 'kinds', 'districts', 'city', 'budgetMin', 'budgetMax', 'bedsMin', 'summary_en', 'summary_ar'],
+      properties: {
+        intent: { type: 'string', enum: [...REACH_INTENTS] },
+        kinds: { type: 'array', items: { type: 'string', enum: [...REACH_KINDS] } },
+        districts: { type: 'array', items: { type: 'string' } },
+        city: { type: ['string', 'null'] },
+        budgetMin: { type: ['number', 'null'] },
+        budgetMax: { type: ['number', 'null'] },
+        bedsMin: { type: ['integer', 'null'] },
+        summary_en: { type: 'string' },
+        summary_ar: { type: 'string' },
+      },
+    },
+  },
+});
+/** The most of an enquiry the need reader sends: TK's view already cuts each field short; this bounds the whole. */
+const REACH_INPUT_CHARS = 3000;
+/** An amount in SAR the matcher may compare: above 0, at most 10 billion (anything more is a misread). */
+const sar = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1e10 ? Math.round(v) : null);
 
 /** The key from bona-brain.env, or null: one printable token, nothing else read from the file. */
 export function readKey(file) {
@@ -1124,14 +1157,19 @@ export function createBrain(deps = {}) {
     }
   }
 
-  /* ---------------- the mail classifier (DESIGN-brain §7): no tools, no site facts, fail closed ---------------- */
-  async function classify(input = {}) {
+  /*
+   * One strict-JSON request with no tools and no site facts, on the classifier model, never retried, never on the
+   * backup: the mail classifier (DESIGN-brain §7) and Bona Reach's need reader share it. The same gates as a turn (the
+   * runaway stops, the out state, the breaker, whose half-open trial this call may be), and it fails closed: `{ value }`
+   * only for an answer `parse` accepts, else `{ error: code }`. Never rejects.
+   */
+  async function structured({ prompt, route, cacheKey, format, user, safetyId, parse }) {
     const b = state.breaker;
     let trial = null;
     let trialCode;
     let outTrial = null;
     try {
-      if (!configured || typeof prompts.classify !== 'string' || !prompts.classify.trim()) return { error: 'off' };
+      if (!configured || typeof prompt !== 'string' || !prompt.trim()) return { error: 'off' };
       if (spendGate()) return { error: 'budget' };
       const t = now();
       const outCode = outBlocked(t);
@@ -1144,14 +1182,8 @@ export function createBrain(deps = {}) {
         b.trial = trial;
       }
       outTrial = takeOutTrial(); // the out trial too, the same way
-      // Each part is masked before it is clipped, so a phone across a cut leaves no digit.
-      const masked = (v) => minimise(String(v ?? ''));
-      const user = minimise(`From: ${oneLine(masked(input.fromName), 80)} (${oneLine(masked(input.fromDomain), 120)})\nSubject: ${oneLine(masked(input.subject), 200)}\n\n${clipChars(masked(input.text ?? input.text600), 600)}`);
-      const ctx = {
-        route: 'classify', tools: [], cacheKey: 'bona-classify-v1', responseFormat: CLASSIFY_FORMAT, deadline: t + limits.callMs, outTrial, trial,
-        safetyId: typeof input.senderKey === 'string' && input.senderKey ? safetyIdentifier(`mail:${input.senderKey.toLowerCase()}`) : undefined,
-      };
-      const res = await call(models.classify, ctx, [{ role: 'system', content: prompts.classify.trim() }, { role: 'user', content: user }], undefined, null, { noRetry: true });
+      const ctx = { route, tools: [], cacheKey, responseFormat: format, deadline: t + limits.callMs, outTrial, trial, safetyId };
+      const res = await call(models.classify, ctx, [{ role: 'system', content: prompt.trim() }, { role: 'user', content: user }], undefined, null, { noRetry: true });
       trialCode = res.gated ? undefined : res.ok ? null : res.code;
       if (!res.ok) {
         if (OUT_CODES.has(res.code) && !res.gated) enterOut(res.code);
@@ -1160,15 +1192,54 @@ export function createBrain(deps = {}) {
       if (res.refusal) return { error: 'refusal' };
       let parsed = null;
       try { parsed = JSON.parse(res.text); } catch { parsed = null; }
-      if (!parsed || !CLASSES.has(parsed.class) || typeof parsed.wants !== 'string') return { error: 'bad_response' };
+      const value = parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parse(parsed) : null;
+      if (!value) return { error: 'bad_response' };
       // Only the out trial's answer ends an outage; one to a request sent before it opened proves nothing.
       if (state.outCode !== null) clearOutAfter(outTrial);
-      return { class: parsed.class, wants: oneLine(parsed.wants, 120) };
+      return { value };
     } catch {
       return { error: 'bad_response' };
     } finally {
       if (trial && b.trial === trial) endTrial(trialCode);
       freeOutTrial(outTrial);
+    }
+  }
+
+  /* ---------------- the mail classifier (DESIGN-brain §7): no tools, no site facts, fail closed ---------------- */
+  async function classify(input = {}) {
+    try {
+      // Each part is masked before it is clipped, so a phone across a cut leaves no digit.
+      const masked = (v) => minimise(String(v ?? ''));
+      const user = minimise(`From: ${oneLine(masked(input.fromName), 80)} (${oneLine(masked(input.fromDomain), 120)})\nSubject: ${oneLine(masked(input.subject), 200)}\n\n${clipChars(masked(input.text ?? input.text600), 600)}`);
+      const r = await structured({
+        prompt: prompts.classify, route: 'classify', cacheKey: 'bona-classify-v1', format: CLASSIFY_FORMAT, user,
+        safetyId: typeof input.senderKey === 'string' && input.senderKey ? safetyIdentifier(`mail:${input.senderKey.toLowerCase()}`) : undefined,
+        parse: (p) => (CLASSES.has(p.class) && typeof p.wants === 'string' ? { class: p.class, wants: oneLine(p.wants, 120) } : null),
+      });
+      return r.error ? { error: r.error } : r.value;
+    } catch {
+      return { error: 'bad_response' };
+    }
+  }
+
+  /*
+   * Bona Reach (lib/reach/need.mjs): what an old TK enquiry asks for. `text` is the enquiry with the name already
+   * taken out by the caller; every phone-like run is masked here too (minimise), before the clip. `key` (the phone)
+   * only makes the safety id. → `{ need }` (the fields cleaned to the schema: kinds and districts deduplicated and
+   * short, amounts in SAR or null, summaries one line of 80) or `{ error }`; an empty enquiry is `empty`, no call.
+   */
+  async function reachNeed(input = {}) {
+    try {
+      const text = clipChars(minimise(String(input?.text ?? '')).trim(), REACH_INPUT_CHARS);
+      if (!text) return { error: 'empty' };
+      const r = await structured({
+        prompt: prompts.reach, route: 'reach', cacheKey: 'bona-reach-need-v1', format: REACH_NEED_FORMAT, user: text,
+        safetyId: typeof input.key === 'string' && input.key ? safetyIdentifier(`reach:${input.key}`) : undefined,
+        parse: reachNeedOf,
+      });
+      return r.error ? { error: r.error } : { need: r.value };
+    } catch {
+      return { error: 'bad_response' };
     }
   }
 
@@ -1234,6 +1305,20 @@ export function createBrain(deps = {}) {
 
   return {
     get configured() { return configured; },
-    turn, classify, probe, health, ops, webAlert,
+    turn, classify, reachNeed, probe, health, ops, webAlert,
+  };
+}
+
+/** A reach need answer cleaned to the schema, or null when it is not one (an intent or kinds outside the enums). */
+function reachNeedOf(p) {
+  if (!REACH_INTENTS.includes(p.intent) || !Array.isArray(p.kinds) || !Array.isArray(p.districts)) return null;
+  const kinds = [...new Set(p.kinds.filter((k) => REACH_KINDS.includes(k)))];
+  const districts = p.districts.filter((d) => typeof d === 'string').map((d) => oneLine(d, 60)).filter(Boolean).slice(0, 5);
+  const city = typeof p.city === 'string' ? oneLine(p.city, 60) || null : null;
+  const beds = Number.isInteger(p.bedsMin) && p.bedsMin >= 1 && p.bedsMin <= 20 ? p.bedsMin : null;
+  return {
+    intent: p.intent, kinds, districts, city, budgetMin: sar(p.budgetMin), budgetMax: sar(p.budgetMax), bedsMin: beds,
+    summary_en: typeof p.summary_en === 'string' ? oneLine(p.summary_en, 80) : '',
+    summary_ar: typeof p.summary_ar === 'string' ? oneLine(p.summary_ar, 80) : '',
   };
 }

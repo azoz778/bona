@@ -44,6 +44,11 @@
  *     alerts go by web push and Kuma only, never as a WhatsApp note through another instance:
  *     they are refused here.
  *   - mail `mail:<message id>` (Track C; sender and subject read at send time from mail_seen).
+ *   - Bona Reach's daily list (lib/reach/index.mjs): kind alert, meta { alert: 'reach_list', day, dry }, key
+ *     `reach:<day>` (a real list, once a day) or `reach-dry:<day>:<ms>` (a dry run). Its text is rendered at send
+ *     time from that day's reach_contacts rows (lib/reach/note.mjs), so a skip made before it goes shows; a list
+ *     stopped or replaced before it went (the day's note_id is another note's) is dropped. A reach failure is the
+ *     alert code `reach` (meta step tk|whatsapp|plan|need and a code; a dry run's has dry 1 and a key of its own), once a Riyadh day per step.
  *   - one row that is never a note: `brain_out:cause` (kind alert, always `dropped`, no lead, no
  *     send), whose meta holds only the outage cause code the last alert('brain_out', {code})
  *     brought (quota/auth/down/budget), recorded even when that call was a duplicate or owner
@@ -105,6 +110,7 @@
 import { leadNote } from './leads.mjs';
 import { randomId } from './store.mjs';
 import { dayKey, dayStart, TZ_OFFSET_MS } from './dashboard/stats.mjs';
+import { reachListText } from './reach/note.mjs';
 import {
   renderSummary, summaryOn, SUMMARY_HEADER, DEFAULT_PUBLIC_API, oneLine, displayName, dayLabel, clockLabel, formatDuration,
 } from './daily-summary.mjs';
@@ -154,11 +160,21 @@ export const HEADERS = Object.freeze({
 });
 
 /** The alert codes a WhatsApp note may carry. */
-export const ALERT_CODES = Object.freeze(['breaker', 'greeting_away', 'turns_month', 'gcal', 'mail', 'brain_out', 'brain_spend', 'brain_bug', 'old_out_wrote', 'brain_meter']);
+export const ALERT_CODES = Object.freeze(['breaker', 'greeting_away', 'turns_month', 'gcal', 'mail', 'brain_out', 'brain_spend', 'brain_bug', 'old_out_wrote', 'brain_meter', 'reach']);
 /** Never by WhatsApp: the link is down, or the instance may not be Bona's (DESIGN §5.3, §7.2). */
 const PUSH_ONLY_ALERTS = new Set(['link_down', 'identity']);
 /** The only upstream error codes a note prints (DESIGN §5.4's enum): never upstream text. */
 const ERROR_CODES = new Set(['auth', 'forbidden', 'not_found', 'timeout', 'quota', 'network', 'bad_response']);
+/** The codes a Bona Reach failure note prints: lib/reach/tk-source.mjs TkSourceError, the brain's enum (step need), or `error`. */
+const REACH_CODES = new Set(['not_configured', 'http', 'network', 'timeout', 'bad_response', 'too_many', 'error',
+  'quota', 'auth', 'rate', 'down', 'refusal', 'guard', 'budget', 'off']);
+/** What a Bona Reach failure could not do, per step: [the real day's words, a dry run's words]. */
+const REACH_STEPS = Object.freeze({
+  tk: ["read TK's lead list", "read TK's lead list"],
+  whatsapp: ["check today's numbers on WhatsApp", 'check the numbers on WhatsApp'],
+  plan: ["make today's list", 'make the list'],
+  need: ['read the old enquiries', 'read the old enquiries'],
+});
 const BRAIN_OUT = Object.freeze({
   quota: "OpenAI credit ran out. Lisa's voice and the Bona phone line use the same balance and are affected too. Top up at platform.openai.com.",
   auth: 'OpenAI refused the Bona key (auth). Clients get a holding line and are handed to you until it is fixed.',
@@ -660,6 +676,14 @@ function createLedgerNotes({
       // The website chat (T28 fix round 3): a spend counter holds a value that is not a counter.
       case 'brain_meter': return 'The AI spend counter holds a value that cannot be read. The website chat stays offline (visitors get the WhatsApp button) until the counter is fixed.';
       case 'old_out_wrote': return 'A chat you marked Not a client before the move wrote to Bona; the AI does not answer it.';
+      case 'reach': {
+        const why = REACH_CODES.has(meta.code) ? ` (code: ${meta.code})` : '';
+        const [real, dry] = REACH_STEPS[meta.step] ?? REACH_STEPS.tk;
+        // A dry run is the owner's own test: it is not tried again, so it never says it will be.
+        return meta.dry === 1
+          ? `Bona Reach dry run: could not ${dry}${why}. No dry list.`
+          : `Bona Reach could not ${real}${why}. No list today; it tries again tomorrow.`;
+      }
       default: return null;
     }
   }
@@ -711,6 +735,20 @@ function createLedgerNotes({
     return { text: clipUnits(lines.join('\n'), MAX_NOTE_CHARS), folded, drop, ...(brainOut ? { meta } : {}) };
   }
 
+  /**
+   * Bona Reach's daily list, drawn from the day's rows as it goes (lib/reach/note.mjs). Dropped (null) when the day
+   * no longer carries this note: stopped, or replaced by a later plan (its note_id is another note's).
+   */
+  function renderReachList(r) {
+    const day = String(r.meta.day ?? '');
+    const dry = r.meta.dry === 1;
+    const d = prep('SELECT status, dry, note_id FROM reach_days WHERE day = ?').get(day);
+    if (!d || d.note_id !== r.note_id || (d.dry === 1) !== dry || !['planned', 'noted'].includes(d.status)) return null;
+    const rows = prep(`SELECT item_no, first_name, intent, need, best_listing, score, status FROM reach_contacts
+                       WHERE plan_day = ? AND item_no IS NOT NULL AND status IN ('planned','skipped') ORDER BY item_no`).all(day);
+    return { text: clipUnits(`${HEADERS.alert}\n${reachListText({ day, dry, rows })}`, MAX_NOTE_CHARS) };
+  }
+
   function renderMail(r) {
     const what = MAIL_WHAT[r.meta.what] ?? MAIL_WHAT.possible_client;
     let seen = null;
@@ -741,7 +779,7 @@ function createLedgerNotes({
       case 'handover': return isBrainHandover(r) ? null : renderHandover(r);
       case 'booking': return renderBooking(r);
       case 'stopped': return renderStopped(r);
-      case 'alert': return renderAlert(r, queued);
+      case 'alert': return r.meta.alert === 'reach_list' ? renderReachList(r) : renderAlert(r, queued);
       case 'mail': return renderMail(r);
       case 'command': return renderCommand(r);
       case 'summary': return renderSummaryRow(r, t);
@@ -1182,6 +1220,15 @@ function createLedgerNotes({
       }
       return answer(r);
     }
+    if (c === 'reach') {
+      // A real day: once a Riyadh day per step (the planner makes no list after a failure and tries again the next
+      // day). A dry run: its own key per run (Claude r1 P3), so a failed test never uses up the real day's alert.
+      out.step = Object.hasOwn(REACH_STEPS, m.step) ? m.step : 'tk';
+      if (REACH_CODES.has(m.code)) out.code = m.code;
+      if (m.dry === true) out.dry = 1;
+      const key = out.dry ? `al:reach-dry:${out.step}:${t}` : `al:reach:${out.step}:${dayKey(t, off)}`;
+      return answer(enqueue({ kind: 'alert', key, due: t, meta: out }));
+    }
     if (c === 'gcal' || c === 'mail') { if (ERROR_CODES.has(m.code)) out.code = m.code; }
     let level = '';
     if (c === 'brain_spend') { out.level = ['80', '100', 'stop'].includes(String(m.level)) ? String(m.level) : '80'; level = `:${out.level}`; }
@@ -1204,6 +1251,20 @@ function createLedgerNotes({
     const r = enqueue({ kind: 'command', key: `cmd:${id}`, due: now(), meta: {} });
     if (r.inserted && r.status === 'queued') texts.set(r.noteId, text);
     return answer(r);
+  }
+
+  /**
+   * Bona Reach's list for `day` (lib/reach/index.mjs), due now; its text is drawn when it goes (renderReachList).
+   * @param {{ day: string, dry?: boolean, key: string }} o  key: `reach:<day>` or `reach-dry:<day>:<ms>`
+   * @returns {{ queued: boolean, reason?: string, noteId: string|null }}
+   */
+  function reachList({ day, dry = false, key } = {}) {
+    if (!db) return { queued: false, reason: 'no_ledger', noteId: null };
+    if (typeof day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(day) || typeof key !== 'string' || !/^reach(?:-dry)?:[0-9:-]{10,40}$/.test(key)) {
+      return { queued: false, reason: 'bad_list', noteId: null };
+    }
+    const r = enqueue({ kind: 'alert', key, due: now(), meta: { alert: 'reach_list', day, dry: dry ? 1 : 0 } });
+    return { ...answer(r), noteId: r.noteId };
   }
 
   function summary({ day = null, days = 1, test = false, ts = null } = {}) {
@@ -1266,7 +1327,7 @@ function createLedgerNotes({
     try { armNext(); } catch { /* no ledger to read: nothing to pick up */ }
   }
 
-  return { leadEvent, handover, booking, stopped, alert, mail: mailNote, command, summary, onPurge, tick, stop, health };
+  return { leadEvent, handover, booking, stopped, alert, mail: mailNote, command, summary, reachList, onPurge, tick, stop, health };
 }
 
 /**
@@ -1350,6 +1411,8 @@ function createTodaysNotes({
     alert: nothing,
     mail: nothing,
     command: nothing,
+    // Bona Reach needs the ledger: without it no list is queued (the planner reads this as not queued).
+    reachList: () => ({ queued: false, reason: 'no_ledger', noteId: null }),
     onPurge: nothing,
     tick: nothing,
     stop: nothing,

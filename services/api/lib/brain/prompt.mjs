@@ -34,9 +34,14 @@ export class PromptError extends Error {
 
 const readOrNull = (file) => { try { return fs.readFileSync(file, 'utf8'); } catch { return null; } };
 
-/** @returns {{ assistant: string|null, classify: string|null }} */
+/** @returns {{ assistant: string|null, classify: string|null, reach: string|null }} */
 export function loadPrompts({ dir = PROMPT_DIR } = {}) {
-  return { assistant: readOrNull(path.join(dir, 'assistant.md')), classify: readOrNull(path.join(dir, 'mail-classify.md')) };
+  return {
+    assistant: readOrNull(path.join(dir, 'assistant.md')),
+    classify: readOrNull(path.join(dir, 'mail-classify.md')),
+    // Bona Reach's need reader (lib/reach/need.mjs); without it reachNeed() is off, nothing else changes.
+    reach: readOrNull(path.join(dir, 'reach-need.md')),
+  };
 }
 
 /** Split on `## ` headings: [{ title|null, text }]. */

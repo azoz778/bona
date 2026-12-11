@@ -1478,6 +1478,26 @@ test('whatsappNumbers: only exists === true is a yes; an entry is matched by the
   ]);
 });
 
+test('whatsappNumbers { lids: true } (Bona Reach) also keeps the @lid WhatsApp answered with, or null; never a name', async () => {
+  const body = [
+    { jid: '123456789012345@lid', exists: true, number: OWN_DIGITS, name: 'Someone' },
+    { jid: '966500000002@s.whatsapp.net', exists: true, number: '966500000002', lid: '223456789012345@lid' },
+    { jid: '966500000003@s.whatsapp.net', exists: false, number: '966500000003' },
+    { jid: 'junk@lid ', exists: true, number: '966500000004' },
+  ];
+  const out = await whatsappNumbers({ ...PROBE, numbers: [OWN_DIGITS], lids: true, fetchImpl: probeRecorder([{ status: 200, body }]).fetchImpl });
+  assert.deepEqual(out, [
+    { digits: OWN_DIGITS, exists: true, lid: '123456789012345@lid' },
+    { digits: '966500000002', exists: true, lid: '223456789012345@lid' },
+    { digits: '966500000003', exists: false, lid: null },
+    { digits: '966500000004', exists: true, lid: null },
+  ]);
+  assert.doesNotMatch(JSON.stringify(out), /Someone|name/);
+  // Without the option the answer is exactly what the link probe has always had.
+  assert.deepEqual(await whatsappNumbers({ ...PROBE, numbers: [OWN_DIGITS], fetchImpl: probeRecorder([{ status: 200, body }]).fetchImpl }),
+    [{ digits: OWN_DIGITS, exists: true }, { digits: '966500000002', exists: true }, { digits: '966500000003', exists: false }, { digits: '966500000004', exists: true }]);
+});
+
 test('whatsappNumbers: a closed connection (400), any other HTTP error, a non-array answer and a network failure are EvolutionErrors without the body', async () => {
   for (const [r, status, code] of [
     [{ status: 400, body: { status: 400, error: 'Bad Request', response: { message: [`Connection Closed ${OWN_DIGITS}`] } } }, 400, 'bad_response'],

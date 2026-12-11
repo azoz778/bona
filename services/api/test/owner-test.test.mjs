@@ -42,7 +42,7 @@ function assertClean(logs) {
  * The module as PR-INT wires it: the store, the inbox, the audit from the store, and the notes,
  * viewing and brain handed in as functions (they are built after it in index.mjs).
  */
-function harness({ env = ENV, identity = true, wired = true, brainHealth = { configured: true, ok: true, backup: false }, withSummary = true } = {}) {
+function harness({ env = ENV, identity = true, wired = true, brainHealth = { configured: true, ok: true, backup: false }, withSummary = true, reach = null } = {}) {
   const s = openDb(':memory:');
   let clock = NOW;
   const now = () => clock;
@@ -63,7 +63,7 @@ function harness({ env = ENV, identity = true, wired = true, brainHealth = { con
   const brain = { health: () => brainHealth };
   const build = () => createOwnerTest({
     cfg: { env }, team, wa: waConfig(env), link, log: (e) => logs.push(e), now,
-    ...(wired ? { db: s, inbox, notes: () => notes, viewing: () => viewing, brain: () => brain } : {}),
+    ...(wired ? { db: s, inbox, notes: () => notes, viewing: () => viewing, brain: () => brain, reach: () => reach } : {}),
   });
   ot = build();
   let n = 0;
@@ -208,6 +208,7 @@ test('parseCommand: the exact command texts, any case and any whitespace; anythi
     '#dana booking on': ['calendar_booking', '1'], '#dana booking off': ['calendar_booking', '0'],
     '#dana email on': ['email_replies', '1'], '#dana email off': ['email_replies', '0'],
     '#dana brain on': ['dana_brain', '1'], '#dana brain off': ['dana_brain', '0'],
+    '#dana reach on': ['reach_enabled', '1'], '#dana reach off': ['reach_enabled', '0'],
   };
   for (const [text, [key, value]] of Object.entries(want)) {
     assert.deepEqual([parseCommand(text)?.key, parseCommand(text)?.value], [key, value], text);
@@ -219,7 +220,16 @@ test('parseCommand: the exact command texts, any case and any whitespace; anythi
   for (const text of ['#dana', '#dana foo', '#danaoff', '#dana test', '#dana test on please', 'dana off', '# dana off', '#dana email verified', '', null, 42]) {
     assert.equal(parseCommand(text), null, String(text));
   }
-  assert.equal(Object.keys(COMMANDS).length, 14);
+  assert.equal(Object.keys(COMMANDS).length, 19);
+  for (const [text, code] of [['#dana reach dry', 'reach_dry'], ['#dana reach status', 'reach_status'], ['#dana reach stop', 'reach_stop']]) assert.equal(parseCommand(text)?.code, code, text);
+  // `reach skip` takes item numbers (1-99, up to ten, spaces or commas): the only command with words of its own.
+  assert.deepEqual(parseCommand('#dana reach skip 3 7'), { code: 'reach_skip', items: [3, 7] });
+  assert.deepEqual(parseCommand('#DANA  reach   skip 3,7, 7 10'), { code: 'reach_skip', items: [3, 7, 10] });
+  for (const text of ['#dana reach skip', '#dana reach skip x', '#dana reach skip 3 x', '#dana reach skip 0', '#dana reach skip 100', '#dana reach skip -1',
+    `#dana reach skip ${Array.from({ length: 11 }, (_, i) => i + 1).join(' ')}`, '#dana reach', '#dana reach go', '#dana reach dry now']) {
+    assert.equal(parseCommand(text), null, text);
+  }
+  assert.equal(isDanaCommandText('#dana reach skip 3 7'), true);
   assert.ok(DANA_COMMAND_RE.test(' #DANA test on') && DANA_COMMAND_RE.test('#dana foo') && !DANA_COMMAND_RE.test('#danaX') && !DANA_COMMAND_RE.test('hi #dana'));
   // ingest's refusal (isDanaCommandText) drops the same invisible marks parseCommand does, so every text it takes is refused there too.
   for (const text of ['#dana off', ' #DANA test on', '#dana foo', '\u200F#dana status', '\u200E#dana off', '\u200B #dana off', '\u2067#dana live on\u2069', '#\u200Fdana off']) {
@@ -346,6 +356,7 @@ test('#dana status: every switch and an "AI: …" line from brain.health(); #dan
     assert.ok(reply.text.includes('AI assistant: ON'));
     assert.ok(reply.text.includes('Live (new chats on Bona\'s number): OFF'));
     assert.ok(reply.text.includes('Booking: OFF') && reply.text.includes('Email replies: OFF') && reply.text.includes('OpenAI for every chat: OFF'));
+    assert.ok(reply.text.split('\n').includes('Bona Reach (old TK leads): OFF'), 'the reach switch, off by default');
     assert.ok(reply.text.includes("Bona's number: checked ✓"));
     assert.ok(reply.text.split('\n').includes(line), `${line} in ${reply.text}`);
     assert.equal(/Dana/.test(reply.text), false, 'owner-facing text is nameless');
@@ -655,5 +666,58 @@ test("test off: leaveInbox at once (out, transcript gone, dana_test reset) and v
   h.ot.onSettingChanged('own_inbox', '0');
   assert.equal(h.s.getLead(OWNER_LEAD).inbox_state, 'in');
   assertClean(h.logs);
+  h.s.close();
+});
+
+
+/* ---------------- Bona Reach (2026-12-11): #dana reach on|off|dry|status|stop|skip N… ---------------- */
+
+test('#dana reach on|off is a switch like the others: applied, stamped, audited, replied; the status line follows it', () => {
+  const h = harness();
+  assert.equal(h.send('#dana reach on'), true);
+  assert.equal(h.setting('reach_enabled').value, '1');
+  assert.equal(h.setting('reach_enabled').updated_by, h.owner.user_id);
+  assert.deepEqual(h.audits().map((a) => [a.target, a.meta]), [['reach_enabled', { value: '1', via: 'whatsapp' }]]);
+  assert.match(h.notes.commands[0].text, /^\*Bona — test mode\*\nBona Reach: ON\. /);
+  assert.match(h.notes.commands[0].text, /Nothing is sent to anyone yet/);
+  assert.match(h.team.getSetting('owner_command_ts'), /reach_enabled:\d+/);
+  assert.equal(h.send('#dana status'), true);
+  assert.ok(h.notes.commands[1].text.split('\n').includes('Bona Reach (old TK leads): ON'));
+  assert.equal(h.send('#dana reach off'), true);
+  assert.equal(h.setting('reach_enabled').value, '0');
+  assert.match(h.notes.commands[2].text, /Bona Reach: OFF/);
+  // A replay of the older "on" after the "off" changes nothing (the same guard as every switch).
+  assert.equal(h.ot.command({ id: 'CMD-OLD', jid: OWNER_JID, jidAlt: null, fromMe: false, ts: h.now() - 15_000, text: '#dana reach on' }), true);
+  assert.equal(h.setting('reach_enabled').value, '0');
+  h.s.close();
+});
+
+test('#dana reach dry, status, stop and skip go to the reach module and its reply goes back; nothing is set; others cannot', () => {
+  const calls = [];
+  const reach = {
+    requestDry: () => { calls.push(['dry']); return '*Bona — test mode*\nBona Reach: dry run started.'; },
+    statusText: () => { calls.push(['status']); return '*Bona — test mode*\nBona Reach: ON'; },
+    stop: () => { calls.push(['stop']); return '*Bona — test mode*\nBona Reach: stopped.'; },
+    skip: (items) => { calls.push(['skip', items]); return '*Bona — test mode*\nBona Reach: Skipped: 3, 7.'; },
+  };
+  const h = harness({ reach });
+  for (const text of ['#dana reach dry', '#dana reach status', '#dana reach stop', '#dana reach skip 3 7']) assert.equal(h.send(text), true, text);
+  assert.deepEqual(calls, [['dry'], ['status'], ['stop'], ['skip', [3, 7]]]);
+  assert.deepEqual(h.notes.commands.map((c) => c.text.split('\n')[1]), ['Bona Reach: dry run started.', 'Bona Reach: ON', 'Bona Reach: stopped.', 'Bona Reach: Skipped: 3, 7.']);
+  assert.deepEqual(h.audits(), [], 'no setting changed');
+  assert.equal(h.s.waSeenHas('CMD-4'), true);
+  // A colleague's #dana reach … is no command of the owner's: not consumed here, never applied.
+  assert.equal(h.ot.command({ id: 'COL-1', jid: `${COLLEAGUE}@s.whatsapp.net`, fromMe: false, ts: h.now(), text: '#dana reach stop' }), false);
+  assert.equal(calls.length, 4);
+  // A replayed one (seen) is ignored, unanswered.
+  assert.equal(h.ot.command({ id: 'CMD-4', jid: OWNER_JID, jidAlt: null, fromMe: false, ts: h.now() - 1000, text: '#dana reach skip 3 7' }), true);
+  assert.equal(calls.length, 4);
+  // A module that throws, or none at all, still answers.
+  const broken = harness({ reach: { requestDry: () => { throw new Error('x'); } } });
+  assert.equal(broken.send('#dana reach dry'), true);
+  assert.match(broken.notes.commands[0].text, /Bona Reach: not available/);
+  const none = harness();
+  assert.equal(none.send('#dana reach status'), true);
+  assert.match(none.notes.commands[0].text, /Bona Reach: not available/);
   h.s.close();
 });

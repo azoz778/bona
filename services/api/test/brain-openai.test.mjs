@@ -292,13 +292,15 @@ test('the prompt: nameless identity, the channel, the channel section only, the 
   assert.ok(systemPrompt({ template: two, route: 'wa', siteFacts: 'a {{site_facts}} b', identity: 'I' }).includes('a { {site_facts} } b'), 'braces inside the facts are data');
 });
 
-test('loadPrompts reads assistant.md and mail-classify.md; a missing file is null', () => {
+test('loadPrompts reads assistant.md, mail-classify.md and reach-need.md; a missing file is null', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-prompts-'));
   try {
     fs.writeFileSync(path.join(dir, 'assistant.md'), 'A');
-    assert.deepEqual(loadPrompts({ dir }), { assistant: 'A', classify: null });
+    assert.deepEqual(loadPrompts({ dir }), { assistant: 'A', classify: null, reach: null });
     fs.writeFileSync(path.join(dir, 'mail-classify.md'), 'C');
-    assert.deepEqual(loadPrompts({ dir }), { assistant: 'A', classify: 'C' });
+    assert.deepEqual(loadPrompts({ dir }), { assistant: 'A', classify: 'C', reach: null });
+    fs.writeFileSync(path.join(dir, 'reach-need.md'), 'R');
+    assert.deepEqual(loadPrompts({ dir }), { assistant: 'A', classify: 'C', reach: 'R' });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }

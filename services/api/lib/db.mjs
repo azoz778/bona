@@ -28,7 +28,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 8;
+export const SCHEMA_VERSION = 9;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -404,6 +404,71 @@ const MIGRATIONS = [
       );
       CREATE UNIQUE INDEX IF NOT EXISTS viewing_bookings_slot ON viewing_bookings(start_ts) WHERE status = 'booked';
       CREATE UNIQUE INDEX IF NOT EXISTS viewing_bookings_lead ON viewing_bookings(lead_id) WHERE status = 'booked';
+    `,
+  },
+  {
+    // Bona Reach (owner order 2026-12-11): one first WhatsApp message to an old TK lead whose need fits
+    // Bona's stock, ten a day at most, one per person ever. PR 1 plans the daily list and sends the owner
+    // a note of it; nothing sends yet. Additive only, like v8: the v8 code opens a v9 file (migrate()
+    // skips every step at or below user_version), so a code rollback still starts.
+    // - `wa_outbox.origin` marks the sends reach makes (PR 2), so the failure counters and the caps can
+    //   tell them from the inbox's own sends (`origin IS NULL`). NULL = every send there was before.
+    // - `reach_contacts` is one row per phone, ever (the PRIMARY KEY is the "one message per person"
+    //   rule): planned for a day as item 1-10, then skipped/vetoed by the owner, expired at the day's
+    //   end, or on to sending and its outcome. `need` is the model's JSON summary of the TK enquiry
+    //   (lib/reach/need.mjs), `best_listing` the listing the matcher picked, `lid` the @lid WhatsApp
+    //   answered for the number. `send_id` is the wa_outbox row of the one message.
+    // - A row at sending or later, and a skipped or vetoed one, never goes back to planned: the trigger
+    //   holds it here as well as in lib/reach/index.mjs, so no code path can write to a person twice.
+    //   Only planned and expired rows may be planned (again).
+    // - `reach_days` is one row per Riyadh day ('YYYY-MM-DD'): the list's state, the owner note that
+    //   carried it (`note_id`, `noted_ts`), when it may be released (PR 2), and whether it was a dry run.
+    // - `reach_needs` caches the need per TK phone and a hash of the enquiry it was read from, so an
+    //   unchanged enquiry is never read by the model twice.
+    // No foreign keys: a reach row must outlive a lead purge, or a purged person could be written to again.
+    version: 9,
+    sql: `
+      ALTER TABLE wa_outbox ADD COLUMN origin TEXT CHECK (origin IS NULL OR origin IN ('reach'));
+      CREATE TABLE IF NOT EXISTS reach_contacts (
+        phone_e164 TEXT NOT NULL PRIMARY KEY,
+        tk_id TEXT,
+        lead_id TEXT,
+        intent TEXT,
+        language TEXT,
+        first_name TEXT,
+        need TEXT,
+        best_listing TEXT,
+        score INTEGER,
+        last_inbound_ts INTEGER,
+        tk_created_ts INTEGER,
+        plan_day TEXT,
+        item_no INTEGER,
+        due_ts INTEGER,
+        status TEXT NOT NULL CHECK (status IN ('planned','skipped','vetoed','expired','sending','sent','failed','uncertain','declined','opted_out')),
+        send_id TEXT UNIQUE,
+        variant INTEGER,
+        lid TEXT,
+        created INTEGER NOT NULL, updated INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS reach_contacts_day ON reach_contacts(plan_day, item_no);
+      CREATE TRIGGER IF NOT EXISTS reach_contacts_no_replan BEFORE UPDATE OF status ON reach_contacts
+        WHEN NEW.status = 'planned' AND OLD.status NOT IN ('planned','expired')
+        BEGIN SELECT RAISE(ABORT, 'reach: a contact past planning never goes back to planned'); END;
+      CREATE TABLE IF NOT EXISTS reach_days (
+        day TEXT NOT NULL PRIMARY KEY,
+        status TEXT NOT NULL CHECK (status IN ('planned','noted','released','vetoed','done','cancelled')),
+        note_id TEXT,
+        noted_ts INTEGER,
+        release_ts INTEGER,
+        dry INTEGER NOT NULL DEFAULT 0 CHECK (dry IN (0,1)),
+        created INTEGER NOT NULL, updated INTEGER NOT NULL
+      );
+      CREATE TABLE IF NOT EXISTS reach_needs (
+        tk_key TEXT NOT NULL PRIMARY KEY,
+        src_hash TEXT NOT NULL,
+        need TEXT,
+        created INTEGER NOT NULL
+      );
     `,
   },
 ];

@@ -1442,7 +1442,7 @@ test('T14 timers: startTimers puts every worker on its clock (notes 5 s, summary
     const timers = [];
     const started = app.startTimers({ every: (ms, fn) => { const id = { ms, fn, cleared: false }; timers.push(id); return id; }, clear: (id) => { id.cleared = true; } });
     const by = Object.fromEntries(started.map((s) => [s.name, s.ms]));
-    assert.deepEqual(by, { notes: 5_000, summary: 60_000, sweep: 60_000, viewing: 300_000, brainProbe: 900_000, upkeep: 86_400_000, identity: 30_000 });
+    assert.deepEqual(by, { notes: 5_000, summary: 60_000, sweep: 60_000, viewing: 300_000, brainProbe: 900_000, upkeep: 86_400_000, identity: 30_000, reach: 60_000 });
     assert.equal(link.started, 1, 'the link probe starts (its own 10-min loop)');
     for (const tm of timers) await tm.fn(); // each tick never throws
     assert.equal(app.startTimers({ every: () => ({}), clear: () => {} }).length, 0, 'a second start starts nothing');
@@ -2913,5 +2913,43 @@ test('T18a isolation: a check that keeps throwing is one ops.alert_failed line a
     assert.ok(failedLines.every((l) => l.code === 'turns_month' && l.level === 'error'));
   } finally {
     await h.close();
+  }
+});
+
+/* ---------------- Bona Reach (2026-12-11, PR 1): the planner on its clock, nothing sent ---------------- */
+
+test('Bona Reach wiring: the switch is off by default (the tick reads nothing); a dry run reads TK, asks Bona\'s proven instance with lids and queues its dry list; an unproven instance is a failed check and an alert', async () => {
+  const tkCalls = [];
+  const tkSource = { configured: () => true, candidates: async () => { tkCalls.push(1); return [{ phone: '966500000201', tkId: 'tk-1', firstName: 'Example', language: 'ar', leadCreatedTs: T14 - 300 * DAY, lastInboundTs: T14 - 90 * DAY, interest: 'sell', budget: '', location: '', interests: [], memory: '' }]; } };
+  const SELL = { intent: 'sell', kinds: ['house'], districts: ['Obhur'], city: 'Jeddah', budgetMin: null, budgetMax: null, bedsMin: null, summary_en: 'Selling a villa', summary_ar: 'بيع فيلا' };
+  const h = rig14({ tkSource, brain: createFakeBrain({ reachNeed: [{ need: SELL }] }) });
+  try {
+    const { app, db } = h;
+    app.team.setSetting('owner_notes', '1');
+    await app.ticks.reach();
+    assert.equal(tkCalls.length, 0, 'reach_enabled is off by default: nothing is read');
+    assert.match(app.reach.requestDry(), /dry run started/i);
+    await app.ticks.reach();
+    await app.reach.tick();
+    assert.equal(tkCalls.length, 1);
+    assert.ok(h.seen.some((c) => c.method === 'POST' && c.url === 'http://evo.test/chat/whatsappNumbers/bona-test'), 'the check went to Bona\'s own instance');
+    assert.equal(h.evo.sends.length, 0, 'nothing is sent');
+    const day = db.db.prepare('SELECT day, status, dry, note_id FROM reach_days').get();
+    assert.equal(day.dry, 1);
+    assert.ok(day.note_id, 'its note is queued');
+    assert.equal(h.notes("dedupe_key LIKE 'reach-dry:%'").length, 1);
+  } finally {
+    await h.close();
+  }
+  const u = rig14({ tkSource, waLink: provenLink({ identity: false }), brain: createFakeBrain({ reachNeed: [{ need: SELL }] }) });
+  try {
+    u.app.team.setSetting('owner_notes', '1');
+    u.app.reach.requestDry();
+    await u.app.reach.tick();
+    assert.equal(u.seen.filter((c) => c.url.includes('/chat/whatsappNumbers/')).length, 0, 'an unproven instance is never asked');
+    assert.equal(u.db.db.prepare('SELECT COUNT(*) AS n FROM reach_days').get().n, 0, 'no list');
+    assert.equal(u.notes("dedupe_key LIKE 'al:reach-dry:whatsapp:%'").length, 1, 'one alert, under the dry run\'s own key');
+  } finally {
+    await u.close();
   }
 });

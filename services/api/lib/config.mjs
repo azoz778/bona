@@ -246,6 +246,8 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     waPersonalInstances: instanceNames(env.BONA_WA_PERSONAL_INSTANCES),
     // A volume alert at 80% and 100% of this many Dana turns a month (no $ figure).
     danaTurnsMonthAlert: positiveCount(env.BONA_DANA_TURNS_MONTH_ALERT, 1500),
+    // Bona Reach (lib/reach/need.mjs): at most this many new need reads (model calls) a plan; the rest wait a day.
+    reachNeedPerRun: positiveCount(env.BONA_REACH_NEED_PER_RUN, 200),
     // The viewing calendar (DESIGN §8): ids and the key file's path, env only (never the repo).
     gcalSaFile: String(env.BONA_GCAL_SA_FILE ?? '').trim(),
     gcalCalendarId: String(env.BONA_GCAL_CALENDAR_ID ?? '').trim(),
@@ -292,6 +294,7 @@ export function redacted(cfg) {
     // Full automation: the knobs are not secrets; a calendar id, a key file's path and a
     // push URL are said only to exist.
     waLinkedAt: cfg.waLinkedAt ?? null, waPersonalInstances: cfg.waPersonalInstances, danaTurnsMonthAlert: cfg.danaTurnsMonthAlert,
+    reachNeedPerRun: cfg.reachNeedPerRun,
     hasGcalSaFile: Boolean(cfg.gcalSaFile), hasGcalCalendarId: Boolean(cfg.gcalCalendarId),
     gcalExtraBusyCount: Array.isArray(cfg.gcalExtraBusyIds) ? cfg.gcalExtraBusyIds.length : 0,
     hasKumaWaLinkPush: Boolean(cfg.kumaWaLinkPush),

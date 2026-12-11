@@ -477,6 +477,8 @@ const NEW_SWITCHES = {
   email_replies: ['0', 'emailRepliesEnabled'],
   owner_mail_copy: ['1', 'ownerMailCopyEnabled'],
   dana_brain: ['0', 'danaBrainEnabled'],
+  // Bona Reach (2026-12-11): the daily list of old TK leads. Off until the owner turns it on (#dana reach on).
+  reach_enabled: ['0', 'reachEnabled'],
 };
 
 test('the automation switches ship with their DESIGN §5.1 defaults, and only an exact "1" is on', () => {

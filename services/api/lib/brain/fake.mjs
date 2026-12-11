@@ -7,7 +7,7 @@
  *   const brain = createFakeBrain({ turns: [brainReply('Hi.'), brainError('quota'), (input) => brainReply(...)] });
  *   ... brain.calls  (every turn() input, in order; an empty list means "the brain was never called")
  *
- * Past the end of the script a turn is `off` and a classify `{ error: 'off' }`.
+ * Past the end of the script a turn is `off`, and a classify or a reachNeed `{ error: 'off' }`.
  */
 import { retellMessages } from '../brain.mjs';
 import { CODES } from './errors.mjs';
@@ -37,13 +37,16 @@ export function brainError(code) {
 }
 
 /**
- * @param {{ turns?: Array<object|Function>, classify?: Array<object|Function>, configured?: boolean, health?: object }} [o]
+ * @param {{ turns?: Array<object|Function>, classify?: Array<object|Function>, reachNeed?: Array<object|Function>,
+ *           configured?: boolean, health?: object }} [o]
  */
-export function createFakeBrain({ turns = [], classify = [], configured = true, health = null } = {}) {
+export function createFakeBrain({ turns = [], classify = [], reachNeed = [], configured = true, health = null } = {}) {
   const queue = [...turns];
   const classifyQueue = [...classify];
+  const reachQueue = [...reachNeed];
   const calls = [];
   const classifyCalls = [];
+  const reachNeedCalls = [];
   const next = async (q, input, none) => {
     const item = q.shift();
     if (item === undefined) return none;
@@ -53,6 +56,7 @@ export function createFakeBrain({ turns = [], classify = [], configured = true, 
     get configured() { return configured; },
     calls,
     classifyCalls,
+    reachNeedCalls,
     async turn(input = {}) {
       calls.push(input);
       return configured ? next(queue, input, { ok: false, code: 'off' }) : { ok: false, code: 'off' };
@@ -60,6 +64,10 @@ export function createFakeBrain({ turns = [], classify = [], configured = true, 
     async classify(input = {}) {
       classifyCalls.push(input);
       return configured ? next(classifyQueue, input, { error: 'off' }) : { error: 'off' };
+    },
+    async reachNeed(input = {}) {
+      reachNeedCalls.push(input);
+      return configured ? next(reachQueue, input, { error: 'off' }) : { error: 'off' };
     },
     async probe() { return configured ? { ok: true } : { ok: false, code: 'off' }; },
     health() { return health ?? (configured ? { configured: true, ok: true, backup: false } : { configured: false, ok: false, backup: false }); },

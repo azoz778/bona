@@ -668,6 +668,9 @@ const NOTE_STATUSES = ['queued', 'sent', 'failed', 'uncertain', 'merged', 'dropp
 const BOOKING_STATUSES = ['booked', 'cancel_pending', 'cancelled', 'done'];
 const CLIENT_JID = '966500000001@s.whatsapp.net';
 const OWNER_JID = '966500000009@s.whatsapp.net';
+/** What v9 (Bona Reach, after v8) adds: openDb runs the whole chain, so the v8 tests see these too and set them aside. */
+const V9_OUTBOX_COLUMNS = ['origin'];
+const V9_TABLES = ['reach_contacts', 'reach_days', 'reach_needs'];
 
 /** Every row of every table, in rowid order: what a migration must leave exactly as it found it. */
 function dumpTables(db) {
@@ -723,23 +726,23 @@ test('v8: a v7 file opens as v8 with the inbox, hold, media and guard columns an
   const { file, before } = v7File(t);
   const a = openDb(file);
   try {
-    assert.equal(SCHEMA_VERSION, 8);
-    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, 8);
+    assert.ok(SCHEMA_VERSION >= 8);
+    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const info = (table) => a.db.prepare(`PRAGMA table_info(${table})`).all();
     const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value];
 
     // leads: three nullable columns at the end, no default (NULL = joined by proof, no hold).
     assert.deepEqual(info('leads').slice(-3).map(shape), [['inbox_via', 'TEXT', 0, null], ['dana_hold_until', 'INTEGER', 0, null], ['dana_hold_reason', 'TEXT', 0, null]]);
     // wa_outbox: media keeps sender_kind 'dana' and is marked here; `guarded` is 0 unless the reply guard passed a brain turn.
-    const outCols = info('wa_outbox');
+    const outCols = info('wa_outbox').filter((c) => !V9_OUTBOX_COLUMNS.includes(c.name));
     assert.deepEqual(outCols.map((c) => c.name), ['send_id', 'lead_id', 'jid', 'text', 'user_id', 'sender_kind', 'status', 'key_id', 'created', 'updated', 'error', 'covers_ts', 'media_kind', 'guarded']);
     assert.deepEqual(outCols.slice(-2).map(shape), [['media_kind', 'TEXT', 0, null], ['guarded', 'INTEGER', 1, '0']]);
 
     // Nothing that was there moved: every table and row of the v7 file, less the new columns.
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V9_TABLES.includes(name)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'leads' ? V8_LEAD_COLUMNS : name === 'wa_outbox' ? V8_OUTBOX_COLUMNS : [];
+      const added = name === 'leads' ? V8_LEAD_COLUMNS : name === 'wa_outbox' ? [...V8_OUTBOX_COLUMNS, ...V9_OUTBOX_COLUMNS] : [];
       assert.ok(before[name].length === after[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v7 row is unchanged`);
     }
@@ -893,7 +896,7 @@ test('v8: a second open is a no-op, and insertLead and updateLead carry the inbo
   t.after(cleanup);
   let s = openDb(file);
   try {
-    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 8);
+    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const pick = (l) => Object.fromEntries(V8_LEAD_COLUMNS.map((c) => [c, l[c]]));
     assert.deepEqual(pick(s.insertLead({ lead_id: 'L0', created: 1, updated: 1 })), { inbox_via: null, dana_hold_until: null, dana_hold_reason: null }, 'NULL: joined by proof, as today, and not held');
     assert.deepEqual(pick(s.insertLead({ lead_id: 'L1', created: 1, updated: 1, inbox_via: 'owner_test', dana_hold_until: 5000, dana_hold_reason: 'brain_out' })),
@@ -911,7 +914,7 @@ test('v8: a second open is a no-op, and insertLead and updateLead carry the inbo
     s.close();
 
     s = openDb(file);
-    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 8, 'opening again is a no-op');
+    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'opening again is a no-op');
     assert.deepEqual(['leads', 'wa_outbox', 'owner_notes', 'viewing_bookings'].map((table) => columns(s.db, table)), widths, 'no column added twice');
     assert.deepEqual(dumpTables(s.db), rows, 'every row written at v8 is kept');
     assert.deepEqual(pick(s.getLead('L0')), { inbox_via: null, dana_hold_until: 7000, dana_hold_reason: 'loop' });
@@ -967,7 +970,7 @@ test('v8 rolled back: a real v8 file opens under the v7 chain untouched, and the
     old.exec('PRAGMA busy_timeout=3000');
     const before = dumpTables(old);
     migrate(old, { upTo: 7 });
-    assert.equal(old.prepare('PRAGMA user_version').get().user_version, 8, 'every v1-v7 step is skipped and the version is not lowered');
+    assert.equal(old.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'every v1-v7 step is skipped and the version is not lowered');
     assert.deepEqual(dumpTables(old), before, 'nothing in the file changed');
 
     // The v7 code's statements, as it writes them (store.mjs insertOutbox, lead-tasks.mjs, db.mjs insertRow): none names a v8 column.
@@ -992,7 +995,7 @@ test('v8 rolled back: a real v8 file opens under the v7 chain untouched, and the
   // Rolling forward again is a no-op too.
   const again = openDb(file);
   try {
-    assert.equal(again.db.prepare('PRAGMA user_version').get().user_version, 8);
+    assert.equal(again.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     assert.equal(again.getLead('L2').inbox_via, null);
   } finally {
     again.close();
@@ -1039,7 +1042,7 @@ test('v8 rolled back for real: the v7 release itself (13e4954) starts on a v8 fi
   assert.equal(v7.db.SCHEMA_VERSION, 7, 'this is the v7 code, not this branch');
   const old = v7.db.openDb(file); // the v7 bona-api's own start: files, pragmas, its chain, its statements
   try {
-    assert.equal(old.db.prepare('PRAGMA user_version').get().user_version, 8, 'the v7 start skips every step and never lowers the version');
+    assert.equal(old.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'the v7 start skips every step and never lowers the version');
     assert.deepEqual(dumpTables(old.db), before, 'nothing in the file changed');
     assert.equal(old.ping(), true);
 
@@ -1068,10 +1071,182 @@ test('v8 rolled back for real: the v7 release itself (13e4954) starts on a v8 fi
   // Rolling forward again is a no-op, and the v8 ledgers are as v8 left them.
   const again = openDb(file);
   try {
-    assert.equal(again.db.prepare('PRAGMA user_version').get().user_version, 8);
+    assert.equal(again.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     assert.deepEqual(dumpTables(again.db).owner_notes, before.owner_notes);
     assert.deepEqual(dumpTables(again.db).viewing_bookings, before.viewing_bookings);
     assert.equal(again.getLead('L2').inbox_via, null);
+  } finally {
+    again.close();
+  }
+});
+
+/* ---------------- v9: Bona Reach (the daily list of old TK leads; PR 1 plans, nothing sends) ---------------- */
+
+const REACH_STATUSES = ['planned', 'skipped', 'vetoed', 'expired', 'sending', 'sent', 'failed', 'uncertain', 'declined', 'opted_out'];
+const DAY_STATUSES = ['planned', 'noted', 'released', 'vetoed', 'done', 'cancelled'];
+const REACH_CONTACT_COLUMNS = ['phone_e164', 'tk_id', 'lead_id', 'intent', 'language', 'first_name', 'need', 'best_listing', 'score', 'last_inbound_ts',
+  'tk_created_ts', 'plan_day', 'item_no', 'due_ts', 'status', 'send_id', 'variant', 'lid', 'created', 'updated'];
+
+/** A file the v8 bona-api would leave: the real chain stopped at 8, with rows in the tables v8 added. */
+function v8File(t) {
+  const { file, cleanup } = tmp();
+  t.after(cleanup);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const seed = new DatabaseSync(file);
+  seed.exec('PRAGMA foreign_keys=ON');
+  migrate(seed, { upTo: 8 });
+  assert.equal(seed.prepare('PRAGMA user_version').get().user_version, 8, 'a genuine v8 file');
+  seed.exec(`
+    INSERT INTO leads (lead_id, created, updated, phone_e164, wa_jid, name, channel, match_method, inbox_state, inbox_via, dana_hold_until, dana_hold_reason)
+      VALUES ('L-in', 1000, 2000, '966500000001', '${CLIENT_JID}', 'Client One', 'whatsapp', 'ref', 'in', 'own_number', 5000, 'loop');
+    INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, media_kind, guarded) VALUES
+      ('S-dana', 'L-in', '${CLIENT_JID}', 'Yes, it is.', NULL, 'dana', 'accepted', 'K-dana', 1200, 1201, NULL, 1100, NULL, 1),
+      ('S-doc', 'L-in', '${CLIENT_JID}', NULL, NULL, 'dana', 'accepted', 'K-doc', 1250, 1251, NULL, NULL, 'document', 0),
+      ('S-note', NULL, '${OWNER_JID}', NULL, NULL, 'note', 'accepted', 'K-note', 1400, 1401, NULL, NULL, NULL, 0);
+    INSERT INTO owner_notes (note_id, kind, lead_id, dedupe_key, due_ts, status, send_id, meta, created, updated)
+      VALUES ('N-1', 'new_client', 'L-in', 'new:L-in', 1300, 'sent', 'S-note', '{"via":"own_number"}', 1300, 1400);
+    INSERT INTO viewing_bookings (booking_id, lead_id, listing_id, start_ts, end_ts, event_id, status, created, updated)
+      VALUES ('B-1', 'L-in', 'BONA-W003', 4000, 5000, 'ev-1', 'booked', 1500, 1500);
+  `);
+  const before = dumpTables(seed);
+  seed.close();
+  return { file, before };
+}
+
+test('v9: a v8 file opens as v9 with wa_outbox.origin and the three reach tables, and every v8 row is unchanged', (t) => {
+  const { file, before } = v8File(t);
+  const a = openDb(file);
+  try {
+    assert.equal(SCHEMA_VERSION, 9);
+    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, 9);
+    const info = (table) => a.db.prepare(`PRAGMA table_info(${table})`).all();
+    const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value];
+    // wa_outbox: one nullable column at the end; NULL = every send there was before reach (staff, Dana, codes, notes).
+    assert.deepEqual(info('wa_outbox').slice(-1).map(shape), [['origin', 'TEXT', 0, null]]);
+    const after = dumpTables(a.db);
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before)), V9_TABLES, 'three new tables, nothing else');
+    for (const name of Object.keys(before)) {
+      const added = name === 'wa_outbox' ? V9_OUTBOX_COLUMNS : [];
+      assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
+      assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v8 row is unchanged`);
+    }
+    assert.deepEqual(after.wa_outbox.map((r) => [r.send_id, r.origin]), [['S-dana', null], ['S-doc', null], ['S-note', null]], 'no v8 send came from reach');
+    assert.deepEqual(V9_TABLES.map((name) => after[name]), [[], [], []]);
+
+    assert.deepEqual(info('reach_contacts').map((c) => c.name), REACH_CONTACT_COLUMNS);
+    assert.deepEqual(info('reach_contacts').filter((c) => c.pk).map((c) => c.name), ['phone_e164'], 'one row per person, ever');
+    assert.deepEqual(info('reach_days').map((c) => c.name), ['day', 'status', 'note_id', 'noted_ts', 'release_ts', 'dry', 'created', 'updated']);
+    assert.deepEqual(info('reach_needs').map((c) => c.name), ['tk_key', 'src_hash', 'need', 'created']);
+    const indexes = (table) => a.db.prepare(`PRAGMA index_list(${table})`).all()
+      .map((i) => [i.origin, i.unique, a.db.prepare(`PRAGMA index_info(${i.name})`).all().map((c) => c.name)]).sort();
+    assert.deepEqual(indexes('reach_contacts'), [['c', 0, ['plan_day', 'item_no']], ['pk', 1, ['phone_e164']], ['u', 1, ['send_id']]]);
+    // No foreign key: a reach row outlives a lead purge, so "one message per person, ever" survives it.
+    assert.deepEqual(['reach_contacts', 'reach_days', 'reach_needs'].map((n) => a.db.prepare(`PRAGMA foreign_key_list(${n})`).all()), [[], [], []]);
+
+    // The v8 code's own statement (inbox/store.mjs insertOutbox at 99c7def) names no v9 column and still works.
+    a.db.prepare(`INSERT OR IGNORE INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, media_kind)
+                  VALUES (?,?,?,?,?,?,?,NULL,?,?,NULL,?,?)`).run('S-v8', 'L-in', CLIENT_JID, 'Hello', null, 'staff', 'pending', 6, 6, null, null);
+    assert.deepEqual({ ...a.db.prepare("SELECT origin, guarded, media_kind FROM wa_outbox WHERE send_id = 'S-v8'").get() }, { origin: null, guarded: 0, media_kind: null });
+    const origin = a.db.prepare("INSERT INTO wa_outbox (send_id, lead_id, jid, sender_kind, status, created, updated, origin) VALUES (?, 'L-in', ?, 'dana', 'pending', 7, 7, ?)");
+    origin.run('S-reach', CLIENT_JID, 'reach');
+    for (const bad of ['Reach', 'campaign', '']) assert.throws(() => origin.run(`S-${bad || 'blank'}`, CLIENT_JID, bad), /CHECK/, `origin ${JSON.stringify(bad)}`);
+  } finally {
+    a.close();
+  }
+});
+
+test('v9 CHECKs: the contact and day statuses, dry 0/1, one send per contact, and a contact past planning never goes back to planned', () => {
+  const s = openDb(':memory:');
+  try {
+    const add = s.db.prepare("INSERT INTO reach_contacts (phone_e164, status, plan_day, item_no, created, updated) VALUES (?, ?, '2026-12-12', 1, 1, 1)");
+    REACH_STATUSES.forEach((st, i) => add.run(`96650000010${i}`, st));
+    for (const bad of ['queued', 'Planned', '', 'done']) assert.throws(() => add.run('966500000199', bad), /CHECK/, `status ${JSON.stringify(bad)}`);
+    assert.throws(() => add.run('966500000100', 'planned'), /UNIQUE|PRIMARY KEY/, 'one row per phone');
+    assert.throws(() => s.db.prepare("INSERT INTO reach_contacts (phone_e164, status, created, updated) VALUES (NULL, 'planned', 1, 1)").run(), /NOT NULL/);
+    const sendId = s.db.prepare('UPDATE reach_contacts SET send_id = ? WHERE phone_e164 = ?');
+    sendId.run('S-1', '966500000104');
+    assert.throws(() => sendId.run('S-1', '966500000105'), /UNIQUE/, 'one wa_outbox row is one contact');
+
+    // Planned again only from planned or expired: what is sending or later, skipped or vetoed, stays as it is.
+    const replan = s.db.prepare("UPDATE reach_contacts SET status = 'planned', plan_day = '2026-12-13' WHERE phone_e164 = ?");
+    REACH_STATUSES.forEach((st, i) => {
+      const phone = `96650000010${i}`;
+      if (st === 'planned' || st === 'expired') {
+        assert.equal(replan.run(phone).changes, 1, `${st} may be planned again`);
+      } else {
+        assert.throws(() => replan.run(phone), /never goes back to planned/, `${st} is never planned again`);
+        assert.equal(s.db.prepare('SELECT status FROM reach_contacts WHERE phone_e164 = ?').get(phone).status, st);
+      }
+    });
+    // The upsert the planner runs (ON CONFLICT DO UPDATE) is an UPDATE: the same guard holds there.
+    assert.throws(() => s.db.prepare("INSERT INTO reach_contacts (phone_e164, status, created, updated) VALUES ('966500000106', 'planned', 2, 2) ON CONFLICT(phone_e164) DO UPDATE SET status = 'planned'").run(),
+      /never goes back to planned/);
+
+    const day = s.db.prepare('INSERT INTO reach_days (day, status, dry, created, updated) VALUES (?, ?, ?, 1, 1)');
+    DAY_STATUSES.forEach((st, i) => day.run(`2026-12-1${i}`, st, i % 2));
+    for (const bad of ['sent', 'queued', '']) assert.throws(() => day.run('2026-12-20', bad, 0), /CHECK/, `day status ${JSON.stringify(bad)}`);
+    assert.throws(() => day.run('2026-12-21', 'planned', 2), /CHECK/, 'dry is 0 or 1');
+    assert.equal(s.db.prepare("INSERT INTO reach_days (day, status, created, updated) VALUES ('2026-12-22', 'planned', 1, 1)").run().changes, 1);
+    assert.equal(s.db.prepare("SELECT dry FROM reach_days WHERE day = '2026-12-22'").get().dry, 0, 'a day is real unless it says dry');
+    s.db.prepare("INSERT INTO reach_needs (tk_key, src_hash, need, created) VALUES ('966500000101', 'h1', '{}', 1)").run();
+    assert.throws(() => s.db.prepare("INSERT INTO reach_needs (tk_key, src_hash, need, created) VALUES ('966500000101', 'h2', '{}', 2)").run(), /UNIQUE|PRIMARY KEY/);
+    assert.throws(() => s.db.prepare("INSERT INTO reach_needs (tk_key, src_hash, need, created) VALUES ('966500000102', NULL, '{}', 2)").run(), /NOT NULL/);
+  } finally {
+    s.close();
+  }
+});
+
+/** The v8 release (origin/main when reach began, 2026-12-11): what a code rollback of the reach PR runs. */
+const V8_COMMIT = '99c7def6532e3be69fa17e0d5bc54a84a72d80dd';
+const V8_MISSING = (() => {
+  try {
+    git(['cat-file', '-e', `${V8_COMMIT}^{commit}`]);
+    return REPO_ROOT ? false : 'no git checkout';
+  } catch {
+    return 'the v8 release (99c7def) is not in this checkout\'s history (a shallow clone or no git)';
+  }
+})();
+
+/** services/api/lib exactly as a release shipped it, unpacked into `dir`. */
+async function importRelease(commit, dir) {
+  const tar = git(['archive', '--format=tar', `${commit}:services/api/lib`], { cwd: REPO_ROOT });
+  fs.mkdirSync(dir, { recursive: true });
+  execFileSync('tar', ['-x', '-C', dir], { input: tar });
+  const lib = (name) => import(pathToFileURL(path.join(dir, name)).href);
+  return { db: await lib('db.mjs'), inbox: await lib('inbox/store.mjs') };
+}
+
+test('v9 rolled back for real: the v8 release itself (99c7def) starts on a v9 file, changes nothing in it, and its own writes still work', { skip: V8_MISSING }, async (t) => {
+  const { dir, file, cleanup } = tmp();
+  t.after(cleanup);
+  const s = openDb(file);
+  s.insertLead({ lead_id: 'L1', created: 1, updated: 1, phone_e164: '966500000001', wa_jid: CLIENT_JID, inbox_state: 'in' });
+  s.db.prepare("INSERT INTO wa_outbox (send_id, lead_id, jid, text, sender_kind, status, created, updated, origin) VALUES ('S-reach', 'L1', ?, 'Hello', 'dana', 'accepted', 2, 2, 'reach')").run(CLIENT_JID);
+  s.db.prepare("INSERT INTO reach_days (day, status, dry, created, updated) VALUES ('2026-12-12', 'noted', 0, 3, 3)").run();
+  s.db.prepare("INSERT INTO reach_contacts (phone_e164, intent, plan_day, item_no, status, send_id, created, updated) VALUES ('966500000001', 'buy', '2026-12-12', 1, 'sent', 'S-reach', 3, 3)").run();
+  s.db.prepare("INSERT INTO reach_needs (tk_key, src_hash, need, created) VALUES ('966500000001', 'h', '{\"intent\":\"buy\"}', 3)").run();
+  const before = dumpTables(s.db);
+  s.close();
+
+  const v8 = await importRelease(V8_COMMIT, path.join(dir, 'v8'));
+  assert.equal(v8.db.SCHEMA_VERSION, 8, 'this is the v8 code, not this branch');
+  const old = v8.db.openDb(file);
+  try {
+    assert.equal(old.db.prepare('PRAGMA user_version').get().user_version, 9, 'the v8 start skips every step and never lowers the version');
+    assert.deepEqual(dumpTables(old.db), before, 'nothing in the file changed');
+    const inbox = v8.inbox.createInboxStore(old, { now: () => 5 });
+    assert.equal(inbox.insertOutbox({ send_id: 'S-legacy', lead_id: 'L1', jid: CLIENT_JID, text: 'Hello again', sender_kind: 'staff' }).inserted, true);
+    assert.equal(inbox.updateOutbox('S-legacy', { status: 'accepted', key_id: 'K-legacy' }), true);
+    assert.equal(old.db.prepare("SELECT origin FROM wa_outbox WHERE send_id = 'S-legacy'").get().origin, null, 'a send by the rolled-back code is no reach send');
+    assert.equal(old.db.prepare("SELECT origin FROM wa_outbox WHERE send_id = 'S-reach'").get().origin, 'reach');
+    assert.deepEqual(inbox.retentionPurge(0), { leads: 0, messages: 0, outbox: 0 }, 'the v8 retention timer still runs on a v9 file');
+  } finally {
+    old.close();
+  }
+  const again = openDb(file);
+  try {
+    assert.equal(again.db.prepare('PRAGMA user_version').get().user_version, 9);
+    for (const name of V9_TABLES) assert.deepEqual(dumpTables(again.db)[name], before[name], `${name} waits, untouched, for the roll forward`);
   } finally {
     again.close();
   }
