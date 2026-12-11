@@ -196,10 +196,10 @@ test('the AI assistant paragraph (D1): no name, OpenAI, the hand-over, the 24 ho
   assert.doesNotMatch(body(s, 'ar') + body(section('ai-concierge'), 'ar'), /دانا/, 'no other spelling of the old name either');
   const sharing = section('sharing');
   // D3 (PLAN T28): the website chat runs on the same AI, so sharing names no Retell any more.
-  assert.match(body(sharing, 'en'), /Google for analytics and for Bona’s viewing calendar; and OpenAI for the AI phone assistant and for our AI assistant’s replies on WhatsApp and in the website chat\./);
+  assert.match(body(sharing, 'en'), /Google for analytics and for Bona’s viewing calendar; OpenAI for the AI phone assistant and for our AI assistant’s replies on WhatsApp and in the website chat; and ElevenLabs for the AI phone assistant’s voice\./);
   assert.match(body(sharing, 'en'), /OpenAI for the AI phone assistant/);
   assert.match(body(sharing, 'ar'), /وGoogle للتحليلات ولتقويم معاينات بونا/);
-  assert.match(body(sharing, 'ar'), /وOpenAI للمساعدة الهاتفية بالذكاء الاصطناعي ولردود مساعدتنا الذكية عبر واتساب وفي محادثة الموقع\./);
+  assert.match(body(sharing, 'ar'), /وOpenAI للمساعدة الهاتفية بالذكاء الاصطناعي ولردود مساعدتنا الذكية عبر واتساب وفي محادثة الموقع، وElevenLabs لصوت المساعدة الهاتفية بالذكاء الاصطناعي\./);
   assert.doesNotMatch(body(sharing, 'en') + body(sharing, 'ar'), /Retell/, 'D3: sharing names no Retell');
   // D3 (PLAN T28): the website chat is the same nameless AI assistant on OpenAI; WhatsApp is no AI-free route.
   const concierge = section('ai-concierge');
@@ -1053,4 +1053,40 @@ test('no English line says "calls to" the WhatsApp number without saying phone c
       assert.match(m[1] ?? '', /^(phone|WhatsApp)$/i, `"${m[0]}" must say phone calls or WhatsApp calls: ${text}`);
     }
   }
+});
+
+// The phone line's voice (bona-line BONA_VOICE=eleven): the text of the assistant's replies goes to ElevenLabs, which
+// makes the voice; the caller's own voice still goes only to OpenAI. Named in the phone section and in sharing, with a
+// dated Changes line for the 30 days the page promises.
+const VOICE_TEXT = {
+  en: '11 December 2026: the AI phone assistant’s voice can now be produced by ElevenLabs, through an account held by another business that the owner of Bona works with; while Bona uses ElevenLabs for the assistant’s voice, the text of the assistant’s replies is sent to ElevenLabs to generate that voice, and your own voice is not.',
+  ar: '11 ديسمبر 2026: أصبح بالإمكان أن تُنتج ElevenLabs صوت المساعدة الهاتفية بالذكاء الاصطناعي، عبر حساب تملكه جهة تجارية أخرى يتعامل معها مالك بونا؛ وما دامت بونا تستخدم ElevenLabs لصوت المساعدة، يُرسل إليها نصّ ردود المساعدة لإنتاج هذا الصوت، ولا يُرسل إليها صوتك أنت.',
+};
+const VOICE_FLAG_UNTIL = plusDays('2026-12-11', 30);
+
+test('the phone voice: when it is on, ElevenLabs gets the text of the replies (kept in the history of an account another business holds), never the caller’s voice; named in sharing and in Changes', () => {
+  const phone = section('ai-phone-line');
+  assert.match(body(phone, 'en'), /While Bona uses ElevenLabs for the assistant’s voice, the text of its replies, which can include details you gave that it repeats back to you, is sent to ElevenLabs, which turns it into the voice you hear and processes it outside Saudi Arabia; your own voice is not sent to ElevenLabs\./);
+  // The account is held by another business the owner works with (owner's choice 11 Dec), not Bona and not the
+  // partner named below: its history can keep the text and the voice, and that business can see it (Claude r2 P1).
+  assert.match(body(phone, 'en'), /ElevenLabs can keep that text and the voice it made in the history of the account used for it; that account is held by another business that the owner of Bona works with, which can see that history\. A request to delete a call covers that copy too\./);
+  assert.match(body(phone, 'en'), /A business partner of the owner of Bona who also uses his AI tools can access them as well\./);
+  assert.doesNotMatch(body(phone, 'en') + body(phone, 'ar'), /business partner of the owner of Bona mentioned below|شريك أعمال مالك بونا المذكور أدناه/, 'the ElevenLabs account is not the partner’s');
+  assert.match(body(phone, 'ar'), /وما دامت بونا تستخدم ElevenLabs لصوت المساعدة، يُرسل نصّ ردودها، وقد يتضمّن بيانات ذكرتها فتعيدها المساعدة عليك، إلى ElevenLabs لتحوّله إلى الصوت الذي تسمعه، وتعالج ElevenLabs هذا النص خارج المملكة؛ ولا يُرسل صوتك أنت إلى ElevenLabs\./);
+  assert.match(body(phone, 'ar'), /وقد تحتفظ ElevenLabs بهذا النص وبالصوت الذي أنتجته في سجلّ الحساب المستخدم لذلك؛ وهذا الحساب تملكه جهة تجارية أخرى يتعامل معها مالك بونا، ويمكنها الاطلاع على هذا السجل\. وطلب حذف مكالمة يشمل حذف هذه النسخة أيضاً\./);
+  assert.match(body(phone, 'ar'), /ويمكن كذلك لشريك أعمال لمالك بونا يستخدم أدوات الذكاء الاصطناعي نفسها الوصول إليهما\./);
+  // The caller's voice still goes to OpenAI (the sentence before), unchanged.
+  assert.match(body(phone, 'en'), /During the call your voice and what you say are sent to OpenAI/);
+  assert.match(body(phone, 'ar'), /أثناء المكالمة يُرسل صوتك وما تقوله إلى OpenAI/);
+  for (const locale of ['en', 'ar']) {
+    assert.ok(providersParagraph(locale)?.includes('ElevenLabs'), `${locale}: sharing names ElevenLabs`);
+    // Nowhere else: the website chat has no voice, and WhatsApp replies are text.
+    for (const s of policy.sections.filter((x) => !['ai-phone-line', 'sharing', 'changes'].includes(x.id))) {
+      assert.doesNotMatch(JSON.stringify(s), /ElevenLabs/i, `${s.id} names ElevenLabs`);
+    }
+    const lines = section('changes').body[locale].filter((x) => x === VOICE_TEXT[locale]);
+    assert.ok(lines.length <= 1, `${locale}: the phone-voice Changes line once`);
+    if (today() < VOICE_FLAG_UNTIL) assert.equal(lines.length, 1, `${locale}: the phone-voice Changes line stays until ${VOICE_FLAG_UNTIL}`);
+  }
+  assert.ok(policy.updated >= '2026-12-11', 'the page date moves with the voice line');
 });
