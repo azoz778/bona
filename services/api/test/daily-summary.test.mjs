@@ -234,6 +234,39 @@ test('a quiet day: zeros and "none", no empty lines', () => {
   ].join('\n'));
 });
 
+test('Reach (PR 2): one line for the openers of the day(s) covered, from the store; no line before reach has a row; it never breaks the summary', () => {
+  const h = harness({ settings: { own_inbox: '1' } });
+  const quiet = renderSummary(h.deps, { day: '2026-11-30', days: 1 }, MON_0800);
+  assert.equal(quiet.includes('Reach'), false, 'no reach row yet: no line');
+  const reachRow = (phone, planDay, status, { leadId = null, sendId = `SND-reach-${phone}` } = {}) => h.db.db.prepare(`INSERT INTO reach_contacts
+      (phone_e164, lead_id, intent, language, status, send_id, plan_day, created, updated) VALUES (?, ?, 'buy', 'ar', ?, ?, ?, 1, 1)`).run(phone, leadId, status, sendId, planDay);
+  // Sunday 29 Nov (the day before): four openers. A replied and was handed over, B replied and said no, C wrote nothing,
+  // D went unsure. Saturday's one is outside the day; a planned row has no send.
+  const a = lead(h, { match_method: 'reach', inbox_via: 'reach' });
+  const b = lead(h, { match_method: 'reach', inbox_via: 'reach' });
+  const c = lead(h, { match_method: 'reach', inbox_via: 'reach' });
+  reachRow('966500000301', '2026-11-29', 'sent', { leadId: a.lead_id });
+  reachRow('966500000302', '2026-11-29', 'declined', { leadId: b.lead_id });
+  reachRow('966500000303', '2026-11-29', 'sent', { leadId: c.lead_id });
+  reachRow('966500000304', '2026-11-29', 'uncertain');
+  reachRow('966500000305', '2026-11-28', 'sent');
+  reachRow('966500000306', '2026-11-30', 'planned', { sendId: null });
+  for (const [l, k] of [[a, 'IN-A'], [b, 'IN-B']]) h.inbox.upsertMessage({ key_id: k, lead_id: l.lead_id, jid: l.wa_jid, direction: 'in', sender_kind: 'client', text: 'yes', ts: riyadh(2026, 11, 29, 12) });
+  ensureHandoff(h.db, { leadId: a.lead_id, source: 'dana', reason: 'person', now: riyadh(2026, 11, 29, 12) });
+  ensureHandoff(h.db, { leadId: b.lead_id, source: 'dana', reason: 'stop', now: riyadh(2026, 11, 29, 12) });
+  const text = renderSummary(h.deps, { day: '2026-11-30', days: 1 }, MON_0800);
+  assert.ok(text.split('\n').includes('Reach: sent 4, replied 2, interested 1, declined 1, handed over 1'), text);
+  assert.equal(text.includes('Client Example'), false, 'counts only');
+  const two = renderSummary(h.deps, { day: '2026-11-30', days: 2 }, MON_0800);
+  assert.ok(two.includes('Reach: sent 5,'), 'a summary that covers two days counts both');
+  // A store that throws on the reach query: the summary still goes, without the line.
+  const real = h.db.db.prepare.bind(h.db.db);
+  h.db.db.prepare = (q) => (q.includes('FROM reach_contacts') ? (() => { throw new Error('boom'); })() : real(q));
+  const safe = renderSummary(h.deps, { day: '2026-11-30', days: 1 }, MON_0800);
+  assert.ok(safe.startsWith('*Bona — daily summary*'));
+  assert.equal(safe.includes('Reach'), false);
+});
+
 test('same-release gating, switches off: neither the 08:00 timer nor #dana summary sends a summary', () => {
   const h = harness({ clock: MON_0800 });
   assert.deepEqual(h.summary.minute(), { sent: false, reason: 'off' });

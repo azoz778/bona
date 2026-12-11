@@ -44,7 +44,7 @@ const rec = (over = {}) => ({
  * `isExcludedLead` and `ownerPhone` are left out unless a test hands one in: the defaults read
  * the team tables and the owner account's number.
  */
-function harness({ lead = {}, ownerUserId = null, isExcludedLead = null, ownerPhone = undefined } = {}) {
+function harness({ lead = {}, ownerUserId = null, isExcludedLead = null, ownerPhone = undefined, ownerTest = null, notes = null } = {}) {
   const s = openDb(':memory:');
   let clock = NOW;
   const team = createTeam(s, { now: () => clock });
@@ -56,6 +56,8 @@ function harness({ lead = {}, ownerUserId = null, isExcludedLead = null, ownerPh
     db: s, inbox, ownerUserId: ownerUserId ?? (() => owner.user_id), log: (o) => logs.push(o), now: () => clock,
     ...(isExcludedLead ? { isExcludedLead } : {}),
     ...(ownerPhone !== undefined ? { ownerPhone } : {}),
+    ...(ownerTest ? { ownerTest } : {}),
+    ...(notes ? { notes } : {}),
   });
   s.insertLead({ ...LEAD, ...lead });
   return { s, team, inbox, ingest, owner, staff, logs, lead: () => s.getLead(LEAD_ID), at: (t) => { clock = t; } };
@@ -1800,4 +1802,80 @@ test("a dashboard reply ends an until-human hold when the poller reads WhatsApp'
   own.ingest(own.lead(LEAD_ID), rec({ id: 'O-1', fromMe: true, jid: PHONE_JID, jidAlt: null, text: TYPED, ts: NOW + 1000 }));
   assert.deepEqual(hold(own, LEAD_ID), ['loop', null]);
   own.s.close();
+});
+
+/* ---------------- Bona Reach (PR 2): the opener read back is the assistant's, never the owner's number ---------------- */
+
+const OPENER = "Hello, this is Bona Real Estate's AI assistant. You were interested in a property a while ago. Are you still interested?";
+/** A reach chat: joined by Bona writing first (inbox_via 'reach'); stored only while Bona's own number is checked. */
+function reachHarness(o = {}) {
+  const alerts = [];
+  const h = harness({
+    lead: { inbox_via: 'reach', match_method: 'reach', ...o.lead }, ownerTest: { ownNumberOk: () => true },
+    notes: { alert: (code) => { alerts.push(code); return { queued: true }; } },
+  });
+  h.at(NOW);
+  h.inbox.insertOutbox({ send_id: 'SND-reach-1', lead_id: LEAD_ID, jid: PHONE_JID, text: OPENER, sender_kind: 'dana', origin: 'reach', status: o.status ?? 'pending' });
+  return { ...h, alerts };
+}
+
+test('Reach: the opener whose 2xx came back is found by its key and stored as the assistant\'s', () => {
+  const h = reachHarness();
+  h.inbox.updateOutbox('SND-reach-1', { status: 'accepted', key_id: 'REACH-KEY-1' });
+  const out = h.ingest(h.lead(), rec({ id: 'REACH-KEY-1', fromMe: true, jid: LID, jidAlt: PHONE_JID, text: OPENER, ts: NOW + 2_000 }));
+  assert.deepEqual(out, { stored: true, inserted: true, senderKind: 'dana' });
+  h.s.close();
+});
+
+for (const status of ['pending', 'uncertain']) {
+  test(`Reach: an opener left ${status} and read back days later is found by the reach fallback (one opener per lead): the assistant's, never owner_number`, () => {
+    const h = reachHarness({ status });
+    // Stamped past the two-minute text window (Evolution held it, or the phone's clock ran ahead), and read days later.
+    h.at(NOW + 3 * 86_400_000);
+    const out = h.ingest(h.lead(), rec({ id: 'REACH-LATE', fromMe: true, jid: LID, jidAlt: PHONE_JID, text: OPENER, ts: NOW + RESOLVE_WINDOW_MS + 60_000 }));
+    assert.deepEqual(out, { stored: true, inserted: true, senderKind: 'dana' });
+    const row = h.inbox.getOutbox('SND-reach-1');
+    assert.deepEqual([row.status, row.key_id], ['accepted', 'REACH-LATE']);
+    const lead = h.lead();
+    assert.equal(lead.last_human_out_ts ?? null, null, 'no human clock: the assistant is not muted for 24 h');
+    assert.equal(lead.handler_user_id ?? null, null, 'nobody becomes its handler');
+    assert.deepEqual(h.alerts, [], 'no Greeting/Away alert');
+    assert.ok(h.logs.some((e) => e.evt === 'inbox.outbox.resolved' && e.sendId === 'SND-reach-1' && e.via === 'reach'));
+    assertClean(h.logs);
+    h.s.close();
+  });
+}
+
+test('Reach: the fallback takes only that lead\'s opener, with its exact text, and never a record stamped before the row was written', () => {
+  for (const [label, over] of [['other words', { text: `${OPENER} ` }], ['stamped before the send', { ts: NOW - SEND_SKEW_MS - 1 }]]) {
+    const h = reachHarness();
+    h.at(NOW + 86_400_000);
+    const out = h.ingest(h.lead(), rec({ id: 'REACH-X', fromMe: true, jid: LID, jidAlt: PHONE_JID, text: OPENER, ts: NOW + 1_000, ...over }));
+    assert.equal(out.senderKind, 'owner_number', label);
+    assert.equal(h.inbox.getOutbox('SND-reach-1').status, 'pending', label);
+    h.s.close();
+  }
+  // A plain Dana row with the same words (no origin) is not an opener: past the window it is the owner's number, as before.
+  const h = harness();
+  h.inbox.insertOutbox({ send_id: 'SND-plain-1', lead_id: LEAD_ID, jid: PHONE_JID, text: OPENER, sender_kind: 'dana', status: 'uncertain' });
+  h.at(NOW + 86_400_000);
+  assert.equal(h.ingest(h.lead(), rec({ id: 'PLAIN-X', fromMe: true, jid: PHONE_JID, jidAlt: null, text: OPENER, ts: NOW + 86_000_000 })).senderKind, 'owner_number');
+  h.s.close();
+});
+
+test('Reach (PR 134 r1): an opener read back with no key recorded and no provider time is still found by the reach fallback (one opener per lead); a plain row with no time is not', () => {
+  for (const status of ['pending', 'uncertain', 'failed']) {
+    const h = reachHarness({ status });
+    if (status === 'failed') h.inbox.updateOutbox('SND-reach-1', { status: 'failed', error: 'timeout' });
+    h.at(NOW + 86_400_000);
+    const out = h.ingest(h.lead(), rec({ id: 'REACH-NOTS', fromMe: true, jid: LID, jidAlt: PHONE_JID, text: OPENER, ts: undefined }));
+    assert.deepEqual(out, { stored: true, inserted: true, senderKind: 'dana' }, status);
+    assert.deepEqual([h.inbox.getOutbox('SND-reach-1').status, h.inbox.getOutbox('SND-reach-1').key_id], ['accepted', 'REACH-NOTS'], status);
+    h.s.close();
+  }
+  const h = harness();
+  h.inbox.insertOutbox({ send_id: 'SND-plain-2', lead_id: LEAD_ID, jid: PHONE_JID, text: OPENER, sender_kind: 'dana', status: 'uncertain' });
+  h.at(NOW + 86_400_000);
+  assert.equal(h.ingest(h.lead(), rec({ id: 'PLAIN-NOTS', fromMe: true, jid: PHONE_JID, jidAlt: null, text: OPENER, ts: undefined })).senderKind, 'owner_number');
+  h.s.close();
 });

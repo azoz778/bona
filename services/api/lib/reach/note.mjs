@@ -11,8 +11,8 @@
  * then the veto line (a real list) or the DRY RUN line. The owner's commands are the ones lib/owner-test.mjs takes.
  */
 
-/** Said under a real list: what will happen and how to stop it. Owner-facing: no PR numbers (sending comes later). */
-export const VETO_LINE = 'Sends 2 h after this note once sending is switched on (it is not yet). Veto: #dana reach skip 3 7 / #dana reach stop.';
+/** Said under a real list: what will happen and how to stop it (lib/reach/send.mjs releases it 2 h after the note). */
+export const VETO_LINE = 'Sends start 2 h after this note, one at a time. Veto: #dana reach skip 3 7 / #dana reach stop.';
 export const DRY_LINE = 'DRY RUN, nothing will be sent.';
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];

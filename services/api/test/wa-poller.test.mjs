@@ -78,7 +78,7 @@ function inboxWiring({ db, history, historyFails = false, logs, now }) {
   const ingest = (lead, rec) => ingestor.ingest(lead, rec);
   const reader = chatReader(history, { fail: historyFails });
   const backfill = createBackfill({ env: {}, db, ingest, inbox, find: reader.find, log, now });
-  return { team, owner, inbox, ingestor, ingest, backfill, findCalls: reader.calls };
+  return { db, team, owner, inbox, ingestor, ingest, backfill, findCalls: reader.calls };
 }
 
 /**
@@ -2800,4 +2800,39 @@ test("(z) a reply typed on the instance's phone into a client's chat is stored a
       h.cleanup();
     }
   }
+});
+
+/* ---------------- Bona Reach (PR 2, brief item 13; PR 134 r1): a reply to an opener by its @lid ---------------- */
+
+test('Reach: a reply via @lid (the phone as alt) maps to the reach lead, is stored in its chat and wakes the assistant, the opener in the history as hers', async () => {
+  const LID = '272516946294519@lid';
+  const woke = [];
+  const h = harness({
+    inbox: true,
+    // Bona's own number (the instance's), checked (lib/owner-test.mjs ownNumberOk): a reach chat's reply is stored only then.
+    env: { BONA_WA_INSTANCE: INSTANCE, BONA_WA_INSTANCE_JID: '966511112222@s.whatsapp.net' },
+    onClientMessage: (leadId, ts) => { woke.push([leadId, ts]); },
+    rewire: (w) => {
+      const ownerTest = {
+        active: () => false, ownNumberOk: () => true, autoMode: () => true, ownRuleFor: () => false, ownerLid: () => null,
+        command: () => false, onSettingChanged: () => {}, health: () => ({ rule: 'own', ownerAsClient: false }),
+      };
+      const own = createIngest({ db: w.db, inbox: w.inbox, ownerUserId: () => w.owner.user_id, ownerTest, log: () => {}, now: () => NOW });
+      return { ingest: (lead, rec) => own.ingest(lead, rec), ownerTest };
+    },
+  });
+  // A reach chat as lib/reach/send.mjs leaves it: in the inbox (inbox_via reach), its lid known, the opener stored as hers.
+  const { lead } = createOrMergeLead(h.db, { phone: '966500000000', waJid: SENDER, waLid: LID, language: 'en' }, { channel: 'whatsapp', matchMethod: 'reach', now: NOW - 3_600_000 });
+  h.db.updateLead(lead.lead_id, { inbox_state: 'in', inbox_since: NOW - 3_600_000, inbox_via: 'reach', history_from: NOW - 86_400_000, dana_introduced: 1 });
+  h.inbox.insertOutbox({ send_id: 'SND-reach-lid-1', lead_id: lead.lead_id, jid: SENDER, text: 'Hello, this is the opener.', sender_kind: 'dana', origin: 'reach', status: 'accepted' });
+  h.inbox.updateOutbox('SND-reach-lid-1', { status: 'accepted', key_id: 'OPEN-1' });
+  h.inbox.upsertMessage({ key_id: 'OPEN-1', lead_id: lead.lead_id, jid: SENDER, direction: 'out', sender_kind: 'dana', text: 'Hello, this is the opener.', ts: NOW - 3_600_000 });
+  h.push([msg({ id: 'R-LID-1', jid: LID, jidAlt: SENDER, ts: NOW - 30_000, pushName: null, text: 'yes, still looking' })]);
+  await h.poller.tick();
+  assert.equal(h.leads().length, 1, 'the lid is the reach lead, never a second one');
+  const rows = h.inbox.messagesFor(lead.lead_id).map((m) => [m.key_id, m.direction, m.sender_kind]);
+  assert.deepEqual(rows, [['OPEN-1', 'out', 'dana'], ['R-LID-1', 'in', 'client']], 'the opener stays the assistant\'s turn in the history');
+  assert.deepEqual(woke.map(([id]) => id), [lead.lead_id], 'the assistant is woken for the reply');
+  assert.ok(!JSON.stringify(h.logs).includes('still looking'), 'no client text in a log line');
+  h.cleanup();
 });

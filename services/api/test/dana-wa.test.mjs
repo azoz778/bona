@@ -17,6 +17,7 @@ import {
   PER_CHAT_PER_10MIN, PER_CHAT_PER_DAY, PER_DAY_TIERS,
 } from '../lib/dana-wa.mjs';
 import { createFakeBrain, brainReply, brainError } from '../lib/brain/fake.mjs';
+import { REACH_CLOSING } from '../lib/reach/messages.mjs';
 import { createBrain, KEY_NAME } from '../lib/brain.mjs';
 import { loadConfig } from '../lib/config.mjs';
 import { createPacing, TIERS } from '../lib/pacing.mjs';
@@ -28,6 +29,7 @@ import {
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { ensureHandoff } from '../lib/lead-tasks.mjs';
 
 /* A real brain (lib/brain.mjs) on a fake OpenAI: only for the request-body tests. */
 const brainTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-dana-brain-'));
@@ -4056,3 +4058,287 @@ for (const [name, hold, auto, expect] of [
     assert.equal(h.sent().length, expect.sent);
   });
 }
+
+/* ---------- Bona Reach (PR 2): a chat Bona opened, once ---------- */
+
+/** A reach chat: Bona's opener went (dana_introduced, its outbox row with origin reach and no covers_ts), the reach row sent. */
+const REACH_LEAD = { inbox_via: 'reach', match_method: 'reach', dana_introduced: 1, name: null, interest: 'Buy: house' };
+function reachChat(h, intent = 'buy') {
+  h.s.db.prepare(`INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, origin)
+                  VALUES ('SND-reach-opener-0001', ?, ?, 'Hello, this is the AI assistant of Bona Real Estate.', NULL, 'dana', 'accepted', 'K-OPEN', ?, ?, NULL, NULL, 'reach')`)
+    .run(LEAD, CLIENT_JID, T_IN - 3_600_000, T_IN - 3_600_000);
+  h.s.db.prepare(`INSERT INTO reach_contacts (phone_e164, lead_id, intent, language, status, send_id, plan_day, created, updated)
+                  VALUES (?, ?, ?, 'en', 'sent', 'SND-reach-opener-0001', '2026-11-29', 1, 1)`).run(CLIENT, LEAD, intent);
+}
+
+test('Reach: a reach chat is the assistant\'s on Bona\'s checked number (rule_off while it is not); the brain is told Bona wrote first, and the intent', async () => {
+  const h = bh({ lead: REACH_LEAD, turns: [brainReply('Great. Are you still looking in Al Shati?')] });
+  reachChat(h, 'invest');
+  h.ownerTest.ownNumberOk = () => false;
+  assert.deepEqual(h.dana.eligible(LEAD), { ok: false, reason: 'rule_off' });
+  h.ownerTest.ownNumberOk = () => true;
+  const r = await ask(h, 'Yes, still looking');
+  assert.equal(r.answered, true);
+  assert.deepEqual(h.brain.calls[0].turnContext, { firstReply: false, reach: { intent: 'investor' } });
+  assert.deepEqual(h.sent(), ['Great. Are you still looking in Al Shati?'], 'no disclosure prefix: the opener said who she is');
+  for (const [intent, word] of [['buy', 'buyer'], ['sell', 'seller'], ['rent', 'renter'], ['unknown', null]]) {
+    const g = bh({ lead: REACH_LEAD, turns: [brainReply('ok')] });
+    reachChat(g, intent);
+    await ask(g, 'yes');
+    assert.deepEqual(g.brain.calls[0].turnContext.reach ?? null, word ? { intent: word } : { intent: null }, intent);
+  }
+  // Any other chat: the turn context is as before.
+  const plain = bh({ turns: [brainReply('ok')] });
+  await ask(plain, 'hello');
+  assert.deepEqual(plain.brain.calls[0].turnContext, { firstReply: true });
+});
+
+test('Reach: "not interested" or "wrong number" (request_human stop) or stop words in a reach chat close with the reach line; privacy keeps CLOSING; other chats as before', async () => {
+  const m = bh({ lead: REACH_LEAD, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'stop', reason: 'not interested' } }] })] });
+  reachChat(m);
+  await ask(m, 'No thanks, not interested');
+  assert.deepEqual(m.sent(), [REACH_CLOSING.en]);
+  assert.equal(m.lead().dana_off, 1);
+  assert.deepEqual(m.s.db.prepare("SELECT reason FROM lead_tasks WHERE kind = 'handoff'").all().map((t) => t.reason), ['stop']);
+  // The reach matcher's whole-message opt-outs (PR 134 r3: in a reach chat the global list is not read, so «لا ترد عليّ»
+  // is the model's to read there; see the r3 tests below).
+  for (const [text, lang] of [['stop', 'en'], ['لا تراسلني مرة أخرى', 'ar']]) {
+    const w = bh({ lead: REACH_LEAD, turns: [brainReply('never')] });
+    reachChat(w);
+    await ask(w, text);
+    assert.equal(w.brain.calls.length, 0, text);
+    assert.deepEqual(w.sent(), [REACH_CLOSING[lang]], text);
+  }
+  const p = bh({ lead: REACH_LEAD, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'privacy' } }] })] });
+  reachChat(p);
+  await ask(p, 'what do you keep about me?');
+  assert.deepEqual(p.sent(), [CLOSING.en], 'a data request is the team\'s to answer');
+  const other = bh({ lead: { dana_introduced: 1 }, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'stop' } }] })] });
+  await ask(other, 'not interested');
+  assert.deepEqual(other.sent(), [CLOSING.en]);
+  for (const l of ['en', 'ar']) {
+    assert.ok(FIXED_LINES.includes(REACH_CLOSING[l]), 'never counted as an answer');
+    assert.ok(NOT_ANSWER_LINES.includes(REACH_CLOSING[l]));
+  }
+});
+
+test('Reach: an opener that failed or went unsure never counts toward the assistant\'s breaker or a chat\'s send_failed hold', async () => {
+  const h = bh({ turns: [brainReply('a')], evo: () => ({ status: 500 }) });
+  // Two reach openers that went wrong in the last 30 min, on two other brain chats (as reach leaves them).
+  for (const i of [1, 2]) {
+    const id = `LEAD-RCH${i}`;
+    h.s.insertLead({ lead_id: id, created: T_IN - DAY, updated: T_IN - DAY, phone_e164: `96650000070${i}`, wa_jid: `96650000070${i}@s.whatsapp.net`, channel: 'whatsapp', stage: 'new', inbox_state: 'in', inbox_via: 'reach' });
+    h.ownerTest.setAuto(id, true);
+    h.s.db.prepare(`INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, created, updated, error, origin)
+                    VALUES (?, ?, ?, 'x', NULL, 'dana', ?, ?, ?, ?, 'reach')`).run(`SND-reach-bad-000${i}`, id, `96650000070${i}@s.whatsapp.net`, i === 1 ? 'uncertain' : 'failed', T_IN - 60_000, T_IN - 60_000, i === 1 ? 'timeout' : 'http_500');
+  }
+  // A third failure, a real answer this time: one counted failure, not three.
+  await ask(h, 'hi');
+  assert.equal(h.team.getSetting('dana_enabled'), '1', 'the breaker counts the assistant\'s own sends only');
+  assert.equal(h.lead().dana_hold_reason ?? null, null);
+});
+
+test('Reach (PR 134 r1): an explicit opt-out in a reach chat ("take me off your list", «رقم غلط») is stopped in code: no model call, REACH_CLOSING once; any other chat asks the model as before', async () => {
+  // PR 134 r2: «لا تتصل» (don't call) is no longer an opt-out of messages; «لا تراسلني مرة ثانية» is.
+  for (const [text, lang] of [['Please take me off your list', 'en'], ['رقم غلط', 'ar'], ['لا تراسلني مرة ثانية', 'ar']]) {
+    const r = bh({ lead: REACH_LEAD, turns: [brainReply('never')] });
+    reachChat(r);
+    await ask(r, text);
+    assert.equal(r.brain.calls.length, 0, text);
+    assert.deepEqual(r.sent(), [REACH_CLOSING[lang]], text);
+    assert.equal(r.lead().dana_off, 1, text);
+    await ask(r, 'hello?');
+    assert.equal(r.sent().length, 1, `${text}: the closing line once`);
+  }
+  const other = bh({ turns: [brainReply('Of course, I will note that.')] });
+  await ask(other, 'Please take me off your list');
+  assert.equal(other.brain.calls.length, 1, 'not a reach chat: the global list only, the model answers');
+  // A question in a reach chat is never an opt-out: the model answers it (PR 134 r2).
+  for (const text of ['لا ترسل لي أراضي، أبغى فيلا', 'لا تتصل الحين، أنا في الدوام', 'رقم غلط حق المكتب؟ عطني رقم المالك', 'توقف المشروع؟']) {
+    const q = bh({ lead: REACH_LEAD, turns: [brainReply('Sure.')] });
+    reachChat(q);
+    await ask(q, text);
+    assert.equal(q.brain.calls.length, 1, text);
+    assert.equal(q.lead().dana_off, 0, text);
+  }
+});
+
+test('Reach (PR 134 r1): openers never take the assistant\'s day turns: a full day of openers leaves every turn for clients', async () => {
+  const h = bh({ pacing: strictTier(), turns: [brainReply('Of course.')], link: { identityOk: () => true, linkStable: () => true } });
+  // 59 real turns and 10 openers today: the cap is 60, so the client's answer is the 60th turn.
+  fillDay(h, 59, T_IN - HOUR);
+  for (let i = 0; i < 10; i += 1) {
+    h.s.db.prepare(`INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, created, updated, origin)
+                    VALUES (?, NULL, ?, 'opener', NULL, 'dana', 'accepted', ?, ?, 'reach')`).run(`SND-reach-op-${i}`, `9665000090${String(i).padStart(2, '0')}@s.whatsapp.net`, T_IN - 30 * 60_000, T_IN - 30 * 60_000);
+  }
+  assert.equal(h.inbox.countDanaTurns({ sinceTs: T_IN - DAY }), 59, 'openers are no turns');
+  const r = await ask(h, 'hello');
+  assert.equal(r.answered, true);
+});
+
+const fnCall200 = (name, args) => ({
+  id: `resp_fc_${Math.random().toString(36).slice(2)}`, object: 'response', status: 'completed', error: null, incomplete_details: null,
+  output: [{ id: 'fc_1', type: 'function_call', status: 'completed', call_id: 'call_1', name, arguments: JSON.stringify(args) }],
+  usage: { input_tokens: 10, output_tokens: 5 },
+});
+
+test('Reach (PR 134 r1): the real brain answering request_human(stop) and then nothing ends a reach chat: the stop is recorded and REACH_CLOSING goes once; another chat is as before', async () => {
+  const seq = () => [fnCall200('request_human', { kind: 'stop', reason: 'not interested' }), reply200('')];
+  const { brain, bodies } = realBrain([...seq(), ...seq()]);
+  const h = bh({ brain, lead: REACH_LEAD });
+  reachChat(h);
+  await ask(h, 'No thanks');
+  assert.equal(bodies.length, 2, 'one tool round and its answer, no backup restart');
+  assert.deepEqual(h.sent(), [REACH_CLOSING.en]);
+  assert.equal(h.lead().dana_off, 1);
+  assert.deepEqual(h.s.db.prepare("SELECT reason FROM lead_tasks WHERE kind = 'handoff'").all().map((t) => t.reason), ['stop']);
+  await ask(h, 'ok bye');
+  assert.deepEqual(h.sent(), [REACH_CLOSING.en], 'once');
+  // Any other chat: the same answers are no answer (bad_response), as before.
+  const other = realBrain([...seq(), ...seq()]);
+  const g = bh({ brain: other.brain, lead: { dana_introduced: 1 } });
+  await ask(g, 'No thanks');
+  assert.notDeepEqual(g.s.db.prepare("SELECT reason FROM lead_tasks WHERE kind = 'handoff'").all().map((t) => t.reason), ['stop']);
+  assert.ok(!g.sent().includes(REACH_CLOSING.en));
+});
+
+test('Reach (PR 134 r1 fix, r2): her stop in a reach chat marks its reach row at once, whatever an older hand-over\'s reason: request_human stop (an opt-out) opted_out; a team member\'s switch-off writes nothing to it', async () => {
+  const row = (h) => h.s.db.prepare('SELECT status FROM reach_contacts WHERE lead_id = ?').get(LEAD)?.status;
+  const h = bh({ lead: REACH_LEAD, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'stop', reason: 'not interested' } }] })] });
+  reachChat(h);
+  // An older hand-over is open (a viewing question): ensureHandoff keeps its reason on the stop.
+  ensureHandoff(h.s, { leadId: LEAD, source: 'dana', reason: 'person', now: T_IN - 60_000 });
+  await ask(h, "Don't contact me again");
+  assert.deepEqual(h.sent(), [REACH_CLOSING.en]);
+  assert.equal(row(h), 'opted_out', 'kind stop is an opt-out (Codex r2 P0): reach pauses on it');
+  // The code stop words go the same way (stopChat kind stop): opted_out.
+  const w = bh({ lead: REACH_LEAD, turns: [brainReply('never')] });
+  reachChat(w);
+  await ask(w, 'Please take me off your list');
+  assert.equal(row(w), 'opted_out');
+  // Not a reach chat: no reach row is touched (there is none to touch), as before.
+  const other = bh({ lead: { dana_introduced: 1 }, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'stop' } }] })] });
+  other.s.db.prepare(`INSERT INTO reach_contacts (phone_e164, lead_id, intent, language, status, send_id, plan_day, created, updated)
+                      VALUES ('966500000777', ?, 'buy', 'en', 'sent', 'SND-x', '2026-11-29', 1, 1)`).run(LEAD);
+  await ask(other, 'not interested');
+  assert.equal(row(other), 'sent', 'only a reach chat\'s own row, by inbox_via');
+});
+
+test('Reach (PR 134 r2): a polite no (request_human kind declined) in a reach chat is declined with REACH_CLOSING once; in any other chat kind declined is an ordinary hand-over', async () => {
+  const row = (h) => h.s.db.prepare('SELECT status FROM reach_contacts WHERE lead_id = ?').get(LEAD)?.status;
+  const h = bh({ lead: REACH_LEAD, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'declined', reason: 'not now' } }] })] });
+  reachChat(h);
+  await ask(h, 'ما أبغى حالياً، شكراً');
+  assert.deepEqual(h.sent(), [REACH_CLOSING.ar]);
+  assert.equal(h.lead().dana_off, 1);
+  assert.equal(row(h), 'declined');
+  assert.deepEqual(h.s.db.prepare("SELECT reason FROM lead_tasks WHERE kind = 'handoff'").all().map((t) => t.reason), ['declined']);
+  await ask(h, 'مع السلامة');
+  assert.equal(h.sent().length, 1, 'once');
+  // The real brain: request_human(declined) and then nothing is the decline too.
+  const seq = () => [fnCall200('request_human', { kind: 'declined', reason: 'not now' }), reply200('')];
+  const real = realBrain([...seq(), ...seq()]);
+  const r = bh({ brain: real.brain, lead: REACH_LEAD });
+  reachChat(r);
+  await ask(r, 'Not interested right now, thanks');
+  assert.equal(real.bodies.length, 2);
+  assert.deepEqual(r.sent(), [REACH_CLOSING.en]);
+  assert.equal(row(r), 'declined');
+  // Not a reach chat: a hand-over like any other (kind other), never a stop.
+  const other = bh({ lead: { dana_introduced: 1 }, turns: [brainReply('The team will reply shortly.', { tools: [{ name: 'request_human', args: { kind: 'declined' } }] })] });
+  await ask(other, 'not now');
+  assert.equal(other.lead().dana_off, 0);
+  assert.ok(!other.sent().includes(REACH_CLOSING.en) && !other.sent().includes(CLOSING.en));
+});
+
+test('requestKind (PR 134 r2): a stop in ANY request_human call of the turn is the turn\'s kind (as the brain reads it); then a data kind, then a decline, else the first', () => {
+  const turn = (...kinds) => ({ toolCalls: kinds.map((kind) => ({ name: 'request_human', args: { kind } })) });
+  assert.equal(requestKind(turn('person', 'stop')), 'stop');
+  assert.equal(requestKind(turn('declined', 'stop')), 'stop');
+  assert.equal(requestKind(turn('person', 'deletion')), 'deletion');
+  assert.equal(requestKind(turn('viewing', 'declined')), 'declined');
+  assert.equal(requestKind(turn('person', 'offer')), 'person');
+  assert.equal(requestKind({ messages: [{ role: 'tool_call_invocation', name: 'request_human', arguments: '{"kind":"person"}' }, { role: 'tool_call_invocation', name: 'request_human', arguments: '{"kind":"stop"}' }] }), 'stop');
+});
+
+/* ---------------- PR 134 round 3 ---------------- */
+
+const reachRow = (h) => h.s.db.prepare('SELECT status FROM reach_contacts WHERE lead_id = ?').get(LEAD)?.status;
+const handoffReasons = (h) => h.s.db.prepare("SELECT reason, status FROM lead_tasks WHERE lead_id = ? AND kind = 'handoff' ORDER BY created").all(LEAD).map((t) => ({ ...t }));
+
+test('Reach (PR 134 r3): privacy in a reach chat is a hand-over as in any chat (CLOSING, never REACH_CLOSING), the reach row untouched; only deletion is an opt-out (opted_out)', async () => {
+  // The model's request_human(privacy), then silence.
+  const p = bh({ lead: REACH_LEAD, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'privacy', reason: 'data' } }] })] });
+  reachChat(p);
+  await ask(p, 'What do you do with my details?');
+  assert.deepEqual(p.sent(), [CLOSING.en]);
+  assert.equal(reachRow(p), 'sent', 'no opt-out: reach pauses on nothing');
+  // A privacy question in words is the model's to read in a reach chat (the global list is not read there).
+  const q = bh({ lead: REACH_LEAD, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'privacy', reason: 'policy' } }] })] });
+  reachChat(q);
+  await ask(q, "What's your privacy policy?");
+  assert.equal(q.brain.calls.length, 1);
+  assert.equal(reachRow(q), 'sent');
+  // The model's request_human(deletion): opted_out, CLOSING once (the team handles the data).
+  const d = bh({ lead: REACH_LEAD, turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'deletion', reason: 'erase' } }] })] });
+  reachChat(d);
+  await ask(d, 'Can you erase everything you have on me?');
+  assert.deepEqual(d.sent(), [CLOSING.en]);
+  assert.equal(reachRow(d), 'opted_out');
+  // A deletion phrase alone is stopped in code, with no model call.
+  const w = bh({ lead: REACH_LEAD, turns: [brainReply('never')] });
+  reachChat(w);
+  await ask(w, 'delete my data');
+  assert.equal(w.brain.calls.length, 0);
+  assert.equal(reachRow(w), 'opted_out');
+});
+
+test('Reach (PR 134 r3): in a reach chat the code stop check is the reach matcher only: "Stop by the villa" and «لا ترسل أراضي» go to the model; any other chat keeps the global list', async () => {
+  for (const text of ['Stop by the villa', 'لا ترسل أراضي', 'لا ترسل صور', 'wrong number of rooms?']) {
+    const q = bh({ lead: REACH_LEAD, turns: [brainReply('Sure.')] });
+    reachChat(q);
+    await ask(q, text);
+    assert.equal(q.brain.calls.length, 1, text);
+    assert.deepEqual([q.lead().dana_off, reachRow(q)], [0, 'sent'], text);
+  }
+  const other = bh({ turns: [brainReply('never')] });
+  await ask(other, 'Stop by the villa');
+  assert.equal(other.brain.calls.length, 0, 'not a reach chat: the global list as before');
+  assert.equal(other.lead().dana_off, 1);
+});
+
+test('Reach (PR 134 r3): an opt-out after "Let the AI answer again" upgrades a declined contact to opted_out, and the open hand-over\'s kind with it', async () => {
+  const h = bh({
+    lead: REACH_LEAD,
+    turns: [
+      brainReply('', { tools: [{ name: 'request_human', args: { kind: 'declined', reason: 'not now' } }] }),
+      brainReply('', { tools: [{ name: 'request_human', args: { kind: 'stop', reason: 'opt out' } }] }),
+    ],
+  });
+  reachChat(h);
+  await ask(h, 'Not now, thanks');
+  assert.equal(reachRow(h), 'declined');
+  assert.deepEqual(handoffReasons(h), [{ reason: 'declined', status: 'open' }]);
+  h.tick(60_000);
+  answerAgain(h); // the dashboard button: the hand-over task stays open
+  h.tick(60_000);
+  await ask(h, 'Please never contact me again, I mean it');
+  assert.equal(h.brain.calls.length, 2);
+  assert.equal(h.lead().dana_off, 1);
+  assert.equal(reachRow(h), 'opted_out', 'the later opt-out wins over the earlier decline');
+  assert.deepEqual(handoffReasons(h), [{ reason: 'stop', status: 'open' }], 'the open hand-over says stop now');
+  assert.equal(h.sent().at(-1), REACH_CLOSING.en);
+});
+
+test('PR 134 r3: in a chat Bona did not open, request_human(declined) and then silence is an ordinary hand-over (kind other, the hand-over line), never a stop', async () => {
+  const seq = () => [fnCall200('request_human', { kind: 'declined', reason: 'no thanks' }), reply200('')];
+  const real = realBrain([...seq(), ...seq()]);
+  const h = bh({ brain: real.brain, lead: { dana_introduced: 1 } });
+  await ask(h, 'No thanks');
+  assert.equal(real.bodies.length, 2, 'no repair, no backup: the turn was ok');
+  assert.equal(h.lead().dana_off, 0);
+  assert.equal(h.lead().needs_human, 1);
+  assert.equal(h.sent().length, 1);
+  assert.ok(![CLOSING.en, REACH_CLOSING.en].includes(h.sent()[0]), 'the hand-over line, not a closing');
+  assert.deepEqual(handoffReasons(h), [{ reason: 'request_human', status: 'open' }]);
+});

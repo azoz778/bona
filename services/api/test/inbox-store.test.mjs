@@ -1937,3 +1937,40 @@ test("an outbox row keeps its media kind ('document' or none); resolveUncertainD
   assert.equal(inbox.insertOutbox({ send_id: 'SND-n', jid: OWNER_JID, sender_kind: 'note', media_kind: 'document' }).row.media_kind, null);
   s.close();
 });
+
+test('Bona Reach: insertOutbox keeps an origin of reach (a Dana row only), refuses any other origin, and reachOpenerFor finds the lead\'s one unresolved opener by its text, at any age', () => {
+  const { s, inbox, tick } = harness();
+  chat(s, 'L-R');
+  const r = inbox.insertOutbox(out({ send_id: 'SND-R1', lead_id: 'L-R', sender_kind: 'dana', user_id: null, text: 'Hello from Bona', origin: 'reach' }));
+  assert.equal(r.row.origin, 'reach');
+  assert.equal(r.row.covers_ts, null);
+  assert.throws(() => inbox.insertOutbox(out({ send_id: 'SND-R2', sender_kind: 'dana', origin: 'campaign' })), RangeError, 'only reach');
+  assert.throws(() => inbox.insertOutbox(out({ send_id: 'SND-R3', sender_kind: 'staff', origin: 'reach' })), RangeError, 'a reach row is a Dana row');
+  assert.equal(inbox.insertOutbox(out({ send_id: 'SND-R4' })).row.origin, null, 'every other row as before');
+  // Days later, still found: there is one opener per lead, so no time window.
+  tick(5 * DAY);
+  assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: 'Hello from Bona' })?.send_id, 'SND-R1');
+  assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: 'Other words' }), null, 'only its own text');
+  assert.equal(inbox.reachOpenerFor({ leadId: 'L-1', text: 'Hello from Bona' }), null, 'only its own lead');
+  assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: '' }), null);
+  inbox.updateOutbox('SND-R1', { status: 'uncertain', error: 'timeout' });
+  assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: 'Hello from Bona' })?.send_id, 'SND-R1', 'an unsure one too');
+  inbox.updateOutbox('SND-R1', { status: 'accepted', key_id: 'KEY-R1' });
+  assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: 'Hello from Bona' }), null, 'a settled one is found by its key, not here');
+  inbox.insertOutbox(out({ send_id: 'SND-R5', lead_id: 'L-R', sender_kind: 'dana', user_id: null, text: 'Plain', status: 'pending' }));
+  assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: 'Plain' }), null, 'a Dana row with no origin is never a reach opener');
+});
+
+test('Bona Reach (PR 134 r1): reachOpenerFor also finds an opener marked failed when the failure may have delivered it (5xx, network, timeout), never a refusal', () => {
+  const { s, inbox } = harness();
+  chat(s, 'L-R');
+  inbox.insertOutbox(out({ send_id: 'SND-RF1', lead_id: 'L-R', sender_kind: 'dana', user_id: null, text: 'Hello from Bona', origin: 'reach' }));
+  for (const error of ['http_500', 'http_503', 'network', 'timeout']) {
+    inbox.updateOutbox('SND-RF1', { status: 'failed', error });
+    assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: 'Hello from Bona' })?.send_id, 'SND-RF1', error);
+  }
+  for (const error of ['http_400', 'http_401', 'not_vouched', 'rate_limited', 'error', null]) {
+    inbox.updateOutbox('SND-RF1', { status: 'failed', error });
+    assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: 'Hello from Bona' }), null, String(error));
+  }
+});

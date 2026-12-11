@@ -1635,3 +1635,46 @@ test('T06-16e on Bona\'s number a mark holds by the ids of the lead a record res
     }
   }
 });
+
+/* ---------------- Bona Reach (PR 2): the reply to an opener ---------------- */
+
+/** A reach chat as lib/reach/send.mjs leaves it: in, inbox_via reach, the opener stored as the assistant's. */
+function seedReachChat(h, n, lid = null) {
+  const lead = seedLead(h, `LEAD-reach-${n}`, n, {
+    match_method: 'reach', inbox_state: 'in', inbox_since: NOW - 3_600_000, inbox_via: 'reach', history_from: NOW - DAY,
+    dana_introduced: 1, wa_lid: lid, name: null,
+  });
+  h.inbox.insertOutbox({ send_id: `SND-reach-${n}`, lead_id: lead.lead_id, jid: jidOf(n), text: 'Hello, this is the opener.', sender_kind: 'dana', origin: 'reach', status: 'accepted' });
+  h.inbox.upsertMessage({ key_id: `OPEN-${n}`, lead_id: lead.lead_id, jid: jidOf(n), direction: 'out', sender_kind: 'dana', text: 'Hello, this is the opener.', ts: NOW - 3_600_000 });
+  return lead;
+}
+
+test('Reach: a reply to an opener (by phone, or by lid with the phone as alt) is stored on the reach lead and wakes the assistant, own_inbox off', async () => {
+  const LID = '300000000000051@lid';
+  const h = harness({ state: { ownInbox: false } });
+  const a = seedReachChat(h, 51, LID);
+  const b = seedReachChat(h, 52);
+  h.push([
+    msg({ id: 'RA1', jid: LID, jidAlt: jidOf(51), ts: NOW - 50_000, text: 'yes still looking' }),
+    msg({ id: 'RB1', jid: jidOf(52), ts: NOW - 40_000, text: 'who is this?' }),
+  ]);
+  const tally = await h.tick();
+  assert.equal(tally.joined, 0, 'already in: no join, no "joined" note');
+  assert.deepEqual(h.rows(a.lead_id), [['OPEN-51', 'out', 'dana'], ['RA1', 'in', 'client']], 'the opener stays the assistant\'s turn in the history');
+  assert.deepEqual(h.rows(b.lead_id), [['OPEN-52', 'out', 'dana'], ['RB1', 'in', 'client']]);
+  assert.deepEqual(h.calls.wake.map(([id]) => id).sort(), [a.lead_id, b.lead_id].sort());
+  assert.equal(h.db.countLeads(), 2, 'no second lead for the lid');
+  assert.deepEqual(h.calls.leadEvent, []);
+  noLogLeak(h, digitsOf(51), 'yes still looking');
+  h.close();
+});
+
+test('Reach: while Bona\'s number is not checked out a reply in a reach chat is held: not stored, not woken (the rollback guard)', async () => {
+  const h = harness({ state: { ownNumberOk: false } });
+  const a = seedReachChat(h, 53);
+  h.push([msg({ id: 'RC1', jid: jidOf(53), ts: NOW - 50_000, text: 'yes' })]);
+  await h.tick();
+  assert.deepEqual(h.rows(a.lead_id), [['OPEN-53', 'out', 'dana']]);
+  assert.deepEqual(h.calls.wake, []);
+  h.close();
+});

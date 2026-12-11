@@ -61,7 +61,7 @@ import { createIngest } from './lib/inbox/ingest.mjs';
 import { createBackfill, JOIN_HISTORY_MS } from './lib/inbox/backfill.mjs';
 import { loggableName, loggableCode } from './lib/inbox/loggable.mjs';
 import { bareJid, whatsappNumbers } from './lib/evolution.mjs';
-import { createReach } from './lib/reach/index.mjs';
+import { createReach, testSource, testNeeds } from './lib/reach/index.mjs';
 import { createTkSource } from './lib/reach/tk-source.mjs';
 import { createNeeds } from './lib/reach/need.mjs';
 import { createPusher, vapidKeys, VAPID_SUBJECT_RE } from './lib/push.mjs';
@@ -399,7 +399,12 @@ export function createApp(options = {}) {
   // The ONE sender for messages from the owner's number to anyone else. Its per-minute
   // limits live in memory, so a second instance would be a second, independent budget;
   // the day's cap is counted from the outbox, so a restart no longer resets it.
-  const sender = options.sender ?? createSender({ env: cfg.env ?? {}, team, inbox: inboxStore, db, fetchImpl, now: clock, log });
+  // Bona Reach (PR 2) is built further down; the sender asks it, at send time, whether a reach opener is the one it is
+  // sending now (wa-send `firstContact`). Before it exists, and for any other answer, the opener is refused.
+  let reach = null;
+  const sender = options.sender ?? createSender({
+    env: cfg.env ?? {}, team, inbox: inboxStore, db, fetchImpl, now: clock, log, firstContact: (row, post) => reach?.vouch?.(row, post) === true,
+  });
   // A send that was in flight when the last process died is not known to have failed:
   // it becomes "uncertain" — shown as such, never retried — rather than pending for ever.
   // Every pending row, however young: nothing has been sent from this process yet.
@@ -445,7 +450,6 @@ export function createApp(options = {}) {
   const waLink = options.waLink ?? createWaLink({ env: cfg.env ?? {}, alerts, fetchImpl, now: clock, log });
   // Built lazily below and read through these references, so each module can hold the others it needs.
   let notes = null;
-  let reach = null;
   let viewing = null;
   let brain = null;
   let tools = null;
@@ -470,7 +474,8 @@ export function createApp(options = {}) {
       if (cfg.webChatBrain === true) return true;
       if (team.danaBrainEnabled?.() === true || team.ownInboxEnabled?.() === true || ownerTest.active?.() === true) return true;
       return ownerTest.ownNumberOk?.() === true
-        && Boolean(db.db.prepare("SELECT 1 FROM leads WHERE inbox_state = 'in' AND inbox_via = 'own_number' LIMIT 1").get());
+        // A reach chat (Bona Reach, PR 2) is answered by the brain like an own-number chat.
+        && Boolean(db.db.prepare("SELECT 1 FROM leads WHERE inbox_state = 'in' AND inbox_via IN ('own_number','reach') LIMIT 1").get());
     } catch { return false; }
   };
   // The one outage alert (brain_out for quota or auth) the quiet sink held back (PR-INT r2): delivered, note and
@@ -565,13 +570,36 @@ export function createApp(options = {}) {
     }
     return whatsappNumbers({ baseUrl: wa.baseUrl, apiKey: wa.apiKey, instance: wa.instance, numbers, lids: true, fetchImpl });
   };
+  // PR 2: the send path. Bona's own number at send time: 'bad' (not Bona's own instance, a probe named another number,
+  // or the link down) pauses reach; 'wait' (not proven yet) only waits; 'ok' sends.
+  const reachOwnNumber = () => {
+    if (wa.ownNumberFrom !== 'instance' || waLink.identityMismatch?.() === true || waLink.linkOk?.() === false) return 'bad';
+    return waLink.identityOk?.() === true ? 'ok' : 'wait';
+  };
+  // Test-numbers mode (BONA_REACH_TEST_PHONES, present at all, even empty: PR 134 r1): the source is those phones with a
+  // need a real listing meets, never TK; a list of nobody plans and writes to nobody.
+  const reachTest = Array.isArray(cfg.reachTestPhones);
+  const reachTestPhones = reachTest ? cfg.reachTestPhones.map((p) => normalisePhone(p ?? '')).filter(Boolean) : [];
+  // When the WhatsApp poller's last good poll STARTED: its cursor's last_run, written only by a tick that read its whole
+  // window (lib/wa-poller.mjs). A day is released, and each opener goes, only after such a poll began after the owner's
+  // note was accepted, and within the last minutes, so a veto he sent is read first (PR 134 r1). No poll = no send.
+  const reachPoll = {
+    lastOk: () => {
+      try { const v = Number(db.waCursorGet(wa.instance)?.last_run); return Number.isFinite(v) && v > 0 ? v : null; } catch { return null; }
+    },
+  };
   reach = options.reach ?? createReach({
     db, settings: team, inventory,
-    tkSource: options.tkSource ?? createTkSource({ env: cfg.env ?? {}, fetchImpl, now: clock }),
-    need: createNeeds({ store: db, brain, perRun: cfg.reachNeedPerRun, now: clock, log }),
+    tkSource: options.tkSource && !reachTest ? options.tkSource
+      : reachTest ? testSource({ phones: reachTestPhones, now: clock }) : createTkSource({ env: cfg.env ?? {}, fetchImpl, now: clock }),
+    need: reachTest ? testNeeds({ inventory }) : createNeeds({ store: db, brain, perRun: cfg.reachNeedPerRun, now: clock, log }),
     evolution: { checkNumbers: reachCheck }, notes: () => notes, clock, log,
-    config: { ownerDigits, selfDigits },
+    config: { ownerDigits, selfDigits, testPhones: reachTest ? cfg.reachTestPhones : null },
+    sender, inbox: inboxStore, health: { ownNumber: reachOwnNumber }, brain, poll: reachPoll,
+    ...(options.reachSleep ? { sleep: options.reachSleep } : {}),
   });
+  // A purged reach lead keeps its reach row (one message ever) without the name or the need.
+  purgeSubscribers.push((leadId) => reach.onPurge?.(leadId));
   // The Greeting/Away alert (ingest's detector) reaches the owner only while the new automation is on (PR-INT r4,
   // strict inert): own_inbox '1', the owner's test, or dana_brain '1'. Otherwise two staff replies alike are a
   // journal line, never a new WhatsApp note.

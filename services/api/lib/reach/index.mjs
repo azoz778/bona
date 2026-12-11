@@ -1,17 +1,18 @@
 /**
- * Bona Reach (owner order 2026-12-11), PR 1: the planner of the daily list. NOTHING HERE SENDS A MESSAGE.
+ * Bona Reach (owner order 2026-12-11): the planner of the daily list (PR 1), and through lib/reach/send.mjs (PR 2) the
+ * release of the list, the one opener per person, the kill switch and the reconcile of what the sends left.
  *
  * The owner's rules (final): one first WhatsApp message from Bona to an old TK lead whose last inbound contact was
  * 60-365 days ago and whose need fits Bona's stock; at most 10 a day, Saturday to Thursday, one message per person
  * ever. Buyers, land buyers and investors only when an available listing matches; renters only when rent stock exists;
  * sellers and landlords always, after every matched buyer. Best score first, ties to the newest contact. Each morning
- * the owner gets the list as a note; PR 2 releases it 2 h after WhatsApp accepted that note unless he vetoed it.
+ * the owner gets the list as a note; it is released 2 h after WhatsApp accepted that note unless he vetoed it.
  *
  * `tick()` (index.mjs TIMERS `reach`, every 60 s; it never throws, and a call while a run is out waits for that run):
  *   1. The day's end, on every tick: a planned row of an earlier day becomes `expired` (it may be planned again), and
  *      that day `done`; today's list becomes `noted` once its owner note went (owner_notes `sent`, or `merged` into a
- *      note that went and not held over the day's limit), with `noted_ts` the moment WhatsApp took it. PR 2 releases
- *      from noted_ts; nothing here sets release_ts.
+ *      note that went and not held over the day's limit), with `noted_ts` the moment WhatsApp took it, and `released`
+ *      2 h later (send.mjs `release`). Then the reconcile (send.mjs).
  *   2. A plan, at most one at a time: a dry run when the owner asked for one (`#dana reach dry`: any day, any hour, the
  *      switch on or off), else the real list once a Riyadh day, Saturday to Thursday, from 08:30 (START_MINUTE) to 17:00
  *      (LAST_PLAN_MINUTE: a list planned later could not go before 19:30), while `reach_enabled` is on.
@@ -36,6 +37,11 @@
  * Fail closed: TK unreadable, the WhatsApp check failing, or anything else breaking inside a plan makes no list; the
  * owner gets one alert (code `reach`, step tk|whatsapp|plan, once a day per step) and a real list is not tried again
  * that day (kept in memory: a restart may try once more, still at most one list a day).
+ *   3. The send step (send.mjs `step`): at most one opener a tick, on a released real list, in the send window.
+ *
+ * Test-numbers mode (`config.testPhones`, BONA_REACH_TEST_PHONES present at all, even empty): only those phones are
+ * planned or written to (none of them: nobody); the owner's own number only while his test switch (owner_as_client) is
+ * on, at the plan, its write and the send alike. index.mjs hands in test-mode.mjs's source, never TK's.
  *
  * The owner's commands (lib/owner-test.mjs) call requestDry, skip, stop and statusText; each returns its reply text.
  *
@@ -46,6 +52,12 @@ import { normalisePhone } from '../phone.mjs';
 import { isTeamLid } from '../team.mjs';
 import { scoreCandidate, isEligible } from './match.mjs';
 import { TkSourceError } from './tk-source.mjs';
+import { createSendSide } from './send.mjs';
+
+export {
+  SEND_START_MINUTE, SEND_END_MINUTE, GAP_MS, JITTER_MS, RELEASE_AFTER_MS, DECLINES_TO_PAUSE, PAUSE_REASONS, reachReport,
+} from './send.mjs';
+export { testSource, testNeeds } from './test-mode.mjs';
 
 export const PER_DAY = 10;
 /** 08:30 Riyadh: the list goes to the owner in the morning. */
@@ -72,12 +84,29 @@ const errName = (err) => String(err?.name ?? 'Error').slice(0, 40);
  * @param {object|(() => object)} deps.notes  lib/owner-notes.mjs (reachList, alert), or a function that returns it
  * @param {() => number} [deps.clock]
  * @param {(e: object) => void} [deps.log]
- * @param {{ ownerDigits?: string|null, selfDigits?: string|null, tzOffsetMs?: number, perDay?: number }} [deps.config]
+ * @param {{ ownerDigits?: string|null, selfDigits?: string|null, tzOffsetMs?: number, perDay?: number, testPhones?: string[]|null }} [deps.config]
+ * @param {object} [deps.sender]  lib/wa-send.mjs (sendTo, presence, dayFull): the one door; without it nothing is sent
+ * @param {object} [deps.inbox]   lib/inbox/store.mjs (insertOutbox, getOutbox, updateOutbox, upsertMessage)
+ * @param {{ ownNumber: () => 'ok'|'wait'|'bad' }} [deps.health]  Bona's own number and the link, now (index.mjs)
+ * @param {{ configured: boolean }} [deps.brain]  the assistant's brain: a reach chat is answered only through it
+ * @param {(ms: number) => Promise<void>} [deps.sleep]  the "typing…" wait (tests pass a no-op)
+ * @param {{ lastOk: () => number|null }} [deps.poll]  when the WhatsApp poller's last good poll started (index.mjs: the
+ *   cursor's last_run); without it no list is released and nothing is sent
  */
-export function createReach({ db, settings, inventory, tkSource, need, evolution, notes, clock = () => Date.now(), log = () => {}, config = {} } = {}) {
+export function createReach({
+  db, settings, inventory, tkSource, need, evolution, notes, clock = () => Date.now(), log = () => {}, config = {},
+  sender = null, inbox = null, health = null, brain = null, sleep = (ms) => new Promise((resolve) => { setTimeout(resolve, ms); }),
+  poll = null,
+} = {}) {
   const off = config.tzOffsetMs ?? TZ_OFFSET_MS;
   const perDay = config.perDay ?? PER_DAY;
-  const own = new Set([config.ownerDigits, config.selfDigits].map((d) => normalisePhone(d ?? '')).filter(Boolean));
+  const ownerDigits = normalisePhone(config.ownerDigits ?? '') ?? null;
+  const selfDigits = normalisePhone(config.selfDigits ?? '') ?? null;
+  const own = new Set([ownerDigits, selfDigits].filter(Boolean));
+  const testList = (Array.isArray(config.testPhones) ? config.testPhones : []).map((p) => normalisePhone(p ?? '')).filter(Boolean);
+  // A list that is given is test mode even when it is empty or none of it reads as a phone: it then writes to nobody
+  // (fail closed; Codex r1 P0: BONA_REACH_TEST_PHONES present but empty must never fall back to the real list).
+  const testPhones = Array.isArray(config.testPhones) ? new Set(testList) : null;
   const say = (e) => { try { log(e); } catch { /* a logger never stops the planner */ } };
   const useNotes = () => {
     try { return (typeof notes === 'function' ? notes() : notes) ?? null; } catch { return null; }
@@ -102,7 +131,7 @@ export function createReach({ db, settings, inventory, tkSource, need, evolution
     const day = today(t);
     db.transaction(() => {
       sql("UPDATE reach_contacts SET status = 'expired', updated = ? WHERE status = 'planned' AND plan_day < ?").run(t, day);
-      sql("UPDATE reach_days SET status = 'done', updated = ? WHERE day < ? AND status IN ('planned','noted')").run(t, day);
+      sql("UPDATE reach_days SET status = 'done', updated = ? WHERE day < ? AND status IN ('planned','noted','released')").run(t, day);
       // The note went: WhatsApp accepted it (sent), or it rode in a message that went (merged, not held over).
       for (const d of sql("SELECT day, note_id FROM reach_days WHERE status = 'planned' AND note_id IS NOT NULL").all()) {
         const n = sql('SELECT status, meta, updated FROM owner_notes WHERE note_id = ?').get(d.note_id);
@@ -112,7 +141,15 @@ export function createReach({ db, settings, inventory, tkSource, need, evolution
         const went = n.status === 'sent' || (n.status === 'merged' && meta.into && !meta.over);
         if (went) sql("UPDATE reach_days SET status = 'noted', noted_ts = ?, updated = ? WHERE day = ? AND status = 'planned'").run(n.updated, t, d.day);
       }
+      side.release(t);
     }, { immediate: true });
+    // Apart from the day's end above: a reconcile that breaks never holds a list back from its release. Not inside a
+    // transaction of ours: each row it settles is its own, so a later error never undoes a pause it wrote.
+    try {
+      side.reconcile(t);
+    } catch (err) {
+      say({ level: 'error', evt: 'reach.reconcile_failed', error: errName(err) });
+    }
   }
 
   const dayRow = (day) => sql('SELECT * FROM reach_days WHERE day = ?').get(day) ?? null;
@@ -142,10 +179,23 @@ export function createReach({ db, settings, inventory, tkSource, need, evolution
       || sql("SELECT 1 FROM reach_contacts WHERE lid = ? AND status <> 'expired' LIMIT 1").get(lid)
       || isTeamLid(db, lid));
   }
+  /** A lid Bona knows for anyone but `p` (its own reach row is not someone else). */
+  function knownLidOther(lid, p) {
+    return Boolean(sql('SELECT 1 FROM leads WHERE wa_lid = ? LIMIT 1').get(lid)
+      || sql('SELECT 1 FROM inbox_candidates WHERE lid = ? LIMIT 1').get(lid)
+      || sql("SELECT 1 FROM reach_contacts WHERE lid = ? AND phone_e164 <> ? AND status <> 'expired' LIMIT 1").get(lid, p)
+      || isTeamLid(db, lid));
+  }
   const taken = (p) => Boolean(sql("SELECT 1 FROM reach_contacts WHERE phone_e164 = ? AND status <> 'expired'").get(p));
   const excludedPhone = (p) => {
     try { return settings?.isExcludedPhone?.(p) === true; } catch { return true; }
   };
+
+  // The send side (PR 2): it reads the same helpers, the same clock and the same switch.
+  const side = createSendSide({
+    db, settings, sender, inbox, health, brain, poll, clock, say, useNotes, sleep, perDay, off, today, minuteOf, weekday, dayRow,
+    enabled, knownPhone, knownLidOther, excludedPhone, testPhones, ownerDigits, selfDigits,
+  });
 
   /** TK's rows, one per phone (the newest contact), less everyone who may not be on a list. */
   function openCandidates(rows) {
@@ -156,7 +206,13 @@ export function createReach({ db, settings, inventory, tkSource, need, evolution
       const had = byPhone.get(p);
       if (!had || (r.lastInboundTs ?? 0) > (had.lastInboundTs ?? 0)) byPhone.set(p, { ...r, phone: p });
     }
-    return [...byPhone.values()].filter((c) => !own.has(c.phone) && !excludedPhone(c.phone) && !knownPhone(c.phone) && !taken(c.phone));
+    return [...byPhone.values()].filter((c) => ownAllowed(c.phone) && (!testPhones || testPhones.has(c.phone))
+      && !excludedPhone(c.phone) && !knownPhone(c.phone) && !taken(c.phone));
+  }
+  /** The owner's and the instance's own numbers are never on a list; the owner's only in test mode with his test on. */
+  function ownAllowed(p) {
+    if (!own.has(p)) return true;
+    try { return Boolean(testPhones) && p === ownerDigits && settings?.isOn?.('owner_as_client') === true; } catch { return false; }
   }
 
   /** The eligible ones, ranked: score, then the newest contact, then the phone (a stable order). */
@@ -220,8 +276,8 @@ export function createReach({ db, settings, inventory, tkSource, need, evolution
    * and WhatsApp over minutes, and meanwhile the number may have become a lead or an inbox chat, been put on the
    * never-list or the team, been claimed by another reach row, or its lid become known.
    */
-  const stillOpen = (x) => !own.has(x.c.phone) && !excludedPhone(x.c.phone) && !knownPhone(x.c.phone) && !taken(x.c.phone)
-    && !(x.lid && knownLid(x.lid));
+  const stillOpen = (x) => ownAllowed(x.c.phone) && (!testPhones || testPhones.has(x.c.phone))
+    && !excludedPhone(x.c.phone) && !knownPhone(x.c.phone) && !taken(x.c.phone) && !(x.lid && knownLid(x.lid));
 
   /** The day's rows and its row, in one transaction. Returns { written } (the people, in item order) or { skip }. */
   function write(day, dry, chosen, t) {
@@ -339,6 +395,14 @@ export function createReach({ db, settings, inventory, tkSource, need, evolution
       // one alert, and a real list is not tried again that day (not a TK read and up to 200 need reads a minute).
       if (planning) { try { fail(today(t), planning === 'dry', 'plan', 'error'); } catch { /* journal only */ } }
     }
+    // The send step, on its own: a plan that failed above never stops a released list, nor the other way round.
+    if (!sender || !inbox) return;
+    try {
+      await side.step(clock());
+    } catch (err) {
+      say({ level: 'error', evt: 'reach.send_failed', error: errName(err) });
+      try { side.pause('error'); } catch { /* journal only */ }
+    }
   }
 
   /** The timer's tick. Never rejects; a call while a run is out returns that run. */
@@ -416,8 +480,16 @@ export function createReach({ db, settings, inventory, tkSource, need, evolution
   function statusText() {
     const t = clock();
     const day = today(t);
-    const lines = [`Bona Reach: ${enabled() ? 'ON' : 'OFF'} (Sat-Thu from 08:30, ${perDay} a day at most; sending is not switched on yet)`];
+    const lines = [`Bona Reach: ${enabled() ? 'ON' : 'OFF'} (Sat-Thu: list from 08:30, sends 10:30-19:30 once released, ${perDay} a day at most)`];
     try {
+      const sw = sql("SELECT value, updated_by FROM settings WHERE key = 'reach_enabled'").get();
+      if (sw?.value === '0' && sw?.updated_by === 'system') lines.push('Paused by the system (the alert said why). #dana reach on resumes it.');
+      if (testPhones) {
+        lines.push(`TEST NUMBERS ONLY (${testPhones.size}): nobody else is written to.`);
+        // A test number Bona already has as a lead or a chat is never planned (one message, never first): say so.
+        const known = [...testPhones].filter((p) => knownPhone(p)).length;
+        if (known) lines.push(`${known} test number${known === 1 ? ' is' : 's are'} already known to Bona (a lead or a chat): never written to; use a new number.`);
+      }
       lines.push(`TK list: ${tkSource?.configured?.() === false ? 'not set up ✗' : 'set up ✓'}`);
       const d = dayRow(day);
       if (!d) {
@@ -425,16 +497,15 @@ export function createReach({ db, settings, inventory, tkSource, need, evolution
         lines.push(lastFailure?.day === day ? `Today: no list (${what[lastFailure.step] ?? 'failed'}: ${lastFailure.code}).` : 'Today: no list yet.');
       } else {
         const c = sql("SELECT COUNT(*) AS n, SUM(status = 'planned') AS p FROM reach_contacts WHERE plan_day = ? AND item_no IS NOT NULL").get(day);
-        const noted = d.status === 'noted' ? ', note sent' : '';
+        const noted = d.status === 'noted' ? ', note sent' : d.status === 'released' ? ', sending' : '';
         lines.push(`Today${d.dry === 1 ? ' (DRY RUN)' : ''}: ${d.status}${noted}, ${c.p ?? 0} of ${c.n ?? 0} still planned.`);
       }
-      const sent = sql("SELECT COUNT(*) AS n FROM reach_contacts WHERE status IN ('sending','sent','uncertain','declined','opted_out','failed')").get().n;
-      lines.push(`Written to so far: ${sent}.`);
+      lines.push(...side.statusLines(t));
     } catch {
       lines.push('Today: unknown (the store did not answer).');
     }
     return reply(...lines);
   }
 
-  return { tick, requestDry, skip, stop, statusText };
+  return { tick, requestDry, skip, stop, statusText, vouch: side.vouch, onPurge: side.onPurge };
 }

@@ -674,9 +674,10 @@ test('ownerSummary(): an answer split across 08:00 counts once, in the day of it
 
 test('ownerSummary(): no fixed line PR-B3 sends as a dana row is an answer — each one alone, after the legacy prefix and after every nameless variant (PLAN T12, from T11 r12)', () => {
   // The 4 hand-over variants (variant 0 is also the in-hours outage line), out of hours, the outage and closing lines, both
-  // languages; and dana-commit's BOOKING_FAILED_LINE (PR-B4) once that module defines it.
+  // languages; and dana-commit's BOOKING_FAILED_LINE (PR-B4) once that module defines it. Bona Reach (PR 2) adds its
+  // closing line of a stop in a reach chat (lib/reach/messages.mjs REACH_CLOSING), both languages.
   const bookingFailed = Object.values(danaCommitModule.BOOKING_FAILED_LINE ?? {});
-  assert.equal(FIXED_LINES.length, 16 + bookingFailed.length, 'and the neutral line (r2)');
+  assert.equal(FIXED_LINES.length, 18 + bookingFailed.length, 'and the neutral line (r2), and the reach closing line');
   for (const line of bookingFailed) assert.ok(NOT_ANSWER_LINES.includes(line), `booking_failed is no answer: ${line}`);
   for (const line of FIXED_LINES) {
     const db = openDb(':memory:');
@@ -699,4 +700,19 @@ test('ownerSummary(): no fixed line PR-B3 sends as a dana row is an answer — e
     assert.equal(stats.ownerSummary({ from, to: NOW }).ai.answers, 1, `${line}: a real answer still counts`);
     db.close();
   }
+});
+
+test('Bona Reach (PR 134 r1): an opener (origin reach) is no AI answer in the owner summary; her answer to the reply is', () => {
+  const db = openDb(':memory:');
+  const stats = createStats({ db, now });
+  const from = NOW - DAY_MS;
+  db.insertLead({ lead_id: 'LEAD-0501', created: from - DAY_MS, updated: from - DAY_MS, phone_e164: '966500000501', wa_jid: '966500000501@s.whatsapp.net',
+    channel: 'whatsapp', match_method: 'reach', stage: 'new', inbox_state: 'in' });
+  const put = db.db.prepare(`INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, guarded, origin)
+                             VALUES (?,'LEAD-0501','966500000501@s.whatsapp.net',?,NULL,'dana','accepted',NULL,?,?,NULL,?,0,?)`);
+  put.run('SND-reach-op-1', 'Hello, this is the opener.', from + 100_000, from + 100_000, null, 'reach');
+  assert.equal(stats.ownerSummary({ from, to: NOW }).ai.answers, 0, 'the opener answers nobody');
+  put.run('SND-ans-1', 'Yes, it has a private pool.', from + 300_000, from + 300_000, from + 250_000, null);
+  assert.equal(stats.ownerSummary({ from, to: NOW }).ai.answers, 1);
+  db.close();
 });

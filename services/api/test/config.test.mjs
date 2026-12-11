@@ -114,6 +114,14 @@ test('BONA_DANA_TURNS_MONTH_ALERT defaults to 1500 and takes only a positive who
   assert.equal(cfgOf({}).reachNeedPerRun, 200);
   assert.equal(cfgOf({ BONA_REACH_NEED_PER_RUN: '50' }).reachNeedPerRun, 50);
   assert.equal(cfgOf({ BONA_REACH_NEED_PER_RUN: '-3' }).reachNeedPerRun, 200);
+  // Bona Reach test-numbers mode (lib/reach/index.mjs normalises them, and a list of nothing valid writes to nobody).
+  assert.equal(cfgOf({}).reachTestPhones, null);
+  // Present at all is test mode (PR 134 r1): empty or only commas is a list of nobody, never the live TK list.
+  assert.deepEqual(cfgOf({ BONA_REACH_TEST_PHONES: ' , ' }).reachTestPhones, []);
+  assert.deepEqual(cfgOf({ BONA_REACH_TEST_PHONES: '' }).reachTestPhones, []);
+  assert.deepEqual(cfgOf({ BONA_REACH_TEST_PHONES: '0500000001, +966 50 000 0002' }).reachTestPhones, ['0500000001', '+966 50 000 0002']);
+  assert.equal(redacted(cfgOf({ BONA_REACH_TEST_PHONES: '0500000001,0500000002' })).reachTestPhoneCount, 2, 'the count only, never a phone');
+  assert.equal(JSON.stringify(redacted(cfgOf({ BONA_REACH_TEST_PHONES: '0500000001' }))).includes('0500000001'), false);
   for (const bad of ['', 'lots', '0', '-5', '1.5', '1e3', '0x10', ' ']) {
     assert.equal(cfgOf({ BONA_DANA_TURNS_MONTH_ALERT: bad }).danaTurnsMonthAlert, 1500, JSON.stringify(bad));
   }

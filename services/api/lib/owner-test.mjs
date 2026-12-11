@@ -7,7 +7,7 @@
  *   active()       = owner_as_client is '1' AND ownNumberOk AND the owner's digits
  *                    (BONA_OWNER_JID) differ from the instance's (BONA_WA_INSTANCE_JID)
  *   autoMode(lead) = ownNumberOk && (lead.inbox_via === 'owner_test' ? active()
- *                                  : lead.inbox_via === 'own_number' ? true
+ *                                  : lead.inbox_via is 'own_number' or 'reach' ? true
  *                                  : own_inbox === '1')
  *   ownRuleFor(jids) = ownNumberOk && (own_inbox === '1' || (active() && the jids are the owner's))
  *   ownerLid()     = the owner's users-row lid WHILE active(), else null. It is the team-lid
@@ -297,7 +297,8 @@ export function createOwnerTest({
   function autoMode(lead) {
     if (!lead || typeof lead !== 'object' || !ownNumberOk()) return false;
     if (lead.inbox_via === 'owner_test') return active();
-    if (lead.inbox_via === 'own_number') return true;
+    // A reach chat (Bona Reach, PR 2: Bona wrote first, once) is the assistant's, like an own-number chat.
+    if (lead.inbox_via === 'own_number' || lead.inbox_via === 'reach') return true;
     return on('own_inbox');
   }
 
@@ -422,7 +423,7 @@ export function createOwnerTest({
         return `${COMMAND_HEADER}\nEmail replies: ${onOff(value)}`;
       case 'reach_enabled':
         return value
-          ? `${COMMAND_HEADER}\nBona Reach: ON. The list of old TK leads is planned Sat-Thu from 08:30 and comes to you here. Nothing is sent to anyone yet.`
+          ? `${COMMAND_HEADER}\nBona Reach: ON. The list of old TK leads is planned Sat-Thu from 08:30 and comes to you here; 2 h later the openers go, at most 10 a day, 10:30-19:30, each person once. #dana reach stop stops today's.`
           : `${COMMAND_HEADER}\nBona Reach: OFF. No daily list is planned.`;
       default:
         // dana_brain: the chats outside test and live mode move from Retell to OpenAI (DESIGN §5.1).

@@ -2953,3 +2953,94 @@ test('Bona Reach wiring: the switch is off by default (the tick reads nothing); 
     await u.close();
   }
 });
+
+/* ---------------- Bona Reach (PR 2): the send path through the real app ---------------- */
+
+/** A released real list for T14's day (Thursday 3 Dec) with one planned person, as PR 1's planner leaves it. */
+function seedReachDay(h, phone = '966500000301') {
+  const at = h.now;
+  h.db.db.prepare(`INSERT INTO reach_days (day, status, note_id, dry, noted_ts, release_ts, created, updated)
+                   VALUES ('2026-12-03', 'released', 'NOTE-1', 0, ?, ?, ?, ?)`).run(at - 4 * 3_600_000, at - 2 * 3_600_000, at, at);
+  h.db.db.prepare(`INSERT INTO reach_contacts (phone_e164, intent, language, first_name, need, plan_day, item_no, status, created, updated)
+                   VALUES (?, 'buy', 'en', 'Sara', ?, '2026-12-03', 1, 'planned', ?, ?)`)
+    .run(phone, JSON.stringify({ intent: 'buy', kinds: ['house'], districts: ['Obhur'] }), at, at);
+}
+
+test('Bona Reach PR 2 wiring: one opener through the one sender, vouched by reach; an unvouched reach row is refused; the reach chat is the brain\'s; a purge forgets the name', async () => {
+  const h = rig14({ reachSleep: async () => {} });
+  try {
+    const { app, db } = h;
+    for (const k of ['reach_enabled', 'dana_enabled', 'sending_enabled']) app.team.setSetting(k, '1');
+    seedReachDay(h);
+    // No good WhatsApp poll yet: nothing goes (an owner's veto could be unread).
+    await app.reach.tick();
+    assert.equal(h.sendsTo('966500000301').length, 0, 'no poll yet');
+    // The real poller reads WhatsApp once (its cursor's last_run): now it may.
+    await h.poll();
+    await app.reach.tick();
+    const sends = h.sendsTo('966500000301');
+    assert.equal(sends.length, 1, 'one opener');
+    assert.match(sends[0].body.text, /^Hello Sara, this is Bona Real Estate's AI assistant\./);
+    const row = db.db.prepare("SELECT status, lead_id, send_id FROM reach_contacts WHERE phone_e164 = '966500000301'").get();
+    assert.equal(row.status, 'sent');
+    const lead = db.getLead(row.lead_id);
+    assert.deepEqual([lead.inbox_via, lead.match_method, lead.dana_introduced], ['reach', 'reach', 1]);
+    assert.equal(db.db.prepare('SELECT origin FROM wa_outbox WHERE send_id = ?').get(row.send_id).origin, 'reach');
+    assert.equal(app.ownerTest.autoMode(lead), true, 'the reply is the assistant\'s');
+    // A reach row reach did not open now: the app's sender refuses it (the vouch hook is wired).
+    const other = h.seedLead('LEAD-20261203-rch00002', '966500000302', { inbox_via: 'reach', match_method: 'reach' });
+    app.inboxStore.insertOutbox({ send_id: 'SND-reach-forged-0001', lead_id: other.lead_id, jid: other.wa_jid, text: 'Hello', sender_kind: 'dana', origin: 'reach' });
+    const forged = await app.sender.sendTo({ jid: other.wa_jid, text: 'Hello', kind: 'dana', leadId: other.lead_id, sendId: 'SND-reach-forged-0001' });
+    assert.equal(forged.ok, false);
+    assert.equal(h.sendsTo('966500000302').length, 0);
+    // The purge fan-out reaches reach: the row stays (one message ever), without the name or the need.
+    app.inboxStore.purgeLead(row.lead_id);
+    const kept = db.db.prepare("SELECT status, first_name, need FROM reach_contacts WHERE phone_e164 = '966500000301'").get();
+    assert.deepEqual({ ...kept }, { status: 'sent', first_name: null, need: null });
+  } finally {
+    await h.close();
+  }
+});
+
+test('Bona Reach PR 2 wiring: a reach chat on a proven instance puts the brain in use (its outage alert is a note)', async () => {
+  const AUTH = { status: 401, json: { error: { code: 'invalid_api_key' } } };
+  const h = rig14({ realBrain: true, openai: [AUTH] });
+  try {
+    h.seedLead('LEAD-20261203-rch00003', '966500000303', { inbox_via: 'reach', match_method: 'reach' });
+    await h.app.ticks.brainProbe();
+    assert.equal(h.notes("kind = 'alert'").filter((r) => r.meta.alert === 'brain_out').length, 1);
+  } finally {
+    await h.close();
+  }
+});
+
+test('Bona Reach PR 134 r1 wiring: BONA_REACH_TEST_PHONES present but empty is test mode (TK is never read, nobody is written to)', async () => {
+  const tkCalls = [];
+  const tkSource = { configured: () => true, candidates: async () => { tkCalls.push(1); return [{ phone: '966500000305', tkId: 'tk-5', firstName: null, language: 'ar', leadCreatedTs: T14 - 300 * DAY, lastInboundTs: T14 - 90 * DAY }]; } };
+  // What lib/config.mjs makes of BONA_REACH_TEST_PHONES=' , ' (config.test.mjs pins it): an empty list.
+  const h = rig14({ tkSource, config: { reachTestPhones: [] }, reachSleep: async () => {} });
+  try {
+    h.app.team.setSetting('owner_notes', '1');
+    h.app.reach.requestDry();
+    await h.app.reach.tick();
+    assert.equal(tkCalls.length, 0, 'the TK source is never read while the variable is present');
+    assert.match(h.app.reach.statusText(), /TEST NUMBERS ONLY \(0\)/);
+  } finally {
+    await h.close();
+  }
+});
+
+test('Bona Reach PR 2 wiring: BONA_REACH_TEST_PHONES makes the source those phones only (TK is never read)', async () => {
+  const tkCalls = [];
+  const tkSource = { configured: () => true, candidates: async () => { tkCalls.push(1); return []; } };
+  const h = rig14({ tkSource, config: { reachTestPhones: ['0500000304'] }, reachSleep: async () => {} });
+  try {
+    h.app.team.setSetting('owner_notes', '1');
+    h.app.reach.requestDry();
+    await h.app.reach.tick();
+    assert.equal(tkCalls.length, 0, 'the TK source is not used in test mode');
+    assert.match(h.app.reach.statusText(), /TEST NUMBERS ONLY \(1\)/);
+  } finally {
+    await h.close();
+  }
+});

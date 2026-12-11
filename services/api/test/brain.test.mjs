@@ -265,6 +265,18 @@ test('no prompt or no site facts: not configured (fail closed)', () => {
 
 /* ---------------- the request (PLAN T25 test 3) ---------------- */
 
+test('Reach (PR 2): turnContext.reach reaches the code-made last system message as two fixed lines', async () => {
+  const h = harness({ script: [reply('Great, still looking?')] });
+  const r = await h.brain.turn(turnArgs({ language: 'en', batchText: 'yes', turnContext: { firstReply: false, reach: { intent: 'buyer' } } }));
+  assert.equal(r.ok, true);
+  const last = h.calls[0].messages.at(-1);
+  assert.equal(last.role, 'system');
+  assert.match(last.content, /- Bona wrote first, following up an earlier property enquiry\.\n- Intent of that enquiry: buyer\.$/);
+  const g = harness({ script: [reply('ok')] });
+  await g.brain.turn(turnArgs({ language: 'en', batchText: 'yes', turnContext: { firstReply: false } }));
+  assert.equal(g.calls[0].messages.at(-1).content.includes('Bona wrote first'), false, 'any other chat: as before');
+});
+
 test('the request: store:false, no temperature, strict tools, the client record in the user turn, a code-made last system message, no phone digits', async () => {
   const h = harness({ script: [reply('أهلاً! إيش تدور عليه؟')] });
   const r = await h.brain.turn(turnArgs({
@@ -472,10 +484,16 @@ test('T28: systemPrompt(web) has the website rules, in both languages, and only 
   assert.ok(lines >= 30 && lines <= 70, `~50 lines, not ${lines}`);
 });
 
-test('T28: the WhatsApp prompt, its context note and its client turn are byte for byte main\'s (no eval re-run)', () => {
+// Reach PR 2 changed the WhatsApp prompt (six reach bullets, "usually the client wrote first"; r2 split the stop bullet
+// into an opt-out, kind stop, and a polite no, kind declined; r3: an angry "who are you?" is the partner sentence, an
+// apology and an offer to stop, never a stop): new pins, and the eval is re-run by the main session before it goes live. The website prompt, the context note without `reach` and the
+// client turn stay byte for byte as before.
+test('T28: the WhatsApp prompt (as Reach PR 2 left it), the website prompt, the context note and the client turn are pinned', () => {
   const { assistant } = loadPrompts();
-  assert.equal(sha256(systemPrompt({ template: assistant, route: 'wa', siteFacts: 'SITE-FACTS-en', identity: identity() })), 'b4ecebbfbf7de1cee2733059bd57515ee9944012e7045c16a89911d5393fe34e');
-  assert.equal(sha256(systemPrompt({ template: assistant, route: 'wa', siteFacts: 'SITE-FACTS-ar', identity: identity() })), '8ec0692e7273ba491eb162dc8a784e080c70adbf25526fa95a452b334acc1dd9');
+  assert.equal(sha256(systemPrompt({ template: assistant, route: 'wa', siteFacts: 'SITE-FACTS-en', identity: identity() })), '1d9eaed1752e6ef9b546bdf189cadae9aad8f4a56db5adb965b2f6177701135f');
+  assert.equal(sha256(systemPrompt({ template: assistant, route: 'wa', siteFacts: 'SITE-FACTS-ar', identity: identity() })), '6d5c4e3e94d62c1dcab598cfa776ba31c85419cba468ebe985845a37feced16f');
+  assert.equal(sha256(systemPrompt({ template: assistant, route: 'web', siteFacts: 'SITE-FACTS-en', identity: identity() })), '6577ff44464acae26ffb50595c5967621bf157d2501d6b7b0824b83306244dba');
+  assert.equal(sha256(systemPrompt({ template: assistant, route: 'web', siteFacts: 'SITE-FACTS-ar', identity: identity() })), '2c07eb529a458e85738aa2bc394c03474cafd9c58a0c5e7258419217f79e2d75');
   const notes = contextNote({ now: Date.parse('2026-12-03T12:00:00+03:00'), route: 'wa', firstReply: true, autoMode: true })
     + contextNote({ now: Date.parse('2026-12-03T22:00:00+03:00'), route: 'wa', firstReply: false, autoMode: false });
   assert.equal(sha256(notes), 'e3233b9b16380cd3f84a45d4b308d86d1c0013ecb68bd3505b2fb6d62d32d585');
@@ -2615,4 +2633,45 @@ test('reachNeed cleans what comes back: kinds and districts kept to the schema, 
   broke.team.setSetting('brain_usd_day', '2026-11-26:20000000');
   assert.deepEqual(await broke.brain.reachNeed(ENQUIRY), { error: 'budget' });
   assert.deepEqual(await harness({ promptDir: dir }).brain.reachNeed({ key: 'k', text: '   ' }), { error: 'empty' }, 'nothing to read: no call');
+});
+
+/* ---------------- Bona Reach (PR 134 r1, Codex P1): request_human(stop), then nothing ---------------- */
+
+test('Reach: request_human(stop) and then an empty answer is the stop in a reach chat (ok, the call kept); any other chat is bad_response as before', async () => {
+  const silent = (kind = 'stop') => [toolCalls(['request_human', { kind, reason: 'not interested' }]), reply('')];
+  for (const kind of ['stop', 'privacy', 'deletion', 'declined']) {
+    const h = harness({ script: [...silent(kind), ...silent(kind)], runTool: async () => '{"ok":true}' });
+    const r = await h.brain.turn(turnArgs({ batchText: 'No thanks', turnContext: { firstReply: false, reach: { intent: 'buyer' } } }));
+    assert.equal(r.ok, true, kind);
+    assert.equal(r.backup, false, `${kind}: the main model's answer, no backup restart`);
+    assert.equal(h.calls.length, 2, kind);
+    assert.deepEqual(r.toolCalls.map((c) => [c.name, c.args.kind]), [['request_human', kind]]);
+    assert.deepEqual(r.messages.map((m) => m.role), ['tool_call_invocation', 'tool_call_result'], `${kind}: no words of hers`);
+  }
+  // Any other kind is the team's to answer with a line: silence is still no answer, in a reach chat too.
+  for (const kind of ['person', 'selling']) {
+    const g = harness({ script: [...silent(kind), ...silent(kind)], runTool: async () => '{"ok":true}' });
+    const x = await g.brain.turn(turnArgs({ batchText: 'hmm', turnContext: { firstReply: false, reach: { intent: 'buyer' } } }));
+    assert.deepEqual([x.ok, x.code], [false, 'bad_response'], kind);
+  }
+  // Silence with no hand-over at all, in a reach chat: bad_response.
+  const mute = harness({ script: [reply(''), reply('')] });
+  const m = await mute.brain.turn(turnArgs({ batchText: 'hmm', turnContext: { firstReply: false, reach: { intent: 'buyer' } } }));
+  assert.deepEqual([m.ok, m.code], [false, 'bad_response']);
+  // Not a reach chat: unchanged.
+  const plain = harness({ script: [...silent(), ...silent()], runTool: async () => '{"ok":true}' });
+  const p = await plain.brain.turn(turnArgs({ batchText: 'No thanks', turnContext: { firstReply: false } }));
+  assert.deepEqual([p.ok, p.code], [false, 'bad_response']);
+  // PR 134 r3 (Claude P3): `declined` then silence in any chat is ok, the call kept: lib/dana-wa.mjs reads it as
+  // kind other outside a reach chat, the ordinary hand-over with its own line. Never a bad_response.
+  const q = harness({ script: [...silent('declined'), ...silent('declined')], runTool: async () => '{"ok":true}' });
+  const x = await q.brain.turn(turnArgs({ batchText: 'not now', turnContext: { firstReply: false } }));
+  assert.deepEqual([x.ok, x.backup, q.calls.length], [true, false, 2], 'declined: not a reach chat, the main model\'s turn');
+  assert.deepEqual(x.toolCalls.map((c) => [c.name, c.args.kind]), [['request_human', 'declined']]);
+  assert.deepEqual(x.messages.map((m) => m.role), ['tool_call_invocation', 'tool_call_result'], 'no words of hers');
+  for (const kind of ['other', 'person']) {
+    const o = harness({ script: [...silent(kind), ...silent(kind)], runTool: async () => '{"ok":true}' });
+    const y = await o.brain.turn(turnArgs({ batchText: 'not now', turnContext: { firstReply: false } }));
+    assert.deepEqual([y.ok, y.code], [false, 'bad_response'], `${kind}: as before`);
+  }
 });

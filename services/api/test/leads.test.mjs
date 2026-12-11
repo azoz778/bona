@@ -31,8 +31,8 @@ function harness() {
 
 test('the channel and match vocabularies are the ones the spec names', () => {
   assert.deepEqual(CHANNELS, ['whatsapp', 'form', 'concierge_chat', 'concierge_voice', 'manual']);
-  assert.deepEqual(MATCH_METHODS, ['ref', 'phone', 'keyword', 'time_window', 'concierge', 'form', 'ad_meta', 'owner_outbound', 'owner_added', 'own_number', 'owner_test']);
-  assert.deepEqual([...OWNER_METHODS], ['owner_outbound', 'owner_added', 'owner_test']);
+  assert.deepEqual(MATCH_METHODS, ['ref', 'phone', 'keyword', 'time_window', 'concierge', 'form', 'ad_meta', 'owner_outbound', 'owner_added', 'own_number', 'owner_test', 'reach']);
+  assert.deepEqual([...OWNER_METHODS], ['owner_outbound', 'owner_added', 'owner_test', 'reach']);
 });
 
 test('a WhatsApp lead with a Ref inherits the session: source from the last touch, both touches, consent', () => {
@@ -465,6 +465,16 @@ test("'own_number' is stored as itself and is a client's own enquiry: reported t
   assert.equal(lead.first_inbound_ts, NOW, 'the client wrote in');
   assert.equal(lead.first_reply_ts, null);
   assert.equal(h.db.fanoutCounts().pending, 4);
+  h.cleanup();
+});
+
+test("'reach' (Bona Reach wrote first to an old TK lead) is an owner method: in from birth, already answered, never an ad lead", () => {
+  const h = harness();
+  const { lead, created } = createOrMergeLead(h.db, { phone: '966500000073', waJid: '966500000073@s.whatsapp.net', language: 'ar' }, { channel: 'whatsapp', matchMethod: 'reach', now: NOW, dataDir: h.dataDir });
+  assert.equal(created, true);
+  assert.deepEqual([lead.match_method, lead.inbox_state, lead.first_inbound_ts, lead.first_reply_ts], ['reach', 'in', null, NOW]);
+  assert.equal(h.db.fanoutCounts().pending, 0, 'Bona writing first is no ad conversion');
+  assert.equal(h.db.countWaitingLeads(), 0, 'nobody is waiting on a reply from Bona');
   h.cleanup();
 });
 

@@ -27,7 +27,8 @@ export const TOOL_NAMES = [
 /** The WhatsApp agent's hand-over tool (Phase 4): its invocation in a completion is what lib/dana-wa.mjs looks for. */
 export const HANDOVER_TOOL = 'request_human';
 /** request_human's `kind` (DESIGN §4.3); dana-wa reads it from the raw call, and anything else is `other` (§4.2). */
-export const HANDOVER_KINDS = Object.freeze(['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion']);
+// `declined` (Bona Reach, PR 134 r2): a polite no in a chat Bona wrote first; lib/dana-wa.mjs reads it as other elsewhere.
+export const HANDOVER_KINDS = Object.freeze(['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion', 'declined']);
 const LEAD_ID_RE = /^LEAD-[A-Za-z0-9-]{1,60}$/;
 
 /** The brain's WhatsApp source (lib/brain.mjs SOURCES.wa): the only one the five tools below serve. */

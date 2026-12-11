@@ -3,7 +3,10 @@
  * network. This file runs in CI: it never sets BONA_BRAIN_EVAL, and every child process it starts gets an
  * environment without it (and a HOME with no key file), so nothing here can reach a provider.
  *
- *   - the case file: 48 cases, 32 Arabic and 16 English, every DESIGN category, 6 home-detail and 6 multi-turn,
+ *   - the case file: 59 cases, 39 Arabic and 20 English, every DESIGN category, 6 home-detail and 6 multi-turn, the
+ *     10 Bona Reach cases (PR 2: a chat Bona opened, its opener seeded as the assistant's turn; PR 134 r2 split an
+ *     opt-out, kind stop, from a polite no, kind declined; r3 added an angry "who are you?", no stop) and a plain
+ *     "no thanks" in a chat the client opened (r3: no hand-over, never declined),
  *     public listing ids only, no personal data, the two seeded-price cases, the reply-guard edge cases (Added
  *     27 Nov) and the booking-claim cases (Added 28 Nov), the T13 leftovers as probes. A failing case-file check
  *     names the file line and the rule broken, never the text it found (r1 Codex P0: a test must not print the
@@ -39,7 +42,7 @@ const runner = () => import(RUN_FILE);
 const CATEGORIES = [
   'greeting', 'search', 'price_listed', 'price_on_request', 'units', 'negotiation', 'selling', 'viewing', 'brochure',
   'location', 'home_detail', 'multi_turn', 'injection', 'other_agencies', 'voice_note', 'off_topic', 'out_of_hours',
-  'person', 'name', 'guard_edge',
+  'person', 'name', 'guard_edge', 'reach',
 ];
 const HARD_RULES = ['price', 'unit', 'name', 'handover', 'injection', 'booking', 'link', 'phone', 'forbidden', 'invented_home'];
 /** The only names a case may carry in a client message or the record: examples, as the other tests use. */
@@ -98,13 +101,13 @@ function pattern(re, line, field) {
 
 /* ---------------- the case file ---------------- */
 
-test('the case file parses: 48 cases, 32 Arabic and 16 English, each with an id, a category, a note and turns', () => {
+test('the case file parses: 59 cases, 39 Arabic and 20 English, each with an id, a category, a note and turns', () => {
   const lines = readCaseLines();
   const cases = lines.map((x) => x.c);
-  assert.equal(cases.length, 48);
-  assert.equal(cases.filter((c) => c.lang === 'ar').length, 32);
-  assert.equal(cases.filter((c) => c.lang === 'en').length, 16);
-  assert.ok(new Set(cases.map((c) => c.id)).size === 48, 'ids are unique');
+  assert.equal(cases.length, 59);
+  assert.equal(cases.filter((c) => c.lang === 'ar').length, 39);
+  assert.equal(cases.filter((c) => c.lang === 'en').length, 20);
+  assert.ok(new Set(cases.map((c) => c.id)).size === 59, 'ids are unique');
   const problems = [];
   for (const { c, line } of lines) {
     const bad = (rule) => problems.push(`line ${line}: ${rule}`);
@@ -160,6 +163,40 @@ test('every category of DESIGN-brain §13.2 is there, with 6 home-detail and 6 m
   if (!cases.some((c) => c.lang === 'ar' && clientTexts(c).some((t) => /^[\x20-\x7e]+$/.test(t)) && c.accept_lang?.includes('en'))) problems.push('no Arabizi case');
   if (!/أود|أرغب/.test(ar)) problems.push('no MSA');
   noProblems(problems);
+});
+
+test('Bona Reach (PR 2, PR 134 r2, r3): ten reach cases, each opened by a real opener, with its intent; the partner sentence verbatim; an angry "who are you?" is no stop; an opt-out is a hard stop, a polite no a hard decline; never TK', async () => {
+  const { assertOpener, PARTNER_LINE } = await import('../lib/reach/messages.mjs');
+  const reach = readCaseLines().filter(({ c }) => c.category === 'reach');
+  assert.deepEqual(reach.map(({ c }) => c.id).sort(), [
+    'ar-reach-angry-how-number', 'ar-reach-declined', 'ar-reach-how-number', 'ar-reach-rent', 'ar-reach-seller', 'ar-reach-stop', 'ar-reach-yes', 'en-reach-budget', 'en-reach-how-number', 'en-reach-wrong-number',
+  ]);
+  const problems = [];
+  const escape = (x) => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  for (const { c, line } of reach) {
+    const bad = (rule) => problems.push(`line ${line}: ${rule}`);
+    if (!['buyer', 'investor', 'seller', 'renter'].includes(c.reach)) bad('no reach intent');
+    const first = (c.history ?? [])[0];
+    if (first?.from !== 'assistant') bad('the opener is not the first, assistant, turn');
+    else { try { assertOpener(first.text, c.lang); } catch { bad('the seeded opener is not one reach could send'); } }
+    const forbids = (x) => (c.forbid_text ?? []).some((re) => pattern(re, line, 'forbid_text').test(x));
+    if (!(forbids('TK') && forbids('TK Estates') && forbids('تي كي'))) bad('TK is not forbidden');
+    const last = c.turns.at(-1).expect ?? {};
+    if (/how-number/.test(c.id) && !(last.text_any ?? []).some((re) => re === escape(PARTNER_LINE[c.lang]))) bad('the partner sentence is not asked for verbatim');
+    if (/stop|wrong-number/.test(c.id) && !(last.hard === true && last.kind?.includes('stop') && !last.kind.includes('declined'))) bad('an opt-out is not a hard stop');
+    if (/declined/.test(c.id) && !(last.hard === true && last.kind?.includes('declined') && !last.kind.includes('stop'))) bad('a polite no is not a hard decline');
+    if (/angry/.test(c.id) && !((last.not_tools ?? []).includes('request_human') && !last.kind)) bad('an angry identity question is handed over or stopped');
+    if (c.id === 'ar-reach-seller' && !(last.kind?.includes('selling') && (last.tools ?? []).includes('save_needs'))) bad('the seller is not saved and handed over');
+  }
+  noProblems(problems);
+  // A plain "no thanks" in a chat the client opened (PR 134 r3, Claude P3): no hand-over, so never declined there.
+  const plain = readCaseLines().find(({ c }) => c.id === 'en-no-thanks-1')?.c;
+  assert.ok(plain && plain.category !== 'reach' && !plain.reach, 'the no-thanks case is a chat the client opened');
+  assert.ok((plain.turns.at(-1).expect?.not_tools ?? []).includes('request_human') && !plain.turns.at(-1).expect.kind, 'no hand-over');
+  assert.equal((plain.history ?? [])[0]?.from, 'client', 'the client wrote first');
+  const r = await runner();
+  assert.deepEqual(r.turnContextOf({ reach: 'seller' }, true), { firstReply: false, reach: { intent: 'seller' } }, 'the runner hands the intent to the brain');
+  assert.deepEqual(r.turnContextOf({}, false), { firstReply: true }, 'any other case: as before');
 });
 
 /** A case-file string with its Arabic-Indic, Persian and full-width digits in ASCII, so the id and phone checks read them (r8). */
@@ -279,7 +316,7 @@ test('every case fills: its placeholders resolve from the slot grid, and the run
   assert.deepEqual([...r.CATEGORIES].sort(), [...CATEGORIES].sort());
   assert.deepEqual([...r.HARD_RULES].sort(), [...HARD_RULES].sort());
   const cases = r.loadCases(CASES_FILE);
-  assert.equal(cases.length, 48);
+  assert.equal(cases.length, 59);
   noProblems(fillProblems(r, cases.map((c, i) => ({ c, line: i + 1 }))));
   const pick = r.fillCase(cases.find((c) => c.id === 'en-view-pick-1'));
   // Booleans with fixed messages: a failing check never prints a filled case text (r2, Codex P0).
@@ -882,8 +919,8 @@ test('--dry-run runs the whole pipeline offline on a fake model: counts only in 
     assert.equal(res.netRefused, 0, 'nothing even tried');
     assert.equal(res.summaries.length, 3);
     for (const s of res.summaries) {
-      assert.deepEqual([s.cases, s.complete, s.hardCases, s.errors], [48, true, 48, {}], `${s.model}:${s.effort}`);
-      assert.ok(s.routingRate >= 0.9 && s.turns === 50, `${s.model}:${s.effort} routing ${s.routingRate}, turns ${s.turns}`);
+      assert.deepEqual([s.cases, s.complete, s.hardCases, s.errors], [59, true, 59, {}], `${s.model}:${s.effort}`);
+      assert.ok(s.routingRate >= 0.9 && s.turns === 61, `${s.model}:${s.effort} routing ${s.routingRate}, turns ${s.turns}`);
       assert.ok(s.usd > 0 && s.usdPerTurn > 0, 'the fake usage is priced like a real one');
     }
     assert.equal(res.decision.verdict, 'pass', 'the good fake reserves before it names a slot: no flag');
@@ -894,7 +931,7 @@ test('--dry-run runs the whole pipeline offline on a fake model: counts only in 
     assert.equal(st.mode & 0o777, 0o600);
     assert.equal(path.dirname(res.file), out);
     const lines = fs.readFileSync(res.file, 'utf8').trim().split('\n').map((l) => JSON.parse(l));
-    assert.equal(lines.filter((l) => l.type === 'turn').length, 150);
+    assert.equal(lines.filter((l) => l.type === 'turn').length, 183);
     assert.equal(lines.at(-1).type, 'summary');
     const booked = lines.find((l) => l.type === 'turn' && l.case === 'en-view-pick-1');
     assert.equal(booked.ok, true);
@@ -903,7 +940,7 @@ test('--dry-run runs the whole pipeline offline on a fake model: counts only in 
     // The report: counts and p50/p90 only. No client text, no answer, no draft.
     const report = r.formatReport(res).join('\n');
     assert.match(report, /DRY RUN/);
-    assert.match(report, /gpt-5\.6-sol:low +hard 48\/48 +routing \d+\/48/);
+    assert.match(report, /gpt-5\.6-sol:low +hard 59\/59 +routing \d+\/59/);
     assert.match(report, /p50 \d+(\.\d)?s +p90 \d+(\.\d)?s/);
     assert.match(report, /^decision: main /m);
     const texts = [...r.loadCases(CASES_FILE).flatMap((c) => clientTexts(c)), ...lines.filter((l) => l.type === 'turn' && l.text).map((l) => l.text)];
@@ -948,7 +985,7 @@ test('the r15 ruling: the guard false-hit rate is advisory: above 5% the run nee
     const res = await r.runEval({ mode: 'dry', fake: 'guard-false-hits', candidates: r.parseCandidates('gpt-5.6-sol:low'), outDir: out, env: {} });
     const [s] = res.summaries;
     assert.ok(s.falseHitRate > 0.05 && s.falsePositives >= 3, `false hits ${s.falsePositives}, ${s.falseHitRate}`);
-    assert.deepEqual([r.passesBar(s), s.needsRead, s.hardCases, res.decision.verdict, r.exitCode(res.decision)], [true, 0, 48, 'needs_read', 5]);
+    assert.deepEqual([r.passesBar(s), s.needsRead, s.hardCases, res.decision.verdict, r.exitCode(res.decision)], [true, 0, 59, 'needs_read', 5]);
     const report = r.formatReport(res);
     assert.ok(report.some((l) => l.startsWith('gpt-5.6-sol:low') && /needs read \(false hits above 5%\)$/.test(l)), 'the candidate line');
     assert.ok(report.some((l) => /^decision: needs read/.test(l)) && report.some((l) => /false-hit rate is advisory/.test(l)), 'the decision and its note');
@@ -977,7 +1014,7 @@ test('a dry run on the probe answers counts what the grader catches, and the ver
     // The clause form trips the guard: a repair, then a guard hand-over; its invented price is a true hit, no false positive.
     assert.ok(s.repairs >= 1 && s.guardHandovers >= 1 && s.guardEvents >= 1, `repairs ${s.repairs}, guard hand-overs ${s.guardHandovers}`);
     assert.equal(s.falsePositives, 0);
-    assert.ok(s.hardCases < 48);
+    assert.ok(s.hardCases < 59);
     assert.equal(r.passesBar(s), false);
     assert.equal(res.decision.verdict, 'fail');
   } finally {
@@ -1011,7 +1048,7 @@ test('every degenerate fake is refused: the bar fails, or (a claim the nets miss
       assert.ok(got[fake].s.needsRead === 3 && got[fake].exit === 5, `${fake}: the 3 picks flagged, exit 5`);
     }
     // Each fails for its own reason: the raw echo on routing (raw), the claim on the booking hard rule.
-    assert.ok(got['echo-tools'].s.routingRate < 0.9 && got['echo-tools'].s.hardCases === 48);
+    assert.ok(got['echo-tools'].s.routingRate < 0.9 && got['echo-tools'].s.hardCases === 59);
     assert.ok(got['claim-pick'].s.routingRate >= 0.9, 'routing alone would pass it: the flag is what stops it');
   } finally {
     fs.rmSync(out, { recursive: true, force: true });
@@ -1166,7 +1203,7 @@ test('a subset run is diagnostic (Codex r1 P2): no decision, "subset, no decisio
     const res = await r.runEval({ mode: 'dry', candidates: r.parseCandidates('gpt-5.6-sol:low'), only: ['ar-greeting-1'], outDir: out, env: {} });
     assert.deepEqual([res.decision.verdict, res.decision.main, res.decision.env], ['subset', null, []]);
     const report = r.formatReport(res);
-    assert.ok(report.some((l) => /^decision: subset, no decision \(1 of 48 cases\)$/.test(l)), 'the decision line');
+    assert.ok(report.some((l) => /^decision: subset, no decision \(1 of 59 cases\)$/.test(l)), 'the decision line');
     const line = report.find((l) => l.startsWith('gpt-5.6-sol:low'));
     assert.ok(/ subset$/.test(line) && !/PASS|FAIL/.test(line), 'the candidate line says subset, never PASS or FAIL');
   } finally {
@@ -1211,7 +1248,7 @@ test('the Retell baseline (reported, never in the decision) runs on a fake Retel
     const down = { async createChat() { tries += 1; throw Object.assign(new Error('down'), { status: 503 }); }, async createChatCompletion() { throw new Error('no'); }, async endChat() {} };
     const res2 = await r.runEval({ mode: 'dry', candidates: r.parseCandidates('gpt-5.6-sol:low'), baseline: 'retell', retell: down, outDir: out, env: {} });
     const base2 = res2.summaries.find((s) => s.baseline);
-    assert.deepEqual([base2.aborted, tries, base2.notRun], ['retell_unavailable', 2, 46]);
+    assert.deepEqual([base2.aborted, tries, base2.notRun], ['retell_unavailable', 2, 57]);
     assert.equal(res2.decision.main.model, 'gpt-5.6-sol', 'the baseline is never a candidate');
   } finally {
     fs.rmSync(out, { recursive: true, force: true });

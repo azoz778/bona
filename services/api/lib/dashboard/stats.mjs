@@ -618,12 +618,15 @@ export function createStats({ db, now = () => Date.now(), tzOffsetMs = TZ_OFFSET
     // `accepted`); a purge rewrites a stub's `updated`, so a stub's is its `created` (Claude r11). A turn
     // belongs, once, to the window that holds that first bubble (an answer split across 08:00, Codex
     // r10): rows from a day before the window are read so a turn is grouped whole before it is placed.
-    // store.countDanaTurns stays as it is: the pacing cap must count every send that may have gone.
+    // A Bona Reach opener (origin 'reach') answers nobody: never an answer here (PR 134 r1). store.countDanaTurns leaves
+    // openers out of the assistant's pacing turns the same way; they count only toward the sender's own day
+    // (lib/wa-send.mjs dayBudget) and reach's 10 a day.
     const notLine = NOT_ANSWER_LINES.map(() => '(o.text <> ? AND substr(o.text, -?) <> ?)').join(' AND ');
     // SQLite's substr counts characters (code points), so the length is too, never UTF-16 units (Claude r12 P3).
     const lineArgs = NOT_ANSWER_LINES.flatMap((t) => [t, [...t].length + 2, `\n\n${t}`]);
     const turns = all(`SELECT MIN(CASE WHEN o.lead_id IS NULL THEN o.created ELSE o.updated END) AS at, o.covers_ts FROM wa_outbox o
                        WHERE o.sender_kind = 'dana' AND o.status = 'accepted' AND o.created >= ? AND o.created < ?
+                         AND o.origin IS NULL
                          AND (o.guarded = 1 OR (o.text IS NOT NULL AND ${notLine}))
                        GROUP BY COALESCE(o.lead_id, 'jid:' || o.jid), COALESCE(o.covers_ts, o.send_id)
                        HAVING at >= ? AND at < ?`, a - DAY_MS, b, ...lineArgs, a, b);

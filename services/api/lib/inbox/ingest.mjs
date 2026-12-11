@@ -263,7 +263,16 @@ export function createIngest({
    */
   function outboxRowFor(leadId, rec, body, ts, byKey) {
     if (byKey) return { row: byKey, via: 'key' };
-    if (!Number.isFinite(rec.ts) || inbox.messageByKey(rec.id)) return null;
+    // Bona Reach's opener read back late (store.mjs `reachOpenerFor`): the assistant's own first message, never the
+    // owner's number, at any age. A lead has one opener ever, so its exact text names it even in a record with no time
+    // of its own (PR 134 r1); with a time, never a record stamped before its row was written.
+    const opener = () => (body && isPlainText(rec) && typeof inbox.reachOpenerFor === 'function' ? inbox.reachOpenerFor({ leadId, text: body }) : null);
+    if (!Number.isFinite(rec.ts)) {
+      if (inbox.messageByKey(rec.id)) return null;
+      const o = opener();
+      return o ? { row: o, via: 'reach' } : null;
+    }
+    if (inbox.messageByKey(rec.id)) return null;
     if (body && (isPlainText(rec) || isDocument(rec))) {
       const byText = inbox.resolveUncertain({ leadId, text: body, ts, windowMs: RESOLVE_WINDOW_MS, document: isDocument(rec) });
       if (byText && ts >= byText.created - SEND_SKEW_MS) return { row: byText, via: 'text' };
@@ -274,6 +283,8 @@ export function createIngest({
       const byDoc = inbox.resolveUncertainDocument({ leadId, ts, windowMs: RESOLVE_WINDOW_MS });
       if (byDoc && ts >= byDoc.created - SEND_SKEW_MS) return { row: byDoc, via: 'document' };
     }
+    const late = opener();
+    if (late && ts >= late.created - SEND_SKEW_MS) return { row: late, via: 'reach' };
     return null;
   }
 

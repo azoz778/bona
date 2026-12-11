@@ -24,9 +24,10 @@ export const CHANNELS = ['whatsapp', 'form', 'concierge_chat', 'concierge_voice'
 /**
  * How a lead was matched. `own_number` (PR-A1, DESIGN §3.1): a chat that joined because it wrote
  * to Bona's own number, under the own-number rule. `owner_test` (PR-A2, §3.2): the owner's own
- * chat, joined under his test switch. JS-only vocabulary: there is no CHECK on the column.
+ * chat, joined under his test switch. `reach` (Bona Reach, PR 2): an old TK lead Bona wrote first to, once ever
+ * (lib/reach/send.mjs). JS-only vocabulary: there is no CHECK on the column.
  */
-export const MATCH_METHODS = ['ref', 'phone', 'keyword', 'time_window', 'concierge', 'form', 'ad_meta', 'owner_outbound', 'owner_added', 'own_number', 'owner_test'];
+export const MATCH_METHODS = ['ref', 'phone', 'keyword', 'time_window', 'concierge', 'form', 'ad_meta', 'owner_outbound', 'owner_added', 'own_number', 'owner_test', 'reach'];
 /**
  * Chats the owner started rather than the client: `owner_outbound` when the poller sees him
  * send a Bona link, brochure or listing number to a new number, `owner_added` when he adds a
@@ -36,9 +37,10 @@ export const MATCH_METHODS = ['ref', 'phone', 'keyword', 'time_window', 'concier
  * is not answering, though: once an `owner_added` client writes in, the merge below opens
  * the reply clock again (an `owner_outbound` client is answering him, so it stays shut).
  * `owner_test` is the owner's own chat under his test switch: no ad conversion either, and
- * nobody waiting on a reply from him.
+ * nobody waiting on a reply from him. `reach`: Bona wrote first, so nobody clicked an ad and
+ * nobody is waiting on a reply (the client's reply is the assistant's to answer).
  */
-export const OWNER_METHODS = new Set(['owner_outbound', 'owner_added', 'owner_test']);
+export const OWNER_METHODS = new Set(['owner_outbound', 'owner_added', 'owner_test', 'reach']);
 
 /** Where a lead came from when there is no session to say better. */
 const DEFAULT_SOURCE = { whatsapp: 'whatsapp_organic', form: 'form', concierge_chat: 'concierge', concierge_voice: 'concierge', manual: 'manual' };

@@ -258,20 +258,25 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
    *
    * @returns {{ inserted: boolean, row: object }}
    */
-  function insertOutbox({ send_id, lead_id = null, jid, text = null, user_id = null, sender_kind, status = 'pending', covers_ts = null, media_kind = null } = {}) {
+  function insertOutbox({
+    send_id, lead_id = null, jid, text = null, user_id = null, sender_kind, status = 'pending', covers_ts = null, media_kind = null, origin = null,
+  } = {}) {
     if (!send_id) throw new RangeError('send_id is required');
     if (!jid) throw new RangeError('jid is required');
     if (!OUTBOX_KINDS.includes(sender_kind)) throw new RangeError(`unknown outbox kind ${sender_kind}`);
     if (!OUTBOX_STATUSES.includes(status)) throw new RangeError(`unknown outbox status ${status}`);
     if (media_kind !== null && media_kind !== undefined && !OUTBOX_MEDIA_KINDS.includes(media_kind)) throw new RangeError(`unknown media kind ${media_kind}`);
+    // Bona Reach (PR 2): the one first message is an assistant row; wa-send.mjs reads this column, never its caller,
+    // to let it go without an open chat, so nothing but a Dana row may carry it.
+    if (origin !== null && origin !== undefined && !(origin === 'reach' && sender_kind === 'dana')) throw new RangeError('origin is reach, on a Dana row only');
     const t = now();
     const stored = TEXTLESS_KINDS.has(sender_kind) ? null : capText(text);
     const chatId = sender_kind === 'note' ? null : str(lead_id);
     const media = TEXTLESS_KINDS.has(sender_kind) ? null : (media_kind ?? null);
     return transaction(() => {
-      const { changes } = prep(`INSERT OR IGNORE INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, media_kind)
-                                VALUES (?,?,?,?,?,?,?,NULL,?,?,NULL,?,?)`)
-        .run(String(send_id), chatId, String(jid), stored, str(user_id), sender_kind, status, t, t, hasNumber(covers_ts) ? toTs(covers_ts) : null, media);
+      const { changes } = prep(`INSERT OR IGNORE INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, media_kind, origin)
+                                VALUES (?,?,?,?,?,?,?,NULL,?,?,NULL,?,?,?)`)
+        .run(String(send_id), chatId, String(jid), stored, str(user_id), sender_kind, status, t, t, hasNumber(covers_ts) ? toTs(covers_ts) : null, media, origin ?? null);
       if (changes === 1 && chatId !== null && (sender_kind === 'staff' || sender_kind === 'dana')) bump(chatId);
       return { inserted: changes === 1, row: getOutbox(send_id) };
     });
@@ -329,6 +334,27 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
                          AND text = ? AND ABS(created - ?) <= ? AND ${kind}
                        ORDER BY created ASC, rowid ASC LIMIT 1`)
       .get(String(leadId), capText(text), toTs(ts), num(windowMs)));
+  }
+
+  /**
+   * Bona Reach's opener, when WhatsApp's copy comes back after the two-minute text window (the
+   * poller was behind, a thread refresh read it days later) and its key was never recorded: the
+   * lead's unresolved reach row with the identical text. No time window, because a lead gets one
+   * opener ever (reach_contacts keeps one row per phone, and a row at `sending` is never sent
+   * again); without this the opener would be filed as the owner's number, mute the assistant for
+   * 24 h and feed the Greeting/Away detector. Read-only, like `resolveUncertain`. A row marked `failed` by a failure
+   * that may still have delivered it (a 5xx, a network error, a timeout, no ack: PR 134 r1) is found too; a refusal
+   * (a 4xx, a local refusal) never went, so its text read back is not it.
+   */
+  function reachOpenerFor({ leadId, text } = {}) {
+    if (!leadId || text === null || text === undefined || text === '') return null;
+    return plain(prep(`SELECT * FROM wa_outbox
+                       WHERE lead_id = ? AND origin = 'reach' AND sender_kind = 'dana' AND media_kind IS NULL
+                         AND (status IN ('uncertain','pending')
+                              OR (status = 'failed' AND (error IN ('network','timeout','no_ack') OR substr(error, 1, 6) = 'http_5')))
+                         AND key_id IS NULL AND text = ?
+                       ORDER BY created ASC, rowid ASC LIMIT 1`)
+      .get(String(leadId), capText(text)));
   }
 
   /**
@@ -689,7 +715,8 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
    * stubs (no lead) still count, each chat's apart: the stub keeps its jid, which stands in for
    * the lead it lost, so two purged chats answered in the same second stay two turns. A row
    * with no `covers_ts` (written before the column) has nothing to group it by: it is a turn of
-   * its own, so the count can run high there but never low.
+   * its own, so the count can run high there but never low. A Bona Reach opener (`origin` 'reach') is no turn: it never
+   * takes a turn of the assistant's day from a client (PR 134 r1).
    */
   function countDanaTurns({ leadId = null, sinceTs } = {}) {
     // A cap read must never fail open.
@@ -698,7 +725,7 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
                    SELECT DISTINCT COALESCE(lead_id, 'jid:' || jid) AS chat, covers_ts,
                           CASE WHEN covers_ts IS NULL THEN send_id END AS lone
                    FROM wa_outbox
-                   WHERE sender_kind = 'dana' AND status <> 'failed' AND created >= ? AND (? IS NULL OR lead_id = ?))`)
+                   WHERE sender_kind = 'dana' AND status <> 'failed' AND created >= ? AND origin IS NULL AND (? IS NULL OR lead_id = ?))`)
       .get(toTs(sinceTs), str(leadId), str(leadId)).n;
   }
 
@@ -1000,7 +1027,7 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
 
   return {
     upsertMessage, messagesFor, newestTs, revision, hasMessages, countMessages, unreadSpan, messageByKey,
-    insertOutbox, getOutbox, outboxByKey, updateOutbox, resolveUncertain, resolveUncertainDocument, openOutboxFor, countSentSince,
+    insertOutbox, getOutbox, outboxByKey, updateOutbox, resolveUncertain, resolveUncertainDocument, reachOpenerFor, openOutboxFor, countSentSince,
     markStalePending, pruneCodeRows,
     markRead, listInbox, unreadTotal, listUnsure, countUnsure, isUnsureChat, inChatsWithoutMessages, listedLeads,
     addGap, gapsFor, clearGap, clearJoinGaps,

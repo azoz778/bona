@@ -1780,7 +1780,8 @@ test('no rendered note names the assistant "Dana" (only a #dana command echo may
   const all = h.sent.join('\n\n');
   for (const header of ['new enquiry', 'hand-over', 'assistant stopped', 'viewing booked', 'alert', 'email']) assert.ok(all.includes(`*Bona — ${header}*`), header);
   assert.deepEqual(h.rows().filter((r) => r.status === 'queued'), [], 'everything went');
-  assert.doesNotMatch(all, /Dana|دانة/i);
+  // The reach pause alert names the owner's own resume command (`#dana reach on`), a command, not the assistant.
+  assert.doesNotMatch(all.replace(/#dana reach on/g, ''), /Dana|دانة/i);
   h.notes.command('REC-ND', '#dana status: test mode off');
   h.at(NOW + 41 * MIN_GAP_MS);
   await h.notes.tick();

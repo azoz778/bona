@@ -72,6 +72,8 @@ import { REF_RE } from './attribution.mjs';
 import { inboxTurn } from './brain.mjs';
 import { checkReply } from './reply-guard.mjs';
 import { matchStopWords, normalise } from './stop-words.mjs';
+import { REACH_CLOSING } from './reach/messages.mjs';
+import { reachStopKind } from './reach/opt-out.mjs';
 import { TIERS } from './pacing.mjs';
 import {
   DISCLOSURE as NAMELESS_DISCLOSURE, HANDOVER as PERSONA_HANDOVER, HANDOVER_VARIANTS, OUT_OF_HOURS, OUTAGE_OUT_OF_HOURS,
@@ -117,7 +119,7 @@ export const BRAIN_OUT_HOLD_MS = 10 * 60_000;
 /** The sender's rate limit holds a chat this long (DESIGN §4.2). */
 export const RATE_HOLD_MS = 60_000;
 /** request_human's kinds (DESIGN §4.3); anything else is `other`. */
-export const REQUEST_KINDS = Object.freeze(['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion']);
+export const REQUEST_KINDS = Object.freeze(['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion', 'declined']);
 /** The label of her own rows in text-built history (the legacy Retell path): no name to repeat. */
 export const ASSISTANT_LABEL = 'Assistant (you)';
 
@@ -150,7 +152,7 @@ export const NEUTRAL = Object.freeze({
 export function fixedLinesFrom({ bookingFailed = null } = {}) {
   const extra = bookingFailed && typeof bookingFailed === 'object' ? Object.values(bookingFailed).filter((v) => typeof v === 'string' && v) : [];
   return Object.freeze([...new Set([...['en', 'ar'].flatMap((l) => [
-    ...HANDOVER_VARIANTS[l], OUT_OF_HOURS[l], OUTAGE_OUT_OF_HOURS[l], CLOSING[l], NEUTRAL[l],
+    ...HANDOVER_VARIANTS[l], OUT_OF_HOURS[l], OUTAGE_OUT_OF_HOURS[l], CLOSING[l], NEUTRAL[l], REACH_CLOSING[l],
   ]), ...extra])]);
 }
 
@@ -236,6 +238,8 @@ const RATE_HOLD_MAX_MS = 30 * 60_000;
 /** An owed line's retries while the link has not held back off the same way, at most 10 min (bounded by its 2-h mark). */
 const OWED_BACKOFF_MAX_MS = 10 * 60_000;
 const STOP_KINDS = new Set(['stop', 'privacy', 'deletion']);
+/** The stop kinds that end a reach contact as `opted_out` and pause reach (PR 134 r3: privacy is a hand-over there). */
+const REACH_OPT_OUT_KINDS = new Set(['stop', 'deletion']);
 /** Hand-overs that RECORD what already happened (r25 N14): a send that failed, a booking made but not told. Always
  * written (all `line: 'none'`): the commit point never drops them. */
 const RECORDED = new Set(['send_failed', 'booking_unconfirmed', 'booking_failed']);
@@ -246,6 +250,13 @@ const FACT_FIELDS = ['name', 'interest', 'budget', 'district', 'listing_id', 'st
  * answer, or a send cut off, makes one), or a `failed` one with an Evolution error (a local refusal is `failed` too).
  */
 const COUNTED_SQL = "(status = 'uncertain' OR (status = 'failed' AND (error LIKE 'http\\_%' ESCAPE '\\' OR error IN ('network','timeout','no_ack'))))";
+/**
+ * The assistant's own answers only (Bona Reach, PR 2): a reach opener that failed pauses reach (lib/reach/send.mjs), and
+ * must never trip this breaker or a chat's hold, or a reach failure would switch the assistant off for every client.
+ */
+const OWN_SENDS_SQL = 'origin IS NULL';
+/** Bona Reach (PR 2): the need's intent as the brain's context names it; anything else is said as no intent. */
+const REACH_INTENT = Object.freeze({ buy: 'buyer', invest: 'investor', sell: 'seller', rent: 'renter' });
 /** The outage line's own outbox row says so in `error` (read only for failed rows elsewhere): it answers nothing (r5 N6). */
 const OUTAGE_MARK = 'outage_line';
 /**
@@ -452,20 +463,26 @@ export function handoffDetails(completion) {
 }
 
 /**
- * request_human's `kind` from the RAW tool call (DESIGN §4.2, critic round 2 #6): the brain turn's
- * normalised `toolCalls`, else the Retell completion's invocation. handoffDetails passes the arguments
+ * request_human's `kind` from the RAW tool calls (DESIGN §4.2, critic round 2 #6): the brain turn's
+ * normalised `toolCalls`, else the Retell completion's invocations. handoffDetails passes the arguments
  * through cleanNeeds, which strips `kind`, so it never comes from there. Not one of REQUEST_KINDS → other.
+ * A turn with several calls (PR 134 r2): a stop in any of them is the turn's kind, as the brain's silent-stop
+ * check reads every call; then deletion, privacy, declined; else the first call's.
  */
+const KIND_ORDER = ['stop', 'deletion', 'privacy', 'declined'];
 export function requestKind(turn) {
-  let args = null;
-  const call = (Array.isArray(turn?.toolCalls) ? turn.toolCalls : []).find((c) => c?.name === HANDOVER_TOOL);
-  if (call) args = call.args;
-  else args = (Array.isArray(turn?.messages) ? turn.messages : []).find((m) => m?.role === 'tool_call_invocation' && m?.name === HANDOVER_TOOL)?.arguments;
-  if (typeof args === 'string') {
-    try { args = JSON.parse(args); } catch { args = null; }
-  }
-  const k = args && typeof args === 'object' && typeof args.kind === 'string' ? args.kind.trim().toLowerCase() : '';
-  return REQUEST_KINDS.includes(k) ? k : 'other';
+  const fromCalls = (Array.isArray(turn?.toolCalls) ? turn.toolCalls : []).filter((c) => c?.name === HANDOVER_TOOL).map((c) => c.args);
+  const all = fromCalls.length ? fromCalls
+    : (Array.isArray(turn?.messages) ? turn.messages : []).filter((m) => m?.role === 'tool_call_invocation' && m?.name === HANDOVER_TOOL).map((m) => m.arguments);
+  const kinds = all.map((raw) => {
+    let args = raw;
+    if (typeof args === 'string') {
+      try { args = JSON.parse(args); } catch { args = null; }
+    }
+    const k = args && typeof args === 'object' && typeof args.kind === 'string' ? args.kind.trim().toLowerCase() : '';
+    return REQUEST_KINDS.includes(k) ? k : 'other';
+  });
+  return KIND_ORDER.find((k) => kinds.includes(k)) ?? kinds[0] ?? 'other';
 }
 
 /** The completion as WhatsApp text, and whether the model asked for a person (P4-10, P4-11). */
@@ -575,10 +592,40 @@ export function createDana({
   const tierAt = (t) => ({ ...TIERS[0], ...(safely(() => pace.tier(t)) ?? {}) });
 
   function ruleOff(lead) {
-    if (lead.inbox_via === 'own_number') return safely(() => ownerTest?.ownNumberOk?.()) !== true;
+    // A reach chat (Bona wrote first, PR 2) is held like an own-number chat while Bona's number is not checked out.
+    if (lead.inbox_via === 'own_number' || lead.inbox_via === 'reach') return safely(() => ownerTest?.ownNumberOk?.()) !== true;
     if (lead.inbox_via === 'owner_test') return safely(() => ownerTest?.active?.()) !== true;
     return false;
   }
+  /**
+   * Bona Reach (PR 2): a chat Bona opened gets two code-made context lines (lib/brain/prompt.mjs contextNote), the
+   * intent as a fixed word from reach_contacts. Every other chat's turn context is exactly as before.
+   */
+  function reachContext(lead) {
+    if (lead?.inbox_via !== 'reach') return {};
+    const intent = safely(() => prep('reachIntent', 'SELECT intent FROM reach_contacts WHERE lead_id = ? LIMIT 1').get(String(lead.lead_id))?.intent);
+    return { reach: { intent: REACH_INTENT[intent] ?? null } };
+  }
+  /**
+   * The code stop-word check. A reach chat (Bona wrote first): the reach matcher ONLY (lib/reach/opt-out.mjs: a whole
+   * message such as "unsubscribe", «رقم غلط» or «احذف بياناتي», kind stop or deletion), never the global list, whose
+   * anywhere-phrases and short bare "stop" take enquiries ("Stop by the villa") and privacy questions there (PR 134 r3);
+   * the model reads the rest. Every other chat: the global list (lib/stop-words.mjs), exactly as before. A lookup that
+   * fails reads as no reach chat: the global list, the wider net for a stop.
+   */
+  function stopWordsIn(leadId, text) {
+    if (typeof text !== 'string') return null;
+    const reachChat = safely(() => prep('isReachChat', "SELECT 1 AS y FROM leads WHERE lead_id = ? AND inbox_via = 'reach'").get(String(leadId))?.y === 1);
+    if (!reachChat) return matchStopWords(text);
+    const kind = reachStopKind(text);
+    return kind ? { list: 'reach', kind } : null;
+  }
+  /**
+   * The closing line of a stop: a reach chat's opt-out (stop) or polite no (declined) ends with REACH_CLOSING (we won't
+   * write again); a data request (privacy, deletion), and every other chat, keeps CLOSING (the team takes it).
+   */
+  const closingFor = (lead, kind, language) => (lead?.inbox_via === 'reach' && (kind === 'stop' || kind === 'declined') ? REACH_CLOSING[language] : CLOSING[language]);
+
   /** DESIGN §5.3: the instance claims Bona's own number but its identity is not proven. Only once PR-INT hands the link in. */
   const identityBlocked = () => wa?.ownNumberFrom === 'instance' && Boolean(link) && safely(() => link.identityOk?.()) !== true;
 
@@ -786,14 +833,15 @@ export function createDana({
   };
 
   /** This chat's turns of the last 24 h: when each began (its first row), oldest first. */
+  // A Bona Reach opener (origin 'reach') is no turn of hers, in the day over every chat or in its own chat (PR 134 r1).
   const turnTimes = (leadId, t) => prep('turns', `SELECT MIN(created) AS at FROM wa_outbox
-      WHERE lead_id = ? AND sender_kind = 'dana' AND status <> 'failed' AND created >= ?
+      WHERE lead_id = ? AND sender_kind = 'dana' AND status <> 'failed' AND created >= ? AND origin IS NULL
       GROUP BY COALESCE(covers_ts, send_id) ORDER BY at`).all(String(leadId), t - DAY_MS).map((r) => Number(r.at));
 
   /** When the rolling day over every chat frees a turn again (the cap's oldest turn turns 24 h old). */
   function dayFreesAt(t, cap) {
     const times = prep('dayTurns', `SELECT MIN(created) AS at FROM wa_outbox
-        WHERE sender_kind = 'dana' AND status <> 'failed' AND created >= ?
+        WHERE sender_kind = 'dana' AND status <> 'failed' AND created >= ? AND origin IS NULL
         GROUP BY COALESCE(lead_id, 'jid:' || jid), COALESCE(covers_ts, send_id) ORDER BY at`).all(t - DAY_MS).map((r) => Number(r.at));
     // +1: countDanaTurns counts a turn created exactly 24 h ago as still in the day.
     return times.length >= cap ? times[times.length - cap] + DAY_MS + 1 : t + MINUTE_MS;
@@ -960,7 +1008,7 @@ export function createDana({
     try {
       const turn = await brain.turn({
         route: 'wa', leadId: lead.lead_id, language, autoMode: auto, ...input, leadFacts: rawFacts(lead),
-        turnContext: { firstReply: !introducedOf(lead) }, earlierReplies: guardedReplies(lead.lead_id), deadlineMs: 40_000,
+        turnContext: { firstReply: !introducedOf(lead), ...reachContext(lead) }, earlierReplies: guardedReplies(lead.lead_id), deadlineMs: 40_000,
       });
       return turn && typeof turn === 'object' ? turn : { ok: false, code: 'bad_response' };
     } catch {
@@ -1039,12 +1087,12 @@ export function createDana({
 
   /** One chat's counted send failures (DESIGN §4.2): Evolution's answers only, read back from the outbox. */
   const chatFailures = (leadId, sinceTs) => prep('failsChat', `SELECT COUNT(*) AS n FROM wa_outbox
-      WHERE sender_kind = 'dana' AND created >= ? AND ${COUNTED_SQL}
+      WHERE sender_kind = 'dana' AND created >= ? AND ${COUNTED_SQL} AND ${OWN_SENDS_SQL}
       AND lead_id = ?`).get(sinceTs, String(leadId)).n;
   /** The brain chats' counted failures since `sinceTs`, from the outbox (the breaker is brain/auto only; a restart forgets none). */
   function brainFailuresSince(sinceTs) {
     return prep('failsBy', `SELECT lead_id, COUNT(*) AS n FROM wa_outbox WHERE sender_kind = 'dana' AND created >= ?
-        AND ${COUNTED_SQL} AND lead_id IS NOT NULL GROUP BY lead_id`).all(sinceTs)
+        AND ${COUNTED_SQL} AND ${OWN_SENDS_SQL} AND lead_id IS NOT NULL GROUP BY lead_id`).all(sinceTs)
       .reduce((n, r) => n + (safely(() => useBrain(db.getLead(r.lead_id))) === true ? Number(r.n) : 0), 0);
   }
 
@@ -1160,7 +1208,7 @@ export function createDana({
     if (!closing) {
       // Every message after the covered one (by insertion order, never ts alone), within 24 h, however many (r12).
       const later = messagesAfter(leadId, coversTs);
-      const hit = later.find((m) => typeof m.text === 'string' && matchStopWords(m.text));
+      const hit = later.find((m) => stopWordsIn(leadId, m.text));
       if (hit) {
         const id = String(leadId);
         pendingAgain.set(id, Math.max(pendingAgain.get(id) ?? 0, Number(later[later.length - 1].ts)));
@@ -1257,7 +1305,24 @@ export function createDana({
       taskId = ensureHandoff(db, { leadId, source: 'dana', reason: why, details, now: now() })?.task_id ?? null;
       // A `missed` hand-over marks the task actually used, a reused open one included (r8).
       if (why === 'missed') taskMissed(taskId, { leadId, rid: rid ?? coverRid(leadId, coversTs) });
-      if (stop) db.updateLead(leadId, { dana_off: 1 });
+      if (stop) {
+        db.updateLead(leadId, { dana_off: 1 });
+        // Bona Reach: her stop in a chat Bona opened is that reach row's end, written here because an older open
+        // hand-over keeps its own reason (PR 134 r1). A polite no (request_human kind declined) is `declined` (two in a
+        // Riyadh day pause reach). An opt-out or a deletion request (request_human stop or deletion, or the reach
+        // matcher) is `opted_out`, which lib/reach/send.mjs reconcile pauses reach on at once (r2); it also upgrades a
+        // row an earlier polite no made `declined`, and that open hand-over's kind, so an opt-out after "Let the AI
+        // answer again" is never lost (Codex r3 P0). A privacy question is a hand-over like in any chat, no end of
+        // the row (r3, the coordinator's call). A team member switching her off never comes here.
+        if (fresh.inbox_via === 'reach' && REACH_OPT_OUT_KINDS.has(why)) {
+          prep('reachOptedOut', "UPDATE reach_contacts SET status = 'opted_out', updated = ? WHERE lead_id = ? AND status IN ('sent','uncertain','declined')")
+            .run(now(), String(leadId));
+          if (taskId) prep('reachTaskOptedOut', "UPDATE lead_tasks SET reason = ?, updated = ? WHERE task_id = ? AND reason = 'declined'").run(why, now(), taskId);
+        } else if (fresh.inbox_via === 'reach' && why === 'declined') {
+          prep('reachDeclined', "UPDATE reach_contacts SET status = 'declined', updated = ? WHERE lead_id = ? AND status IN ('sent','uncertain')")
+            .run(now(), String(leadId));
+        }
+      }
       // A run that ends in a hand-over ends an outage hold: no re-run of a paid turn every minute (r5 N5).
       endOwnHold(leadId, 'brain_out');
     });
@@ -1268,7 +1333,7 @@ export function createDana({
     // like any hand-over, but no line — as if it had gone already (Task 6 re-review).
     const noJid = !replyJidFor(fresh);
     let text = null;
-    if (line === 'closing') text = auto ? CLOSING[language] : HANDOVER[language];
+    if (line === 'closing') text = auto ? closingFor(fresh, why, language) : HANDOVER[language];
     else if (line === 'handover' && !already) text = auto ? autoHandoverLine(language, now()) : HANDOVER[language];
     const r = !text || noJid ? { sent: false } : await sendFixed(fresh, text, language, coversTs, viaBrain, { closing: line === 'closing', legacyText: HANDOVER[language] });
     const sent = Boolean(r.sent);
@@ -1331,7 +1396,7 @@ export function createDana({
     const rows = prep('stopScope', `SELECT rowid AS rid, * FROM wa_messages WHERE lead_id = ? AND direction = 'in' AND ts > ? AND ts >= ?
         ORDER BY rowid`).all(String(leadId), now() - DAY_MS, again ?? -Infinity);
     for (const m of rows) {
-      const hit = typeof m.text === 'string' ? matchStopWords(m.text) : null;
+      const hit = stopWordsIn(leadId, m.text);
       if (hit) return { row: m, kind: hit.kind };
     }
     return null;
@@ -1421,7 +1486,9 @@ export function createDana({
       return { handover: 'missed', sent: false };
     }
     const closing = reason === 'owed_closing';
-    const text = closing ? (auto ? CLOSING[language] : HANDOVER[language]) : (auto ? autoHandoverLine(language, now()) : HANDOVER[language]);
+    // An owed closing keeps no kind of its own: the chat's newest hand-off task says whether it was a stop.
+    const stopKind = closing ? safely(() => prep('lastHandoff', "SELECT reason FROM lead_tasks WHERE lead_id = ? AND kind = 'handoff' ORDER BY created DESC, rowid DESC LIMIT 1").get(String(leadId))?.reason) : null;
+    const text = closing ? (auto ? closingFor(lead, stopKind, language) : HANDOVER[language]) : (auto ? autoHandoverLine(language, now()) : HANDOVER[language]);
     const taskId = openTaskId(leadId);
     const r = await sendFixed(lead, text, language, coversTs, true, { closing, owed: reason });
     if (r.sent) {
@@ -1923,7 +1990,7 @@ export function createDana({
     }
     // The code stop-word check of a legacy chat, on its batch (the store's newest ten), before the model call (DESIGN
     // §4.1). A brain chat's ran first (stopFirst, r14 I1).
-    const stopHit = viaBrain ? null : batch.map((m) => (typeof m.text === 'string' ? matchStopWords(m.text) : null)).find(Boolean);
+    const stopHit = viaBrain ? null : batch.map((m) => stopWordsIn(leadId, m.text)).find(Boolean);
     if (stopHit) return stopChat(lead, language, stopHit.kind, coversTs, { viaBrain });
     // The loop guard of a brain chat (sticky): held until a person writes; the owner hears "looks automated".
     if (viaBrain && looping(leadId, started)) {
@@ -1984,8 +2051,11 @@ export function createDana({
     const maxLinks = !viaBrain ? LEGACY_MAX_LINKS : firstMessage ? (clientPointed(batch) ? 1 : 0) : MAX_LINKS;
     const { text, handover: asked, links: cardLinks } = answerFrom(turn, { inventory, siteUrl, language, maxLinks, ownLinksOnly: viaBrain });
     if (asked) {
-      const kind = requestKind(turn);
-      if (STOP_KINDS.has(kind)) return stopChat(lead, language, kind, coversTs, { viaBrain });
+      // `declined` is Bona Reach's polite no: a stop of its own kind in a reach chat, an ordinary hand-over elsewhere.
+      const asKind = requestKind(turn);
+      const reachChat = lead?.inbox_via === 'reach';
+      const kind = asKind === 'declined' && !reachChat ? 'other' : asKind;
+      if (STOP_KINDS.has(kind) || kind === 'declined') return stopChat(lead, language, kind, coversTs, { viaBrain });
       const open = Number(db.getLead(leadId)?.needs_human) === 1 && !silentFlag.has(String(leadId));
       if (!(e.auto && open && text)) {
         return handover(leadId, language, 'request_human', coversTs, { details: handoffDetails(turn), note: { kind }, viaBrain });
@@ -2032,7 +2102,7 @@ export function createDana({
     // else this step would decide (r13, r14 I1): no booking, no bubble; the chat is woken so the stop flow runs.
     if (viaBrain) {
       const late = messagesAfter(leadId, coversTs);
-      if (late.some((m) => typeof m.text === 'string' && matchStopWords(m.text))) {
+      if (late.some((m) => stopWordsIn(leadId, m.text))) {
         pendingAgain.set(String(leadId), Math.max(pendingAgain.get(String(leadId)) ?? 0, Number(late[late.length - 1].ts)));
         return skip(leadId, 'stop_request');
       }

@@ -248,6 +248,10 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     danaTurnsMonthAlert: positiveCount(env.BONA_DANA_TURNS_MONTH_ALERT, 1500),
     // Bona Reach (lib/reach/need.mjs): at most this many new need reads (model calls) a plan; the rest wait a day.
     reachNeedPerRun: positiveCount(env.BONA_REACH_NEED_PER_RUN, 200),
+    // Bona Reach test-numbers mode (PR 2): set, only these phones are planned or written to (lib/reach/index.mjs reads
+    // them as phones, and a list where none reads as one writes to nobody). Unset: null, the real list. PRESENT at all,
+    // even empty or only commas, is test mode: a list of nobody, never the live TK list (PR 134 r1).
+    reachTestPhones: typeof env.BONA_REACH_TEST_PHONES === 'string' ? list(env.BONA_REACH_TEST_PHONES) : null,
     // The viewing calendar (DESIGN §8): ids and the key file's path, env only (never the repo).
     gcalSaFile: String(env.BONA_GCAL_SA_FILE ?? '').trim(),
     gcalCalendarId: String(env.BONA_GCAL_CALENDAR_ID ?? '').trim(),
@@ -294,7 +298,7 @@ export function redacted(cfg) {
     // Full automation: the knobs are not secrets; a calendar id, a key file's path and a
     // push URL are said only to exist.
     waLinkedAt: cfg.waLinkedAt ?? null, waPersonalInstances: cfg.waPersonalInstances, danaTurnsMonthAlert: cfg.danaTurnsMonthAlert,
-    reachNeedPerRun: cfg.reachNeedPerRun,
+    reachNeedPerRun: cfg.reachNeedPerRun, reachTestPhoneCount: Array.isArray(cfg.reachTestPhones) ? cfg.reachTestPhones.length : 0,
     hasGcalSaFile: Boolean(cfg.gcalSaFile), hasGcalCalendarId: Boolean(cfg.gcalCalendarId),
     gcalExtraBusyCount: Array.isArray(cfg.gcalExtraBusyIds) ? cfg.gcalExtraBusyIds.length : 0,
     hasKumaWaLinkPush: Boolean(cfg.kumaWaLinkPush),

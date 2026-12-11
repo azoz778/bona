@@ -22,6 +22,7 @@
  * durations) live here too, so lib/owner-notes.mjs imports this file and never the other way.
  */
 import { createStats, dayKey, dayStart, DAY_MS, TZ_OFFSET_MS } from './dashboard/stats.mjs';
+import { reachReport } from './reach/send.mjs';
 
 export const SUMMARY_HOUR = 8;
 /** A summary missed at 08:00 (the process was down) is still sent if it starts before this hour. */
@@ -176,6 +177,15 @@ export function renderSummary(deps = {}, meta = {}, at = Date.now()) {
   const ai = s.ai;
   lines.push(`AI: ${plural(ai.answers, 'answer', 'answers')} · ${plural(ai.handovers, 'hand-over', 'hand-overs')}${ai.medianReplyMs === null ? '' : ` · median reply ${formatDuration(ai.medianReplyMs)}`}`);
   if (s.notAnswered) lines.push(`Not answered by the AI: ${s.notAnswered} (outage/limit) → ${waitingLink}`);
+
+  // Bona Reach (PR 2): the openers of the day(s) covered and where they stand now; counts only, never a name. No line
+  // before reach has a row, and a failing read only drops the line.
+  try {
+    if (db.db.prepare('SELECT 1 FROM reach_contacts LIMIT 1').get()) {
+      const r = reachReport(db, { fromDay: dayKey(from, off), toDay: dayKey(test ? end : end - DAY_MS, off) });
+      lines.push(`Reach: sent ${r.sent}, replied ${r.replied}, interested ${r.interested}, declined ${r.declined}, handed over ${r.handedOver}`);
+    }
+  } catch { /* the summary goes without it */ }
 
   const check = [];
   if (s.lidOnlyCount) {

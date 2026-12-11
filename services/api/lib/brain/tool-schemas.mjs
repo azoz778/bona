@@ -173,8 +173,8 @@ export const TOOL_SCHEMAS = Object.freeze({
       properties: {
         kind: {
           type: 'string',
-          enum: ['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion'],
-          description: 'person = asks for a person or a call; offer = an offer, a discount or a negotiation; complaint; contract = a contract, a deposit or a payment; selling = sell, rent out or value their own property; viewing = a viewing that could not be booked; stop = wants you to stop replying; privacy = asks about their data or privacy; deletion = wants their data deleted; other = anything else, a serious buyer included.',
+          enum: ['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion', 'declined'],
+          description: 'person = asks for a person or a call; offer = an offer, a discount or a negotiation; complaint; contract = a contract, a deposit or a payment; selling = sell, rent out or value their own property; viewing = a viewing that could not be booked; stop = wants you to stop replying or not to be contacted again; privacy = asks about their data or privacy; deletion = wants their data deleted; declined = only in a chat Bona wrote first, politely says no for now; other = anything else, a serious buyer included.',
         },
         reason: { type: 'string', description: 'Why: serious buyer, no current match, viewing, wants a person, offer, complaint or unsure.' },
         budget: { type: 'string', description: 'Only what the buyer stated; never a qualification cutoff.' },

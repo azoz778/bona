@@ -88,8 +88,17 @@ export function riyadhTime(ms) {
 /** The website chat's mode line (T28): nobody at Bona reads it live, so neither WhatsApp line is true there. */
 export const WEB_MODE_LINE = '- Mode: you answer this website chat alone; a principal follows up later by WhatsApp or phone.';
 
-/** The last system message of a turn: code-made facts only, never client text. */
-export function contextNote({ now, route, firstReply = false, autoMode = false }) {
+/** Bona Reach (PR 2): the intents a reach chat's note may name; anything else is no intent line, never free text. */
+const REACH_INTENTS = new Set(['buyer', 'investor', 'seller', 'renter']);
+
+/**
+ * The last system message of a turn: code-made facts only, never client text. `reach` (dana-wa reachContext) is a chat
+ * Bona opened with one message: two more fixed lines, WhatsApp only. Without it the note is byte for byte as before.
+ */
+export function contextNote({ now, route, firstReply = false, autoMode = false, reach = null }) {
+  const reachLines = route !== 'web' && reach && typeof reach === 'object'
+    ? ['- Bona wrote first, following up an earlier property enquiry.', ...(REACH_INTENTS.has(reach.intent) ? [`- Intent of that enquiry: ${reach.intent}.`] : [])]
+    : [];
   return [
     'Context from Bona\'s system (not from the client):',
     `- Riyadh time: ${riyadhTime(now)}.`,
@@ -101,6 +110,7 @@ export function contextNote({ now, route, firstReply = false, autoMode = false }
       : autoMode
         ? '- Mode: you answer this chat; Bona\'s people read it and can step in.'
         : '- Mode: Bona\'s people also answer this chat; hand over anything beyond published facts.',
+    ...reachLines,
   ].join('\n');
 }
 

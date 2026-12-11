@@ -11,6 +11,7 @@ import fs from 'node:fs';
 import { createHash } from 'node:crypto';
 import { TOOL_SCHEMAS, ROUTE_TOOLS, toolsFor, routeToolNames, schemaArgNames } from '../lib/brain/tool-schemas.mjs';
 import { TOOL_NAMES } from '../lib/tools.mjs';
+import { PARTNER_LINE } from '../lib/reach/messages.mjs';
 import { loadPrompts, systemPrompt } from '../lib/brain/prompt.mjs';
 import { identity } from '../lib/persona.mjs';
 
@@ -19,7 +20,8 @@ const MAIL = ['search_properties', 'search_units', 'listing_details', 'save_need
 /** T28 (PLAN T28 PR-W): the website chat's five tools, the Retell concierge's four plus listing_details. */
 const WEB = ['search_properties', 'show_property', 'listing_details', 'search_units', 'create_lead'];
 const NEW = ['listing_details', 'viewing_slots', 'book_viewing', 'send_brochure', 'send_location', 'save_needs'];
-const KINDS = ['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion'];
+// PR 134 r2: + declined, a polite no in a chat Bona wrote first (Bona Reach); stop there is an opt-out.
+const KINDS = ['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion', 'declined'];
 const RETELL_ONLY = ['"url"', '"headers"', 'timeout_ms', 'speak_', 'execution_message', 'X-Bona-Token'];
 
 test('the WhatsApp route offers exactly the nine tools; the email route the five read-and-save ones; the website the five of T28', () => {
@@ -83,14 +85,14 @@ test('the new tools take the arguments DESIGN §4.3 names, and only those', () =
   assert.deepEqual(req('save_needs'), [], 'everything is optional: only what the client said');
 });
 
-test("request_human gains `kind` (DESIGN §4.3's ten values, required) and drops 'see or visit': viewings are booked, not handed over", () => {
+test("request_human gains `kind` (DESIGN §4.3's ten values and Bona Reach's declined, required) and drops 'see or visit': viewings are booked, not handed over", () => {
   const rh = TOOL_SCHEMAS.request_human;
   assert.deepEqual(rh.parameters.properties.kind.enum, KINDS);
   assert.ok(rh.parameters.required.includes('kind'), 'the model always says which kind (dana-wa reads it from the raw call)');
   assert.ok(rh.parameters.required.includes('reason'));
   assert.doesNotMatch(rh.description, /see or visit/i);
   assert.doesNotMatch(rh.description, /\bvisit\b/i);
-  for (const k of ['stop', 'privacy', 'delet']) assert.match(rh.description + rh.parameters.properties.kind.description, new RegExp(k, 'i'), k);
+  for (const k of ['stop', 'privacy', 'delet', 'declined']) assert.match(rh.description + rh.parameters.properties.kind.description, new RegExp(k, 'i'), k);
   const strict = toolsFor('wa').find((t) => t.function.name === 'request_human').function.parameters.properties.kind;
   assert.deepEqual(strict.type, 'string', 'required: not nullable');
   assert.deepEqual(strict.enum, KINDS);
@@ -119,9 +121,12 @@ test('no schema text names the assistant or promises a confirmed booking', () =>
 
 const sha = (s) => createHash('sha256').update(s).digest('hex');
 
-test('T28: the WhatsApp and email offers are byte for byte what main sent (no eval re-run: the pins are main 4a14e35\'s)', () => {
-  assert.equal(sha(JSON.stringify(toolsFor('wa'))), '9a86ab17cb5f13429c95c74fcd7ae7e95d09c33ecc6662fab1c5b54074fa539f');
-  assert.equal(sha(JSON.stringify(toolsFor('mail'))), '0637c451c54a67ccc6a042eb88ad0b8ce256173e5450e6710b8f93df132adcf7');
+// Bona Reach PR 134 r2 added request_human's kind `declined` (a polite no in a chat Bona wrote first): both offers carry
+// the shared enum, so both pins moved; the main session re-runs the eval before it goes live. The email route has no
+// "## On email" prompt section yet, so nothing answers on it.
+test('T28: the WhatsApp and email offers are byte for byte what was pinned (main 4a14e35, then Reach PR 134 r2\'s kind declined)', () => {
+  assert.equal(sha(JSON.stringify(toolsFor('wa'))), '5a7d9d580c5055b3d2ac35b1799e99ece47936d272074856a5a2c4bfe3dd9409');
+  assert.equal(sha(JSON.stringify(toolsFor('mail'))), 'f2e1426c8633979b5d0c686c7bb07322d7ec18a84279628628526a9882cf46a5');
 });
 
 test('T28: create_lead on the website has no phone (minimise masks it before OpenAI; code attaches the typed number) and show_property takes an id or a slug', () => {
@@ -202,6 +207,43 @@ test('prompts/assistant.md: nameless (only the identity line says "never call yo
   const lines = assistant.trim().split('\n').length;
   assert.ok(lines >= 30 && lines <= 70, `~50 lines, not ${lines}`);
   assert.ok(fs.existsSync(new URL('../prompts/assistant.md', import.meta.url)));
+});
+
+test('prompts/assistant.md (Reach, PR 2): the reach bullets sit inside "## On WhatsApp" only, the partner sentence verbatim in both languages', () => {
+  const wa = render();
+  const web = systemPrompt({ template: assistant, route: 'web', siteFacts: 'FACTS', identity: identity() });
+  assert.equal((assistant.match(/^## /gm) ?? []).length, 5, 'no new ## heading (it would leak into the other routes)');
+  assert.match(wa, /usually the client wrote first/);
+  assert.doesNotMatch(wa, /; the client wrote first\./, 'the old line is gone');
+  for (const line of [PARTNER_LINE.en, PARTNER_LINE.ar]) {
+    assert.ok(wa.includes(line), line);
+    assert.equal(web.includes(line), false, 'WhatsApp only');
+  }
+  for (const s of [
+    'how we got their number', 'never name the office', 'Bona wrote first',
+    'request_human with kind selling', 'request_human with kind stop', 'wrong number', 'not interested', 'search_properties',
+    'request_human with kind declined', 'remove their number', 'unsubscribe',
+  ]) assert.ok(wa.includes(s), `missing: ${s}`);
+  // PR 134 r2: an opt-out (stop) and a polite no for now (declined) are two bullets, so the model keeps them apart.
+  const bullet = (kind) => wa.split('\n').find((l) => l.startsWith('- In a chat Bona wrote first') && l.includes(`request_human with kind ${kind}`)) ?? '';
+  assert.match(bullet('stop'), /wrong number/);
+  assert.match(bullet('stop'), /not to be contacted again/);
+  assert.doesNotMatch(bullet('stop'), /not interested|no thanks/i, 'a polite no is no opt-out');
+  // PR 134 r3 (Codex P1): a question about who we are, even an angry one, is no opt-out: the partner sentence, a short
+  // apology and an offer to stop; only an explicit "don't contact me / remove me / unsubscribe / wrong number" is stop.
+  assert.doesNotMatch(bullet('stop'), /who you are|angr/i);
+  assert.match(bullet('stop'), /explicitly/);
+  const who = wa.split('\n').find((l) => l.startsWith('- In a chat Bona wrote first') && l.includes(PARTNER_LINE.en)) ?? '';
+  assert.match(who, /who we are/);
+  assert.match(who, /angr/);
+  assert.ok(who.includes('مين أنت؟ من وين جبت رقمي؟'));
+  assert.match(who, /apolog/);
+  assert.match(who, /offer to stop/);
+  assert.match(who, /not a stop/);
+  assert.match(bullet('declined'), /not interested now/);
+  assert.ok(bullet('declined').includes('ما أبغى حالياً'));
+  assert.doesNotMatch(bullet('declined'), /wrong number|unsubscribe/);
+  assert.doesNotMatch(wa.replace('Never mention other agencies or brokers, or TK.', '').replace(/never say TK/g, ''), /\bTK\b|تي كي/, 'TK only in the never-say rules');
 });
 
 test('the viewing lines ask for the name when the record has no PLAUSIBLE name, as viewing_slots answers ask_name (Codex r4 P1)', () => {

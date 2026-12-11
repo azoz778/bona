@@ -1283,7 +1283,7 @@ test('save_needs (#5): lead-tasks saveNeeds with name, interest, budget, distric
 });
 
 test('request_human: the kind enum; an unknown kind is other; the note and the log are as before', async () => {
-  assert.deepEqual([...HANDOVER_KINDS], ['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion']);
+  assert.deepEqual([...HANDOVER_KINDS], ['person', 'offer', 'complaint', 'contract', 'selling', 'viewing', 'other', 'stop', 'privacy', 'deletion', 'declined']);
   const logs = [];
   const h = harness();
   const tools = createToolHandlers({ ...h.deps, log: (o) => logs.push(o) });

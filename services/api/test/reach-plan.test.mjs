@@ -346,7 +346,7 @@ test('the note: one line per person, the veto line, DRY RUN on a dry list; rende
   assert.match(lines[3], /^2\. \(no name\) - buy land, الخالدية, 1\.5M-2\.5M -> BONA-T02 \(\d{2,3}\) \(skipped\)$/);
   assert.equal(lines[4], '3. Sara - sell house, Obhur');
   assert.equal(lines[5], VETO_LINE);
-  assert.equal(VETO_LINE, 'Sends 2 h after this note once sending is switched on (it is not yet). Veto: #dana reach skip 3 7 / #dana reach stop.');
+  assert.equal(VETO_LINE, 'Sends start 2 h after this note, one at a time. Veto: #dana reach skip 3 7 / #dana reach stop.');
   // The day is noted once WhatsApp took the note: PR 2 releases from that moment, never before.
   await h.reach.tick();
   const d = h.days()[0];
@@ -360,7 +360,7 @@ test('the note: one line per person, the veto line, DRY RUN on a dry list; rende
   await dry.notes.tick();
   assert.match(dry.sent[0], /^\*Bona — alert\*\nBona Reach DRY RUN, Fri 11 Dec: 3 old TK leads\n/);
   assert.match(dry.sent[0], /\nDRY RUN, nothing will be sent\.$/);
-  assert.doesNotMatch(dry.sent[0], /Sends 2 h/);
+  assert.doesNotMatch(dry.sent[0], /Sends start/);
 });
 
 test('a dry note that has not gone when the real list replaces it is dropped, never sent stale; an empty dry run still answers', async () => {

@@ -17,7 +17,7 @@
  * the VPS as the key's owner before every restart, so a test must never pick the key up.
  *
  *   turn({ route:'wa'|'mail'|'web', leadId, language:'ar'|'en', autoMode, history, batchText, leadFacts,
- *          turnContext:{ firstReply }, toolNames, earlierReplies, deadlineMs = 40 000, spendShare? })
+ *          turnContext:{ firstReply, reach? }, toolNames, earlierReplies, deadlineMs = 40 000, spendShare? })
  *     → { ok:true, model, backup, rounds, ms, usd, usage:{in, cached, out, reasoning},
  *         toolCalls:[{id, name, args, result, ok}], messages:[Retell-shaped], guard:{ repaired } }
  *     | { ok:false, code }  (lib/brain/errors.mjs)
@@ -134,6 +134,11 @@ const TOOL_NOT_OFFERED = JSON.stringify({ error: 'tool_not_offered' });
 const TOOL_LIMIT = JSON.stringify({ error: 'tool_limit', note: 'answer with what you already have' });
 /** The hand-over tool (it only notes the hand-over, tools.mjs): it runs first in a batch, so the 6-tool cap never refuses it while a tool is left. */
 const HANDOVER_TOOL = 'request_human';
+/**
+ * The hand-over kinds after which a chat Bona Reach opened may end the turn with no words: the client's stop (an opt-out),
+ * data, or polite no (`declined`). Any call of the turn counts, as lib/dana-wa.mjs `requestKind` reads it (PR 134 r2).
+ */
+const SILENT_STOP_KINDS = new Set(['stop', 'privacy', 'deletion', 'declined']);
 const SOURCES = Object.freeze({ wa: 'bona-whatsapp', mail: 'bona-email', web: 'bona-web' });
 const TEAM_PREFIX = '[Bona team member] ';
 const CONTEXT_ROWS = 10;
@@ -929,7 +934,17 @@ export function createBrain(deps = {}) {
         }
         continue;
       }
-      if (!res.text) return fail('bad_response');
+      if (!res.text) {
+        // A chat Bona wrote first (Bona Reach): the prompt says call request_human with kind stop or declined (or
+        // privacy, deletion) and say nothing more, so a silence after that call is the answer: dana-wa sends its own
+        // closing line. A silence with no such call, or after any other kind, stays bad_response (PR 134 r1).
+        // `declined` is silent in any chat (PR 134 r3, Claude P3): outside a reach chat dana-wa reads it as kind other,
+        // the ordinary hand-over, which sends its own line; a bad_response would only buy a repair and a backup call.
+        const silentKind = (k) => k === 'declined' || (ctx.reach && SILENT_STOP_KINDS.has(k));
+        const stopped = [...ctx.handover, ...reported].some((d) => d.ran && d.name === HANDOVER_TOOL && silentKind(d.args?.kind));
+        if (stopped) return { ok: true, model, rounds, text: '', calls: reported, repaired: false };
+        return fail('bad_response');
+      }
       if (passes(res.text)) return { ok: true, model, rounds, text: res.text, calls: reported, repaired: false };
       // One repair call a turn: the draft is dropped (never sent, never stored, never sent back).
       if (allow.repair <= 0) return fail('guard');
@@ -1097,6 +1112,8 @@ export function createBrain(deps = {}) {
       route, language, leadId, logLead, outTrial, trial, share,
       // request_human calls that ran in any attempt of this turn (attempt()): the result always carries them.
       handover: [],
+      // A chat Bona Reach opened (turnContext.reach): a stop request may end the turn with no words (attempt()).
+      reach: Boolean(input.turnContext?.reach),
       deadline: started + turnMs,
       // The per-turn caps (§2.4), shared by the main attempt and the backup restart.
       allow: { answer: limits.answerCalls, repair: limits.repairCalls, tools: limits.tools },
@@ -1114,7 +1131,7 @@ export function createBrain(deps = {}) {
         // again as one joined text, so two of its messages keep their boundary (Codex r12); clientTurn masks the CRM
         // facts before it clips them.
         { role: 'user', content: clientTurn({ batchText: clipChars(client.batch, limits.batchChars), leadFacts: input.leadFacts }) },
-        { role: 'system', content: contextNote({ now: started, route, firstReply: Boolean(input.turnContext?.firstReply), autoMode: Boolean(input.autoMode) }) },
+        { role: 'system', content: contextNote({ now: started, route, firstReply: Boolean(input.turnContext?.firstReply), autoMode: Boolean(input.autoMode), reach: input.turnContext?.reach ?? null }) },
       ],
     };
     const acc = { usage: { in: 0, cached: 0, out: 0, reasoning: 0 }, micro: 0 };

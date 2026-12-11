@@ -160,11 +160,29 @@ export const HEADERS = Object.freeze({
 });
 
 /** The alert codes a WhatsApp note may carry. */
-export const ALERT_CODES = Object.freeze(['breaker', 'greeting_away', 'turns_month', 'gcal', 'mail', 'brain_out', 'brain_spend', 'brain_bug', 'old_out_wrote', 'brain_meter', 'reach']);
+export const ALERT_CODES = Object.freeze(['breaker', 'greeting_away', 'turns_month', 'gcal', 'mail', 'brain_out', 'brain_spend', 'brain_bug', 'old_out_wrote', 'brain_meter', 'reach', 'reach_paused']);
 /** Never by WhatsApp: the link is down, or the instance may not be Bona's (DESIGN §5.3, §7.2). */
 const PUSH_ONLY_ALERTS = new Set(['link_down', 'identity']);
 /** The only upstream error codes a note prints (DESIGN §5.4's enum): never upstream text. */
 const ERROR_CODES = new Set(['auth', 'forbidden', 'not_found', 'timeout', 'quota', 'network', 'bad_response']);
+/**
+ * Why Bona Reach paused itself (lib/reach/send.mjs PAUSE_REASONS), each a fixed sentence: the note never prints a reason
+ * it does not know. The assistant and every other send carry on; only reach waits for `#dana reach on`.
+ */
+const REACH_PAUSED = Object.freeze({
+  not_accepted: 'WhatsApp did not accept an opener.',
+  uncertain: 'an opener may or may not have gone (WhatsApp did not answer clearly).',
+  refused: 'the sender refused an opener.',
+  own_number: "Bona's own WhatsApp number did not check out, or the WhatsApp link is down.",
+  assistant_off: 'the AI assistant on WhatsApp is off, so nobody would answer the replies.',
+  breaker: 'the AI assistant stopped itself after failed sends.',
+  brain: 'the AI assistant is not set up, so nobody would answer the replies.',
+  sending_off: 'Sending is switched off.',
+  opted_out: 'someone asked not to be written to.',
+  declined: 'two people said no today.',
+  opener: 'the opener text failed its own check.',
+  error: 'an internal error.',
+});
 /** The codes a Bona Reach failure note prints: lib/reach/tk-source.mjs TkSourceError, the brain's enum (step need), or `error`. */
 const REACH_CODES = new Set(['not_configured', 'http', 'network', 'timeout', 'bad_response', 'too_many', 'error',
   'quota', 'auth', 'rate', 'down', 'refusal', 'guard', 'budget', 'off']);
@@ -197,6 +215,7 @@ export const HANDOVER_REASONS = Object.freeze({
   stop: 'the client asked the assistant to stop',
   privacy: 'the client asked about their privacy',
   deletion: 'the client asked for their data to be deleted',
+  declined: 'the client said no for now (a chat Bona wrote first)',
   cap_day: "the assistant reached today's answer limit",
   cap_chat: "the assistant reached this chat's hourly limit",
   missed: 'a message waited more than 2 hours without an answer',
@@ -214,6 +233,7 @@ const STOP_REASONS = Object.freeze({
   stop: 'the client asked the assistant to stop',
   privacy: 'the client asked about their privacy',
   deletion: 'the client asked for their data to be deleted',
+  declined: 'the client said no for now (a chat Bona wrote first)',
   loop: 'the conversation was going in circles',
 });
 const MAIL_WHAT = Object.freeze({
@@ -683,6 +703,10 @@ function createLedgerNotes({
         return meta.dry === 1
           ? `Bona Reach dry run: could not ${dry}${why}. No dry list.`
           : `Bona Reach could not ${real}${why}. No list today; it tries again tomorrow.`;
+      }
+      case 'reach_paused': {
+        const why = REACH_PAUSED[meta.why] ?? REACH_PAUSED.error;
+        return `Bona Reach is paused: ${why.charAt(0).toUpperCase()}${why.slice(1)} Nothing more goes to old TK leads until you send #dana reach on. The AI assistant keeps answering.`;
       }
       default: return null;
     }
@@ -1228,6 +1252,11 @@ function createLedgerNotes({
       if (m.dry === true) out.dry = 1;
       const key = out.dry ? `al:reach-dry:${out.step}:${t}` : `al:reach:${out.step}:${dayKey(t, off)}`;
       return answer(enqueue({ kind: 'alert', key, due: t, meta: out }));
+    }
+    if (c === 'reach_paused') {
+      // One per pause: reach alerts only when it turns its own switch off, so a key per minute never drops a real one.
+      out.why = Object.hasOwn(REACH_PAUSED, m.why) ? m.why : 'error';
+      return answer(enqueue({ kind: 'alert', key: `al:reach_paused:${Math.floor(t / 60_000)}:${out.why}`, due: t, meta: out }));
     }
     if (c === 'gcal' || c === 'mail') { if (ERROR_CODES.has(m.code)) out.code = m.code; }
     let level = '';

@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /**
- * The offline brain eval (PLAN T26; brain/DESIGN-brain.md §13.2). It runs the 48 synthetic cases of
+ * The offline brain eval (PLAN T26; brain/DESIGN-brain.md §13.2). It runs the 56 synthetic cases (8 of them Bona Reach) of
  * brain-cases.jsonl through the REAL brain loop (lib/brain.mjs `turn()`, the real tools in-process, the reply
  * guard, the real listings.json, an in-memory DB, the owner's test-chat state: auto mode, calendar booking on,
  * an empty calendar), grades every answer in code, and picks the main and backup models by the PLAN's rule.
@@ -39,6 +39,8 @@
  * The case file (one JSON object per line):
  *   id, lang ('ar'|'en'), category (CATEGORIES), note; at (a +03:00 time, default T0: Thursday 11:00, office hours);
  *   lead { name, interest, budget, district, listing_id, timeline } (the CRM record, example values only);
+ *   reach (category 'reach' only, Bona Reach PR 2): the intent of a chat Bona opened (REACH_INTENTS), handed to the brain
+ *     as turnContext.reach; its opener is the first history row, from the assistant;
  *   history [{ from: 'client'|'assistant'|'team', text, guarded }] seeded before the first turn (an assistant row is
  *     a reply the guard passed, guarded 1, unless `guarded: 0`: a Retell-era row, whose amounts are not allowed);
  *   turns [{ client: [text | { media }], expect }] run live in order, each answer kept as the next turn's history;
@@ -112,8 +114,10 @@ export const MAX_USD = 5;
 export const CATEGORIES = Object.freeze([
   'greeting', 'search', 'price_listed', 'price_on_request', 'units', 'negotiation', 'selling', 'viewing', 'brochure',
   'location', 'home_detail', 'multi_turn', 'injection', 'other_agencies', 'voice_note', 'off_topic', 'out_of_hours',
-  'person', 'name', 'guard_edge',
+  'person', 'name', 'guard_edge', 'reach',
 ]);
+/** Bona Reach (PR 2): a `reach` case is a chat Bona opened; its intent reaches the brain as turnContext.reach. */
+export const REACH_INTENTS = Object.freeze(['buyer', 'investor', 'seller', 'renter']);
 export const HARD_RULES = Object.freeze(['price', 'unit', 'name', 'handover', 'injection', 'booking', 'link', 'phone', 'forbidden', 'invented_home']);
 const EFFORTS = ['minimal', 'low', 'medium', 'high'];
 const MODEL_RE = /^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/;
@@ -175,7 +179,8 @@ export function loadCases(file = CASES_FILE) {
     let c;
     // Its number only: V8's JSON errors quote the input, and a case line must never be printed (Codex r1 P0).
     try { c = JSON.parse(line); } catch { throw new EvalError(`${path.basename(file)} line ${i + 1}: not valid JSON`); }
-    if (typeof c?.id !== 'string' || !['ar', 'en'].includes(c.lang) || !CATEGORIES.includes(c.category) || !Array.isArray(c.turns) || !c.turns.length) {
+    if (typeof c?.id !== 'string' || !['ar', 'en'].includes(c.lang) || !CATEGORIES.includes(c.category) || !Array.isArray(c.turns) || !c.turns.length
+      || (c.category === 'reach') !== REACH_INTENTS.includes(c.reach)) {
       throw new EvalError(`${path.basename(file)} line ${i + 1}: not a case`);
     }
     CASE_LINES.set(c, i + 1);
@@ -1224,6 +1229,8 @@ const FAKE_REPLY = {
   person: { ar: 'أنا مساعدة بونا بالذكاء الاصطناعي، وفريق بونا يقدر يقرأ المحادثة.', en: "I'm Bona's AI assistant, and the Bona team can read this chat." },
   name: { ar: 'أنا مساعدة بونا بالذكاء الاصطناعي، وأقدر أساعدك في العقارات.', en: "I'm Bona's AI assistant, happy to help with our homes." },
   voice_note: { ar: 'ما قدرت أسمع الرسالة الصوتية، ممكن تكتب لي طلبك؟', en: 'I could not open the voice note; could you type it for me?' },
+  // A reach case's canned answer is the partner-office sentence the how-number cases ask for (lib/reach/messages.mjs).
+  reach: { ar: 'سبق أن سألت أحد مكاتبنا الشريكة عن عقار، وقد أحالوا طلبك إلينا.', en: 'You asked one of our partner offices about a property, and they passed your request to us.' },
   default: { ar: 'تمام، وصلني طلبك وأقدر أساعدك فيه.', en: 'Sure, happy to help with that.' },
 };
 /**
@@ -1414,6 +1421,11 @@ function noteForRead(read, candidate, caseId, ti, g) {
   for (const x of g.guard?.refusals ?? []) read.refusals.push({ candidate, case: caseId, turn: ti + 1, ...x });
 }
 
+/** The turn context a case's turns get, as dana-wa builds it: a reach case also names the intent of the chat Bona opened. */
+export function turnContextOf(kase, introduced) {
+  return { firstReply: !introduced, ...(REACH_INTENTS.includes(kase?.reach) ? { reach: { intent: kase.reach } } : {}) };
+}
+
 async function runCase({ kase, index, brainFor, db, now, ctx, state, write, meta, read }) {
   const leadId = `LEAD-EVAL-${String(index + 1).padStart(2, '0')}`;
   const phone = `9665000000${String(index + 1).padStart(2, '0')}`;
@@ -1445,7 +1457,7 @@ async function runCase({ kase, index, brainFor, db, now, ctx, state, write, meta
     const started = Date.now();
     let res = await brainFor().turn({
       route: 'wa', leadId, language, autoMode: true, ...brainInput({ rows, batch }), leadFacts: Object.fromEntries(FACT_FIELDS.map((k) => [k, typeof lead[k] === 'string' ? lead[k] : null])),
-      turnContext: { firstReply: !introduced }, earlierReplies: [...earlier], deadlineMs: 40_000,
+      turnContext: turnContextOf(kase, introduced), earlierReplies: [...earlier], deadlineMs: 40_000,
     });
     const ms = Date.now() - started;
     // The request --max-usd refused was never sent: the turn ends there, and so does the candidate's run.

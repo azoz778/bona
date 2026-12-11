@@ -139,8 +139,8 @@ test('the module with no deps answers what the stub answered: no test, no own ru
 
 /* ---------------- 2. autoMode, ownRuleFor, ownerLid ---------------- */
 
-test('autoMode: inbox_via owner_test / own_number / NULL x own_inbox x test x identity, as DESIGN §2 writes it', () => {
-  for (const via of ['owner_test', 'own_number', null]) {
+test('autoMode: inbox_via owner_test / own_number / reach / NULL x own_inbox x test x identity, as DESIGN §2 writes it', () => {
+  for (const via of ['owner_test', 'own_number', 'reach', null]) {
     for (const ownInbox of ['0', '1']) {
       for (const testOn of ['0', '1']) {
         for (const identity of [false, true]) {
@@ -149,7 +149,8 @@ test('autoMode: inbox_via owner_test / own_number / NULL x own_inbox x test x id
           h.team.setSetting('owner_as_client', testOn);
           const lead = { lead_id: 'L-1', inbox_via: via, inbox_state: 'in' };
           let want = false;
-          if (identity) want = via === 'owner_test' ? testOn === '1' : via === 'own_number' ? true : ownInbox === '1';
+          // A reach chat (Bona wrote first, PR 2) is the assistant's on Bona's checked number, like an own-number chat.
+          if (identity) want = via === 'owner_test' ? testOn === '1' : via === 'own_number' || via === 'reach' ? true : ownInbox === '1';
           assert.equal(h.ot.autoMode(lead), want, `${via} / own_inbox ${ownInbox} / test ${testOn} / identity ${identity}`);
           h.s.close();
         }
@@ -679,7 +680,11 @@ test('#dana reach on|off is a switch like the others: applied, stamped, audited,
   assert.equal(h.setting('reach_enabled').updated_by, h.owner.user_id);
   assert.deepEqual(h.audits().map((a) => [a.target, a.meta]), [['reach_enabled', { value: '1', via: 'whatsapp' }]]);
   assert.match(h.notes.commands[0].text, /^\*Bona — test mode\*\nBona Reach: ON\. /);
-  assert.match(h.notes.commands[0].text, /Nothing is sent to anyone yet/);
+  // PR 2 sends: the reply says when and how much, and how to stop it.
+  assert.match(h.notes.commands[0].text, /Sat-Thu from 08:30/);
+  assert.match(h.notes.commands[0].text, /at most 10 a day, 10:30-19:30, each person once/);
+  assert.match(h.notes.commands[0].text, /#dana reach stop/);
+  assert.doesNotMatch(h.notes.commands[0].text, /Nothing is sent/);
   assert.match(h.team.getSetting('owner_command_ts'), /reach_enabled:\d+/);
   assert.equal(h.send('#dana status'), true);
   assert.ok(h.notes.commands[1].text.split('\n').includes('Bona Reach (old TK leads): ON'));

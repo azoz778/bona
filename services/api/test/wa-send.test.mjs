@@ -29,7 +29,7 @@ const netError = (code) => Object.assign(new Error('boom'), { cause: { code } })
  * make the call itself fail. Each call also records how many outbox rows were
  * `pending` at that moment — the row must be written before the call, not after.
  */
-function harness({ reply = () => ({ status: 201, body: { key: { id: 'KEY-1' } } }), env = ENV, limits, replies = true, mediaTimeoutMs } = {}) {
+function harness({ reply = () => ({ status: 201, body: { key: { id: 'KEY-1' } } }), env = ENV, limits, replies = true, mediaTimeoutMs, firstContact } = {}) {
   const s = openDb(':memory:');
   let clock = NOW;
   const team = createTeam(s, { now: () => clock });
@@ -48,7 +48,10 @@ function harness({ reply = () => ({ status: 201, body: { key: { id: 'KEY-1' } } 
     if (r.throws) throw r.throws;
     return { ok: r.status >= 200 && r.status < 300, status: r.status, text: async () => JSON.stringify(r.body ?? {}) };
   };
-  const sender = createSender({ env, team, inbox, db: s, fetchImpl, now: () => clock, log: (o) => logs.push(o), limits, ...(mediaTimeoutMs ? { mediaTimeoutMs } : {}) });
+  const sender = createSender({
+    env, team, inbox, db: s, fetchImpl, now: () => clock, log: (o) => logs.push(o), limits, ...(mediaTimeoutMs ? { mediaTimeoutMs } : {}),
+    ...(firstContact !== undefined ? { firstContact } : {}),
+  });
   return { s, team, inbox, sender, calls, logs, now: () => clock, tick: (ms) => { clock += ms; } };
 }
 
@@ -1640,4 +1643,85 @@ test('T12 r13: a mark on a Dana row survives an unsure answer in the same write 
   assert.deepEqual([f.inbox.getOutbox(fid).status, f.inbox.getOutbox(fid).error], ['failed', 'http_400'], 'a failed row is no answer: the dashboard reads its reason');
   t.s.close();
   f.s.close();
+});
+
+/* ---------------- Bona Reach (PR 2): the one first message, vouched for by lib/reach ---------------- */
+
+/** A reach chat: a lead that has never written, and the reach opener's outbox row (kind dana, origin reach, no covers_ts). */
+function reachRow(h, { id = 'LEAD-R1', sendId = 'SND-reach-000000000001', origin = 'reach', phone = CLIENT } = {}) {
+  const jid = `${phone}@s.whatsapp.net`;
+  if (!h.s.getLead(id)) {
+    h.s.insertLead({ lead_id: id, created: NOW - 1000, updated: NOW - 1000, phone_e164: phone, wa_jid: jid, channel: 'whatsapp', stage: 'new', inbox_state: 'in', inbox_via: 'reach' });
+  }
+  h.inbox.insertOutbox({ send_id: sendId, lead_id: id, jid, text: 'Hello, this is Bona Real Estate\'s AI assistant.', user_id: null, sender_kind: 'dana', origin });
+  return sendId;
+}
+
+test('Reach: an origin-reach Dana row goes only when firstContact vouches for it, and the hook sees that exact row', async () => {
+  const seen = [];
+  const h = harness({ env: T12_ENV, firstContact: (row) => { seen.push({ ...row }); return true; } });
+  const id = reachRow(h);
+  const out = await h.sender.sendTo({ jid: CLIENT_JID, text: 'Hello', kind: 'dana', origin: 'reach', leadId: 'LEAD-R1', sendId: id });
+  assert.equal(out.ok, true);
+  assert.equal(h.calls.length, 1);
+  assert.equal(seen.length, 1);
+  assert.deepEqual([seen[0].send_id, seen[0].origin, seen[0].lead_id, seen[0].jid, seen[0].covers_ts], [id, 'reach', 'LEAD-R1', CLIENT_JID, null]);
+  assert.equal(h.inbox.getOutbox(id).status, 'accepted');
+  h.s.close();
+});
+
+test('Reach: a hook that says no, returns a non-true value, throws, or is missing refuses the reach row (not_vouched), nothing is sent', async () => {
+  for (const [hook, why] of [[() => false, 'no'], [() => 'yes', 'not exactly true'], [() => { throw new Error('boom'); }, 'throws'], [null, 'missing'], [undefined, 'not wired']]) {
+    const h = harness({ env: T12_ENV, firstContact: hook });
+    const id = reachRow(h);
+    const out = await h.sender.sendTo({ jid: CLIENT_JID, text: 'Hello', kind: 'dana', origin: 'reach', leadId: 'LEAD-R1', sendId: id });
+    assert.deepEqual(out, { ok: false, error: 'not_vouched', failure: 'local', sendId: id }, why);
+    assert.equal(h.calls.length, 0, why);
+    assert.equal(h.inbox.getOutbox(id).status, 'failed', `${why}: the row is closed, never left pending`);
+    h.s.close();
+  }
+});
+
+test('Reach: the row decides, never the caller: origin reach on a normal row is not an exemption, and a reach row with no origin given still asks the hook', async () => {
+  let asked = 0;
+  const h = harness({ env: T12_ENV, firstContact: () => { asked += 1; return true; } });
+  // A plain Dana row (no origin) that answers nothing: the caller saying `origin: 'reach'` changes nothing.
+  h.s.insertLead({ lead_id: 'LEAD-R2', created: NOW - 1000, updated: NOW - 1000, phone_e164: '966500000044', wa_jid: '966500000044@s.whatsapp.net', channel: 'whatsapp', stage: 'new', inbox_state: 'in' });
+  h.inbox.insertOutbox({ send_id: 'SND-reach-plain0000001', lead_id: 'LEAD-R2', jid: '966500000044@s.whatsapp.net', text: 'x', user_id: null, sender_kind: 'dana' });
+  const plain = await h.sender.sendTo({ jid: '966500000044@s.whatsapp.net', text: 'x', kind: 'dana', origin: 'reach', leadId: 'LEAD-R2', sendId: 'SND-reach-plain0000001' });
+  assert.equal(plain.error, 'no_open_chat');
+  assert.equal(asked, 0, 'the hook is asked about reach rows only');
+  const id = reachRow(h);
+  assert.equal((await h.sender.sendTo({ jid: CLIENT_JID, text: 'Hello', kind: 'dana', leadId: 'LEAD-R1', sendId: id })).ok, true);
+  assert.equal(asked, 1);
+  h.s.close();
+});
+
+test('Reach: every send that is not a reach row behaves exactly as before, with the hook wired (it is never asked)', async () => {
+  let asked = 0;
+  const h = harness({ env: T12_ENV, firstContact: () => { asked += 1; return true; } });
+  const ok = danaChat(h, { at: NOW - 60_000 });
+  assert.equal((await h.sender.sendTo({ jid: CLIENT_JID, text: 'Dana here', kind: 'dana', leadId: 'LEAD-T12', sendId: ok })).ok, true);
+  const old = danaChat(h, { at: NOW - DAY - 1 });
+  assert.equal((await h.sender.sendTo({ jid: CLIENT_JID, text: 'Dana here', kind: 'dana', leadId: 'LEAD-T12', sendId: old })).error, 'no_open_chat');
+  assert.equal((await h.sender.sendTo({ jid: '966500000033@s.whatsapp.net', text: 'hello', kind: 'staff' })).ok, true);
+  assert.equal(asked, 0);
+  // A reach row is still a Dana row: the switches and the limits bind it as before (the hook is asked first, then they).
+  h.team.setSetting('sending_enabled', '0');
+  const id = reachRow(h, { id: 'LEAD-R9', phone: '966500000055' });
+  assert.equal((await h.sender.sendTo({ jid: '966500000055@s.whatsapp.net', text: 'Hello', kind: 'dana', leadId: 'LEAD-R9', sendId: id })).error, 'sending_disabled');
+  h.s.close();
+});
+
+test('Reach (PR 134 r1): the hook is told what is posted (the jid and the text), and dayBudget reads the shared day as numbers', async () => {
+  const posts = [];
+  const h = harness({ env: T12_ENV, firstContact: (row, post) => { posts.push(post); return true; } });
+  const id = reachRow(h);
+  await h.sender.sendTo({ jid: CLIENT_JID, text: 'Hello there', kind: 'dana', origin: 'reach', leadId: 'LEAD-R1', sendId: id });
+  assert.deepEqual(posts, [{ jid: CLIENT_JID, text: 'Hello there' }]);
+  const b = h.sender.dayBudget();
+  assert.equal(typeof b.sent, 'number');
+  assert.equal(b.cap, 100, 'the first warm-up tier');
+  assert.equal(h.sender.dayFull(), b.sent >= b.cap);
+  h.s.close();
 });

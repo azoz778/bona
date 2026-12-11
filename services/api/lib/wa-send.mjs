@@ -46,6 +46,14 @@
  *
  *   - never first (DESIGN §6.1, PR-B3): a 'dana' row must answer a STORED client message of its
  *     chat (`covers_ts` = that message's ts) under 24 hours old, or it is refused `no_open_chat`.
+ *     The one exemption (Bona Reach, 2026-12-11, PR 2): a 'dana' row whose OWN outbox row says
+ *     `origin = 'reach'` (lib/reach/index.mjs wrote it, with its lead and its reach_contacts row, in
+ *     one transaction) is the one first message to an old TK lead. It goes only when the injected
+ *     `firstContact(row, post)` hook (index.mjs binds it to `reach.vouch`; `post` is the jid and the
+ *     text being posted) answers exactly `true` for that row; a missing hook, any other answer, or a
+ *     throw is `not_vouched`. The row decides, never the
+ *     caller: an `origin` argument is not read, so no caller can talk a normal row into the exemption,
+ *     and every row without that origin passes the never-first check exactly as before.
  *   - a brochure (PR-B3): a 'dana' send with `document: { url, fileName }` goes to Evolution's
  *     sendMedia as a document by URL, its `text` the caption (never empty), its row written first
  *     with `media_kind` 'document', within 45 s (MEDIA_TIMEOUT_MS); a timeout is `uncertain`,
@@ -171,7 +179,7 @@ export function replyJidFor(lead) {
  */
 export function createSender({
   env = {}, team, inbox, db = null, fetchImpl = globalThis.fetch, now = () => Date.now(), log = () => {}, timeoutMs = 8000, limits = {},
-  mediaTimeoutMs = MEDIA_TIMEOUT_MS,
+  mediaTimeoutMs = MEDIA_TIMEOUT_MS, firstContact = null,
 } = {}) {
   if (!team) throw new TypeError('createSender needs the team store (for the sending switch)');
   if (!inbox) throw new TypeError('createSender needs the inbox store (for the outbox and the daily cap)');
@@ -208,6 +216,8 @@ export function createSender({
   }
   /** Is the shared day budget used up? Asked by lib/dana-wa.mjs before a paid model call (PR-B3 r2). */
   const dayFull = () => daySent() >= dayCap();
+  /** The shared day as numbers (what went, the cap): Bona Reach sends an opener only while client replies keep room. */
+  const dayBudget = () => ({ sent: daySent(), cap: dayCap() });
   let openStmt = null;
   /**
    * Never first (DESIGN §6.1): `coversTs` is a stored client message of this chat under 24 h old.
@@ -220,6 +230,15 @@ export function createSender({
       return Boolean(openStmt.get(leadId, coversTs));
     }
     return inbox.messagesFor(leadId, { limit: 200 }).some((m) => m.direction === 'in' && m.ts === coversTs);
+  }
+
+  /**
+   * Bona Reach's one first message (see the header): only an exact `true` from the hook passes. Fail closed: no
+   * hook, a hook that is not a function, or one that throws refuses.
+   */
+  function vouched(row, post) {
+    if (typeof firstContact !== 'function') return false;
+    try { return firstContact(row, post) === true; } catch { return false; }
   }
 
   /**
@@ -327,8 +346,12 @@ export function createSender({
       const named = typeof document?.fileName === 'string' && PDF_NAME_RE.test(document.fileName);
       if (kind !== 'dana' || givenRow?.media_kind !== 'document' || !https || !named) return refuse('bad_document');
     }
-    // Never first (DESIGN §6.1): her row answers a stored client message of its chat, under 24 h old.
-    if (kind === 'dana' && !openChat(givenRow.lead_id, givenRow.covers_ts)) return refuse('no_open_chat');
+    // Never first (DESIGN §6.1): her row answers a stored client message of its chat, under 24 h old. A reach row
+    // (its own origin column, never the caller's word) is the one first message, and goes only when reach vouches.
+    if (kind === 'dana' && givenRow.origin === 'reach') {
+      // What is posted (the number and the text) is handed over too: reach checks it is that row's, to its lead.
+      if (!vouched(givenRow, { jid: `${m[1]}@s.whatsapp.net`, text })) return refuse('not_vouched');
+    } else if (kind === 'dana' && !openChat(givenRow.lead_id, givenRow.covers_ts)) return refuse('no_open_chat');
 
     const isOwner = m[1] === ownerDigits;
     // A caller's `bypassSwitch` is only ever honoured for the owner's own login code —
@@ -566,5 +589,5 @@ export function createSender({
     return chatCall('sendPresence', jid, (digits) => ({ number: digits, presence: 'composing', delay }), delay + 5_000);
   };
 
-  return { sendTo, reply, recoverInterrupted, dayFull, markRead, presence };
+  return { sendTo, reply, recoverInterrupted, dayFull, dayBudget, markRead, presence };
 }
