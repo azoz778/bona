@@ -15,7 +15,13 @@
  * EnvironmentFile line is needed.
  *
  * WHY each guard:
- *   - the URL must be https without user info, and no redirect is ever followed: the token goes to TK's host only;
+ *   - the URL must be https without user info, and no redirect is ever followed: the token goes to TK's host only.
+ *     One exception (2026-12-11): plain http to the loopback address 127.0.0.1 or [::1], because TK's Supabase runs on
+ *     the same VPS and listens only there (Kong 127.0.0.1:8000, as TK's own app uses it): that traffic never leaves
+ *     the machine. Any other http host, `localhost` (a name, resolved by the hosts file) included, is refused; and
+ *     plain http is refused outright while an http proxy variable is set (HTTP_PROXY/http_proxy, whatever the Node
+ *     flags say; NO_PROXY is not trusted): fetch could then hand the request, the token in clear, to that proxy (Codex
+ *     PR 135 r1-r2). The live unit sets none of these;
  *   - pages are ordered by phone: limit/offset over an unordered view can skip or repeat a row between pages;
  *   - the 60-365 day window is checked again here, on Bona's clock: the owner's rule must hold even if the view
  *     changes;
@@ -60,14 +66,29 @@ const toMs = (v) => {
   return Number.isFinite(t) ? t : null;
 };
 
+/** Plain http is allowed only to these hosts (URL-normalised: http://127.1 reads as 127.0.0.1). */
+const LOOPBACK_HOSTS = Object.freeze(['127.0.0.1', '[::1]']);
+
+/**
+ * Whether a proxy could carry a plain-http request off the machine: an http proxy variable (HTTP_PROXY / http_proxy)
+ * is set at all. Whether Node's proxy support is on is NOT parsed (NODE_USE_ENV_PROXY, --use-env-proxy, its quoted or
+ * --use_env_proxy spellings in the flags or NODE_OPTIONS: Codex PR 135 r2 found two the flag check missed), and
+ * NO_PROXY is not trusted: the variable alone refuses plain http (fail closed). https is never affected.
+ */
+export function envProxyMayCarryHttp({ env = process.env } = {}) {
+  const set = (v) => typeof v === 'string' && v.trim() !== '';
+  return set(env?.HTTP_PROXY) || set(env?.http_proxy);
+}
+
 /** The view's credentials from a parsed env file, or null when any is missing or malformed. */
-function credentialsOf(values) {
+function credentialsOf(values, proxied = false) {
   const url = typeof values?.BONA_REACH_TK_URL === 'string' ? values.BONA_REACH_TK_URL.trim() : '';
   const apikey = values?.BONA_REACH_TK_APIKEY;
   const jwt = values?.BONA_REACH_TK_JWT;
   let parsed;
   try { parsed = new URL(url); } catch { return null; }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
+  const secure = parsed.protocol === 'https:' || (parsed.protocol === 'http:' && LOOPBACK_HOSTS.includes(parsed.hostname) && !proxied);
+  if (!secure || parsed.username || parsed.password || parsed.search || parsed.hash) return null;
   if (typeof apikey !== 'string' || !TOKEN_RE.test(apikey) || typeof jwt !== 'string' || !TOKEN_RE.test(jwt)) return null;
   return { root: `${parsed.origin}${parsed.pathname.replace(/\/+$/, '')}`, apikey, jwt };
 }
@@ -114,6 +135,7 @@ function candidateOf(r, now) {
  * @param {() => number} [deps.now]
  * @param {number} [deps.timeoutMs]  per request
  * @param {number} [deps.maxPages]
+ * @param {() => boolean} [deps.proxied]  test seam: whether an env proxy could carry plain http (envProxyMayCarryHttp)
  */
 export function createTkSource(deps = {}) {
   const home = deps.env?.HOME;
@@ -124,7 +146,12 @@ export function createTkSource(deps = {}) {
   const timeoutMs = deps.timeoutMs ?? TIMEOUT_MS;
   const maxPages = deps.maxPages ?? MAX_PAGES;
 
-  const credentials = () => credentialsOf(readSecrets());
+  const proxied = deps.proxied ?? (() => envProxyMayCarryHttp());
+  const credentials = () => {
+    let p;
+    try { p = proxied() !== false; } catch { p = true; }
+    return credentialsOf(readSecrets(), p);
+  };
 
   async function page(creds, offset, signal) {
     const u = new URL(`${creds.root}/rest/v1/${TK_VIEW}`);

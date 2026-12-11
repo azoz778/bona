@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createTkSource, TkSourceError, TK_COLUMNS, PAGE_SIZE, SECRETS_FILE_NAME } from '../lib/reach/tk-source.mjs';
+import { createTkSource, envProxyMayCarryHttp, TkSourceError, TK_COLUMNS, PAGE_SIZE, SECRETS_FILE_NAME } from '../lib/reach/tk-source.mjs';
 
 const DAY = 86_400_000;
 const NOW = Date.UTC(2026, 11, 12, 6, 0, 0);
@@ -144,6 +144,13 @@ test('not configured: no file, a missing value, a non-https URL or a token with 
     {},
     { ...SECRETS, BONA_REACH_TK_URL: '' },
     { ...SECRETS, BONA_REACH_TK_URL: 'http://tk.example.supabase.co' },
+    // Plain http only to the loopback address: never another host, a private address, a name or a look-alike.
+    { ...SECRETS, BONA_REACH_TK_URL: 'http://localhost:8000' },
+    { ...SECRETS, BONA_REACH_TK_URL: 'http://10.0.0.5:8000' },
+    { ...SECRETS, BONA_REACH_TK_URL: 'http://127.0.0.1.example.com:8000' },
+    { ...SECRETS, BONA_REACH_TK_URL: 'http://0.0.0.0:8000' },
+    { ...SECRETS, BONA_REACH_TK_URL: 'http://user:pw@127.0.0.1:8000' },
+    { ...SECRETS, BONA_REACH_TK_URL: 'ftp://127.0.0.1:8000' },
     { ...SECRETS, BONA_REACH_TK_URL: 'https://user:pw@tk.example.supabase.co' },
     { ...SECRETS, BONA_REACH_TK_APIKEY: '' },
     { ...SECRETS, BONA_REACH_TK_JWT: 'has space' },
@@ -174,4 +181,50 @@ test('the secrets come from <HOME>/.secrets/bona-reach.env, read when asked, nev
   assert.equal(calls.length, 1);
   const none = createTkSource({ env: {}, now: () => NOW, fetchImpl });
   assert.equal(none.configured(), false, 'no HOME, no file');
+});
+
+test('plain http to the loopback address is allowed (TK Supabase on the same VPS, 127.0.0.1:8000); the request goes there', async () => {
+  for (const [url, origin] of [['http://127.0.0.1:8000', 'http://127.0.0.1:8000'], ['http://127.0.0.1:8000/', 'http://127.0.0.1:8000'], ['http://[::1]:8000', 'http://[::1]:8000']]) {
+    const { fetchImpl, calls } = recorder([{ body: [row(1)] }]);
+    const tk = createTkSource({ secrets: () => ({ ...SECRETS, BONA_REACH_TK_URL: url }), now: () => NOW, fetchImpl, proxied: () => false });
+    assert.equal(tk.configured(), true, url);
+    assert.equal((await tk.candidates()).length, 1, url);
+    const u = new URL(calls[0].url);
+    assert.equal(`${u.origin}${u.pathname}`, `${origin}/rest/v1/bona_reach_v1`);
+    assert.equal(calls[0].init.redirect, 'error', 'never follows a redirect with the token');
+  }
+});
+
+test('plain http is refused while an env proxy could carry it (Codex PR 135 r1); https is not affected', async () => {
+  const loop = { ...SECRETS, BONA_REACH_TK_URL: 'http://127.0.0.1:8000' };
+  for (const proxied of [() => true, () => { throw new Error('x'); }]) {
+    const { fetchImpl, calls } = recorder([{ body: [] }]);
+    const tk = createTkSource({ secrets: () => loop, now: () => NOW, fetchImpl, proxied });
+    assert.equal(tk.configured(), false);
+    await assert.rejects(tk.candidates(), (err) => err instanceof TkSourceError && err.code === 'not_configured');
+    assert.equal(calls.length, 0, 'no request at all');
+  }
+  const { fetchImpl } = recorder([{ body: [] }]);
+  assert.equal(createTkSource({ secrets: () => SECRETS, now: () => NOW, fetchImpl, proxied: () => true }).configured(), true, 'https goes through a proxy encrypted');
+});
+
+test('envProxyMayCarryHttp: any http proxy variable refuses plain http, whatever the Node flags say; NO_PROXY is not trusted', () => {
+  const P = 'http://proxy.example:3128';
+  const yes = [
+    { HTTP_PROXY: P },
+    { http_proxy: P },
+    { NODE_USE_ENV_PROXY: '1', HTTP_PROXY: P },
+    { NODE_USE_ENV_PROXY: '0', HTTP_PROXY: P },
+    { NODE_OPTIONS: '"--use-env-proxy"', HTTP_PROXY: P },
+    { HTTP_PROXY: P, NO_PROXY: '127.0.0.1,localhost' },
+  ];
+  const no = [
+    {},
+    { NODE_USE_ENV_PROXY: '1' },
+    { NODE_USE_ENV_PROXY: '1', HTTPS_PROXY: P },
+    { HTTP_PROXY: '' },
+    { HTTP_PROXY: '   ' },
+  ];
+  for (const env of yes) assert.equal(envProxyMayCarryHttp({ env }), true, JSON.stringify(env));
+  for (const env of no) assert.equal(envProxyMayCarryHttp({ env }), false, JSON.stringify(env));
 });
