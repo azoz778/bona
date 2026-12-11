@@ -36,24 +36,29 @@ test('the Content-Security-Policy no longer allows Retell or LiveKit', () => {
   assert.match(head, /connect-src 'self'/, 'the policy itself stays');
 });
 
-test('the panel is the chat alone: no tablist, no call pane, no call controls; a "Call us" tel: link to site.phone in the panel head', () => {
+test('the panel is the chat alone: no tablist, no call pane, no call controls; a call bar (tel: link to site.phone) right under the panel head', () => {
   const panel = read(`${CONCIERGE_DIR}Concierge.astro`);
   for (const gone of ['role="tablist"', 'role="tab"', 'data-cg-tab', 'cg-pane-call', 'data-cg-call', 'data-cg-mute', 'data-cg-end', 'data-cg-mentioned', 'data-cg-captions', 'data-cg-timer']) {
     assert.equal(panel.includes(gone), false, gone);
   }
-  const head = panel.match(/<header class="cg-head">([\s\S]*?)<\/header>/)?.[1] ?? '';
-  const link = head.match(/<a [^>]*data-cta="concierge_tel"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '';
-  assert.ok(link, 'a link with data-cta="concierge_tel" in the panel head');
+  // Owner 11 Dec 2026: a clear call button in the chat, not a small link. It sits between the head and the chat pane, so
+  // it never scrolls away, and it writes the number out (a visitor on a computer dials it from a phone).
+  const bar = panel.match(/<\/header>([\s\S]*?)<div id="cg-pane-chat"/)?.[1] ?? '';
+  const link = bar.match(/<a [^>]*data-cta="concierge_tel"[^>]*>[\s\S]*?<\/a>/)?.[0] ?? '';
+  assert.ok(link, 'a link with data-cta="concierge_tel" between the panel head and the chat pane');
+  assert.equal((panel.match(/data-cta="concierge_tel"/g) ?? []).length, 1, 'one call link');
   assert.ok(link.includes('href={`tel:${site.phone.e164}`}'), 'its href is tel: site.phone.e164');
   assert.ok(link.includes('t(ui.conciergeCallUs, locale)'), 'its label is conciergeCallUs');
+  assert.ok(link.includes('{site.phone.display}') && link.includes('t(ui.conciergeCallUsNote, locale)'), 'the number and the 24/7 note');
   assert.match(site.phone.e164, /^\+9665\d{8}$/);
   assert.ok(panel.includes('t(ui.conciergeAiNote, locale)'), 'the chat says it is an AI assistant');
   assert.equal(panel.includes('role="tabpanel"'), false);
 });
 
-test('i18n: "Call us" in both languages, the voice-call strings gone, the AI note the D3 copy', () => {
+test('i18n: the call bar in both languages, the voice-call strings gone, the AI note the D3 copy', () => {
   const ui = conciergeStrings();
-  assert.deepEqual(ui.conciergeCallUs, ['Call us', 'اتصل بنا']);
+  assert.deepEqual(ui.conciergeCallUs, ['Call our AI assistant', 'اتصل بمساعدتنا الذكية']);
+  assert.deepEqual(ui.conciergeCallUsNote, ['answers 24/7', 'ترد على مدار الساعة']);
   for (const k of Object.keys(ui)) {
     assert.doesNotMatch(k, /^concierge(?:Tab|Tabs|TabChat|TabCall|Call(?!Us)\w*|MicDenied)$/, `${k} belongs to the voice call`);
   }

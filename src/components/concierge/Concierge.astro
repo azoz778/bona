@@ -68,15 +68,21 @@ const quick = [
           <p class="cg-name display-sm" id="cg-title">{name}</p>
           <p class="cg-role">{t(ui.conciergeRole, locale)}</p>
         </div>
-        {/* Bona's phone line (an AI phone assistant answers it): the old Call tab's place, a plain tel: link. */}
-        <a class="cg-head-call" href={`tel:${site.phone.e164}`} data-cta="concierge_tel">
-          <Icon name="phone" size={14} />
-          <span>{t(ui.conciergeCallUs, locale)}</span>
-        </a>
         <button type="button" class="cg-icon-btn" data-cg-close aria-label={t(ui.conciergeClose, locale)}>
           <Icon name="close" size={18} />
         </button>
       </header>
+
+      {/* Bona's phone line, answered by the AI phone assistant (owner 11 Dec 2026: a clear call button in the chat, not a
+          small link). A plain tel: link; the number is written out so a visitor on a computer can dial it from a phone. */}
+      <a class="cg-call" href={`tel:${site.phone.e164}`} data-cta="concierge_tel">
+        <span class="cg-call-icon" aria-hidden="true"><Icon name="phone" size={16} /></span>
+        <span class="cg-call-text">
+          <span class="cg-call-label">{t(ui.conciergeCallUs, locale)}</span>
+          <span class="cg-call-note"><span dir="ltr">{site.phone.display}</span> · {t(ui.conciergeCallUsNote, locale)}</span>
+        </span>
+        <span class="cg-call-go" aria-hidden="true"><Icon name={locale === 'ar' ? 'chevron-left' : 'chevron-right'} size={18} /></span>
+      </a>
 
       {/* ---------------------------------------------------------- Chat */}
       <div id="cg-pane-chat" class="cg-pane" data-cg-pane="chat">

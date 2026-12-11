@@ -33,15 +33,17 @@ function* files(dir, ext) {
   }
 }
 
-test('the home pages carry the chat panel with a "Call us" tel: link to site.phone and no call pane or tabs', { skip }, () => {
+test('the home pages carry the chat panel with a call bar (tel: link to site.phone, the number written out) and no call pane or tabs', { skip }, () => {
   for (const [locale, rel] of HOMES) {
     const html = page(rel);
     const panel = html.match(/<section id="concierge-panel"[\s\S]*?<\/section>/)?.[0] ?? '';
     assert.ok(panel, `${locale}: the panel`);
     const link = panel.match(/<a [^>]*data-cta="concierge_tel"[^>]*>([\s\S]*?)<\/a>/);
-    assert.ok(link, `${locale}: the Call us link`);
+    assert.ok(link, `${locale}: the call bar`);
     assert.ok(link[0].includes(`href="tel:${site.phone.e164}"`), `${locale}: tel:${site.phone.e164}`);
-    assert.equal(decode(link[1].replace(/<[^>]*>/g, '')).trim(), locale === 'ar' ? 'اتصل بنا' : 'Call us');
+    const label = link[1].match(/class="cg-call-label"[^>]*>([\s\S]*?)<\/span>/)?.[1] ?? '';
+    assert.equal(decode(label).trim(), locale === 'ar' ? 'اتصل بمساعدتنا الذكية' : 'Call our AI assistant');
+    assert.ok(decode(link[1].replace(/<[^>]*>/g, '')).includes(site.phone.display), `${locale}: the number written out`);
     for (const gone of ['cg-pane-call', 'data-cg-tab', 'role="tablist"', 'data-cg-call', 'data-cg-mute']) assert.equal(html.includes(gone), false, `${locale}: ${gone}`);
   }
 });

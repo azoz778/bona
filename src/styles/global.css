@@ -362,10 +362,17 @@ html[dir="rtl"] .cg-name { font-family: var(--font-arabic-display); font-weight:
 html[dir="rtl"] .cg-role { font-family: var(--font-arabic); font-size: 12px; letter-spacing: 0; text-transform: none; font-weight: 400; }
 .cg-icon-btn { display: grid; place-items: center; width: 2.25rem; height: 2.25rem; margin-inline-end: -.4rem; background: none; border: 0; color: inherit; cursor: pointer; opacity: .75; transition: opacity .3s var(--ease-luxe); }
 .cg-icon-btn:hover { opacity: 1; }
-/* "Call us": Bona's phone line, a tel: link (PLAN T28; the old Call tab's place). */
-.cg-head-call { display: inline-flex; align-items: center; gap: .45rem; flex: 0 0 auto; padding: .55rem .8rem; border: 1px solid color-mix(in oklab, var(--color-champagne) 55%, transparent); color: var(--color-ivory); text-decoration: none; font-family: var(--font-sans); font-size: 10px; letter-spacing: var(--tracking-luxe); text-transform: uppercase; font-weight: 600; line-height: 1; transition: border-color .3s var(--ease-luxe), background-color .3s var(--ease-luxe); }
-html[dir="rtl"] .cg-head-call { font-family: var(--font-arabic); font-size: 12px; letter-spacing: 0; text-transform: none; font-weight: 500; }
-.cg-head-call:hover { border-color: var(--color-champagne); background: color-mix(in oklab, var(--color-ivory) 8%, transparent); }
+/* The call bar under the header: Bona's phone line, answered by the AI phone assistant (owner 11 Dec 2026). */
+.cg-call { display: flex; align-items: center; gap: .85rem; padding: .85rem 1.15rem; background: var(--color-ivory-2); color: var(--color-ink); text-decoration: none; border-bottom: 1px solid color-mix(in oklab, var(--color-ink) 10%, transparent); transition: background-color .3s var(--ease-luxe); }
+.cg-call:hover { background: color-mix(in oklab, var(--color-champagne) 18%, var(--color-ivory-2)); }
+.cg-call-icon { display: grid; place-items: center; flex: 0 0 auto; width: 2.4rem; height: 2.4rem; border-radius: 999px; background: var(--color-ink); color: var(--color-champagne-2); }
+.cg-call-text { display: flex; flex-direction: column; gap: .2rem; flex: 1 1 auto; min-width: 0; }
+.cg-call-label { font-family: var(--font-sans); font-size: 15px; font-weight: 600; line-height: 1.2; }
+.cg-call-note { font-family: var(--font-sans); font-size: 12px; line-height: 1.3; color: color-mix(in oklab, var(--color-ink) 62%, transparent); }
+html[dir="rtl"] .cg-call-label, html[dir="rtl"] .cg-call-note { font-family: var(--font-arabic); }
+.cg-call-go { flex: 0 0 auto; display: grid; place-items: center; opacity: .55; transition: opacity .3s var(--ease-luxe), transform .3s var(--ease-luxe); }
+.cg-call:hover .cg-call-go { opacity: 1; transform: translateX(2px); }
+html[dir="rtl"] .cg-call:hover .cg-call-go { transform: translateX(-2px); }
 
 /* ---- Pane ---- */
 .cg-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -450,7 +457,7 @@ html[dir="rtl"] .cg-send-icon { transform: scaleX(-1); }
 
 /* ---- Reduced motion ---- */
 @media (prefers-reduced-motion: reduce) {
-  .cg-cluster, .cg-panel, .cg-scrim, .cg-pill, .cg-chip, .cg-send, .cg-link, .cg-icon-btn, .cg-head-call { transition: none; }
+  .cg-cluster, .cg-panel, .cg-scrim, .cg-pill, .cg-chip, .cg-send, .cg-link, .cg-icon-btn, .cg-call { transition: none; }
   .cg-panel { transform: none; }
   html.js .cg-pill-dot, html.js .cg-typing .cg-dot { animation: none; }
   .cg-typing .cg-dot { opacity: .5; }
