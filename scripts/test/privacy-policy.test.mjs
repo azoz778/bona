@@ -195,17 +195,37 @@ test('the AI assistant paragraph (D1): no name, OpenAI, the hand-over, the 24 ho
   assert.doesNotMatch(en + ar, /Retell/, 'the WhatsApp replies are produced with OpenAI (D1)');
   assert.doesNotMatch(body(s, 'ar') + body(section('ai-concierge'), 'ar'), /دانا/, 'no other spelling of the old name either');
   const sharing = section('sharing');
-  assert.match(body(sharing, 'en'), /Google for analytics and for Bona’s viewing calendar; Retell and its AI service providers for the website concierge; and OpenAI for the AI phone assistant and for our AI assistant’s WhatsApp replies\./);
+  // D3 (PLAN T28): the website chat runs on the same AI, so sharing names no Retell any more.
+  assert.match(body(sharing, 'en'), /Google for analytics and for Bona’s viewing calendar; and OpenAI for the AI phone assistant and for our AI assistant’s replies on WhatsApp and in the website chat\./);
   assert.match(body(sharing, 'en'), /OpenAI for the AI phone assistant/);
   assert.match(body(sharing, 'ar'), /وGoogle للتحليلات ولتقويم معاينات بونا/);
-  assert.match(body(sharing, 'ar'), /وRetell ومزوّدي خدمات الذكاء الاصطناعي لديها لمساعدة الموقع الذكية/);
-  assert.match(body(sharing, 'ar'), /OpenAI للمساعدة الهاتفية بالذكاء الاصطناعي ولردود مساعدتنا الذكية عبر واتساب/);
-  // The website concierge stays on Retell until D3 (PLAN T28), with no name; WhatsApp is no AI-free route.
+  assert.match(body(sharing, 'ar'), /وOpenAI للمساعدة الهاتفية بالذكاء الاصطناعي ولردود مساعدتنا الذكية عبر واتساب وفي محادثة الموقع\./);
+  assert.doesNotMatch(body(sharing, 'en') + body(sharing, 'ar'), /Retell/, 'D3: sharing names no Retell');
+  // D3 (PLAN T28): the website chat is the same nameless AI assistant on OpenAI; WhatsApp is no AI-free route.
   const concierge = section('ai-concierge');
-  assert.match(body(concierge, 'en'), /Our website’s AI concierge sends your messages or voice, page context and language through Bona’s service to Retell/);
+  assert.match(body(concierge, 'en'), /^Our website chat is answered by the same AI assistant that answers on WhatsApp\. Your messages and the assistant’s recent replies in the chat, with the page you are on and your language, are sent through Bona’s service to OpenAI, the AI provider that produces the assistant’s replies, which processes this information outside Saudi Arabia\./);
+  assert.match(body(concierge, 'ar'), /^في محادثة الموقع تردّ عليك مساعدة بونا الذكية نفسها التي تردّ عبر واتساب\. وتُرسل رسائلك وآخر ردود المساعدة في المحادثة، مع الصفحة التي تتصفّحها ولغتك، عبر خدمة بونا إلى OpenAI، مزوّد الذكاء الاصطناعي الذي يُعدّ ردود المساعدة، والذي يعالج هذه البيانات خارج المملكة\./);
+  // What the model never sees in clear (lib/minimise: phone, email, IBAN), and the typed phone Bona keeps for the enquiry.
+  // "that the service recognises": the masks are patterns (an email in Arabic letters is not one of them; Codex r2).
+  assert.match(body(concierge, 'en'), /Phone numbers, email addresses and bank account numbers \(IBAN\) that the service recognises in what you type are masked before it is sent\. Bona keeps a transcript of each website chat, which can include a phone number you type; if you leave your details, they are also saved as an enquiry so that we can reach you\./);
+  assert.match(body(concierge, 'ar'), /وتُخفى أرقام الهواتف وعناوين البريد الإلكتروني وأرقام الحسابات البنكية \(آيبان\) التي تتعرّف عليها الخدمة فيما تكتبه قبل إرساله\. وتحتفظ بونا بنصّ كل محادثة على الموقع، وقد يتضمّن رقم الهاتف الذي تكتبه؛ وإن تركت بياناتك حُفظت أيضاً بوصفها استفساراً/);
+  // Session storage: the two hours are checked when the chat is restored (client.ts loadChat), and "New conversation"
+  // drops a reply still on its way (scripts/test/concierge-reset.test.mjs).
+  assert.match(body(concierge, 'en'), /It is not used again once two hours have passed since it was last saved, it stays on your device, and it is erased when you choose “New conversation” or close the tab\./);
+  assert.match(body(concierge, 'ar'), /ولا تُستعاد بعد مرور ساعتين على آخر حفظ لها/);
+  // The price rule is the assistant's instruction (the reply guard backs it, but cannot read every unmarked number).
+  assert.match(body(concierge, 'en'), /is instructed to quote only prices published on this site/);
+  assert.match(body(concierge, 'ar'), /وهي موجَّهة إلى ألّا تذكر إلا الأسعار المنشورة على هذا الموقع/);
+  assert.match(body(concierge, 'en'), /call Bona’s phone line, described in “The AI phone assistant” below\./);
+  assert.match(body(concierge, 'ar'), /اتصل بخط بونا الهاتفي الموضّح في قسم «المساعدة الهاتفية بالذكاء الاصطناعي» أدناه\./);
+  // The phone-line section the paragraph points to comes after it, under that heading.
+  const order = policy.sections.map((x) => x.id);
+  assert.ok(order.indexOf('ai-phone-line') > order.indexOf('ai-concierge'), 'the phone-line section is below the concierge one');
+  assert.equal(section('ai-phone-line').heading.en, 'The AI phone assistant');
+  assert.equal(section('ai-phone-line').heading.ar, 'المساعدة الهاتفية بالذكاء الاصطناعي');
   assert.match(body(concierge, 'en'), /our AI assistant answers there too, at any hour/);
   assert.match(body(concierge, 'ar'), /وهناك تردّ مساعدة بونا الذكية أيضاً في أي وقت/);
-  assert.match(body(concierge, 'en'), /The website concierge is not a person/);
+  assert.match(body(concierge, 'en'), /The website chat assistant is not a person/);
   assert.match(body(concierge, 'ar'), /ومساعدة الموقع الذكية ليست شخصاً/);
   assert.doesNotMatch(body(concierge, 'en'), /Use WhatsApp instead if you do not want to use the AI concierge\./);
   assert.ok(policy.updated >= D1_RELEASED, 'the page date moves with D1');
@@ -288,7 +308,7 @@ test('the owner notes (D1): what a note carries, the quote only with a hand-over
   const s = section('data-we-hold');
   assert.equal(s.body.en.length, 4);
   const [en, ar] = [s.body.en[3], s.body.ar[3]];
-  assert.match(en, /a short WhatsApp note with the client’s name and phone number, what they are looking for, their first message and a link to the enquiry in our private dashboard/);
+  assert.match(en, /a short WhatsApp note with the client’s name and phone number, what they are looking for, their first message on WhatsApp or the message written in a form, and a link to the enquiry in our private dashboard/);
   assert.match(en, /whenever our AI assistant passes a conversation to the team \(with a short quote of your latest message\), books a viewing or stops answering in a chat, and one summary a day of new enquiries, viewings and conversations waiting for a reply/);
   assert.equal(en.match(/quote/g)?.length, 1, 'only the hand-over note quotes the client (DESIGN §7.2)');
   assert.match(en, /These notes stay in WhatsApp on his phone and on the WhatsApp gateway server Bona runs; a request to delete your enquiry covers them too\./);
@@ -317,8 +337,9 @@ test('the rest of D1: who we are, legal basis, retention, transfers, your rights
   assert.equal(rights.body.en.length, 4);
   assert.match(rights.body.en[1], /A request about your data is always handled by a person, not by our AI assistant\./);
   assert.match(rights.body.ar[1], /ويتولى أي طلب يتعلق ببياناتك شخصٌ من فريقنا دائماً، لا المساعدة الذكية\./);
-  assert.match(rights.body.en[2], /If you would rather receive no automatic replies, say so in the chat and we will switch the automatic replies off for your chat\./);
-  assert.match(rights.body.ar[2], /وإن كنت تفضّل ألّا تصلك ردود آلية، فأخبرنا بذلك في المحادثة وسنوقف الردود الآلية في محادثتك\./);
+  // The opt-out is WhatsApp's (the website chat answers only when written to: D3 review, Codex r1).
+  assert.match(rights.body.en[2], /If you would rather receive no automatic replies on WhatsApp, say so in the chat and we will switch the automatic replies off for your chat\. The website chat answers only when you write to it; you can close it at any time and write to us on WhatsApp instead\./);
+  assert.match(rights.body.ar[2], /وإن كنت تفضّل ألّا تصلك ردود آلية عبر واتساب، فأخبرنا بذلك في المحادثة وسنوقف الردود الآلية في محادثتك\. أما محادثة الموقع فلا تردّ إلا حين تكتب إليها/);
   assert.match(rights.body.en[3], /Saudi Data & AI Authority \(SDAIA\)/);
   assert.match(rights.body.ar[3], /\(سدايا\)/);
   assert.ok(policy.contact.en.includes(`WhatsApp ${site.whatsapp.display} — Bona’s AI assistant answers at any hour, and our team replies Sunday to Thursday, 10:00–19:00; a request about your data is always handled by a person.`), policy.contact.en);
@@ -507,47 +528,76 @@ test('the provider cross-check reads PROVIDERS as the design pins it, and fails 
 /** AI vendors the page must never name: none of them gets a Bona chat (brain/DESIGN-brain §2.1). */
 const EXCLUDED_VENDORS = [/deepseek/i, /\bxAI\b/i, /\bgrok\b/i, /\banthropic\b/i];
 
-/** The concierge section's opening sentence: the one place in it that names Retell. */
+/** The concierge section's history sentence (D3): the one place in it that names Retell, as what the chat ran on before. */
 const CONCIERGE_RETELL = {
-  en: 'Our website’s AI concierge sends your messages or voice, page context and language through Bona’s service to Retell and the AI providers used for the conversation.',
-  ar: 'ترسل مساعدة الموقع الذكية رسائلك أو صوتك وسياق الصفحة ولغتك عبر خدمة بونا إلى Retell ومزوّدي الذكاء الاصطناعي المستخدمين في المحادثة.',
+  en: 'Until 6 December 2026 this website chat and its voice calls ran on Retell; the transcripts and call information we kept from them are handled as described here, and copies that service made before then stay with it under its own terms until we have them deleted.',
+  ar: 'وحتى 6 ديسمبر 2026 كانت محادثة الموقع ومكالماتها الصوتية تعمل عبر Retell؛ ونتعامل مع ما احتفظنا به منها من نصوص وبيانات مكالمات كما هو موضّح هنا، وتبقى النسخ التي احتفظت بها تلك الخدمة قبل ذلك لديها وفق شروطها إلى أن تُحذف بطلب منّا.',
 };
+/** The D3 Changes line (PLAN T28): the website chat moved off Retell. */
+const D3_TEXT = {
+  en: '11 December 2026: our website chat now uses the same AI assistant and AI provider (OpenAI) as WhatsApp, instead of Retell, and the website’s voice-call button was replaced by a link to call Bona’s phone line.',
+  ar: '11 ديسمبر 2026: أصبحت مساعدة بونا الذكية نفسها، بمزوّد الذكاء الاصطناعي نفسه (OpenAI) كما في واتساب، هي التي تردّ في محادثة الموقع بدلاً من Retell، وأصبح في الموقع رابطٌ للاتصال بخط بونا الهاتفي مكان زرّ المكالمة الصوتية.',
+};
+const D3_LINE = { en: new RegExp(`^${reEscape(D3_TEXT.en)}$`), ar: new RegExp(`^${reEscape(D3_TEXT.ar)}$`) };
+/** Policy `p` with exactly one D3 line per language (a fixture: the self-tests must not depend on the live page's date). */
+const withD3Line = (p) => {
+  const q = structuredClone(p);
+  const changes = q.sections.find((x) => x.id === 'changes');
+  for (const l of ['en', 'ar']) changes.body[l] = [...changes.body[l].filter((x) => !D3_LINE[l].test(x)), D3_TEXT[l]];
+  return q;
+};
+/** D3's Changes line stays 30 days from its release (the page flags material changes for 30 days). */
+const D3_RELEASED = '2026-12-11';
+const D3_FLAG_UNTIL = plusDays(D3_RELEASED, 30);
 /** The D1 line's clause that names Retell, as history. */
 const D1_RETELL = { en: 'its replies are now produced with OpenAI instead of Retell', ar: 'وصارت ردودها تُعدّ باستخدام OpenAI بدلاً من Retell' };
 
 /**
- * Where privacy.json `p` may name Retell, which still runs the website concierge until D3 (PLAN T28): the
- * concierge section's opening sentence and the sharing clause, each once and about the website concierge, and
- * in Changes the D1 line's "instead of Retell", once. A Retell claim added anywhere else, or a second one in
- * those sections (such as "Retell also produces the WhatsApp replies"), fails.
+ * Where privacy.json `p` may name Retell, which no longer runs anything on the site since D3 (PLAN T28): only as
+ * history. The concierge section's last sentence of its first paragraph ("Until 11 December 2026 … ran on
+ * Retell"), once; in Changes the D1 line's "instead of Retell" and the D3 line, each once. Sharing names it
+ * nowhere. A Retell claim added anywhere else, or a second one in those sections (such as "Retell also produces
+ * the WhatsApp replies"), fails.
  */
-function checkRetell(p) {
+function checkRetell(p, on = today()) {
   const sec = (id) => p.sections.find((x) => x.id === id);
+  // Every string of the page, any case: Retell may sit only in the concierge section's first paragraph or in a
+  // Changes paragraph (the checks below then pin which sentence and which lines). An intro, a heading, the contact
+  // block or a lowercase "retell" anywhere else fails here.
+  const conciergeAt = p.sections.findIndex((x) => x.id === 'ai-concierge');
+  const changesAt = p.sections.findIndex((x) => x.id === 'changes');
+  // Arabic diacritics are stripped first (ريتِل is ريتل); the English name is a whole word (not "retelling").
+  const plain = (x) => x.replace(/[\u064B-\u065F\u0670]/g, '');
+  for (const [where, text] of stringsOf(p).filter(([, x]) => /\bretell\b|ريت[يا]?ل/i.test(plain(x)))) {
+    const at = /^sections\[(\d+)\]\.body\.(en|ar)\[(\d+)\]$/.exec(where);
+    const ok = at !== null && ((Number(at[1]) === conciergeAt && at[3] === '0') || Number(at[1]) === changesAt);
+    assert.ok(ok, `privacy.json ${where} names Retell: ${text.slice(0, 80)}`);
+    assert.doesNotMatch(plain(text), /\b(?!Retell\b)[Rr][Ee][Tt][Ee][Ll][Ll]\b|ريت[يا]?ل/, `privacy.json ${where} names Retell in another case or spelling`);
+  }
   for (const s of p.sections) {
     if (!['ai-concierge', 'sharing', 'changes'].includes(s.id)) assert.doesNotMatch(JSON.stringify(s), /Retell/, `${s.id} names Retell`);
   }
   for (const locale of ['en', 'ar']) {
     const concierge = sec('ai-concierge');
     assert.equal(body(concierge, locale).match(/Retell/g)?.length, 1, `${locale}: ai-concierge names Retell once`);
-    assert.ok(concierge.body[locale][0].startsWith(CONCIERGE_RETELL[locale]), `${locale}: ai-concierge names Retell in its opening sentence about the website concierge`);
-    // At most once in all of Changes: two D1-shaped lines would each pass the per-line checks below.
-    assert.ok((body(sec('changes'), locale).match(/Retell/g)?.length ?? 0) <= 1, `${locale}: Changes names Retell more than once`);
-    for (const para of sec('changes').body[locale].filter((x) => x.includes('Retell'))) {
-      assert.ok(D1_LINE[locale].test(para), `${locale}: Changes names Retell outside the D1 line: ${para.slice(0, 80)}`);
-      assert.equal(para.match(/Retell/g).length, 1, `${locale}: the D1 line names Retell once`);
+    assert.ok(concierge.body[locale][0].endsWith(CONCIERGE_RETELL[locale]), `${locale}: ai-concierge names Retell only in its history sentence about the website chat`);
+    // At most twice in all of Changes, the D1 line and the D3 line once each: two copies of one line would each
+    // pass the per-line checks below.
+    const retellLines = sec('changes').body[locale].filter((x) => x.includes('Retell'));
+    assert.ok((body(sec('changes'), locale).match(/Retell/g)?.length ?? 0) <= 2, `${locale}: Changes names Retell more than twice`);
+    assert.ok(retellLines.filter((x) => D1_LINE[locale].test(x)).length <= 1, `${locale}: Changes names Retell in two D1 lines`);
+    assert.ok(retellLines.filter((x) => D3_LINE[locale].test(x)).length <= 1, `${locale}: Changes names Retell in two D3 lines`);
+    // The D3 line itself must be there for its 30 days (it is the one dated flag of the move off Retell).
+    if (on < D3_FLAG_UNTIL) assert.equal(sec('changes').body[locale].filter((x) => D3_LINE[locale].test(x)).length, 1, `${locale}: the D3 Changes line (Retell) is missing`);
+    for (const para of retellLines) {
+      assert.equal(para.match(/Retell/g).length, 1, `${locale}: a Changes line names Retell once`);
+      if (D3_LINE[locale].test(para)) continue;
+      assert.ok(D1_LINE[locale].test(para), `${locale}: Changes names Retell outside the D1 and D3 lines: ${para.slice(0, 80)}`);
       assert.ok(para.includes(D1_RETELL[locale]), `${locale}: the D1 line names Retell only as what OpenAI replaced`);
     }
   }
   for (const locale of ['en', 'ar']) {
-    const providers = sec('sharing').body[locale].find((x) => x.startsWith(
-      locale === 'en' ? 'Service providers include' : 'تشمل الجهات المقدّمة للخدمة'));
-    const sharing = sec('sharing').body[locale].filter((x) => x.includes('Retell'));
-    assert.deepEqual(sharing, [providers], `${locale}: sharing names Retell in the providers paragraph only`);
-    // Once, and in its concierge clause: a second Retell claim added to the same paragraph fails too.
-    assert.equal(body(sec('sharing'), locale).match(/Retell/g)?.length, 1, `${locale}: sharing names Retell once`);
-    assert.ok(providers.includes(locale === 'en'
-      ? 'Retell and its AI service providers for the website concierge;'
-      : 'وRetell ومزوّدي خدمات الذكاء الاصطناعي لديها لمساعدة الموقع الذكية،'), `${locale}: Retell, for the website concierge`);
+    assert.doesNotMatch(body(sec('sharing'), locale), /Retell/, `${locale}: sharing names Retell (the website chat left it on 11 December 2026, D3)`);
   }
   assert.doesNotMatch(p.contact.en + p.contact.ar, /Retell/);
 }
@@ -572,7 +622,7 @@ function checkNoName(p) {
   }
 }
 
-test('every AI provider the assistant may call is named where the page says who gets the chat; no other AI vendor is named; Retell only where it still runs (D1)', async () => {
+test('every AI provider the assistant may call is named where the page says who gets the chat; no other AI vendor is named; Retell only as history (D3)', async () => {
   const providers = await brainProviders();
   assert.ok(providers.length > 0, 'the brain names at least one provider');
   for (const id of providers) {
@@ -580,6 +630,8 @@ test('every AI provider the assistant may call is named where the page says who 
     assert.ok(name, `${id}: name this provider on the privacy page (WhatsApp paragraph and sharing, EN and AR) before the code may call it`);
     for (const locale of ['en', 'ar']) {
       assert.ok(aiParagraph(locale)?.includes(name), `${locale}: the WhatsApp paragraph names ${name}`);
+      // D3: the website chat runs on the same brain, so its paragraph names the provider too.
+      assert.ok(section('ai-concierge').body[locale][0].includes(name), `${locale}: the website chat paragraph names ${name}`);
       assert.ok(providersParagraph(locale)?.includes(name), `${locale}: sharing names ${name}`);
     }
   }
@@ -606,14 +658,68 @@ test('the Retell and no-name checks catch a Retell claim added to the concierge 
   }
   // The D1 line twice in one language names Retell twice in Changes: each copy alone looks right, the two do
   // not (review of PR #87, round 3). On a fixture line, so the case still runs once the live line is out.
+  // Each duplicate rule is shown on its own: the other dated line is taken out first (a date after D3's 30 days, so
+  // its absence is allowed), so the total count alone cannot be what trips it (D3 review, Codex r1).
+  const after = '2027-02-01';
   for (const locale of ['en', 'ar']) {
-    const p = withD1Line(policy);
+    const p = withD1Line(withD3Line(policy));
     const changes = p.sections.find((x) => x.id === 'changes');
+    changes.body[locale] = changes.body[locale].filter((x) => !D3_LINE[locale].test(x));
     const at = changes.body[locale].findIndex((x) => D1_LINE[locale].test(x));
     changes.body[locale][at] = `${writtenDate(D1_RELEASED, locale)}: ${D1_OPENING[locale]} ${D1_RETELL[locale]}.`;
-    checkRetell(p);
+    checkRetell(p, after);
     changes.body[locale].push(changes.body[locale][at]);
-    assert.throws(() => checkRetell(p), /names Retell/, `${locale}: the D1 line twice`);
+    assert.throws(() => checkRetell(p, after), /in two D1 lines/, `${locale}: the D1 line twice`);
+  }
+  for (const locale of ['en', 'ar']) {
+    const p = withD3Line(policy);
+    const changes = p.sections.find((x) => x.id === 'changes');
+    const d3 = D3_TEXT[locale];
+    changes.body[locale] = changes.body[locale].filter((x) => !D1_LINE[locale].test(x));
+    checkRetell(p, after);
+    changes.body[locale].push(d3);
+    assert.throws(() => checkRetell(p, after), /in two D3 lines/, `${locale}: the D3 line twice`);
+    // And within its 30 days the D3 line cannot simply go.
+    const gone = withD3Line(policy);
+    const gc = gone.sections.find((x) => x.id === 'changes');
+    gc.body[locale] = gc.body[locale].filter((x) => !D3_LINE[locale].test(x));
+    assert.throws(() => checkRetell(gone, D3_RELEASED), /the D3 Changes line \(Retell\) is missing/, `${locale}: the D3 line removed early`);
+  }
+  // Retell in the intro, a heading, the contact block or in lower case anywhere: all fail.
+  for (const locale of ['en', 'ar']) {
+    const intro = structuredClone(policy);
+    intro.intro[locale] = `${intro.intro[locale]} Retell.`;
+    assert.throws(() => checkRetell(intro), /names Retell/, `${locale}: Retell in the intro`);
+    const heading = structuredClone(policy);
+    heading.sections.find((x) => x.id === 'sharing').heading[locale] += ' (Retell)';
+    assert.throws(() => checkRetell(heading), /names Retell/, `${locale}: Retell in the sharing heading`);
+    const lower = structuredClone(policy);
+    const providers = lower.sections.find((x) => x.id === 'sharing').body[locale];
+    providers[1] = `${providers[1]} retell`;
+    assert.throws(() => checkRetell(lower), /names Retell/, `${locale}: a lowercase retell in sharing`);
+    const back = structuredClone(policy);
+    const sharingBack = back.sections.find((x) => x.id === 'sharing').body[locale];
+    sharingBack[1] = `${sharingBack[1]} Retell`;
+    assert.throws(() => checkRetell(back), /names Retell/, `${locale}: Retell put back into sharing`);
+    const arabic = structuredClone(policy);
+    arabic.sections.find((x) => x.id === 'whatsapp-conversations').body[locale].push('ريتيل');
+    assert.throws(() => checkRetell(arabic), /names Retell/, `${locale}: Retell in Arabic letters`);
+    const marked = structuredClone(policy);
+    marked.sections.find((x) => x.id === 'sharing').body[locale][1] += ' ريتِل';
+    assert.throws(() => checkRetell(marked), /names Retell/, `${locale}: Retell in Arabic letters with a diacritic`);
+    const word = structuredClone(policy);
+    word.sections.find((x) => x.id === 'whatsapp-conversations').body[locale].push('retelling the story');
+    checkRetell(word);
+    // A claim on the standing Changes paragraph (no dated line), with the D1 and D3 lines both taken out.
+    const standing = structuredClone(policy);
+    const sc = standing.sections.find((x) => x.id === 'changes');
+    sc.body[locale] = sc.body[locale].filter((x) => !D1_LINE[locale].test(x) && !D3_LINE[locale].test(x));
+    sc.body[locale][0] += claim[locale];
+    assert.throws(() => checkRetell(standing, '2027-02-01'), /outside the D1 and D3 lines/, `${locale}: a claim on the standing Changes paragraph`);
+    const cased = structuredClone(policy);
+    const c0 = cased.sections.find((x) => x.id === 'ai-concierge').body[locale];
+    c0[0] = `${c0[0]} RETELL`;
+    assert.throws(() => checkRetell(cased), /names Retell/, `${locale}: another case of Retell in the concierge paragraph`);
   }
   // The 26 November line names the old assistant; it is allowed in Changes, in its own language, and nowhere else.
   for (const locale of ['en', 'ar']) {

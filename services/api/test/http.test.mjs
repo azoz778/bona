@@ -1299,12 +1299,30 @@ test('application enquiry wiring sends one mocked private Telegram alert after d
  });
 });
 
+test('the form acknowledgement deadline: the server waits (form note + Telegram abort) fit inside the browser’s wait, with room to spare',async()=>{
+ const {FORM_NOTIFY_WAIT_MS}=await import('../lib/owner-notes.mjs');
+ const {TELEGRAM_TIMEOUT_MS}=await import('../lib/telegram-handoff.mjs');
+ const {ENQUIRY_TIMEOUT_MS}=await import('../../../src/lib/enquiry-client.mjs');
+ assert.ok(FORM_NOTIFY_WAIT_MS+TELEGRAM_TIMEOUT_MS+1500<=ENQUIRY_TIMEOUT_MS,`form ${FORM_NOTIFY_WAIT_MS} + Telegram ${TELEGRAM_TIMEOUT_MS} ms must stay 1.5 s under the browser's ${ENQUIRY_TIMEOUT_MS} ms`);
+ // The live wiring uses those defaults: nothing passes its own form wait or Telegram timeout, and the form uses the browser default.
+ const src=(p)=>fs.readFileSync(new URL(p,import.meta.url),'utf8');
+ assert.doesNotMatch(src('../index.mjs'),/formWaitMs/,'index.mjs sets no form wait of its own');
+ assert.match(src('../lib/telegram-handoff.mjs'),/const sender=createTelegramSender\(\{env,publicApi,fetchImpl\}\)/,'the handoff sender uses the default Telegram timeout');
+ // The form is the only caller, and it passes no timeout at all (a whole-file check: the call's own braces cannot hide one).
+ assert.doesNotMatch(src('../../../src/components/EnquiryForm.astro'),/timeoutMs/,'the form uses the browser default');
+ const callers=fs.readdirSync(new URL('../../../src/',import.meta.url),{recursive:true}).filter((p)=>/\.(astro|ts|mjs|js)$/.test(p)&&!p.endsWith('enquiry-client.mjs')&&/createEnquirySubmitter\(/.test(src('../../../src/'+p)));
+ assert.deepEqual(callers.map((p)=>p.replaceAll('\\','/')),['components/EnquiryForm.astro'],'one form submitter, checked above');
+});
+
 test('slow owner providers cannot consume the form acknowledgement deadline; replay does not send again',async()=>{
  const {SECRETARY_CHAT_ID,HERMES_BOT_ID}=await import('../lib/telegram-handoff.mjs');let telegram=0,whatsapp=0;
  await withServer({config:{env:{BONA_TELEGRAM_HANDOFFS:'1',BONA_TELEGRAM_CHAT_ID:SECRETARY_CHAT_ID,BONA_TELEGRAM_BOT_TOKEN:HERMES_BOT_ID+':'+'synthetic_test_only_'.repeat(3)}},sendWhatsApp:()=>{whatsapp++;return new Promise(()=>{});},fetchImpl:async(_,init)=>{telegram++;return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(Error('mock timeout'))));}},async({call,app})=>{
-  const body=enquiryBody();const started=Date.now();
-  const res=await call('/v1/enquiry',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(7800)});
-  assert.equal(res.status,200);const result=await res.json();assert.ok(Date.now()-started<7800);assert.ok(app.db.getLead(result.lead_id));
+  // WhatsApp never answers and Telegram only gives up on its own abort, so any answer proves the form does not wait for them.
+  // The bound is a watchdog: the 4 s form wait + the 2 s Telegram abort (~6 s here), plus room for a slow CI machine (the
+  // CPU-limited runner took 7.9 s and 9.4 s, PR 131). That those waits fit the browser's deadline is the next test's job.
+  const ACK_BOUND_MS=15000;const body=enquiryBody();const started=Date.now();
+  const res=await call('/v1/enquiry',{method:'POST',body:JSON.stringify(body),signal:AbortSignal.timeout(ACK_BOUND_MS)});
+  assert.equal(res.status,200);const result=await res.json();assert.ok(Date.now()-started<ACK_BOUND_MS);assert.ok(app.db.getLead(result.lead_id));
   assert.equal(app.db.db.prepare('SELECT telegram_status FROM lead_tasks WHERE lead_id=?').get(result.lead_id).telegram_status,'uncertain');
   const replay=await call('/v1/enquiry',{method:'POST',body:JSON.stringify(body)});assert.deepEqual(await replay.json(),result);assert.equal(telegram,1);assert.equal(whatsapp,1);
  });

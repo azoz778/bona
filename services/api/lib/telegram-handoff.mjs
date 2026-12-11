@@ -17,8 +17,9 @@ export function handoffNote(payload, publicApi) {
  return lines.join('\n').slice(0,3900);
 }
 // Keep the default below callers' remaining notification budget: form 4s + 2s < 8s;
-// concierge owner WhatsApp 8s + 2s < Retell's 15s tool deadline.
-export function createTelegramSender({env={},publicApi,fetchImpl=globalThis.fetch,timeoutMs=2000}={}) {
+// concierge owner WhatsApp 8s + 2s < Retell's 15s tool deadline. (http.test.mjs checks the form sum.)
+export const TELEGRAM_TIMEOUT_MS=2000;
+export function createTelegramSender({env={},publicApi,fetchImpl=globalThis.fetch,timeoutMs=TELEGRAM_TIMEOUT_MS}={}) {
  const token=String(env.BONA_TELEGRAM_BOT_TOKEN??'');
  const enabled=env.BONA_TELEGRAM_HANDOFFS==='1';
  const configured=env.BONA_TELEGRAM_CHAT_ID===SECRETARY_CHAT_ID&&new RegExp('^'+HERMES_BOT_ID+':[A-Za-z0-9_-]{20,}$').test(token);

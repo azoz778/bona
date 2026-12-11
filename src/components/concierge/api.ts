@@ -110,10 +110,8 @@ export function postJson<T>(base: string, path: string, body: unknown, timeoutMs
 export function postBeacon(base: string, path: string, body: unknown): void {
   try {
     const payload = JSON.stringify(body);
-    if (navigator.sendBeacon) {
-      navigator.sendBeacon(`${base}${path}`, new Blob([payload], { type: 'application/json' }));
-      return;
-    }
+    // sendBeacon returns false when the browser will not queue it: then the fetch below still ends the session.
+    if (navigator.sendBeacon && navigator.sendBeacon(`${base}${path}`, new Blob([payload], { type: 'application/json' }))) return;
     void fetch(`${base}${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: payload, keepalive: true }).catch(() => {});
   } catch { /* ignore */ }
 }

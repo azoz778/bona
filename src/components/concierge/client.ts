@@ -49,6 +49,8 @@ const write = (key: string, value: unknown) => {
   try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode / quota */ }
 };
 const drop = (key: string) => { try { sessionStorage.removeItem(key); } catch { /* ignore */ } };
+/** One conversation can be saved under both locales (the visitor switched language mid-chat): erase both. */
+const dropChats = () => { for (const l of ['en', 'ar']) drop(chatKey(l)); };
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 const isSheet = () => window.matchMedia('(max-width: 639px)').matches;
@@ -72,6 +74,8 @@ class Concierge {
 
   private open = false;
   private busy = false;
+  /** Counts conversations: "New conversation" starts the next one, and work begun for an older one never writes into it. */
+  private epoch = 0;
   private typing = false;
   private offline = false;
   private lastSent = '';
@@ -156,7 +160,15 @@ class Concierge {
     const fresh = !!raw && typeof raw === 'object' && raw.v === STATE_VERSION
       && typeof raw.savedAt === 'number' && Number.isFinite(raw.savedAt)
       && Date.now() - raw.savedAt <= STATE_TTL_MS && Array.isArray(raw.items);
-    if (!fresh) { if (raw) drop(key); return; }
+    if (!fresh) {
+      // Expired (or unreadable): the copy in memory from an earlier page of this tab goes with it.
+      if (raw) {
+        drop(key);
+        this.epoch += 1;
+        this.chat = { sessionId: null, items: [], greeted: false, quickUsed: false };
+      }
+      return;
+    }
     this.chat = {
       sessionId: typeof raw!.sessionId === 'string' ? raw!.sessionId : null,
       items: (raw!.items as unknown[]).filter(validItem).slice(-MAX_ITEMS),
@@ -248,8 +260,14 @@ class Concierge {
   /** Opens a chat session. `announce` false is a silent re-open (an expired session) — no second greeting bubble. */
   private async openSession(announce: boolean) {
     const cfg = this.cfg!;
+    const epoch = this.epoch;
     // `attr` (C4) is the only addition to the session body; it is omitted entirely when the attribution script is absent.
     const res = await postJson<ChatSessionResponse>(cfg.apiBase, '/v1/chat/session', { locale: cfg.locale, page: window.location.pathname, attr: visitorAttr() }, 15000);
+    // The visitor chose "New conversation" while this session was opening: it belongs to the old one, so end it.
+    if (epoch !== this.epoch) {
+      if (res?.sessionId) postBeacon(cfg.apiBase, '/v1/chat/end', { sessionId: res.sessionId });
+      return;
+    }
     this.chat.sessionId = res?.sessionId || null;
     this.chat.greeted = true;
     if (announce && res?.greeting) this.push({ t: 'agent', text: res.greeting });
@@ -265,17 +283,20 @@ class Concierge {
 
   private async ensureSession() {
     if (!this.cfg || this.chat.greeted || this.busy) return;
+    const epoch = this.epoch;
     this.busy = true;
     this.setTyping(true);
     try {
       await this.openSession(true);
+      if (epoch !== this.epoch) return;
       this.setOffline(false);
       if (!this.chat.quickUsed) this.showQuick();
     } catch {
-      this.setOffline(true);
+      if (epoch === this.epoch) this.setOffline(true);
     } finally {
       this.setTyping(false);
       this.busy = false;
+      if (epoch !== this.epoch) void this.ensureSession();
     }
   }
 
@@ -285,30 +306,36 @@ class Concierge {
     this.hideQuick();
     this.lastSent = text;
     this.push({ t: 'user', text });
+    const epoch = this.epoch;
     this.busy = true;
     this.setTyping(true);
     this.setOffline(false);
     try {
       if (!this.chat.sessionId) await this.openSession(false);
+      if (epoch !== this.epoch) return;
       let res: ChatMessageResponse;
       try {
         res = await this.postMessage(text);
       } catch (err) {
         // 404 = the server no longer knows this session (expired, or restarted). Open a fresh one, send once more,
         // and only fall through to the offline card if that fails too.
-        if (statusOf(err) !== 404) throw err;
+        if (statusOf(err) !== 404 || epoch !== this.epoch) throw err;
         this.chat.sessionId = null;
         this.chat.greeted = false;
         await this.openSession(false);
+        if (epoch !== this.epoch) return;
         res = await this.postMessage(text);
       }
+      // The visitor chose "New conversation" while this reply was on its way: it belongs to the old one.
+      if (epoch !== this.epoch) return;
       for (const m of res?.messages ?? []) if (m?.text) this.push({ t: 'agent', text: m.text });
       for (const a of res?.actions ?? []) this.action(a);
     } catch {
-      this.setOffline(true);
+      if (epoch === this.epoch) this.setOffline(true);
     } finally {
       this.setTyping(false);
       this.busy = false;
+      if (epoch !== this.epoch) void this.ensureSession();
     }
   }
 
@@ -336,9 +363,10 @@ class Concierge {
 
   private async reset() {
     if (!this.cfg) return;
+    this.epoch += 1;
     if (this.chat.sessionId) postBeacon(this.cfg.apiBase, '/v1/chat/end', { sessionId: this.chat.sessionId });
     this.chat = { sessionId: null, items: [], greeted: false, quickUsed: false };
-    drop(chatKey(this.cfg.locale));
+    dropChats();
     this.renderChat();
     this.setOffline(false);
     await this.ensureSession();

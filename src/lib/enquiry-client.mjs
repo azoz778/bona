@@ -1,6 +1,8 @@
 /** Acknowledged form capture. Only the private enquiry API sees the entered fields.
  * Keep retries in this tab under the same event id; never persist a personal draft. */
-export function createEnquirySubmitter({ api, fetchImpl = globalThis.fetch, eventId, timeoutMs = 8000 }) {
+/** How long the browser waits for the form's acknowledgement (the server's waits must fit inside it). */
+export const ENQUIRY_TIMEOUT_MS = 8000;
+export function createEnquirySubmitter({ api, fetchImpl = globalThis.fetch, eventId, timeoutMs = ENQUIRY_TIMEOUT_MS }) {
   let attempt = null;
   let pending = null;
   return async function submit(fields, context = {}) {
