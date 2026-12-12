@@ -82,6 +82,7 @@ export class CallSession {
   private polling = false;
   private connectTimer = 0;
   private dropTimer = 0;
+  private screenLock: WakeLockSentinel | null = null;
   private starting = false;
   /** Bumped by end()/dispose(); a start whose id is stale drops whatever it was about to do. */
   private startId = 0;
@@ -196,6 +197,8 @@ export class CallSession {
       if (this.connectTimer) { window.clearTimeout(this.connectTimer); this.connectTimer = 0; }
       if (this.dropTimer) { window.clearTimeout(this.dropTimer); this.dropTimer = 0; }
       if (this.state.status === 'connecting') this.set({ status: 'live', startedAt: Date.now() });
+      void this.holdScreen();
+      document.addEventListener('visibilitychange', this.onVisibility);
     } else if (state === 'disconnected') {
       // A short drop (a Wi-Fi blip) often comes back by itself; one that lasts DISCONNECT_GRACE_MS ends the call, so the
       // API is told and the call does not run on at OpenAI until the 5:00 cap.
@@ -228,6 +231,8 @@ export class CallSession {
 
   private teardown() {
     this.stopPolling();
+    document.removeEventListener('visibilitychange', this.onVisibility);
+    this.releaseScreen();
     this.stopMeter();
     if (this.connectTimer) { window.clearTimeout(this.connectTimer); this.connectTimer = 0; }
     if (this.dropTimer) { window.clearTimeout(this.dropTimer); this.dropTimer = 0; }
@@ -250,6 +255,32 @@ export class CallSession {
       this.audioCtx = null;
     }
   }
+
+  /**
+   * Keeps the screen on while the call runs. Phone test 12 Dec (Android, Chrome 159): with the screen off the call
+   * dropped within 15-80 s, and phones turn the screen off after 30-60 s without a touch, so a visitor who only talks
+   * would lose the call. Refused or unsupported (battery saver, an old browser): the call goes on as before. The
+   * browser lets go of the lock whenever the page is hidden; onVisibility takes it again when the page is back.
+   */
+  private async holdScreen() {
+    if (!this.active || this.screenLock || document.visibilityState !== 'visible' || !('wakeLock' in navigator)) return;
+    try {
+      const lock = await navigator.wakeLock.request('screen');
+      if (!this.active || this.screenLock) { void lock.release().catch(() => {}); return; }
+      this.screenLock = lock;
+      lock.addEventListener('release', () => { if (this.screenLock === lock) this.screenLock = null; });
+    } catch {
+      /* not allowed right now: the call goes on */
+    }
+  }
+
+  private releaseScreen() {
+    const lock = this.screenLock;
+    this.screenLock = null;
+    if (lock && !lock.released) void lock.release().catch(() => {});
+  }
+
+  private readonly onVisibility = () => { if (document.visibilityState === 'visible') void this.holdScreen(); };
 
   /** The assistant's voice. The element is not in the page, so an in-site page swap does not stop it. */
   private play(stream: MediaStream) {

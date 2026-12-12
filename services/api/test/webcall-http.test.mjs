@@ -38,6 +38,7 @@ function fakeWebcalls() {
     async end(callId, why) { seen.end.push([callId, why]); return callId === 'rtc_fake'; },
     endAll: async () => [],
     live: () => 0,
+    polled(callId) { (seen.polled ??= []).push(callId); return callId === 'rtc_fake'; },
   };
   return fake;
 }
@@ -112,6 +113,15 @@ test('switch off (the default): status says not available, start is 503 not_avai
     const end = await call('/v1/call/end', { callId: 'rtc_x' });
     assert.equal(end.status, 200);
     assert.deepEqual(await end.json(), { ok: false });
+  });
+});
+
+test('GET /v1/call/<id>/context tells the web calls the page is still there (the abandoned-page timer)', async () => {
+  const webcalls = fakeWebcalls();
+  await withCalls({ config: { webCall: true }, options: { webcalls } }, async ({ call }) => {
+    const res = await call('/v1/call/rtc_fake/context');
+    assert.equal(res.status, 200);
+    assert.deepEqual(webcalls.seen.polled, ['rtc_fake']);
   });
 });
 

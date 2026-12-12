@@ -28,6 +28,12 @@ export const HANGUP_TIMEOUT_MS = 5_000;
 export const HANGUP_RETRY_MS = 2_000;
 /** A tool that has not answered by then gets the neutral error output, so the model never waits for ever. */
 export const TOOL_TIMEOUT_MS = 8_000;
+/**
+ * A call whose page has not asked GET /v1/call/<id>/context (every 2 s) for this long, and whose visitor has not spoken
+ * in that time, is ended as `abandoned`: the tab closed or crashed without its end request, so the call stops costing
+ * money and holding a slot (live test 12 Dec). The 5-minute cap stays either way.
+ */
+export const ABANDON_AFTER_MS = 60_000;
 export const MAX_OFFER_CHARS = 20_000;
 export const TRANSCRIPT_MAX_CHARS = 8_000;
 /** The wrap-up instruction goes this long before the hang-up. */
@@ -262,7 +268,10 @@ export function createWebCalls({
       case 'response.created': call.requested = false; call.responding = true; break;
       case 'response.done': responseDone(call, msg.response); break;
       case 'session.updated': sessionUpdated(call, msg.session); break;
-      case 'conversation.item.input_audio_transcription.completed': addLine(call, 'Visitor', msg.transcript); break;
+      // The visitor speaking is proof of life too (Codex r1): OpenAI hears them over WebRTC, so a dropped poll path (the
+      // tunnel) does not hang up a call while they talk. A closed tab sends no audio, so this never keeps one alive.
+      case 'input_audio_buffer.speech_started': watchPage(call); break;
+      case 'conversation.item.input_audio_transcription.completed': watchPage(call); addLine(call, 'Visitor', msg.transcript); break;
       case 'response.output_audio_transcript.done': addLine(call, 'AI', msg.transcript); break;
       case 'error':
         say({ level: 'warn', evt: 'webcall.openai_error', callId: call.callId, type: short(msg.error?.type), code: short(msg.error?.code) });
@@ -378,7 +387,7 @@ export function createWebCalls({
       ? Object.fromEntries(ATTR_KEYS.map((x) => [x, typeof attr[x] === 'string' ? attr[x] : null])) : {};
     const call = {
       callId, locale: lang, page: typeof page === 'string' && page ? page.slice(0, 300) : null, attr: attrIds, key: k,
-      startedAt: now(), timers: [], ws: null, opened: false, ended: false,
+      startedAt: now(), timers: [], watch: null, ws: null, opened: false, ended: false,
       // What the API sent, for the tamper guard: the instructions and the sorted tool names (never logged).
       sent: { instructions: prompt, tools: session.tools.map((t) => t.name).sort() }, echoLogged: false,
       responding: false, requested: false, toolsRunning: 0, wrapPending: false,
@@ -390,6 +399,7 @@ export function createWebCalls({
       call.timers.push(timer(() => wrapUp(call), (maxS - WRAP_UP_BEFORE_S) * 1000));
     }
     call.timers.push(timer(() => { end(callId, 'limit').catch(() => {}); }, maxS * 1000));
+    watchPage(call);
     try {
       openSideband(call);
     } catch {
@@ -399,6 +409,20 @@ export function createWebCalls({
     }
     say({ evt: 'webcall.start', callId, locale: lang, page: call.page, visitorSession: attrIds.session_id ?? null });
     return { sdp: answer, callId, maxSeconds: maxS };
+  }
+
+  /** (Re)arm the abandoned-page timer: it ends the call unless the page asks for the call's context before it fires. */
+  function watchPage(call) {
+    if (call.watch) { try { clearTimer(call.watch); } catch { /* gone */ } }
+    call.watch = timer(() => { call.watch = null; end(call.callId, 'abandoned').catch(() => {}); }, ABANDON_AFTER_MS);
+  }
+
+  /** The page asked for the call's context (it is still there). Unknown and ended calls are ignored. */
+  function polled(callId) {
+    const call = calls.get(String(callId));
+    if (!call || call.ended) return false;
+    watchPage(call);
+    return true;
   }
 
   /**
@@ -411,6 +435,7 @@ export function createWebCalls({
     call.ended = true;
     calls.delete(callId);
     for (const h of call.timers) { try { clearTimer(h); } catch { /* gone */ } }
+    if (call.watch) { try { clearTimer(call.watch); } catch { /* gone */ } call.watch = null; }
     const seconds = Math.max(0, Math.round((now() - call.startedAt) / 1000));
     try { store.endCall(callId); } catch { /* the record still goes */ }
     minutes.settle(callId, seconds);
@@ -442,5 +467,5 @@ export function createWebCalls({
     ]);
   }
 
-  return { status, start, end, endAll, live };
+  return { status, start, end, endAll, live, polled };
 }

@@ -153,8 +153,10 @@ minutes), `src/components/concierge/call.ts` (the browser side). Off until `BONA
   wrap-up at 4:30 and hangs up at 5:00. The audio goes browser <-> OpenAI; the key never reaches the browser.
 - **Routes:** `GET|POST /v1/call/status` -> `{ available }`; `POST /v1/call/start` `{ sdp, locale, page, attr }` ->
   `{ sdp, callId, maxSeconds }` (one `calls` unit of the day, 60); `POST /v1/call/end` `{ callId }` (JSON or
-  `text/plain`); `GET /v1/call/<id>/context` -> cards and `ended` (the page polls it: a browser does not notice a
-  server hang-up by itself).
+  `text/plain`); `GET /v1/call/<id>/context` -> cards and `ended` (the page polls it every 2 s: a browser does not
+  notice a server hang-up by itself). A call whose page has not polled for 60 s, and whose visitor has not spoken in that
+  time, is ended as `abandoned` (the tab closed or crashed without its end request), so it stops costing money and
+  holding a slot.
 - **Limits:** `BONA_WEB_CALL_MAX_S` (300 s a call), `BONA_WEB_CALL_MIN_PER_DAY` (120; a call starts only while its
   full 5 minutes still fit; kept in `<dataDir>/webcall-minutes.json`, Jeddah day), `BONA_WEB_CALL_MAX_LIVE` (3).
   There is no dollar stop: 120 min is at most about USD 12-30 a day; each call logs `webcall.end` with `usd`

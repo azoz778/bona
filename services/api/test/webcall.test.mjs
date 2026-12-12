@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createWebCalls, costUsd, OPENAI_CALLS_URL, SIDEBAND_URL, TOOL_TIMEOUT_MS, HANGUP_RETRY_MS, maskDigitRuns } from '../lib/webcall.mjs';
+import { createWebCalls, costUsd, OPENAI_CALLS_URL, SIDEBAND_URL, TOOL_TIMEOUT_MS, HANGUP_RETRY_MS, ABANDON_AFTER_MS, maskDigitRuns } from '../lib/webcall.mjs';
 import { createMinutes } from '../lib/webcall-minutes.mjs';
 import { callSession, callTools, GREETING, LANGUAGE_LINE, WRAP_UP } from '../lib/webcall-session.mjs';
 
@@ -202,7 +202,7 @@ test('on 201 + Location: minutes reserved, the call in the store, the sideband o
   assert.equal(h.sockets[0].url, 'wss://api.openai.com/v1/realtime?call_id=rtc_t1');
   assert.equal(SIDEBAND_URL('rtc_t1'), h.sockets[0].url);
   assert.deepEqual(h.sockets[0].opts, { headers: { Authorization: `Bearer ${KEY}` } });
-  assert.deepEqual(h.timers.map((x) => x.ms).sort((a, b) => a - b), [270_000, 300_000]);
+  assert.deepEqual(h.timers.map((x) => x.ms).sort((a, b) => a - b), [ABANDON_AFTER_MS, 270_000, 300_000]);
   assert.equal(h.calls.live(), 1);
   assert.equal(JSON.stringify(h.logs).includes(KEY), false, 'the key is in no log line');
   assert.ok(h.logs.some((e) => e.evt === 'webcall.start' && e.callId === 'rtc_t1'));
@@ -407,6 +407,56 @@ test('a session.updated that echoes what the API sent (same instructions, same t
   assert.deepEqual(h.logs.filter((e) => e.evt === 'webcall.session_echo'), [{ evt: 'webcall.session_echo', callId: 'rtc_t1' }]);
   assert.equal(h.calls.live(), 1);
   assert.equal(h.requests.some((r) => r.url.endsWith('/hangup')), false);
+});
+
+test('a page that stops asking for the call context for 60 s has gone: the call ends as abandoned (hung up, minutes settled); each ask re-arms the timer', async () => {
+  const h = harness();
+  await startOne(h);
+  assert.equal(ABANDON_AFTER_MS, 60_000);
+  // The page polls: each poll moves the timer, so a live page is never cut off.
+  h.clock.t += 50_000;
+  assert.equal(h.calls.polled('rtc_t1'), true);
+  assert.equal(h.timers.filter((x) => x.ms === ABANDON_AFTER_MS).length, 1, 'one abandoned-page timer, re-armed');
+  assert.equal(h.calls.polled('rtc_nope'), false, 'an unknown call is ignored');
+  // Then the page goes quiet for 60 s.
+  h.clock.t += 60_000;
+  h.fire(ABANDON_AFTER_MS);
+  await flush();
+  assert.ok(h.requests.some((r) => r.url.endsWith('/rtc_t1/hangup')));
+  const [rec] = h.records();
+  assert.equal(rec.endedBy, 'abandoned');
+  assert.equal(rec.seconds, 110);
+  assert.equal(h.minutes.today().usedS, 110);
+  assert.equal(h.minutes.today().reservedS, 0);
+  assert.equal(h.calls.live(), 0);
+  assert.equal(h.timers.length, 0, 'every timer cleared');
+  assert.equal(h.calls.polled('rtc_t1'), false, 'an ended call is ignored');
+});
+
+test('the visitor speaking re-arms the abandoned-page timer too (Codex r1: polls lost on the way, the visitor still talking); silence and no polls still end it', async () => {
+  const h = harness();
+  await startOne(h);
+  const ws = h.sockets[0];
+  openIdle(ws);
+  const armed = () => h.timers.filter((x) => x.ms === ABANDON_AFTER_MS);
+  const first = armed()[0].id;
+  h.clock.t += 40_000;
+  ws.emit('input_audio_buffer.speech_started', { audio_start_ms: 1000 });
+  assert.equal(armed().length, 1);
+  assert.notEqual(armed()[0].id, first, 'speech re-armed it');
+  const second = armed()[0].id;
+  ws.emit('conversation.item.input_audio_transcription.completed', { transcript: 'Hello' });
+  assert.equal(armed().length, 1);
+  assert.notEqual(armed()[0].id, second, 'a finished visitor line re-armed it');
+  // The AI talking alone does not.
+  const third = armed()[0].id;
+  ws.emit('response.output_audio_transcript.done', { transcript: 'Hi' });
+  assert.equal(armed()[0].id, third);
+  h.clock.t += 60_000;
+  h.fire(ABANDON_AFTER_MS);
+  await flush();
+  assert.equal(h.records()[0].endedBy, 'abandoned');
+  assert.equal(h.timers.length, 0);
 });
 
 /* 8 */

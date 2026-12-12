@@ -401,6 +401,7 @@ export const ui = {
   conciergeTalkNote: s('in your browser', 'من متصفحك'),
   conciergeOrCall: s('or call', 'أو اتصل على'),
   conciergeTalkConnecting: s('Connecting…', 'جارٍ الاتصال…'),
+  conciergeTalkPermission: s('Allow the microphone to start the call', 'اسمح باستخدام الميكروفون لبدء المكالمة'),
   conciergeTalkListening: s('Listening', 'أسمعك'),
   conciergeTalkSpeaking: s('Speaking', 'أتكلم'),
   conciergeTalkMute: s('Mute', 'كتم'),

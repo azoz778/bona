@@ -60,6 +60,10 @@ const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matc
 const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.max(0, Math.floor(seconds % 60))).padStart(2, '0')}`;
 /** After a call ends, the call view goes back to the chat on its own after this long (an error stays until Back). */
 const BACK_AFTER_MS = 1500;
+/** The browser's microphone question still open after this long: the status line asks the visitor to allow it. */
+const PERMISSION_HINT_MS = 2000;
+/** A touch screen: focusing the chat's text box there opens the keyboard over the chat. */
+const touchScreen = () => window.matchMedia('(pointer: coarse)').matches;
 const isSheet = () => window.matchMedia('(max-width: 639px)').matches;
 
 /** Only ever navigate inside this site: API-supplied paths are resolved against our own origin. */
@@ -90,6 +94,8 @@ class Concierge {
   private announced = '';
   private ticker = 0;
   private backTimer = 0;
+  private permissionTimer = 0;
+  private permissionHint = false;
   private busy = false;
   /** Counts conversations: "New conversation" starts the next one, and work begun for an older one never writes into it. */
   private epoch = 0;
@@ -549,7 +555,8 @@ class Concierge {
     this.view = 'chat';
     this.applyView();
     this.scrollLog(false);
-    if (focus && this.open && hadFocus) this.q<HTMLElement>('[data-cg-input]')?.focus({ preventScroll: true });
+    // On a touch screen the panel takes the focus, not the text box: that would open the keyboard over the chat.
+    if (focus && this.open && hadFocus) this.q<HTMLElement>(touchScreen() ? '[data-cg-panel]' : '[data-cg-input]')?.focus({ preventScroll: true });
   }
 
   private clearBack() {
@@ -581,6 +588,22 @@ class Concierge {
     const was = this.seen;
     this.seen = s.status;
     const justEnded = (was === 'permission' || was === 'connecting' || was === 'live' || was === 'speaking') && !this.call.active;
+    // Waiting on the browser's microphone question: "Connecting…" first (a remembered permission answers at once),
+    // then, if the question is still open, "Allow the microphone to start the call" (phones, live test 12 Dec).
+    if (s.status === 'permission' && was !== 'permission') {
+      this.permissionHint = false;
+      if (this.permissionTimer) window.clearTimeout(this.permissionTimer);
+      this.permissionTimer = window.setTimeout(() => {
+        this.permissionTimer = 0;
+        if (this.call.state.status !== 'permission') return;
+        this.permissionHint = true;
+        const v = this.q('[data-cg-callview]');
+        if (this.root && this.cfg && v) this.paintCall(v);
+      }, PERMISSION_HINT_MS);
+    } else if (s.status !== 'permission') {
+      if (this.permissionTimer) { window.clearTimeout(this.permissionTimer); this.permissionTimer = 0; }
+      this.permissionHint = false;
+    }
     if (this.call.active && s.startedAt) this.startTicker(); else this.stopTicker();
 
     const view = this.q('[data-cg-callview]');
@@ -592,8 +615,8 @@ class Concierge {
     const s = this.call.state;
     view.setAttribute('data-state', s.status);
 
-    // permission and connecting read the same to the visitor; the browser shows its own microphone prompt.
-    const key = s.status === 'permission' ? 'connecting' : s.status;
+    // permission reads as connecting until the browser's microphone question has been open PERMISSION_HINT_MS.
+    const key = s.status === 'permission' ? (this.permissionHint ? 'permission' : 'connecting') : s.status;
     const status = this.q('[data-cg-call-status]');
     if (status) {
       status.textContent = status.dataset[key] ?? '';

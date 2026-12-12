@@ -1985,6 +1985,8 @@ export function createApp(options = {}) {
     if (callContextMatch) {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' }, cors);
       if (!limiters.misc.take(`ctx:${ip}`).ok) return sendJson(res, 429, { error: 'rate_limited' }, cors);
+      // A website voice call's page is still there: its abandoned-page timer starts again (lib/webcall.mjs).
+      try { webcalls.polled?.(callContextMatch[1]); } catch { /* the context still answers */ }
       return sendJson(res, 200, callContext(callContextMatch[1]), cors);
     }
 

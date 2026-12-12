@@ -182,6 +182,35 @@ test('client.ts: asks the API once per page view before it shows the talk button
   assert.doesNotMatch(method(src, 'unbind'), /this\.call\.(?:end|dispose)\(/);
 });
 
+test('client.ts (phone test 12 Dec): a microphone question still open after 2 s asks the visitor to allow it; after a call a touch screen gets no keyboard', () => {
+  const src = read(`${CONCIERGE_DIR}client.ts`);
+  assert.match(src, /const PERMISSION_HINT_MS = 2000;/);
+  const render = method(src, 'renderCall');
+  assert.match(render, /s\.status === 'permission' && was !== 'permission'/, 'armed when the question opens');
+  assert.match(render, /window\.setTimeout\([\s\S]*this\.permissionHint = true;[\s\S]*PERMISSION_HINT_MS\)/);
+  assert.match(render, /this\.call\.state\.status !== 'permission'\) return;/, 'answered meanwhile: nothing changes');
+  assert.match(method(src, 'paintCall'), /s\.status === 'permission' \? \(this\.permissionHint \? 'permission' : 'connecting'\)/);
+  assert.match(read(`${CONCIERGE_DIR}Concierge.astro`), /data-permission=\{t\(ui\.conciergeTalkPermission, locale\)\}/);
+  assert.match(src, /const touchScreen = \(\) => window\.matchMedia\('\(pointer: coarse\)'\)\.matches;/);
+  assert.match(method(src, 'backToChat'), /touchScreen\(\) \? '\[data-cg-panel\]' : '\[data-cg-input\]'/);
+});
+
+test('call.ts (phone test 12 Dec): the screen stays on while the call runs, taken again when the page is back, let go at the end', () => {
+  const src = read(`${CONCIERGE_DIR}call.ts`);
+  const hold = method(src, 'holdScreen');
+  assert.match(hold, /navigator\.wakeLock\.request\('screen'\)/);
+  assert.match(hold, /'wakeLock' in navigator/, 'a browser without it: the call goes on');
+  assert.match(hold, /document\.visibilityState !== 'visible'/);
+  assert.match(hold, /if \(!this\.active \|\| this\.screenLock\) \{ void lock\.release\(\)/, 'ended meanwhile: let go at once');
+  assert.match(hold, /catch \{/, 'refused: no error');
+  const conn = method(src, 'onConnection');
+  assert.match(conn, /'connected'[\s\S]*void this\.holdScreen\(\);[\s\S]*addEventListener\('visibilitychange', this\.onVisibility\)/);
+  const down = method(src, 'teardown');
+  assert.match(down, /removeEventListener\('visibilitychange', this\.onVisibility\)/);
+  assert.match(down, /this\.releaseScreen\(\);/);
+  assert.match(src, /private readonly onVisibility = \(\) => \{ if \(document\.visibilityState === 'visible'\) void this\.holdScreen\(\); \};/);
+});
+
 test('site.json: the talk button is on (concierge.webCall), the API decides when it shows', () => {
   assert.equal(site.concierge.webCall, true);
 });
@@ -207,6 +236,7 @@ test('i18n: the call bar and the talk strings in both languages, no old voice-ca
     conciergeTalkNote: ['in your browser', 'من متصفحك'],
     conciergeOrCall: ['or call', 'أو اتصل على'],
     conciergeTalkConnecting: ['Connecting…', 'جارٍ الاتصال…'],
+    conciergeTalkPermission: ['Allow the microphone to start the call', 'اسمح باستخدام الميكروفون لبدء المكالمة'],
     conciergeTalkListening: ['Listening', 'أسمعك'],
     conciergeTalkSpeaking: ['Speaking', 'أتكلم'],
     conciergeTalkMute: ['Mute', 'كتم'],
