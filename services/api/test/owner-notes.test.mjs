@@ -2265,3 +2265,132 @@ test('T28 fix round 5 (Codex r4 Medium): a brain_meter note queued, then dropped
   await h.notes.tick();
   assert.equal(h.sent.length, 1, 'exactly once');
 });
+
+test('Part D fix round 1: when the stop in force is the owner\'s own Team-page limit, the stop alert and the outage note say so; the env stop keeps its words', async () => {
+  const ENV_STOP = 'The AI spend stop was reached: clients get a holding line until the day or the month rolls over. Check the Team page for a fault or abuse.';
+  for (const [meta, words, not] of [
+    [{ level: 'stop', stop: 'day' }, ENV_STOP, null],
+    [{ level: 'stop', stop: 'day', own: true, usd: 5 }, 'Your AI spend limit on the Team page ($5 per day) was reached: clients get a holding line until you raise or clear it, or until the next day starts (Riyadh time).', /fault or abuse|rolls over/],
+    [{ level: 'stop', stop: 'month', own: true, usd: 50 }, 'Your AI spend limit on the Team page ($50 per month) was reached: clients get a holding line until you raise or clear it, or until the next month starts (Riyadh time).', /fault or abuse|rolls over/],
+    [{ level: 'stop', stop: 'day', own: true, usd: 0 }, 'Your AI spend limit on the Team page is $0 per day, so the AI is stopped: clients get a holding line until you raise or clear it.', /fault or abuse|rolls over|next day/],
+    // Junk in the meta is the env text, never a made-up amount.
+    [{ level: 'stop', stop: 'day', own: true, usd: -1 }, ENV_STOP, null],
+    [{ level: 'stop', stop: 'day', own: true, usd: '5' }, ENV_STOP, null],
+  ]) {
+    const h = harness();
+    assert.equal(h.notes.alert('brain_spend', meta).queued, true);
+    await h.notes.tick();
+    assert.ok(h.sent[0].includes(words), `${JSON.stringify(meta)}: ${h.sent[0]}`);
+    if (not) assert.doesNotMatch(h.sent[0], not);
+  }
+  // The outage note (brain_out, code budget, from a chat the AI could not answer) asks the brain which stop refused.
+  for (const [stop, words] of [
+    [{ which: 'day', own: true, usd: 3 }, 'Your AI spend limit on the Team page ($3 per day) was reached'],
+    [{ which: 'month', own: true, usd: 0 }, 'Your AI spend limit on the Team page is $0 per month, so the AI is stopped'],
+    [{ which: 'day', own: false, usd: null }, 'The AI spend stop was reached. Clients get a holding line until the day or the month rolls over.'],
+    [null, 'The AI spend stop was reached. Clients get a holding line until the day or the month rolls over.'],
+  ]) {
+    const h = harness({ extra: { brain: { spendStop: () => stop } } });
+    h.notes.alert('brain_out', { code: 'budget' });
+    await h.notes.tick();
+    assert.ok(h.sent[0].includes(words), `${JSON.stringify(stop)}: ${h.sent[0]}`);
+  }
+  // A brain that throws is the env text, and another cause never asks.
+  const broken = harness({ extra: { brain: { spendStop: () => { throw new Error('x'); } } } });
+  broken.notes.alert('brain_out', { code: 'budget' });
+  await broken.notes.tick();
+  assert.match(broken.sent[0], /The AI spend stop was reached\./);
+  const quota = harness({ extra: { brain: { spendStop: () => ({ which: 'day', own: true, usd: 3 }) } } });
+  quota.notes.alert('brain_out', { code: 'quota' });
+  await quota.notes.tick();
+  assert.match(quota.sent[0], /OpenAI credit ran out/);
+});
+
+test('Part D fix round 2 (G5): an outage note for a spend stop keeps the stop it was queued with (the owner\'s limit or the ceiling, the amount, day or month), so a restart prints the same words', async () => {
+  const OWN = 'Your AI spend limit on the Team page ($3 per day) was reached';
+  const h = harness({ extra: { brain: { spendStop: () => ({ which: 'day', own: true, usd: 3 }) } } });
+  const lead = addLead(h);
+  h.autoIds.add(lead.lead_id);
+  assert.equal(h.notes.alert('brain_out', { code: 'budget' }).queued, true);
+  const hour = Math.floor(NOW / HOUR);
+  assert.deepEqual(h.row(`al:brain_out:${hour}`).meta.stop, { which: 'day', own: 1, usd: 3 }, 'stored when it is queued');
+  // A restart before it goes: the new process's brain holds no stop in memory.
+  const after = createOwnerNotes({ ...h.deps, brain: { spendStop: () => null } });
+  await after.tick();
+  assert.equal(h.sent.length, 1);
+  assert.ok(h.sent[0].includes(OWN), h.sent[0]);
+  assert.doesNotMatch(h.sent[0], /rolls over/);
+  // The next hour a chat the AI could not answer opens that hour's note (a hand-over): it carries the stop of the cause it says.
+  h.at(NOW + HOUR + MIN);
+  assert.equal(after.handover(lead, { kind: 'brain' }).queued, true);
+  assert.deepEqual(h.row(`al:brain_out:${hour + 1}`).meta.stop, { which: 'day', own: 1, usd: 3 });
+  await after.tick();
+  assert.equal(h.sent.length, 2);
+  assert.ok(h.sent[1].includes(OWN), h.sent[1]);
+  // The ceiling: stored as such, and its own words after a restart.
+  const env = harness({ extra: { brain: { spendStop: () => ({ which: 'month', own: false, usd: null }) } } });
+  env.notes.alert('brain_out', { code: 'budget' });
+  assert.deepEqual(env.row(`al:brain_out:${hour}`).meta.stop, { which: 'month', own: 0 });
+  await createOwnerNotes({ ...env.deps, brain: { spendStop: () => ({ which: 'day', own: true, usd: 9 }) } }).tick();
+  assert.match(env.sent[0], /The AI spend stop was reached\. Clients get a holding line until the day or the month rolls over\./);
+});
+
+test('Part D fix round 4 (J1): a stop alert under the old hourly key counts as its period\'s: one from today stops a new day-stop alert, one from this month a new month-stop alert', async () => {
+  /** A stop alert as the ledger stored it before the period keys: keyed by its hour, its meta without the stop. */
+  const legacy = (h, at, status = 'sent') => h.db.db.prepare(`INSERT INTO owner_notes (note_id, kind, lead_id, dedupe_key, due_ts, status, send_id, meta, created, updated)
+    VALUES (?, 'alert', NULL, ?, ?, ?, NULL, ?, ?, ?)`).run(`NOTE-legacy-${at}`, `al:brain_spend:stop:${Math.floor(at / HOUR)}`, at, status, JSON.stringify({ alert: 'brain_spend', level: 'stop' }), at, at);
+  const day = { level: 'stop', stop: 'day', period: '2026-11-29' };
+  const month = { level: 'stop', stop: 'month', period: '2026-11' };
+  // Today (NOW is 29 Nov 10:00 Riyadh): sent at 00:30, or still queued at 09:00.
+  for (const at of [NOW - 9.5 * HOUR, NOW - HOUR]) {
+    const h = harness();
+    legacy(h, at, at === NOW - HOUR ? 'queued' : 'sent');
+    assert.deepEqual(h.notes.alert('brain_spend', day), { queued: false, reason: 'duplicate' }, new Date(at).toISOString());
+    assert.equal(h.row('al:brain_spend:stop:day:2026-11-29'), null, 'no new row');
+  }
+  // Yesterday 23:30 Riyadh, or a row dropped while owner notes were off (it never went): a new alert.
+  for (const [at, status] of [[NOW - 10.5 * HOUR, 'sent'], [NOW - HOUR, 'dropped']]) {
+    const h = harness();
+    legacy(h, at, status);
+    assert.deepEqual(h.notes.alert('brain_spend', day), { queued: true }, `${new Date(at).toISOString()} ${status}`);
+  }
+  // This month (3 Nov): no new month alert; last month (31 Oct 23:30 Riyadh): one.
+  const nov = harness();
+  legacy(nov, Date.parse('2026-11-03T12:00:00+03:00'));
+  assert.deepEqual(nov.notes.alert('brain_spend', month), { queued: false, reason: 'duplicate' });
+  assert.equal(nov.row('al:brain_spend:stop:month:2026-11'), null);
+  const oct = harness();
+  legacy(oct, Date.parse('2026-10-31T23:30:00+03:00'));
+  assert.deepEqual(oct.notes.alert('brain_spend', month), { queued: true });
+  await oct.notes.tick();
+  assert.equal(oct.sent.length, 1, 'the month alert goes');
+});
+
+test('Part D fix round 4 (J2): the stop alert is keyed by the period the brain checked (meta.period), not by the ledger\'s clock', async () => {
+  const h = harness();
+  // Read after Riyadh midnight: the brain checked the 28th's stop.
+  assert.deepEqual(h.notes.alert('brain_spend', { level: 'stop', stop: 'day', period: '2026-11-28' }), { queued: true });
+  assert.ok(h.row('al:brain_spend:stop:day:2026-11-28'));
+  assert.deepEqual(h.notes.alert('brain_spend', { level: 'stop', stop: 'day', period: '2026-11-29' }), { queued: true }, 'today\'s still alerts');
+  // A period that is not one (junk): the ledger's own day.
+  const j = harness();
+  assert.deepEqual(j.notes.alert('brain_spend', { level: 'stop', stop: 'day', period: '28 Nov' }), { queued: true });
+  assert.ok(j.row('al:brain_spend:stop:day:2026-11-29'));
+  assert.deepEqual(j.notes.alert('brain_spend', { level: 'stop', stop: 'month', period: '2026-11-29' }), { queued: true });
+  assert.ok(j.row('al:brain_spend:stop:month:2026-11'));
+});
+
+test('Part D fix round 5: a supplied period that is no real date (2026-02-31) or month (2026-13) is the ledger\'s own day or month; a second alert that period is a duplicate', async () => {
+  const h = harness(); // NOW is 29 Nov 2026, Riyadh
+  assert.deepEqual(h.notes.alert('brain_spend', { level: 'stop', stop: 'day', period: '2026-02-31' }), { queued: true });
+  assert.equal(h.row('al:brain_spend:stop:day:2026-02-31'), null, 'never a key');
+  assert.ok(h.row('al:brain_spend:stop:day:2026-11-29'));
+  assert.deepEqual(h.notes.alert('brain_spend', { level: 'stop', stop: 'day', period: '2026-11-29' }), { queued: false, reason: 'duplicate' });
+  assert.deepEqual(h.notes.alert('brain_spend', { level: 'stop', stop: 'month', period: '2026-13' }), { queued: true });
+  assert.equal(h.row('al:brain_spend:stop:month:2026-13'), null, 'never a key');
+  assert.ok(h.row('al:brain_spend:stop:month:2026-11'));
+  assert.deepEqual(h.notes.alert('brain_spend', { level: 'stop', stop: 'month', period: '2026-11' }), { queued: false, reason: 'duplicate' });
+  // Real ones are kept as given: the 28th, and a leap day.
+  assert.deepEqual(h.notes.alert('brain_spend', { level: 'stop', stop: 'day', period: '2028-02-29' }), { queued: true });
+  assert.ok(h.row('al:brain_spend:stop:day:2028-02-29'));
+});

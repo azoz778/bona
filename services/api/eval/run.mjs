@@ -1460,8 +1460,10 @@ async function runCase({ kase, index, brainFor, db, now, ctx, state, write, meta
       turnContext: turnContextOf(kase, introduced), earlierReplies: [...earlier], deadlineMs: 40_000,
     });
     const ms = Date.now() - started;
-    // The request --max-usd refused was never sent: the turn ends there, and so does the candidate's run.
-    if (state.capReached && !res?.ok) res = { ok: false, code: 'max_usd' };
+    // The request --max-usd refused was never sent: the turn ends there, and so does the candidate's run. The brain's own
+    // stops are --max-usd too (brainCfg), and since Part D fix round 1 it refuses a request whose most could pass them
+    // before capFetch sees it (its most also counts the framing tokens): that `budget` is the same cap.
+    if (!res?.ok && (state.capReached || res?.code === 'budget')) res = { ok: false, code: 'max_usd' };
     const g = await gradeTurn({ kase, spec, res, language, clientTexts: said, earlierReplies: earlier, ctx, responses: state.responses });
     turns.push({ ms, g });
     noteForRead(read, meta.candidate, kase.id, ti, g);

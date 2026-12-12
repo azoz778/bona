@@ -898,6 +898,29 @@ test('POST /v1/events takes a text/plain event and answers an empty 204 with COR
   });
 });
 
+test('createApp wires the owner\'s ad-data switch into the fan-out: off closes the queued rows as switched_off, on does not', async () => {
+  const rowsOf = (app, id) => app.db.db.prepare('SELECT dest, status, last_error FROM fanout WHERE event_id = ? ORDER BY dest').all(id)
+    .map((r) => ({ ...r }));
+  for (const value of ['0', '1']) {
+    await withServer({}, async ({ call, app }) => {
+      if (value === '0') app.team.setSetting('ad_data_enabled', '0', { by: 'system' });
+      const ev = sampleEvent();
+      assert.equal((await postEvent(call, ev)).status, 204);
+      assert.deepEqual(app.db.dueFanout(Date.now() + 1000).map((f) => f.dest), ['meta', 'ga4', 'snap', 'tiktok'], 'queued either way');
+      await app.fanout.drainOnce();
+      const rows = rowsOf(app, ev.event_id);
+      assert.equal(rows.length, 4);
+      assert.deepEqual(app.db.fanoutCounts(), { pending: 0, sent: 0, failed: 0, skipped: 4 }, value);
+      if (value === '0') {
+        for (const r of rows) assert.deepEqual([r.status, r.last_error], ['skipped', 'switched_off'], r.dest);
+      } else {
+        // On by default: the rows go on to the usual checks (no credentials in this test), never switched_off.
+        for (const r of rows) assert.notEqual(r.last_error, 'switched_off', r.dest);
+      }
+    });
+  }
+});
+
 test('an event the taxonomy does not know, or that only the server may write, is 400 bad_event', async () => {
   await withServer({}, async ({ call, app }) => {
     const unknown = await postEvent(call, sampleEvent({ event: 'purchase' }));

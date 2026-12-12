@@ -59,10 +59,11 @@ Plus, in Phase 1:
   `inbox_replies`, `owner_notes`, `daily_summary`, `telegram_handoff`, `call_alert`, forms. One audit row; the page
   confirms it (no WhatsApp note: the owner pressed it). Turning back on = the single switches. A confirm page first.
   Phase 1 ships the bona-api keys only; Phases 2-3 add theirs to the list as they land.
-- **Who turned it off:** each row shows "Off — by you / by <team member> / by the system (AI errors) / by Stop
+- **Who turned it off:** each row shows "Off — by you / by <team member> / by the system (WhatsApp send failures) / by Stop
   everything, at HH:MM" from `settings.updated_by` + `updated`. The Dana breaker and the Reach auto-pause already write
   `'system'`; the writers stay as they are (Reach's own check reads exactly `'system'`), and the page words the reason
-  per switch (AI assistant: "after repeated AI errors").
+  per switch (AI assistant: "after 3 of its WhatsApp messages failed within 30 minutes": the breaker counts send
+  failures, never AI errors).
 - **"On, but does nothing" warnings**, computed on render: anything that sends while `sending_enabled` is off; AI
   features while `dana_enabled` is off; Reach while `owner_notes` is off (its list note is dropped, so it never sends but
   still pays for AI reads); Telegram on without env; a PC switch whose last mirror report is older than 5 min.

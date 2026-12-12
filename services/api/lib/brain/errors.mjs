@@ -44,6 +44,16 @@ export function codeFromThrown(err) {
   return err?.name === 'AbortError' || err?.name === 'TimeoutError' ? 'timeout' : 'down';
 }
 
+/** The connect errors that come before a single byte of the request went out: the name lookup, or a refused connection. */
+const NEVER_SENT = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN', 'UND_ERR_CONNECT_TIMEOUT']);
+/**
+ * True when a thrown fetch surely never reached the provider (Part D fix round 2): only these connect errors. Any other
+ * throw (our timeout, an abort, a reset, a TLS error) may come after the request went out, so its outcome is unknown.
+ */
+export function neverSent(err) {
+  return NEVER_SENT.has(err?.cause?.code) || NEVER_SENT.has(err?.code);
+}
+
 /**
  * The Responses API's `error.code` values of a 200 body with `status:'failed'` that put the fault on OpenAI's side,
  * and their code: `server_error` and `vector_store_timeout` are `down`, as a 5xx (the backup model, the outage

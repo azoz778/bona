@@ -696,3 +696,15 @@ test('T08-6 the owner\'s Unsure tab lists old out leads that wrote: the lead\'s 
   assert.doesNotMatch(none, /Marked Not a client, wrote again/);
   assert.match(none, /Nothing to decide/);
 });
+
+test('the thread\'s Dana row after Stop everything: a test chat says she does not answer here, until she is turned on again', () => {
+  const stopped = thread({ lead: { ...LEAD, dana_test: 1 }, danaEnabled: false, danaStopped: true, danaConfigured: true });
+  assert.match(stopped, /Dana is testing on this chat, but Stop everything turned her off everywhere, so she does not answer here until she is turned on again \(<a href="\/dashboard\/team">Team page<\/a>\)\./);
+  assert.doesNotMatch(stopped, /she answers here even while/);
+  assert.match(stopped, /Stop the Dana test here/, 'the test switch stays');
+  const staff = thread({ me: STAFF, lead: { ...LEAD, dana_test: 1 }, danaEnabled: false, danaStopped: true, danaConfigured: true });
+  assert.match(staff, /so she does not answer here until she is turned on again\./);
+  assert.doesNotMatch(staff, /href="\/dashboard\/team"/);
+  assert.match(thread({ danaEnabled: false, danaStopped: true, danaConfigured: true }), /Dana is off everywhere/);
+  assert.match(thread({ lead: { ...LEAD, dana_test: 1 }, danaEnabled: false, danaStopped: 'yes', danaConfigured: true }), /she answers here even while/, 'only a real true');
+});

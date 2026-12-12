@@ -452,7 +452,7 @@ export function createOwnerTest({
     try { out = n.summary({ test: true, ts: rec.ts }); } catch { out = { queued: false }; }
     if (out && out.queued === false) {
       reply(rec, out.reason === 'off'
-        ? `${COMMAND_HEADER}\nSummary: not sent (it goes only while test mode or live is ON).`
+        ? `${COMMAND_HEADER}\nSummary: not sent (it goes only while test mode or live is ON and the 08:00 summary switch on the Team page is on).`
         : `${COMMAND_HEADER}\nSummary: not sent.`);
     }
   }

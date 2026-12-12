@@ -369,7 +369,7 @@ function outboxStatus(row) {
 export function threadPage({
   me, lead, messages, gaps = [], outbox = [], users = [], sendId, seenTs, seenRev, sendingEnabled, canReply, repliesEnabled = false,
   draft = '', ok = null, error = null, now = Date.now(), hidden = 0, pulseToken = '',
-  danaEnabled = false, danaConfigured = false,
+  danaEnabled = false, danaStopped = false, danaConfigured = false,
 }) {
   const owner = me?.role === 'owner';
   const people = Array.isArray(users) ? users : [];
@@ -473,6 +473,9 @@ export function threadPage({
   const danaOff = Number(lead.dana_off) === 1;
   const danaTest = Number(lead.dana_test) === 1;
   const danaState = danaOff ? 'Dana is off for this chat.'
+    // Stop everything (Team page) binds a test too (lib/dana-wa.mjs), until she is turned on again.
+    : danaTest && danaEnabled !== true && danaStopped === true
+      ? `Dana is testing on this chat, but Stop everything turned her off everywhere, so she does not answer here until she is turned on again${owner ? ' (<a href="/dashboard/team">Team page</a>)' : ''}.`
     : danaTest ? 'Dana is testing on this chat: she answers here even while she is off everywhere (the usual hand-over rules still apply).'
       : danaEnabled === true ? (danaConfigured
         ? 'Dana answers this chat when nobody on the team has replied for 24 hours.'

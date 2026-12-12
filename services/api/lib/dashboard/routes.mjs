@@ -40,10 +40,11 @@ import { createStats, dayKey } from './stats.mjs';
 import { createAuth, parseCookies, CODE_TTL_MS } from './auth.mjs';
 import { createTiktokAccounts, AccountsError } from '../tiktok-accounts.mjs';
 import { tiktokAccountsPage, tiktokContinuePage, validateTiktokDraft } from './render-tiktok.mjs';
-import { teamPage } from './render-team.mjs';
+import { teamPage, controlWarnings, stopAllPage } from './render-team.mjs';
 import { inboxPage, unsurePage, threadPage, INBOX_OK } from './render-inbox.mjs';
 import { ASSETS } from './assets.mjs';
-import { TeamError, isExcludedLead } from '../team.mjs';
+import { TeamError, isExcludedLead, STOP_ALL_KEYS } from '../team.mjs';
+import { effectiveStops } from '../spend-limits.mjs';
 import { createOrMergeLead } from '../leads.mjs';
 import { normalisePhone } from '../phone.mjs';
 import { randomId } from '../store.mjs';
@@ -574,7 +575,8 @@ export function createDashboardRoutes({
   /**
    * Read and parse a write body. `drainFormTo` applies to a form body only (readBody's
    * `drainTo`); a JSON one over `maxBytes` is always left unread.
-   * @returns {{ ok: true, fields: object, form: boolean } | { ok: false, status: number, error: string, form?: boolean, drained?: boolean }}
+   * A form's `repeated`: the names it carries more than once (`fields` keeps the last; the AI spend limits refuse them).
+   * @returns {{ ok: true, fields: object, form: boolean, repeated?: Set<string> } | { ok: false, status: number, error: string, form?: boolean, drained?: boolean }}
    */
   async function fieldsOf(req, maxBytes = maxBodyBytes, { drainFormTo = 0 } = {}) {
     const ct = req.headers['content-type'];
@@ -587,7 +589,14 @@ export function createDashboardRoutes({
       if (err?.code === 'BODY_TOO_LARGE') return { ok: false, status: 413, error: 'payload_too_large', form, drained: err.drained === true };
       return { ok: false, status: 400, error: 'bad_request' };
     }
-    if (form) return { ok: true, form: true, fields: Object.fromEntries(new URLSearchParams(text)) };
+    if (form) {
+      const params = new URLSearchParams(text);
+      // The names a form sends more than once (one pass: a body is up to maxBodyBytes of names).
+      const seen = new Set();
+      const repeated = new Set();
+      for (const k of params.keys()) (seen.has(k) ? repeated : seen).add(k);
+      return { ok: true, form: true, fields: Object.fromEntries(params), repeated };
+    }
     try {
       const parsed = text.trim() ? JSON.parse(text) : {};
       if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed)) return { ok: false, status: 400, error: 'bad_request' };
@@ -941,6 +950,10 @@ export function createDashboardRoutes({
 
   function teamView({ res, url, me }) {
     if (me.role !== 'owner') return sendHtml(res, 403, messagePage({ title: 'Owners only', message: 'Only an owner can open the Team page.', me }));
+    // The Telegram hand-off is set up only when the running one (index.mjs `handoffTelegram`, lib/telegram-handoff.mjs)
+    // is both enabled (its env flag) and configured (the chat id and a well-formed token): a set flag with a bad token
+    // sends nothing, so it reads as not set up.
+    const telegramReady = Boolean(app?.handoffTelegram?.enabled && app?.handoffTelegram?.configured);
     return sendHtml(res, 200, teamPage({
       me,
       users: team.listUsers(),
@@ -948,6 +961,7 @@ export function createDashboardRoutes({
       sendingEnabled: team.sendingEnabled(),
       repliesEnabled: team.repliesEnabled(),
       danaEnabled: team.danaEnabled(),
+      danaStopped: danaStoppedByStopAll(),
       danaConfigured: Boolean(app?.dana?.configured),
       danaTests: inbox ? inbox.countDanaTests() : 0,
       // Bona Reach (old TK leads, lib/reach/): its switch, and whether the system paused it.
@@ -964,11 +978,34 @@ export function createDashboardRoutes({
       // The Bona controls (2026-12-11), read fail-closed like the go-live switches.
       controls: Object.fromEntries(CONTROL_SWITCHES.map((k) => [k, team.isOn(k)])),
       // The Telegram hand-off needs its env too (lib/telegram-handoff.mjs); the page says when it is missing.
-      telegramReady: cfg?.env?.BONA_TELEGRAM_HANDOFFS === '1',
+      telegramReady,
+      // Who last changed each switch (a person, the system, or Stop everything): a line under each one.
+      who: Object.fromEntries(SWITCHES.map((k) => [k, team.changedBy(k)])),
+      // Switches that are on but cannot act (Reach without Notes or the assistant, and the like): a box at the top.
+      warnings: controlWarnings({
+        sending: team.sendingEnabled(), notes: team.isOn('owner_notes'), dana: team.danaEnabled(), reach: team.reachEnabled(),
+        summary: team.isOn('daily_summary'), ownInbox: team.isOn('own_inbox'), ownerAsClient: team.isOn('owner_as_client'),
+        telegramOn: team.isOn('telegram_handoff'), telegramReady,
+      }),
       ops: opsCounts(),
+      // The AI spend limits (lib/spend-limits.mjs): the stops in force, the env ceilings, the owner's values, and what the
+      // AI has spent today and this month (brain.ops(), null when it cannot be read), so the owner sees what a number means.
+      // `webChatBrain`: the website chat runs on the AI (BONA_WEB_CHAT_BRAIN=1); else on Retell, which the limits do not cover.
+      limits: { ...effectiveStops({ cfg, team }), ...aiSpent(), webChatBrain: cfg.webChatBrain === true },
       ok: url.searchParams.get('ok'),
       error: url.searchParams.get('error'),
     }));
+  }
+
+  /** What the AI has spent (the brain's restart-safe counters, USD), or null for a part that cannot be read. */
+  function aiSpent() {
+    const usd = (v) => (typeof v === 'number' && Number.isFinite(v) && v >= 0 ? v : null);
+    try {
+      const o = app?.brain?.ops?.();
+      return { spentToday: usd(o?.usdToday), spentMonth: usd(o?.usdMonth) };
+    } catch {
+      return { spentToday: null, spentMonth: null };
+    }
   }
 
   async function tiktokCallback({ req, res, url }) {
@@ -1321,6 +1358,70 @@ export function createDashboardRoutes({
     return answered;
   }
 
+  /**
+   * The AI spend limits (2026-12-11 design §3, lib/spend-limits.mjs): owner only (OWNER_WRITES), behind the same origin
+   * check and marker as every write. One limit per post: '' (= the server's env ceiling) or whole USD written the one way,
+   * from 0 up to that ceiling, so a limit can only lower the AI's spend. Only an exactly empty value clears it. Anything
+   * else (no key or both, the key twice in a form, a value that is not text, spaces alone, a sign, a fraction, a leading
+   * zero, an exponent, above the ceiling) is refused as bad_limit and writes nothing (fix round 1, Codex HIGH).
+   * Audited as `limit` with the key and the value. Never through /v1/admin/settings: the keys are not in SWITCHES.
+   */
+  const LIMIT_CEILING = { brain_day_stop_usd: 'dayCeiling', brain_month_stop_usd: 'monthCeiling' };
+  function saveLimit(ctx) {
+    const { fields, me, repeated, form } = ctx;
+    return teamWrite(ctx, () => {
+      // Only the Team page's form (fix round 2, Codex r2): JSON.parse keeps the last of a repeated key, so a JSON body could
+      // send a 0 and an empty one and clear the 0 unseen. The page never posts JSON.
+      if (!form) throw new TeamError('bad_limit');
+      const keys = Object.keys(LIMIT_CEILING).filter((k) => Object.hasOwn(fields, k));
+      if (keys.length !== 1) throw new TeamError('bad_limit');
+      const [key] = keys;
+      // Not text (a JSON number, null, a list) is refused, never read as '' (which would clear the limit); so is a form
+      // that carries it twice (a 0 and an empty one: which one was meant?).
+      if (typeof fields[key] !== 'string' || repeated?.has(key)) throw new TeamError('bad_limit');
+      // Spaces around a number are dropped; spaces alone are no number, and never clear the limit.
+      const value = fields[key] === '' ? '' : fields[key].trim();
+      const ceiling = effectiveStops({ cfg, team })[LIMIT_CEILING[key]];
+      if (fields[key] !== '' && (!/^(?:0|[1-9]\d{0,5})$/.test(value) || Number(value) > ceiling)) throw new TeamError('bad_limit');
+      team.setSetting(key, value, { by: me.user_id });
+      audit?.record({ userId: me.user_id, action: 'limit', target: key, meta: { value } });
+    }, 'limit');
+  }
+
+  /** Stop everything turned the assistant off (lib/dana-wa.mjs then answers no chat, a test chat included). */
+  const danaStoppedByStopAll = () => !team.danaEnabled() && team.changedBy('dana_enabled')?.by === 'stop-all';
+
+  /**
+   * Stop everything's confirm page (2026-12-11 design §3): owner only, like the Team page. It only reads: the switches
+   * on the list that are on now, and the chats under test it would stop.
+   */
+  function stopAllView({ res, me }) {
+    if (me.role !== 'owner') return sendHtml(res, 403, messagePage({ title: 'Owners only', message: 'Only an owner can stop everything.', me }));
+    // The chats under test answer while the assistant is off by hand, not after the breaker or an earlier stop.
+    const by = team.changedBy('dana_enabled')?.by;
+    const testsAnswer = !team.danaEnabled() && by !== 'system' && by !== 'stop-all';
+    return sendHtml(res, 200, stopAllPage({ me, on: STOP_ALL_KEYS.filter((k) => team.isOn(k)), tests: testsAnswer && inbox ? inbox.countDanaTests() : 0 }));
+  }
+
+  /**
+   * Stop everything (2026-12-11 design §3): owner only (OWNER_WRITES), behind the same origin check and marker as every
+   * write, and only with the confirm page's `confirm=stop`; any other answer writes nothing. team.stopAll turns the
+   * switches off in one transaction, then one audit row names them. Each switch it wrote is told like a Team-page flip
+   * (the assistant already off by hand too: its stop-all mark now holds the chats under test), after the commit and its
+   * audit: a hook that throws is logged by callHook and neither undoes the stop nor keeps the next key's hook from running.
+   */
+  function stopAllPost(ctx) {
+    const { fields, me } = ctx;
+    let off = [];
+    const answered = teamWrite(ctx, () => {
+      if (asText(fields.confirm) !== 'stop') throw new TeamError('stop_not_confirmed');
+      off = team.stopAll({ by: me.user_id });
+      audit?.record({ userId: me.user_id, action: 'stop_all', target: 'switches', meta: { off } });
+    }, 'stopped');
+    for (const key of off) callHook('onSettingChanged', key, onSettingChanged, undefined, [key, '0']);
+    return answered;
+  }
+
   /* -------------------- the Bona inbox -------------------- */
   //
   // Phase 2 of the 2026-09-27 design (§4). Three rules hold on every route here; the
@@ -1489,6 +1590,7 @@ export function createDashboardRoutes({
       canReply: replyJidFor(lead) !== null,
       repliesEnabled: team.repliesEnabled(),
       danaEnabled: team.danaEnabled(),
+      danaStopped: danaStoppedByStopAll(),
       danaConfigured: Boolean(app?.dana?.configured),
       draft,
       ok: inboxOk(ok),
@@ -1967,7 +2069,7 @@ export function createDashboardRoutes({
   const OWNER_INBOX_WRITES = new Set(['move', 'out']);
   /** The owner's decisions on a real-estate chat to check (D17): his alone. */
   const ADMIN_CANDIDATE = /^\/v1\/admin\/inbox\/candidates\/([A-Za-z0-9_-]{1,64})\/(move|dismiss)$/;
-  const OWNER_WRITES = new Set(['/v1/admin/team', '/v1/admin/never', '/v1/admin/never/remove', '/v1/admin/settings', '/v1/admin/inbox/add']);
+  const OWNER_WRITES = new Set(['/v1/admin/team', '/v1/admin/never', '/v1/admin/never/remove', '/v1/admin/settings', '/v1/admin/stop-all', '/v1/admin/limits', '/v1/admin/inbox/add']);
   /** A member's own device's alerts (P3-5): anyone on the team, their own subscriptions only. */
   const PUSH_WRITES = new Set(['/v1/admin/push/subscribe', '/v1/admin/push/unsubscribe']);
 
@@ -2035,6 +2137,7 @@ export function createDashboardRoutes({
       return sendHtml(res, 200, tiktokAccountsPage({ me, state: accounts.status(), error: url.searchParams.get('error'), ok: url.searchParams.get('ok') }));
     }
     if (p === '/dashboard/team') return teamView({ res, url, me });
+    if (p === '/dashboard/team/stop-all') return stopAllView({ res, me });
     if (p === '/dashboard/inbox') return inboxList({ res, url, me });
     return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'There is no such page.', me }));
   }
@@ -2104,7 +2207,7 @@ export function createDashboardRoutes({
       return sendJson(res, 403, { error: 'owner_only' });
     }
 
-    const ctx = { res, fields: parsed.fields, form: parsed.form, me };
+    const ctx = { res, fields: parsed.fields, form: parsed.form, repeated: parsed.repeated ?? null, me };
     if (tiktokMatch) return tiktokWrite({ ...ctx, req, me: withUnread(me) }, tiktokMatch[1]);
     if (writes === 'push') return pushWrite({ ...ctx, req }, p);
     if (writes === 'inbox') {
@@ -2129,6 +2232,8 @@ export function createDashboardRoutes({
     if (p === '/v1/admin/never') return neverWrite(ctx, false);
     if (p === '/v1/admin/never/remove') return neverWrite(ctx, true);
     if (p === '/v1/admin/settings') return saveSetting(ctx);
+    if (p === '/v1/admin/stop-all') return stopAllPost(ctx);
+    if (p === '/v1/admin/limits') return saveLimit(ctx);
     return sendJson(res, 404, { error: 'not_found' });
   }
 

@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { openDb, SCHEMA_VERSION } from '../lib/db.mjs';
-import { createTeam, SETTINGS_DEFAULTS, SETTINGS_ALLOWED, TeamError, isTeamLid, learnTeamLid, isExcludedLead } from '../lib/team.mjs';
+import { createTeam, SETTINGS_DEFAULTS, SETTINGS_ALLOWED, SWITCH_KEYS, STOP_ALL_KEYS, TeamError, isTeamLid, learnTeamLid, isExcludedLead } from '../lib/team.mjs';
 import { createAudit, AUDIT_ACTIONS } from '../lib/audit.mjs';
 import { jidsOf } from '../lib/wa-poller.mjs';
 
@@ -906,4 +906,101 @@ test("the test override: while the test is active, only BONA_OWNER_JID's digits 
   assert.equal(plain.isExcludedPhone('966500000010'), true);
   assert.equal(isExcludedLead(plain, s, lead({ wa_lid: '100000000000010@lid' })), true);
   s.close();
+});
+
+test('changedBy says who last wrote a switch: a person, the system, or Stop everything', () => {
+  const { s, team } = teamHarness();
+  const owner = team.ensureOwner({ phone: '0500000010', name: 'Abdulaziz' });
+  assert.equal(team.changedBy('web_chat_enabled'), null, 'never written');
+  team.setSetting('web_chat_enabled', '0', { by: owner.user_id });
+  assert.deepEqual({ ...team.changedBy('web_chat_enabled'), at: 0 }, { by: 'person', name: 'Abdulaziz', at: 0 });
+  assert.equal(team.changedBy('web_chat_enabled').at, NOW);
+  team.setSetting('dana_enabled', '0', { by: 'system' });
+  assert.equal(team.changedBy('dana_enabled').by, 'system');
+  team.setSetting('reach_enabled', '0', { by: `stop-all:${owner.user_id}` });
+  assert.deepEqual([team.changedBy('reach_enabled').by, team.changedBy('reach_enabled').name], ['stop-all', 'Abdulaziz']);
+  team.setSetting('daily_summary', '0', { by: 'gone-user' });
+  assert.deepEqual([team.changedBy('daily_summary').by, team.changedBy('daily_summary').name], ['person', null]);
+  // A write that names nobody (no `by`) is not said to be a person's.
+  team.setSetting('own_inbox', '1');
+  assert.deepEqual([team.changedBy('own_inbox').by, team.changedBy('own_inbox').name], ['unknown', null]);
+  s.close();
+});
+
+test('stopAll turns every automatic switch off in one go, by stop-all:<user>, and leaves the rest', () => {
+  const { s, team } = teamHarness();
+  const owner = team.ensureOwner({ phone: '0500000010', name: 'Abdulaziz' });
+  for (const k of ['dana_enabled', 'reach_enabled', 'web_chat_enabled', 'ad_data_enabled', 'owner_notes', 'sending_enabled', 'daily_summary']) team.setSetting(k, '1', { by: owner.user_id });
+  team.setSetting('calendar_booking', '0', { by: owner.user_id });
+  const off = team.stopAll({ by: owner.user_id });
+  assert.deepEqual(off.sort(), ['ad_data_enabled', 'dana_enabled', 'reach_enabled', 'web_chat_enabled']);
+  for (const k of off) assert.equal(team.getSetting(k), '0', k);
+  for (const k of ['owner_notes', 'sending_enabled', 'daily_summary', 'inbox_replies']) assert.equal(team.getSetting(k), k === 'inbox_replies' ? '0' : '1', `${k} kept`);
+  assert.equal(team.changedBy('dana_enabled').by, 'stop-all');
+  assert.notEqual(team.changedBy('calendar_booking').by, 'stop-all', 'an already-off switch is not rewritten');
+  assert.deepEqual(team.stopAll({ by: owner.user_id }), [], 'a second press changes nothing');
+  assert.throws(() => team.stopAll({ by: '' }), /bad_user/);
+  for (const k of STOP_ALL_KEYS) assert.ok(SETTINGS_ALLOWED[k] === SETTINGS_ALLOWED.dana_enabled, `${k} is a switch`);
+  s.close();
+});
+
+test('stopAll is all or nothing, and leaves a system pause as the system wrote it', () => {
+  const { s, team, tick } = teamHarness();
+  const owner = team.ensureOwner({ phone: '0500000010', name: 'Abdulaziz' });
+  for (const k of ['dana_enabled', 'reach_enabled', 'web_chat_enabled']) team.setSetting(k, '1', { by: owner.user_id });
+  // A write the database refuses part-way (the website chat comes after the assistant and Reach): nothing stays.
+  s.db.exec("CREATE TRIGGER no_web_chat BEFORE UPDATE ON settings WHEN NEW.key = 'web_chat_enabled' BEGIN SELECT RAISE(ABORT, 'refused'); END");
+  assert.throws(() => team.stopAll({ by: owner.user_id }), /refused/);
+  for (const k of ['dana_enabled', 'reach_enabled', 'web_chat_enabled']) assert.equal(team.getSetting(k), '1', `${k} rolled back`);
+  assert.equal(team.changedBy('dana_enabled').by, 'person');
+  s.db.exec('DROP TRIGGER no_web_chat');
+  // Reach paused by the system and the assistant's breaker are already off: their 'system' mark and stamp stay.
+  team.setSetting('reach_enabled', '0', { by: 'system' });
+  team.setSetting('dana_enabled', '0', { by: 'system' });
+  const stamp = team.reachStamp();
+  tick(60_000);
+  assert.deepEqual(team.stopAll({ by: owner.user_id }), ['web_chat_enabled', 'ad_data_enabled'], 'ad data ships on');
+  assert.equal(team.reachPausedBySystem(), true);
+  assert.equal(team.reachStamp(), stamp);
+  assert.equal(team.changedBy('dana_enabled').by, 'system');
+  // Reach on when it is pressed: off by Stop everything, not the system's pause, and its stamp moves.
+  team.setSetting('reach_enabled', '1', { by: owner.user_id });
+  tick(60_000);
+  const before = team.reachStamp();
+  tick(60_000);
+  assert.deepEqual(team.stopAll({ by: owner.user_id }), ['reach_enabled']);
+  assert.equal(team.reachPausedBySystem(), false);
+  assert.notEqual(team.reachStamp(), before);
+  assert.equal(team.changedBy('reach_enabled').by, 'stop-all');
+  s.close();
+});
+
+test('stopAll marks the assistant stopped when it is already off by a person (or never set), since chats under test still answer then', () => {
+  const { s, team } = teamHarness();
+  const owner = team.ensureOwner({ phone: '0500000010', name: 'Abdulaziz' });
+  team.setSetting('web_chat_enabled', '0', { by: owner.user_id });
+  team.setSetting('ad_data_enabled', '0', { by: owner.user_id });
+  assert.deepEqual(team.stopAll({ by: owner.user_id }), ['dana_enabled'], 'never written: the mark goes on');
+  assert.deepEqual([team.getSetting('dana_enabled'), team.changedBy('dana_enabled').by], ['0', 'stop-all']);
+  assert.deepEqual(team.stopAll({ by: owner.user_id }), [], 'already stopped: not rewritten');
+  team.setSetting('dana_enabled', '0', { by: owner.user_id });
+  assert.deepEqual(team.stopAll({ by: owner.user_id }), ['dana_enabled'], "the owner's own off: the mark goes on");
+  team.setSetting('dana_enabled', '0', { by: 'system' });
+  assert.deepEqual(team.stopAll({ by: owner.user_id }), [], "the breaker's mark stays");
+  assert.equal(team.changedBy('dana_enabled').by, 'system');
+  team.setSetting('calendar_booking', '0', { by: owner.user_id });
+  team.stopAll({ by: owner.user_id });
+  assert.equal(team.changedBy('calendar_booking').by, 'person', 'only the assistant gets the mark while off');
+  s.close();
+});
+
+test('the AI spend limits are whole dollars or empty (= the server ceiling)', () => {
+  for (const key of ['brain_day_stop_usd', 'brain_month_stop_usd']) {
+    assert.equal(SETTINGS_DEFAULTS[key], '');
+    for (const ok of ['', '0', '7', '300', '999999']) assert.ok(SETTINGS_ALLOWED[key].test(ok), `${key} ${ok}`);
+    for (const bad of ['-1', '07', '1.5', '1e3', '1000000', ' 5', '5 ', '5\n', 'abc']) assert.ok(!SETTINGS_ALLOWED[key].test(bad), `${key} ${bad}`);
+    // Not a switch: never postable to /v1/admin/settings, and Stop everything leaves it as it is.
+    assert.ok(!SWITCH_KEYS.includes(key), `${key} is no switch`);
+    assert.ok(!STOP_ALL_KEYS.includes(key), `${key} is not Stop everything's`);
+  }
 });

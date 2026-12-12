@@ -373,7 +373,8 @@ test('#dana status: every switch and an "AI: …" line from brain.health(); #dan
   assert.deepEqual(h.notes.commands, [], 'the summary is the reply');
   h.notes.summary = () => ({ queued: false, reason: 'off' });
   assert.equal(h.send('#dana summary'), true);
-  assert.ok(h.notes.commands[0].text.includes('Summary: not sent'), 'a summary that cannot go says so');
+  assert.ok(h.notes.commands[0].text.includes('Summary: not sent (it goes only while test mode or live is ON and the 08:00 summary switch on the Team page is on).'),
+    'a summary that cannot go says so, and names every switch that gates it');
   h.s.close();
   const bare = harness({ withSummary: false });
   assert.equal(bare.send('#dana summary'), true);

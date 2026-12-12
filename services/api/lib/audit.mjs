@@ -17,7 +17,7 @@ import { newId } from './db.mjs';
 export const AUDIT_ACTIONS = [
   'login', 'logout', 'code_request',
   'team_add', 'team_deactivate', 'team_reactivate', 'team_role',
-  'never_add', 'never_remove', 'setting',
+  'never_add', 'never_remove', 'setting', 'stop_all', 'limit',
   'stage', 'note', 'lead_task',
   'reply_sent', 'inbox_move', 'inbox_out', 'inbox_add', 'handler', 'dana_chat',
 ];

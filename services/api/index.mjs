@@ -32,7 +32,7 @@ import { previousEnquiry, saveEnquiryReceipt, recoverPendingNotifications } from
 import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
-import { loadConfig, redacted, BRAIN_DEFAULTS, siteNumbers } from './lib/config.mjs';
+import { loadConfig, redacted, siteNumbers } from './lib/config.mjs';
 import { normalisePhone } from './lib/phone.mjs';
 import { corsHeaders, isAllowedOrigin } from './lib/cors.mjs';
 import { isLegacyHost, legacyRedirectUrl } from './lib/legacy.mjs';
@@ -78,6 +78,7 @@ import { createWaLink } from './lib/wa-link.mjs';
 import { createPacing } from './lib/pacing.mjs';
 import { createPushPolicy } from './lib/push-policy.mjs';
 import { createDanaCommit } from './lib/dana-commit.mjs';
+import { effectiveStops } from './lib/spend-limits.mjs';
 import { createMail } from './lib/mail/index.mjs';
 import { createBrain } from './lib/brain.mjs';
 import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
@@ -98,7 +99,8 @@ const GREETING = {
  */
 const WEB_TURN_MS = 25_000;
 /**
- * The website's share of the brain's $ stops (BONA_BRAIN_DAY_STOP_USD / _MONTH_STOP_USD, shared with WhatsApp): at half
+ * The website's share of the brain's $ stops (BONA_BRAIN_DAY_STOP_USD / _MONTH_STOP_USD, or the owner's lower limits from
+ * the Team page, lib/spend-limits.mjs; shared with WhatsApp): at half
  * of either the website refuses new turns (503, the widget's offline card), so an anonymous caller can never use up
  * the money WhatsApp clients need. The brain checks every paid request of a website turn against it too (`spendShare`):
  * each website request is in the spend counters at its most before it is sent, for good (never given back; owner,
@@ -1484,8 +1486,8 @@ export function createApp(options = {}) {
     try { o = brain.ops?.() ?? {}; } catch { o = {}; }
     const day = Number(o?.usdToday);
     const month = Number(o?.usdMonth);
-    const dayStop = cfg.brainDayStopUsd ?? BRAIN_DEFAULTS.dayStopUsd;
-    const monthStop = cfg.brainMonthStopUsd ?? BRAIN_DEFAULTS.monthStopUsd;
+    // The brain's own stops (lib/spend-limits.mjs: the owner's lower limits, never above the env ceiling), read now.
+    const { dayStop, monthStop } = effectiveStops({ cfg, team });
     const which = Number.isFinite(day) && day >= dayStop * WEB_SPEND_SHARE ? 'day'
       : Number.isFinite(month) && month >= monthStop * WEB_SPEND_SHARE ? 'month' : null;
     if (which) {

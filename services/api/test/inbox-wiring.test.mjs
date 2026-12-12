@@ -1296,8 +1296,9 @@ test('T14 wiring: the brain\'s own alerts reach notes.alert exactly as the brain
     const { h, sink } = wired({ openai: [OK], config: { brainMonthAlertUsd: 1000, ...config } });
     try {
       assert.deepEqual(await h.app.brain.turn(turnArgs('LEAD-20261203-brain003')), { ok: false, code: 'budget' });
-      assert.deepEqual(sink, [['brain_spend', { level: 'stop', stop }]], `the ${stop} stop, meta.stop included`);
-      assert.match(h.notes("kind = 'alert'")[0].dedupe_key, /^al:brain_spend:stop:\d+$/);
+      assert.deepEqual(sink, [['brain_spend', { level: 'stop', stop, period: stop === 'day' ? '2026-12-03' : '2026-12' }]], `the ${stop} stop, meta.stop and its period included`);
+      // Keyed by its stop period (Part D fix round 3): the Riyadh day for the day stop, the Riyadh month for the month stop.
+      assert.match(h.notes("kind = 'alert'")[0].dedupe_key, stop === 'day' ? /^al:brain_spend:stop:day:\d{4}-\d{2}-\d{2}$/ : /^al:brain_spend:stop:month:\d{4}-\d{2}$/);
     } finally {
       await h.close();
     }

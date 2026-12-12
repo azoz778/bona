@@ -1025,6 +1025,7 @@ test('every Team write is refused to a staff member and changes nothing', async 
       ['/v1/admin/never', { phone: '0511111111', note: 'x' }],
       ['/v1/admin/never/remove', { phone: '0511111111' }],
       ['/v1/admin/settings', { sending_enabled: beforeSetting === '1' ? '0' : '1' }],
+      ['/v1/admin/stop-all', { confirm: 'stop' }],
     ];
     for (const [p, fields] of writes) {
       const res = await postForm(p, { _dash: '1', ...fields }, { cookie: staff });
@@ -1035,6 +1036,7 @@ test('every Team write is refused to a staff member and changes nothing', async 
     assert.equal(JSON.stringify(team.listUsers()), beforeUsers);
     assert.equal(JSON.stringify(team.listNever()), beforeNever);
     assert.equal(team.getSetting('sending_enabled'), beforeSetting);
+    assert.equal(team.getSetting('ad_data_enabled'), '1', 'Stop everything refused too');
     assert.equal(audit.recent(500).length, auditBefore);
     assert.ok(db, 'store still open');
   });
@@ -1267,6 +1269,7 @@ test('every Team write is refused to a staff member over JSON with the header ma
       ['/v1/admin/never', { phone: '0511111111', note: 'x' }],
       ['/v1/admin/never/remove', { phone: '0511111111' }],
       ['/v1/admin/settings', { sending_enabled: beforeSetting === '1' ? '0' : '1' }],
+      ['/v1/admin/stop-all', { confirm: 'stop' }],
     ];
     for (const [p, fields] of writes) {
       const res = await fetch(`${base}${p}`, {
@@ -1280,6 +1283,7 @@ test('every Team write is refused to a staff member over JSON with the header ma
     assert.equal(JSON.stringify(team.listUsers()), beforeUsers);
     assert.equal(JSON.stringify(team.listNever()), beforeNever);
     assert.equal(team.getSetting('sending_enabled'), beforeSetting);
+    assert.equal(team.getSetting('ad_data_enabled'), '1', 'Stop everything refused too');
     assert.equal(audit.recent(500).length, auditBefore);
   });
 });
@@ -1560,6 +1564,61 @@ test('the Bona controls: owner-only, flipped and audited from the Team page', as
   });
 });
 
+test('the Team page says who last changed a switch: the owner by name, the system for the AI assistant', async () => {
+  await withTeamRoutes(async ({ team, postForm, login, get }) => {
+    const cookie = await login(OWNER_PHONE);
+    const before = await (await get('/dashboard/team', { cookie })).text();
+    assert.doesNotMatch(before, /Last changed by|turned the AI assistant off/, 'nothing written yet: no line');
+    await postForm('/v1/admin/settings', { _dash: '1', web_chat_enabled: '0' }, { cookie });
+    team.setSetting('dana_enabled', '0', { by: 'system' });
+    const html = await (await get('/dashboard/team', { cookie })).text();
+    assert.match(html, /Last changed by Abdulaziz, \d{4}-\d{2}-\d{2} \d{2}:\d{2} Riyadh time\./);
+    assert.match(html, /The system turned the AI assistant off after 3 of its WhatsApp messages failed within 30 minutes, /);
+  });
+});
+
+test('the Team page warns about a switch that is on but cannot act, and is quiet once each one can', async () => {
+  await withTeamRoutes(async ({ team, login, get }) => {
+    const cookie = await login(OWNER_PHONE);
+    const page = async () => (await get('/dashboard/team', { cookie })).text();
+    team.setSetting('reach_enabled', '1');
+    team.setSetting('owner_notes', '0');
+    const html = await page();
+    assert.match(html, /<b>Check these<\/b>/);
+    assert.match(html, /Bona Reach is on but Notes is off/);
+    assert.match(html, /Bona Reach is on but the AI assistant is off: Reach turns itself off at its next send\./);
+    assert.match(html, /The daily summary is on but runs only while/);
+    team.setSetting('owner_notes', '1');
+    team.setSetting('dana_enabled', '1');
+    team.setSetting('own_inbox', '1');
+    assert.doesNotMatch(await page(), /Check these/);
+  });
+});
+
+test('the Telegram hand-off reads as set up only when the running hand-off is both enabled and configured', async () => {
+  const cfg = { publicApi: 'https://bona-api.azoz.uk', dashCookieDays: 30, maxBodyBytes: 16 * 1024, env: { BONA_TELEGRAM_HANDOFFS: '1' } };
+  const page = async ({ team, login, get }) => {
+    team.setSetting('telegram_handoff', '1');
+    const cookie = await login(OWNER_PHONE);
+    return (await get('/dashboard/team', { cookie })).text();
+  };
+  // The flag is set but the token is bad: not set up, and the warning says so.
+  await withTeamRoutes(async (h) => {
+    const html = await page(h);
+    assert.match(html, /not set up on the server yet/);
+    assert.match(html, /The Telegram hand-off is on but not set up on the server/);
+  }, { cfg, app: { handoffTelegram: { enabled: true, configured: false } } });
+  // No running hand-off at all: not set up either.
+  await withTeamRoutes(async (h) => {
+    assert.match(await page(h), /not set up on the server yet/);
+  }, { cfg });
+  // Enabled and configured: no note, no warning.
+  await withTeamRoutes(async (h) => {
+    const html = await page(h);
+    assert.doesNotMatch(html, /not set up on the server/);
+  }, { app: { handoffTelegram: { enabled: true, configured: true } } });
+});
+
 test('the Bona Reach switch: owner-only, flipped and audited from the Team page, a stale page changes nothing, a system pause shown', async () => {
   const calls = [];
   await withTeamRoutes(async ({ db, team, audit, owner, postForm, login, get }) => {
@@ -1636,6 +1695,245 @@ test('the Bona Reach switch: owner-only, flipped and audited from the Team page,
     await settle();
     assert.deepEqual(calls, [['reach_enabled', '1'], ['reach_enabled', '1'], ['reach_enabled', '0']], 'the hook hears real changes only');
   }, { onSettingChanged: (key, value) => { calls.push([key, value]); } });
+});
+
+test('Stop everything: owner-only confirm page, one post turns the automatic switches off, audited once', async () => {
+  await withTeamRoutes(async ({ team, audit, owner, postForm, login, get }) => {
+    for (const k of ['dana_enabled', 'reach_enabled', 'web_chat_enabled']) team.setSetting(k, '1', { by: owner.user_id });
+    const staff = await login('0500000001');
+    assert.equal((await get('/dashboard/team/stop-all', { cookie: staff })).status, 403);
+    assert.equal((await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie: staff })).status, 403);
+    assert.equal(team.getSetting('dana_enabled'), '1');
+    const cookie = await login(OWNER_PHONE);
+    const page = await (await get('/dashboard/team/stop-all', { cookie })).text();
+    assert.match(page, /Stop everything\?/);
+    assert.match(page, /The AI assistant on WhatsApp/);
+    assert.match(page, /name="confirm" value="stop"/);
+    const noConfirm = await postForm('/v1/admin/stop-all', { _dash: '1' }, { cookie });
+    assert.equal(noConfirm.headers.get('location'), '/dashboard/team?error=stop_not_confirmed');
+    assert.equal(team.getSetting('dana_enabled'), '1');
+    const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
+    assert.equal(res.headers.get('location'), '/dashboard/team?ok=stopped');
+    for (const k of ['dana_enabled', 'reach_enabled', 'web_chat_enabled']) assert.equal(team.getSetting(k), '0', k);
+    const row = audit.recent(1)[0];
+    assert.equal(row.action, 'stop_all');
+    // Lead data to ad platforms ships on ('1'), so it is on the list too.
+    assert.deepEqual(row.meta.off.slice().sort(), ['ad_data_enabled', 'dana_enabled', 'reach_enabled', 'web_chat_enabled']);
+    assert.match(await (await get('/dashboard/team?ok=stopped', { cookie })).text(), /Every switch on the Stop everything list is off/);
+  });
+});
+
+test('Stop everything: the confirm page writes nothing, the post needs the marker, our origin and confirm=stop, and each change is told after the commit even when one hook throws', async () => {
+  const calls = [];
+  await withTeamRoutes(async ({ team, audit, owner, postForm, login, get, base, logs }) => {
+    for (const k of ['dana_enabled', 'reach_enabled', 'web_chat_enabled']) team.setSetting(k, '1', { by: owner.user_id });
+    const states = () => ['dana_enabled', 'reach_enabled', 'web_chat_enabled', 'ad_data_enabled'].map((k) => team.getSetting(k)).join('');
+    const cookie = await login(OWNER_PHONE);
+    const audits = audit.recent(500).length;
+    for (let i = 0; i < 2; i += 1) assert.equal((await get('/dashboard/team/stop-all', { cookie })).status, 200);
+    assert.equal(states(), '1111', 'opening the confirm page changes nothing');
+    assert.equal(audit.recent(500).length, audits, 'and audits nothing');
+    // No marker, a foreign page, or any answer but `stop`: refused, nothing written.
+    assert.equal((await postForm('/v1/admin/stop-all', { confirm: 'stop' }, { cookie })).status, 403);
+    const foreign = await fetch(`${base}/v1/admin/stop-all`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie, Origin: 'https://evil.example' },
+      body: new URLSearchParams({ _dash: '1', confirm: 'stop' }).toString(),
+    });
+    assert.equal(foreign.status, 403);
+    for (const confirm of ['STOP', 'yes', '1', '']) {
+      const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm }, { cookie });
+      assert.equal(res.headers.get('location'), '/dashboard/team?error=stop_not_confirmed', confirm);
+    }
+    assert.equal(states(), '1111');
+    assert.equal(audit.recent(500).length, audits, 'a refused post writes no audit row');
+    assert.equal(calls.length, 0);
+    assert.match(await (await get('/dashboard/team?error=stop_not_confirmed', { cookie })).text(), /Nothing was stopped/);
+
+    const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
+    assert.equal(res.headers.get('location'), '/dashboard/team?ok=stopped');
+    assert.equal(states(), '0000', 'a hook that throws undoes nothing');
+    await settle();
+    assert.deepEqual(calls, [['dana_enabled', '0'], ['reach_enabled', '0'], ['web_chat_enabled', '0'], ['ad_data_enabled', '0']], 'every key is told, the one after the throw too');
+    assert.ok(logs.some((l) => l.evt === 'dash.hook_failed' && l.target === 'reach_enabled'));
+    assert.equal(audit.recent(500).length, audits + 1, 'one audit row for the press');
+    assert.equal(team.changedBy('web_chat_enabled').by, 'stop-all');
+    assert.equal(team.reachPausedBySystem(), false, 'Reach reads as stopped by Stop everything, not paused by the system');
+    const teamHtml = await (await get('/dashboard/team', { cookie })).text();
+    assert.match(teamHtml, /Turned off by Stop everything \(Abdulaziz\)/);
+    assert.doesNotMatch(teamHtml, /Paused by the system for safety/);
+    // A second press changes nothing and tells nobody.
+    const again = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
+    assert.equal(again.headers.get('location'), '/dashboard/team?ok=stopped');
+    await settle();
+    assert.equal(calls.length, 4);
+    assert.deepEqual(audit.recent(1)[0].meta, { off: [] });
+  }, { onSettingChanged: (key, value) => { calls.push([key, value]); if (key === 'reach_enabled') throw new Error('hook down'); } });
+});
+
+test('AI spend limits: owner-only, whole dollars up to the ceiling, empty = ceiling, audited', async () => {
+  await withTeamRoutes(async ({ team, audit, postForm, login, get }) => {
+    const staff = await login('0500000001');
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '5' }, { cookie: staff })).status, 403);
+    const cookie = await login(OWNER_PHONE);
+    const ok = await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '5' }, { cookie });
+    assert.equal(ok.headers.get('location'), '/dashboard/team?ok=limit');
+    assert.equal(team.getSetting('brain_day_stop_usd'), '5');
+    assert.deepEqual([audit.recent(1)[0].action, audit.recent(1)[0].target, audit.recent(1)[0].meta], ['limit', 'brain_day_stop_usd', { value: '5' }]);
+    for (const bad of ['21', '-1', '1.5', 'abc']) {
+      const r = await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: bad }, { cookie });
+      assert.equal(r.headers.get('location'), '/dashboard/team?error=bad_limit', bad);
+    }
+    assert.equal(team.getSetting('brain_day_stop_usd'), '5');
+    const two = await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '1', brain_month_stop_usd: '1' }, { cookie });
+    assert.equal(two.headers.get('location'), '/dashboard/team?error=bad_limit');
+    await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '' }, { cookie });
+    assert.equal(team.getSetting('brain_day_stop_usd'), '');
+    const html = await (await get('/dashboard/team', { cookie })).text();
+    assert.match(html, /<h2[^>]*>AI spend limits<\/h2>/);
+    assert.match(html, /name="brain_day_stop_usd"/);
+  });
+});
+
+test('AI spend limits: refused posts write nothing and audit nothing; never through the switches route; the page shows the ceiling and the spend', async () => {
+  const brain = { ops: () => ({ usdToday: 0.12, usdMonth: 3.4 }) };
+  await withTeamRoutes(async ({ team, audit, postForm, login, get, base }) => {
+    const cookie = await login(OWNER_PHONE);
+    team.setSetting('brain_month_stop_usd', '50');
+    const audits = audit.recent(500).length;
+    // Above the $300 month ceiling, the ceiling's own form with junk, no key, and every malformed shape.
+    for (const bad of ['301', '999999', '1000000', '07', '1e3', '0x10', '+5', '5 5', '٥']) {
+      const r = await postForm('/v1/admin/limits', { _dash: '1', brain_month_stop_usd: bad }, { cookie });
+      assert.equal(r.headers.get('location'), '/dashboard/team?error=bad_limit', bad);
+    }
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1' }, { cookie })).headers.get('location'), '/dashboard/team?error=bad_limit');
+    // A JSON number, null or a list is no text: refused, never read as '' (which would clear the limit).
+    for (const value of [5, null, ['5'], { v: '5' }]) {
+      const r = await fetch(`${base}/v1/admin/limits`, {
+        method: 'POST', redirect: 'manual',
+        headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: cookie },
+        body: JSON.stringify({ brain_month_stop_usd: value }),
+      });
+      assert.equal(r.status, 400, JSON.stringify(value));
+      assert.deepEqual(await r.json(), { error: 'bad_limit' });
+    }
+    // No marker, or a foreign page: refused before any write.
+    assert.equal((await postForm('/v1/admin/limits', { brain_month_stop_usd: '1' }, { cookie })).status, 403);
+    const foreign = await fetch(`${base}/v1/admin/limits`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie, Origin: 'https://evil.example' },
+      body: new URLSearchParams({ _dash: '1', brain_month_stop_usd: '1' }).toString(),
+    });
+    assert.equal(foreign.status, 403);
+    // The switches route never takes a limit.
+    const viaSettings = await postForm('/v1/admin/settings', { _dash: '1', brain_month_stop_usd: '1' }, { cookie });
+    assert.equal(viaSettings.headers.get('location'), '/dashboard/team?error=bad_setting');
+    assert.equal(team.getSetting('brain_month_stop_usd'), '50', 'nothing written');
+    assert.equal(audit.recent(500).length, audits, 'a refused post audits nothing');
+    // 0 (stop now), the ceiling itself, and a value with spaces around it are saved as whole dollars.
+    for (const [sent, kept] of [['0', '0'], ['300', '300'], [' 7 ', '7']]) {
+      const r = await postForm('/v1/admin/limits', { _dash: '1', brain_month_stop_usd: sent }, { cookie });
+      assert.equal(r.headers.get('location'), '/dashboard/team?ok=limit', sent);
+      assert.equal(team.getSetting('brain_month_stop_usd'), kept);
+    }
+    const html = await (await get('/dashboard/team?ok=limit', { cookie })).text();
+    assert.match(html, /Limit saved\. It applies from the next AI answer\./);
+    assert.match(html, /Per day: stops at \$20 \(the server’s ceiling\)/);
+    assert.match(html, /Per month: stops at \$7; the server’s ceiling is \$300/);
+    assert.match(html, /Spent today: \$0\.12/);
+    assert.match(html, /Spent this month: \$3\.40/);
+    // No BONA_WEB_CHAT_BRAIN in this config: the website chat is on Retell, and the page says the limit does not cover it.
+    assert.match(html, /The website chat runs on Retell now; this limit does not cover it\./);
+    // The meter cannot be read (ops() gives null, fix round 1 F5): "not known", never $0.00.
+    brain.ops = () => ({ usdToday: null, usdMonth: null });
+    const unknown = await (await get('/dashboard/team', { cookie })).text();
+    assert.match(unknown, /Spent today: not known\./);
+    assert.match(unknown, /Spent this month: not known\./);
+    assert.doesNotMatch(unknown, /Spent today: \$0\.00/);
+    assert.match(html, /name="brain_month_stop_usd"[^>]*value="7"/);
+    assert.match(await (await get('/dashboard/team?error=bad_limit', { cookie })).text(), /whole number of dollars from 0 up to the server’s ceiling/);
+  }, { app: { brain } });
+});
+
+test('AI spend limits (fix round 1, Codex HIGH): only an exactly empty box clears a limit; spaces alone, or the field twice, are refused', async () => {
+  await withTeamRoutes(async ({ team, audit, postForm, login, base }) => {
+    const cookie = await login(OWNER_PHONE);
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '0' }, { cookie })).headers.get('location'), '/dashboard/team?ok=limit');
+    const audits = audit.recent(500).length;
+    for (const blank of [' ', '   ', '\t', '\n', '\u00a0']) {
+      const r = await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: blank }, { cookie });
+      assert.equal(r.headers.get('location'), '/dashboard/team?error=bad_limit', JSON.stringify(blank));
+    }
+    // The same limit twice (a 0 then an empty one, or the other way round, or the same value): refused, whatever comes last.
+    const raw = (body) => fetch(`${base}/v1/admin/limits`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Cookie: cookie },
+      body,
+    });
+    for (const body of ['_dash=1&brain_day_stop_usd=0&brain_day_stop_usd=', '_dash=1&brain_day_stop_usd=&brain_day_stop_usd=0', '_dash=1&brain_day_stop_usd=5&brain_day_stop_usd=5', '_dash=1&brain_month_stop_usd=1&brain_day_stop_usd=&brain_day_stop_usd=']) {
+      const r = await raw(body);
+      assert.equal(r.headers.get('location'), '/dashboard/team?error=bad_limit', body);
+    }
+    assert.equal(team.getSetting('brain_day_stop_usd'), '0', 'the 0 holds');
+    assert.equal(team.getSetting('brain_month_stop_usd'), '');
+    assert.equal(audit.recent(500).length, audits, 'nothing audited');
+    // Exactly empty clears it.
+    assert.equal((await raw('_dash=1&brain_day_stop_usd=')).headers.get('location'), '/dashboard/team?ok=limit');
+    assert.equal(team.getSetting('brain_day_stop_usd'), '');
+  });
+});
+
+test('AI spend limits (fix round 2, Codex HIGH): a JSON body is refused (bad_limit), so a key JSON repeats can never clear a $0 stop', async () => {
+  await withTeamRoutes(async ({ team, audit, postForm, login, base }) => {
+    const cookie = await login(OWNER_PHONE);
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '0' }, { cookie })).headers.get('location'), '/dashboard/team?ok=limit');
+    const audits = audit.recent(500).length;
+    // JSON.parse keeps the last of a repeated key: the empty one would have cleared the 0. Any JSON body is refused.
+    for (const body of ['{"brain_day_stop_usd":"0","brain_day_stop_usd":""}', '{"brain_day_stop_usd":""}', '{"brain_day_stop_usd":"5"}', '{"_dash":"1","brain_day_stop_usd":""}']) {
+      const r = await fetch(`${base}/v1/admin/limits`, {
+        method: 'POST', redirect: 'manual',
+        headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: cookie },
+        body,
+      });
+      assert.equal(r.status, 400, body);
+      assert.deepEqual(await r.json(), { error: 'bad_limit' }, body);
+    }
+    assert.equal(team.getSetting('brain_day_stop_usd'), '0', 'the 0 holds');
+    assert.equal(audit.recent(500).length, audits, 'nothing audited');
+  });
+});
+
+test('AI spend limits: the ceiling is the server env (BONA_BRAIN_*_STOP_USD), so a lower env refuses a higher limit', async () => {
+  await withTeamRoutes(async ({ team, postForm, login }) => {
+    const cookie = await login(OWNER_PHONE);
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '3' }, { cookie })).headers.get('location'), '/dashboard/team?error=bad_limit');
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '2' }, { cookie })).headers.get('location'), '/dashboard/team?ok=limit');
+    assert.equal(team.getSetting('brain_day_stop_usd'), '2');
+  }, ({ team }) => ({ team, cfg: { publicApi: 'https://bona-api.azoz.uk', dashCookieDays: 30, maxBodyBytes: 16 * 1024, brainDayStopUsd: 2.5 } }));
+});
+
+test('Stop everything with the assistant off by hand: the confirm page lists the chats under test, the post holds them, and the pages say so', async () => {
+  await withTeamRoutes(async ({ db, team, audit, owner, postForm, login, get }) => {
+    const id = chatLead(db, { id: 'LEAD-20261211-stop0001', name: 'Test Chat', phone: '966500000077', dana_test: 1 });
+    team.setSetting('dana_enabled', '0', { by: owner.user_id });
+    const cookie = await login(OWNER_PHONE);
+    const before = await (await get(`/dashboard/inbox/${id}`, { cookie })).text();
+    assert.match(before, /she answers here even while she is off everywhere/);
+    const page = await (await get('/dashboard/team/stop-all', { cookie })).text();
+    assert.match(page, /<li>The AI assistant on the 1 chat under test<\/li>/);
+    assert.doesNotMatch(page, /keeps answering|Stop the Dana test here/);
+    const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
+    assert.equal(res.headers.get('location'), '/dashboard/team?ok=stopped');
+    assert.deepEqual([team.getSetting('dana_enabled'), team.changedBy('dana_enabled').by], ['0', 'stop-all']);
+    assert.ok(audit.recent(1)[0].meta.off.includes('dana_enabled'));
+    assert.equal(db.getLead(id).dana_test, 1, 'the test flag is kept');
+    assert.match(await (await get('/dashboard/team', { cookie })).text(), /chats under test included, until you turn it on here/);
+    assert.match(await (await get(`/dashboard/inbox/${id}`, { cookie })).text(), /Stop everything turned her off everywhere, so she does not answer here/);
+    assert.doesNotMatch(await (await get('/dashboard/team/stop-all', { cookie })).text(), /chat under test/, 'held now: not listed again');
+    // The owner turns the assistant on: the pages read as before.
+    team.setSetting('dana_enabled', '1', { by: owner.user_id });
+    assert.doesNotMatch(await (await get(`/dashboard/inbox/${id}`, { cookie })).text(), /Stop everything turned her off/);
+  }, ({ db }) => ({ inbox: createInboxStore(db) }));
 });
 
 test('onSettingChanged gets (key, value) once per real change, never for a repeat or a refusal', async () => {

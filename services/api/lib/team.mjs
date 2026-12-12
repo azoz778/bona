@@ -50,6 +50,7 @@ export const SETTINGS_DEFAULTS = {
   web_chat_enabled: '1', ad_data_enabled: '1', telegram_handoff: '0', daily_summary: '1',
   owner_summary_day: '', mail_cursor: '', mail_since: '', mail_from_ok: '', dana_month_alerted: '',
   brain_out: '', brain_usd_day: '', brain_usd_month: '', brain_month_alerted: '', owner_command_ts: '', greeting_seen: '',
+  brain_day_stop_usd: '', brain_month_stop_usd: '',
 };
 /**
  * A stored instant: `''` (none) or a whole ms timestamp. The Retell funds watch
@@ -96,9 +97,20 @@ export const SETTINGS_ALLOWED = {
   owner_command_ts: /^(?:|[a-z_]{1,32}:\d{1,16}(?:,[a-z_]{1,32}:\d{1,16}){0,15})$/,
   // 16 + 11 base64url characters (two truncated SHA-256 hashes) and a time, at most 500 marks (ingest's GREETING_MARKS).
   greeting_seen: new RegExp(`^(?:|${GREETING_MARK}(?:,${GREETING_MARK}){0,499})$`),
+  // The owner's AI spend limits (2026-12-11 design §3, lib/spend-limits.mjs): '' (= the server's env ceiling) or whole
+  // USD written the one way, 0 to 999999. Not switches, so /v1/admin/settings never takes them: only /v1/admin/limits,
+  // which also refuses a value above the ceiling.
+  brain_day_stop_usd: /^(?:|0|[1-9]\d{0,5})$/,
+  brain_month_stop_usd: /^(?:|0|[1-9]\d{0,5})$/,
 };
 /** The owner's on/off switches: each one is '0' or '1' and nothing else, and fails closed. */
 export const SWITCH_KEYS = Object.keys(SETTINGS_ALLOWED).filter((k) => SETTINGS_ALLOWED[k] === SWITCH);
+/**
+ * What Stop everything turns off (2026-12-11 design §3): every switch for a feature that acts with nobody watching.
+ * It leaves Sending, Replies, Notes, the daily summary, the Telegram hand-off and forms alone (owner decision 11 Dec:
+ * leads are still saved, the owner is still told, the team can still answer by hand). Phases 2-3 add their keys.
+ */
+export const STOP_ALL_KEYS = Object.freeze(['dana_enabled', 'reach_enabled', 'calendar_booking', 'web_chat_enabled', 'ad_data_enabled', 'email_replies']);
 /** The most a spend counter holds (COUNT: 15 digits of micro-USD). */
 const MAX_SPEND_MICRO = 999_999_999_999_999;
 /**
@@ -423,6 +435,34 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     });
     return { dayMicro, monthMicro };
   }
+  /**
+   * Stop everything: each STOP_ALL_KEYS switch that is on becomes '0', written by `stop-all:<userId>`, in one
+   * transaction (all or nothing). Returns the keys it wrote; one already off is not rewritten, so its "who" stays
+   * (a system pause of Reach or the assistant's breaker keeps its 'system' mark, and Reach's stamp with it).
+   * The one exception is the assistant off by a person (or never set): the chats under test still answer then
+   * (lib/dana-wa.mjs), and only the stop-all mark holds them too, so it is written ('0' again) and returned.
+   */
+  const stopAll = ({ by } = {}) => {
+    const id = typeof by === 'string' ? by : '';
+    if (!id || id.length > 64) throw new TeamError('bad_user');
+    // IMMEDIATE: the read of each switch and its write hold the write lock together, like setSettingWith.
+    return transaction(() => {
+      const off = [];
+      for (const key of STOP_ALL_KEYS) {
+        if (getSetting(key) !== '1' && !(key === 'dana_enabled' && danaOffByPerson())) continue;
+        setSetting(key, '0', { by: `stop-all:${id}` });
+        off.push(key);
+      }
+      return off;
+    }, { immediate: true });
+  };
+  /** The assistant is off, but not by the breaker ('system') nor by Stop everything: chats under test still answer. */
+  function danaOffByPerson() {
+    const row = prep('SELECT value, updated_by FROM settings WHERE key = ?').get('dana_enabled');
+    if (row?.value === '1') return false;
+    const who = String(row?.updated_by ?? '');
+    return who !== 'system' && !who.startsWith('stop-all:');
+  }
   /** Fail closed: only an exact `'1'` is ON. Anything else — including old or corrupt data — is OFF. */
   const sendingEnabled = () => getSetting('sending_enabled') === '1';
   /** Replies to clients from the dashboard: fails closed the same way, and ships off. */
@@ -434,8 +474,8 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
    * stored value is exactly '1'. A marker, an unknown key or corrupt data is off.
    */
   const isOn = (key) => SWITCH_KEYS.includes(key) && getSetting(key) === '1';
-  // The full-automation switches (DESIGN §5.1). Each is read by the module its task builds;
-  // until then nothing reads them, so flipping one changes nothing.
+  // The full-automation switches (DESIGN §5.1). Live code reads each one now (2026-12-11), except the two
+  // mail switches, email_replies and owner_mail_copy: email is still being built, so those two change nothing yet.
   const ownInboxEnabled = () => isOn('own_inbox');
   const ownerAsClientEnabled = () => isOn('owner_as_client');
   const calendarBookingEnabled = () => isOn('calendar_booking');
@@ -471,6 +511,25 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     } catch { return false; }
   };
   /**
+   * Who last wrote a setting, for the Team page (2026-12-11): { by: 'person' | 'system' | 'stop-all' | 'unknown', name,
+   * at } or null when it was never written. 'system' is the Dana breaker (dana-wa.mjs) or the Reach pause
+   * (reach/send.mjs); 'stop-all' is a write marked `stop-all:<user_id>`, the mark of the Stop everything button;
+   * 'unknown' is a write that named nobody. `name` is null for a user no longer in the table. Never throws.
+   */
+  const changedBy = (key) => {
+    try {
+      const row = prep('SELECT updated, updated_by FROM settings WHERE key = ?').get(String(key));
+      const at = Number(row?.updated);
+      if (!row || !Number.isSafeInteger(at) || at <= 0) return null;
+      const raw = String(row.updated_by ?? '');
+      const nameOf = (id) => prep('SELECT name FROM users WHERE user_id = ?').get(id)?.name ?? null;
+      if (raw === 'system') return { by: 'system', name: null, at };
+      if (raw === '') return { by: 'unknown', name: null, at };
+      if (raw.startsWith('stop-all:')) return { by: 'stop-all', name: nameOf(raw.slice('stop-all:'.length)), at };
+      return { by: 'person', name: nameOf(raw), at };
+    } catch { return null; }
+  };
+  /**
    * Since when the AI service has not answered (ms), or null while it is fine: the `brain_out`
    * marker. A value that is not a safe whole number a clock can show reads as null, so the
    * Team page never claims an outage "since —" from junk.
@@ -484,9 +543,9 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
   return {
     ensureOwner, getUser, getUserByPhone, listUsers, addUser, deactivateUser, reactivateUser, setRole, touchLogin,
     addNever, removeNever, listNever, isExcludedPhone, exceptLid,
-    getSetting, setSetting, setSettingWith, addBrainSpend, sendingEnabled, repliesEnabled, danaEnabled,
+    getSetting, setSetting, setSettingWith, addBrainSpend, stopAll, sendingEnabled, repliesEnabled, danaEnabled,
     isOn, ownInboxEnabled, ownerAsClientEnabled, calendarBookingEnabled, ownerNotesEnabled, emailRepliesEnabled,
-    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, reachPausedBySystem, reachStamp,
+    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, reachPausedBySystem, reachStamp, changedBy,
     webChatEnabled, adDataEnabled, telegramHandoffEnabled, dailySummaryEnabled, brainOutSince,
   };
 }

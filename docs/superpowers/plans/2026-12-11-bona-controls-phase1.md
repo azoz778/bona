@@ -469,7 +469,7 @@ test('each switch says who last changed it; the AI assistant says when the syste
     web_chat_enabled: { by: 'stop-all', name: 'Abdulaziz', at },
     own_inbox: { by: 'person', name: 'Sara', at },
   } });
-  assert.match(html, /The system turned the AI assistant off after repeated AI errors/);
+  assert.match(html, /The system turned the AI assistant off after 3 of its WhatsApp messages failed within 30 minutes/);
   assert.match(html, /Turned off by Stop everything \(Abdulaziz\), 11 Dec 2026/);
   assert.match(html, /Last changed by Sara, /);
   assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER] }), /Last changed by|Stop everything \(/);
@@ -487,7 +487,7 @@ export function whoLine(info, key = '') {
   const when = riyadh(info.at);
   if (info.by === 'system') {
     return key === 'dana_enabled'
-      ? ` The system turned the AI assistant off after repeated AI errors, ${when}. Check the AI service, then turn it on again.`
+      ? ` The system turned the AI assistant off after 3 of its WhatsApp messages failed within 30 minutes, ${when}. Turn it on again once WhatsApp works.`
       : ` Last changed by the system, ${when}.`;
   }
   if (info.by === 'stop-all') return ` Turned off by Stop everything${info.name ? ` (${info.name})` : ''}, ${when}.`;
@@ -533,13 +533,19 @@ test('warnings name a switch that is on but cannot act', () => {
  */
 export function controlWarnings(s = {}) {
   const out = [];
-  if (s.sending !== true && (s.dana === true || s.reach === true || s.notes === true)) {
-    out.push('Sending is off, so nothing goes out from Bona’s WhatsApp: AI replies, Reach messages and your notes all wait.');
+  if (s.sending !== true && (s.dana === true || s.notes === true)) {
+    out.push('Sending is off, so nothing goes out from Bona’s WhatsApp: AI replies and your notes wait.');
+  }
+  // Reach does not wait: its next due send finds Sending or the assistant off and pauses Reach itself ('system').
+  if (s.reach === true && s.sending !== true) {
+    out.push('Bona Reach is on but Sending is off: Reach turns itself off at its next send. Turn Sending on first, or turn Reach on again afterwards.');
   }
   if (s.reach === true && s.notes !== true) {
     out.push('Bona Reach is on but Notes is off: its daily list note is dropped, so Reach never sends, yet it still pays for its AI reads. Turn Notes on, or Reach off.');
   }
-  if (s.reach === true && s.dana !== true) out.push('Bona Reach is on but the AI assistant is off: Reach sends nothing until the assistant is on.');
+  if (s.reach === true && s.dana !== true) {
+    out.push('Bona Reach is on but the AI assistant is off: Reach turns itself off at its next send. Turn the assistant on first, or turn Reach on again afterwards.');
+  }
   if (s.telegramOn === true && s.telegramReady !== true) out.push('The Telegram hand-off is on but not set up on the server: nothing is sent.');
   if (s.summary === true && s.ownInbox !== true && s.ownerAsClient !== true) {
     out.push('The daily summary is on but runs only while “Every chat on Bona’s number” or test mode is on.');

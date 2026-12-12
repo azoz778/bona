@@ -46,7 +46,7 @@ const chatOf = (b) => [
   ...(typeof b.instructions === 'string' ? [{ role: 'system', content: b.instructions }] : []),
   ...b.input.map((i) => ({ role: i.role === 'developer' ? 'system' : i.role, content: i.content })),
 ];
-function realBrain(script) {
+function realBrain(script, { team = null } = {}) {
   const keyFile = path.join(brainTmp, `key-${Math.random().toString(36).slice(2)}.env`);
   fs.writeFileSync(keyFile, `${KEY_NAME}=sk-test-not-a-real-key-000000000000\n`, { mode: 0o600 });
   const bodies = [];
@@ -58,7 +58,7 @@ function realBrain(script) {
   const brain = createBrain({
     cfg: loadConfig({ env: {}, ids: {}, home: path.join(brainTmp, 'no-home') }), keyFile, fetchImpl,
     runTool: async () => JSON.stringify({ count: 0, results: [] }), siteFacts: { ok: () => true, block: (l) => `SITE-FACTS-${l}`, version: () => 1 },
-    now: () => Date.parse('2026-11-29T12:00:00+03:00'), sleep: async () => {},
+    now: () => Date.parse('2026-11-29T12:00:00+03:00'), sleep: async () => {}, team,
   });
   return { brain, bodies };
 }
@@ -2196,6 +2196,41 @@ test('T12 r3: the breaker (dana_enabled 0 by system) binds a per-chat test too; 
   const q = bh({ lead: { dana_test: 1 }, turns: [brainError('quota')], pacing: { ...immediate, fifo: async (fn) => { q.team.setSetting('dana_enabled', '0', { by: 'system' }); return fn(); } } });
   await ask(q, 'hello');
   assert.equal(q.sent().length, 0);
+});
+
+test('Stop everything (dana_enabled 0 by stop-all:<user>) binds a per-chat test too, until a person turns the assistant on; the owner\'s own off and the breaker are as before', async () => {
+  const h = bh({ lead: { dana_test: 1 }, turns: [brainReply('Yes, it is free.')] });
+  const owner = h.team.getUserByPhone('966500000009');
+  // (1) Stop everything: the test chat gets no AI reply. It is no breaker: no 'system' write, no alert, /health says none.
+  assert.ok(h.team.stopAll({ by: owner.user_id }).includes('dana_enabled'));
+  assert.deepEqual(h.dana.eligible(LEAD), { ok: false, reason: 'off' });
+  await ask(h, 'is the villa free?');
+  assert.equal(h.sent().length, 0);
+  assert.equal(h.dana.health().breaker, false);
+  assert.equal(h.team.changedBy('dana_enabled').by, 'stop-all');
+  assert.deepEqual([h.notes.of('alert').length, h.owners.length], [0, 0]);
+  assert.equal(h.lead().dana_test, 1, 'the test flag is kept');
+  // (2) The owner turns the assistant on: the same chat is answered again.
+  h.team.setSetting('dana_enabled', '1', { by: owner.user_id });
+  assert.equal(h.dana.eligible(LEAD).ok, true);
+  await ask(h, 'is the villa free?');
+  assert.equal(h.sent().length, 1);
+  assert.match(h.sent()[0], /Yes, it is free\./);
+  // (3) The owner's own switch-off still lets the test chat through, as before.
+  h.team.setSetting('dana_enabled', '0', { by: owner.user_id });
+  assert.equal(h.dana.eligible(LEAD).ok, true);
+  // Stop everything pressed while the owner has it off: its mark goes on, and the test chat is held too.
+  assert.ok(h.team.stopAll({ by: owner.user_id }).includes('dana_enabled'));
+  assert.deepEqual(h.dana.eligible(LEAD), { ok: false, reason: 'off' });
+  assert.deepEqual(h.team.stopAll({ by: owner.user_id }), [], 'a second press changes nothing');
+  // (4) The breaker is unchanged: 'system' blocks the test chat, /health says so, and Stop everything leaves its mark.
+  const b = bh({ lead: { dana_test: 1 } });
+  b.team.setSetting('dana_enabled', '0', { by: 'system' });
+  assert.deepEqual(b.dana.eligible(LEAD), { ok: false, reason: 'off' });
+  assert.equal(b.dana.health().breaker, true);
+  assert.ok(!b.team.stopAll({ by: b.team.getUserByPhone('966500000009').user_id }).includes('dana_enabled'));
+  assert.equal(b.team.changedBy('dana_enabled').by, 'system');
+  assert.equal(b.dana.health().breaker, true);
 });
 
 test('T12 r3: a send_failed hold (until a person) is never replaced by an outage\'s timed hold', async () => {
@@ -4341,4 +4376,18 @@ test('PR 134 r3: in a chat Bona did not open, request_human(declined) and then s
   assert.equal(h.sent().length, 1);
   assert.ok(![CLOSING.en, REACH_CLOSING.en].includes(h.sent()[0]), 'the hand-over line, not a closing');
   assert.deepEqual(handoffReasons(h), [{ reason: 'request_human', status: 'open' }]);
+});
+
+test('Part D fix round 1 (Codex LOW): the owner\'s $0 AI limit on a WhatsApp chat: no OpenAI request, the outage line once, the chat handed to the team', async () => {
+  // The real brain, reading the owner's Team-page limit ($0 a day) from its store; nothing spent yet.
+  const store = { getSetting: (k) => (k === 'brain_day_stop_usd' ? '0' : ''), setSetting: () => '' };
+  const { brain, bodies } = realBrain([reply200('never')], { team: store });
+  const h = bh({ brain });
+  await ask(h, 'is it free?');
+  assert.equal(bodies.length, 0, 'no OpenAI request at $0');
+  assert.deepEqual(h.sent(), [`${disclosureFor(LEAD, 'en')}\n\n${HANDOVER.en}`], 'the holding line, once');
+  assert.deepEqual([h.lead().dana_hold_reason, h.lead().needs_human], ['brain_out', 1]);
+  assert.deepEqual(h.notes.calls.map((c) => [c[0], c[0] === 'alert' ? c[1] : c[2].kind]), [['alert', 'brain_out'], ['handover', 'brain']]);
+  assert.deepEqual(h.notes.calls[0][2], { code: 'budget' });
+  assert.deepEqual(brain.spendStop(), { which: 'day', own: true, usd: 0 }, 'the owner note can say it is his own limit');
 });

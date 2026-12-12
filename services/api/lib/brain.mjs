@@ -79,10 +79,12 @@
  * Money (§2.4): every response's usage × lib/brain/prices.mjs → the restart-safe markers
  * `brain_usd_day` (`YYYY-MM-DD:<micro-USD>`) and `brain_usd_month` (`YYYY-MM:<micro-USD>`),
  * Riyadh time; `brain_spend` alerts at 80% and 100% of BONA_BRAIN_MONTH_ALERT_USD
- * (`brain_month_alerted`); the runaway stops (BONA_BRAIN_DAY_STOP_USD / _MONTH_STOP_USD) → `budget`,
+ * (`brain_month_alerted`); the runaway stops (BONA_BRAIN_DAY_STOP_USD / _MONTH_STOP_USD, or the owner's lower
+ * limits from the Team page, lib/spend-limits.mjs; an owner limit of 0 is a stop always reached) → `budget`,
  * checked before every paid request (each round, the backup, the repair, a classification) and
  * after every response: the request that crosses a stop ends its turn at once with `budget` (also
- * when it carried the answer) and the stop alert goes out in that turn, once per day or month.
+ * when it carried the answer) and the stop alert goes out in that turn, once per day or month. A paid request is sent
+ * only with room under both stops for its most plus the most of every request in flight (roomFor, Part D fix round 1).
  * `health().ok` is false while a stop is reached. A website request is counted at its most before it is sent
  * (above), so the stops and the month alerts read counted spend for it: they may fire early, never late.
  *
@@ -96,12 +98,13 @@
 import path from 'node:path';
 import { loadEnvFile } from './env.mjs';
 import { BRAIN_DEFAULTS } from './config.mjs';
+import { effectiveStops } from './spend-limits.mjs';
 import { WORKTREE_LISTINGS } from './inventory.mjs';
 import { createSiteFacts } from './site-facts.mjs';
 import { checkReply, REPAIR_NOTE } from './reply-guard.mjs';
 import { identity as personaIdentity } from './persona.mjs';
 import { DEFAULT_BASE_URL, providerFor } from './brain/providers.mjs';
-import { codeFromHttp, codeFromThrown, BACKUP_CODES, OUT_CODES, CODES } from './brain/errors.mjs';
+import { codeFromHttp, codeFromThrown, neverSent, BACKUP_CODES, OUT_CODES, CODES } from './brain/errors.mjs';
 import { requestBody, parseCompletion, assistantMessage, safetyIdentifier, cacheKey, retryAfterMs, usageOf, RESPONSES_PATH, MODELS_PATH, MAX_OUTPUT_TOKENS } from './brain/openai.mjs';
 import { toolsFor, routeToolNames, schemaArgNames } from './brain/tool-schemas.mjs';
 import { loadPrompts, systemPrompt, contextNote, clientTurn, PROMPT_DIR, CHANNEL_SECTIONS } from './brain/prompt.mjs';
@@ -293,8 +296,10 @@ export function createBrain(deps = {}) {
   const backupMode = cfg.brainBackupMode ?? BRAIN_DEFAULTS.backupMode;
   const usd = {
     alert: cfg.brainMonthAlertUsd ?? BRAIN_DEFAULTS.monthAlertUsd,
-    dayStop: cfg.brainDayStopUsd ?? BRAIN_DEFAULTS.dayStopUsd,
-    monthStop: cfg.brainMonthStopUsd ?? BRAIN_DEFAULTS.monthStopUsd,
+    // The env stops are the ceiling; the owner may lower them on the Team page (lib/spend-limits.mjs: never above the
+    // ceiling, an empty or unreadable limit is the ceiling). Read at every check, so a saved limit applies at once.
+    get dayStop() { return effectiveStops({ cfg, team }).dayStop; },
+    get monthStop() { return effectiveStops({ cfg, team }).monthStop; },
   };
   const say = (e) => { try { log(e); } catch { /* a journal failure never breaks a turn */ } };
   const tell = (code, meta) => { try { alert(code, meta); } catch { /* the alert sink is best effort */ } };
@@ -357,6 +362,10 @@ export function createBrain(deps = {}) {
     lastProbeOk: null,
     lastTurnBackup: false,
     stopAlerted: { day: null, month: null },
+    /** The most the paid requests sent and not counted yet can cost (roomFor; the website's are counted before they go). */
+    inFlightMicro: 0,
+    /** The stop that last refused a request: { which, period, own, usd } (spendStop(), the owner notes' words). */
+    lastStop: null,
     spend: { day: '', dayMicro: 0, month: '', monthMicro: 0, alerted: '' },
     /** Spent by this process and not saved yet (the meter, flushSpend()). */
     unsaved: { day: '', dayMicro: 0, month: '', monthMicro: 0 },
@@ -581,12 +590,46 @@ export function createBrain(deps = {}) {
   function overBudget(cur = readSpend(now())) {
     const stop = stopReached(cur);
     if (!stop) return null;
-    if (state.stopAlerted[stop.which] !== stop.period) {
-      state.stopAlerted[stop.which] = stop.period;
-      // `level: 'stop'` is what owner notes read for the stop text (T11, owner-notes.mjs alert); `stop` says which (Codex r36).
-      tell('brain_spend', { level: 'stop', stop: stop.which });
-    }
+    stopped(stop);
     return stop.which;
+  }
+  /**
+   * A stop refused a request: kept for spendStop(), and told (`alertNow`) once per day or month. `own`: the stop in force
+   * is the owner's Team-page limit, below the env ceiling (lib/spend-limits.mjs), so the owner note says so (Part D fix round 1).
+   */
+  function stopped(stop, alertNow = true) {
+    const s = effectiveStops({ cfg, team });
+    const set = stop.which === 'day' ? s.daySet : s.monthSet;
+    const own = set !== null && set < (stop.which === 'day' ? s.dayCeiling : s.monthCeiling);
+    state.lastStop = { ...stop, own, usd: own ? set : null };
+    if (!alertNow || state.stopAlerted[stop.which] === stop.period) return;
+    state.stopAlerted[stop.which] = stop.period;
+    // `level: 'stop'` is what owner notes read for the stop text (T11, owner-notes.mjs alert); `stop` says which (Codex r36).
+    // `period`: the Riyadh day or month this stop was checked for, the ledger's key (fix round 4: never its own clock).
+    tell('brain_spend', { level: 'stop', stop: stop.which, period: stop.period, ...(own ? { own: true, usd: set } : {}) });
+  }
+  /** The stop that last refused a request, while its day or month lasts: { which, own, usd }, else null. */
+  function spendStop() {
+    const l = state.lastStop;
+    const p = periodsOf(now());
+    return l && l.period === (l.which === 'day' ? p.day : p.month) ? { which: l.which, own: l.own, usd: l.usd } : null;
+  }
+  /**
+   * Part D fix round 1 (Codex HIGH): a WhatsApp, email or Reach request is counted only once its usage comes back, so
+   * requests sent together at the edge of a stop could all pass it. Now a paid request is sent only when the totals, plus
+   * the most every request in flight can still cost (`state.inFlightMicro`), plus its own most (mostMicro: an upper
+   * bound), stay within the day and the month stop. True when it fits. A refusal with nothing in flight means no request
+   * this size fits before the day or month turns or the stop is raised: it is told like a stop reached.
+   */
+  function roomFor(micro) {
+    const cur = readSpend(now());
+    if (!cur.readable) return false;
+    const s = effectiveStops({ cfg, team });
+    const over = (spent, stop) => spent + state.inFlightMicro + micro > stop * 1e6;
+    const which = over(cur.dayMicro, s.dayStop) ? 'day' : over(cur.monthMicro, s.monthStop) ? 'month' : null;
+    if (!which) return true;
+    stopped({ which, period: which === 'day' ? cur.day : cur.month }, state.inFlightMicro === 0);
+    return false;
   }
   /**
    * Before a paid request is SENT: 'budget' when a stop is reached, or the meter cannot be read or its unsaved spend
@@ -688,11 +731,17 @@ export function createBrain(deps = {}) {
     try { alert('brain_meter', {}); } catch { /* best effort: asked again on the next refused turn */ }
     return true;
   }
-  /** The website's refused turn (index.mjs, at the website's spend limit) still sends a month alert that is due. */
+  /**
+   * The website's refused turn (index.mjs, at the website's spend limit) still sends a month alert that is due, and the
+   * stop alert when a stop is reached (fix round 2, Codex r2: the owner's $0, or a limit lowered under the website's own
+   * spend, is refused before any turn): overBudget's, so it goes once a day or month, shared with WhatsApp's.
+   */
   function webAlert() {
     if (webMeterBad()) return;
     const cur = readSpend(now());
-    if (cur.readable) webMonthAlert(cur, new Set());
+    if (!cur.readable) return;
+    webMonthAlert(cur, new Set());
+    overBudget(cur);
   }
   /**
    * Counts a website request at its most (`micro`) before it is sent. `send`: both counters took it and their new totals
@@ -764,18 +813,20 @@ export function createBrain(deps = {}) {
     if (slot) ctx.allow[slot] -= 1;
     const body = requestBody({ model, messages, tools: ctx.tools, toolChoice, cacheKey: ctx.cacheKey, safetyId: ctx.safetyId, responseFormat: ctx.responseFormat });
     const payload = JSON.stringify(body);
+    // A model the price table does not list has no real maximum (it would be priced as the dearest listed one): not sent,
+    // on any route (the website first; WhatsApp, mail and Reach since Part D fix round 2, Codex r2).
+    if (!isPriced(model)) {
+      say({ level: 'error', evt: 'brain.meter_failed', kind: 'price' });
+      return fail('budget');
+    }
     // The website (route web, T28): this request at its most is in the day and month counters before it is sent, for
     // good (countMost: never given back, whatever comes back); a turn's share is checked first. Not counted: not sent.
     // A spend counter it cannot read was refused above (webMeterBad, before spendGate).
     let most = 0;
     if (web) {
-      // A model the price table does not list has no real maximum (it would be priced as the dearest listed one): not sent.
-      if (!isPriced(model)) {
-        say({ level: 'error', evt: 'brain.meter_failed', kind: 'price' });
-        return fail('budget');
-      }
       most = mostMicro(model, boundsOf(payload, body));
       if (ctx.share && shareGate(ctx.share, most, ctx.unsent)) return fail('budget');
+      if (!roomFor(most)) return fail('budget');
       const c = countMost(most, ctx.share, ctx.unsent);
       if (!c.send) {
         // Counted and not sent (a stale read let the share pass, or an add that committed and then threw): the journal
@@ -784,31 +835,52 @@ export function createBrain(deps = {}) {
         return fail('budget');
       }
     }
-    const started = now();
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(limits.callMs, left)));
+    // Not the website: this request's most is held from here until its response is in (or it failed, or timed out). The
+    // outer finally gives it back whatever throws after this line (fix round 2, Codex r2: a throw before the send once
+    // left it held for good), and the spend it cost is counted in the same tick, with no await in between.
+    const hold = web ? 0 : mostMicro(model, boundsOf(payload, body));
+    if (!web && !roomFor(hold)) return fail('budget');
+    state.inFlightMicro += hold;
+    let started = 0;
     let res = null;
     let text = '';
     let thrown = null;
+    let sent = false;
     try {
-      res = await fetchImpl(`${baseUrl}${RESPONSES_PATH}`, {
-        method: 'POST',
-        headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
-        body: payload,
-        signal: controller.signal,
-      });
-      text = await res.text();
-    } catch (err) {
-      thrown = err;
+      started = now();
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), Math.max(1, Math.min(limits.callMs, left)));
+      try {
+        sent = true;
+        // Never followed (fix round 3, Codex r3): a redirect comes after OpenAI took the POST, and a connect error on the
+        // next hop would read as "never sent". Refused here, it throws with no connect code: an unknown outcome.
+        res = await fetchImpl(`${baseUrl}${RESPONSES_PATH}`, {
+          method: 'POST',
+          headers: { Authorization: `Bearer ${key}`, 'Content-Type': 'application/json' },
+          body: payload,
+          signal: controller.signal,
+          redirect: 'error',
+        });
+        text = await res.text();
+      } catch (err) {
+        thrown = err;
+      } finally {
+        clearTimeout(timer);
+      }
     } finally {
-      clearTimeout(timer);
+      state.inFlightMicro -= hold;
     }
     let json = null;
     if (!thrown) { try { json = JSON.parse(text); } catch { json = null; } }
+    // The outcome is unknown when the request went out and no HTTP error came back: our timeout, an abort, a reset, a
+    // redirect (fix round 3), or a 2xx whose body was lost or cut off. OpenAI may have billed it, so it counts at its most
+    // (fix round 2, Codex r2), as the website's always does. An HTTP error (4xx, 5xx) or a connection refused before
+    // anything was sent gives the hold back, as before.
+    const unknown = sent && (res ? res.status < 400 && (!res.ok || thrown !== null || json === null) : thrown !== null && !neverSent(thrown));
     // The usage the provider reports: the journal's tokens. WhatsApp and email count its cost, as on main; the website
     // counted its most before it was sent and adds nothing now.
     const usage = json ? usageOf(json) : { in: 0, cached: 0, out: 0, reasoning: 0 };
-    const micro = web ? most : prices.costMicroUsd(model, usage);
+    const micro = web ? most : unknown ? hold : prices.costMicroUsd(model, usage);
     if (acc) {
       for (const k of ['in', 'cached', 'out', 'reasoning']) acc.usage[k] += usage[k];
       acc.micro += micro;
@@ -819,7 +891,8 @@ export function createBrain(deps = {}) {
     else if (!res.ok) out = fail(codeFromHttp(res.status, json));
     else out = json ? parseCompletion(json) : fail('bad_response');
     if (overBudget()) out = fail('budget');
-    say({ evt: 'brain.call', route: ctx.route, model, ms: now() - started, code: out.ok ? null : out.code, inTok: usage.in, cachedTok: usage.cached, outTok: usage.out, reasoningTok: usage.reasoning });
+    // An unknown outcome says so, with what it counted (no tokens came back to explain it).
+    say({ evt: 'brain.call', route: ctx.route, model, ms: now() - started, code: out.ok ? null : out.code, inTok: usage.in, cachedTok: usage.cached, outTok: usage.out, reasoningTok: usage.reasoning, ...(unknown ? { outcome: 'unknown', usd: micro / 1e6 } : {}) });
     if (!out.ok && out.code === 'rate') {
       noteRate(model);
       const wait = retryAfterMs(res?.headers);
@@ -1310,8 +1383,9 @@ export function createBrain(deps = {}) {
       guardRepairs: good.filter((x) => x.repaired).length,
       guardHandovers: day.filter((x) => x.code === 'guard').length,
       cachedRatio: tokens.in ? Math.round((tokens.cached / tokens.in) * 1000) / 1000 : 0,
-      usdToday: spent.dayMicro / 1e6,
-      usdMonth: spent.monthMicro / 1e6,
+      // Null while the meter cannot be read (its totals are then only this process's unsaved part): never shown as spend.
+      usdToday: spent.readable ? spent.dayMicro / 1e6 : null,
+      usdMonth: spent.readable ? spent.monthMicro / 1e6 : null,
       p50Ms: percentile(good.map((x) => x.ms), 50),
       p90Ms: percentile(good.map((x) => x.ms), 90),
       out: state.outCode !== null,
@@ -1322,7 +1396,7 @@ export function createBrain(deps = {}) {
 
   return {
     get configured() { return configured; },
-    turn, classify, reachNeed, probe, health, ops, webAlert,
+    turn, classify, reachNeed, probe, health, ops, webAlert, spendStop,
   };
 }
 

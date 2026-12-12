@@ -712,6 +712,17 @@ export function createDana({
     const row = safely(() => prep('breaker', "SELECT value, updated_by FROM settings WHERE key = 'dana_enabled'").get());
     return row?.value === '0' && row?.updated_by === 'system';
   };
+  /**
+   * Stop everything (the Team page, 2026-12-11) turned the assistant off: dana_enabled '0' written by `stop-all:<user>`.
+   * Like the breaker it binds a per-chat test too, until a person writes the switch again; unlike the breaker it is no
+   * failure, so breakerOpen (the breaker's own trip, alerts and /health flag) does not read it.
+   */
+  const stoppedByStopAll = () => {
+    const row = safely(() => prep('breaker', "SELECT value, updated_by FROM settings WHERE key = 'dana_enabled'").get());
+    return row?.value === '0' && String(row?.updated_by ?? '').startsWith('stop-all:');
+  };
+  /** The two stops that bind every chat, a per-chat test included: read only where a test is let through. */
+  const assistantHalted = () => breakerOpen() || stoppedByStopAll();
 
   /** How far back an outage of one chat reaches: past 2 h its message is `missed` (so the episode ends). */
   const outageWindow = (t) => t - FRESH_MS - BRAIN_OUT_HOLD_MS;
@@ -885,7 +896,7 @@ export function createDana({
     if (identityBlocked()) return out({ ok: false, reason: 'identity' });
     if (!lead || lead.inbox_state !== 'in' || isExcludedLead(lead)) return out({ ok: false, reason: 'not_in_inbox' });
     if (ruleOff(lead)) return out({ ok: false, reason: 'rule_off' });
-    if (breakerOpen() || !(team.danaEnabled() || Number(lead.dana_test) === 1)) return out({ ok: false, reason: 'off' });
+    if (assistantHalted() || !(team.danaEnabled() || Number(lead.dana_test) === 1)) return out({ ok: false, reason: 'off' });
     if (Number(lead.dana_off) === 1) return out({ ok: false, reason: 'chat_off' });
     // Every send stops with the Sending switch; asking for an answer that cannot go would only
     // spend money and end in a hand-over.
@@ -1752,7 +1763,7 @@ export function createDana({
   }
 
   /**
-   * The chat's own checks, whatever its route (r24): out of the inbox, identity, a rule off, Dana off (the breaker),
+   * The chat's own checks, whatever its route (r24): out of the inbox, identity, a rule off, Dana off (the breaker or Stop everything),
    * Sending off, the chat stopped (dana_off; a closing line excepted), a person's answer after the covered message.
    * The reason, or null.
    */
@@ -1760,7 +1771,7 @@ export function createDana({
     if (!l || l.inbox_state !== 'in' || isExcludedLead(l)) return 'not_in_inbox';
     if (identityBlocked()) return 'identity';
     if (ruleOff(l)) return 'rule_off';
-    if (breakerOpen() || !(team.danaEnabled() || Number(l.dana_test) === 1)) return 'off';
+    if (assistantHalted() || !(team.danaEnabled() || Number(l.dana_test) === 1)) return 'off';
     if (!team.sendingEnabled()) return 'sending_off';
     if (!closing && Number(l.dana_off) === 1) return 'chat_off';
     if (coversTs !== null && coversTs !== undefined && inbox.humanOutboundAfter(l.lead_id, coversTs)) return 'dropped_human';

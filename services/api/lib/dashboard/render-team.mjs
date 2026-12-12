@@ -25,6 +25,8 @@ export const TEAM_OK = {
   never_added: 'Added to the never-a-client list.',
   never_removed: 'Removed from the never-a-client list.',
   setting: 'Saved.',
+  limit: 'Limit saved. It applies from the next AI answer.',
+  stopped: 'Stopped. Every switch on the Stop everything list is off, and the AI assistant answers no chat, chats under test included. Forms, Sending, notes, replies by hand and the jobs on your PC are not changed. Turn things back on one by one below.',
 };
 
 const post = (action, label, fields = {}, cls = '') => `<form method="post" action="${esc(action)}" style="display:inline;margin:0 .35rem 0 0">` +
@@ -32,9 +34,55 @@ const post = (action, label, fields = {}, cls = '') => `<form method="post" acti
   Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('') +
   `<button type="submit"${cls ? ` class="${esc(cls)}"` : ''}>${esc(label)}</button></form>`;
 
+/** The Stop-everything confirm page's names for STOP_ALL_KEYS (lib/team.mjs; a test checks every key has one). */
+export const STOP_ALL_LABELS = Object.freeze({
+  dana_enabled: 'The AI assistant on WhatsApp, chats under test included', reach_enabled: 'Bona Reach', calendar_booking: 'Viewing bookings',
+  web_chat_enabled: 'Website AI chat', ad_data_enabled: 'Lead data to ad platforms', email_replies: 'Email replies',
+});
+
+/**
+ * The confirm step (owner only, routes.mjs): the switches on its list that are on now and would be turned off, what it
+ * does not change, and what it cannot reach yet: the jobs on the owner's PC (Phase 2). `tests` counts the chats under
+ * test that still answer because the assistant is off by hand (inbox.countDanaTests; routes.mjs passes 0 otherwise):
+ * Stop everything stops them too (team.stopAll marks the switch), so they are listed while the assistant is not.
+ */
+export function stopAllPage({ me, on = [], tests = 0 }) {
+  const list = Array.isArray(on) ? on : [];
+  const n = Number.isInteger(tests) && tests > 0 && !list.includes('dana_enabled') ? tests : 0;
+  const names = list.map((k) => (Object.hasOwn(STOP_ALL_LABELS, k) ? STOP_ALL_LABELS[k] : k));
+  if (n) names.push(`The AI assistant on the ${n} chat${n === 1 ? '' : 's'} under test`);
+  const items = names.length
+    ? `<p class="sub">This turns off at once:</p><ul>${names.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
+    : '<p class="sub">Nothing on its list is on right now.</p>';
+  const body = `<h1>Stop everything?</h1>
+${items}
+<p class="sub">Not changed: website forms (leads are still saved), Sending, notes to your WhatsApp and the 08:00 summary, the Telegram hand-off, and replies the team sends by hand.</p>
+<p class="sub">The jobs on your PC, such as the phone line’s AI and social posts, are not stopped from here yet.</p>
+<p class="sub">Afterwards, turn things back on one by one on the Team page.</p>
+${post('/v1/admin/stop-all', 'Yes, stop everything', { confirm: 'stop' })} <a href="/dashboard/team">Cancel</a>`;
+  return layout({ title: 'Stop everything', active: '/dashboard/team', me, body });
+}
+
 /** `dateTime` writes UTC; shifted by Riyadh's fixed +03:00 it reads as the owner's clock. */
 const riyadh = (ms) => `${dateTime(ms + TZ_OFFSET_MS)} Riyadh time`;
 const isInstant = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+
+/**
+ * Who last changed a switch (team.changedBy, 2026-12-11), as a sentence to append to its line: " Last changed by Sara,
+ * <time>.", " Turned off by Stop everything (Abdulaziz), <time>.", the system's words, or '' when nothing is known.
+ */
+export function whoLine(info, key = '') {
+  if (!info || typeof info !== 'object' || !isInstant(info.at)) return '';
+  const when = riyadh(info.at);
+  if (info.by === 'system') {
+    return key === 'dana_enabled'
+      ? ` The system turned the AI assistant off after 3 of its WhatsApp messages failed within 30 minutes, ${when}. Turn it on again once WhatsApp works.`
+      : ` Last changed by the system, ${when}.`;
+  }
+  if (info.by === 'stop-all') return ` Turned off by Stop everything${info.name ? ` (${info.name})` : ''}, ${when}.`;
+  if (info.by === 'unknown') return ` Last changed ${when}.`;
+  return ` Last changed by ${info.name ?? 'a former team member'}, ${when}.`;
+}
 
 /**
  * The red banners, or '' while all is fine. `fundsOut` is when Retell started refusing for
@@ -116,11 +164,9 @@ ${rows.length ? scrollTable('<th>What</th><th>Count</th>', rows, '') : '<p class
  * heading, what it does when on and when off, and the button for each state.
  *
  * A row says what is SAVED ("Saved: on."), and words the effect as a condition ("When on,
- * …"), never as a fact: a switch's module may not be running yet. Until it is, the switch
- * changes nothing either way; a value changed early is kept, and acts from the moment the code
- * for its part runs. That is not the merge itself: repo-sync only pulls, and bona-api runs new
- * code from its next restart (deploy.sh, or any restart). The section's first line says this
- * once for all of them, so no availability flag can go stale (Codex review r2).
+ * …"). Live code reads every one of them (2026-12-11) except the two mail switches,
+ * `email_replies` and `owner_mail_copy`: email is still being built, so those two rows say they
+ * do nothing yet, and the section's first line says it too.
  */
 const GO_LIVE = [
   {
@@ -180,7 +226,7 @@ export const CONTROLS = [
   },
   {
     key: 'ad_data_enabled', title: 'Lead data to ad platforms',
-    on: 'On. When a visitor who accepted ad cookies becomes a lead, the server tells Meta, Google Analytics and TikTok, as the privacy page says, so the ads learn what works.',
+    on: 'On. The server tells the ad platforms set up on it, such as Meta, Google Analytics and TikTok, about leads, WhatsApp clicks and how leads progress, only for visitors whose cookie choice allows it, so the ads learn what works.',
     off: 'Off. The server tells no ad platform about leads; what happens while it is off is not sent later. The tags in the website itself are not changed by this switch.',
     turnOn: 'Send lead data again', turnOff: 'Stop sending lead data',
   },
@@ -199,17 +245,77 @@ export const CONTROLS = [
 ];
 
 /**
+ * Switches that are on but cannot act, in the owner's words (2026-12-11 design §3). `s` holds booleans read the same
+ * fail-closed way as the switches. Reach's needs come from lib/reach/send.mjs (dana_enabled, sending_enabled) and
+ * lib/reach/index.mjs (its list note must be sent: owner_notes).
+ */
+export function controlWarnings(s = {}) {
+  const out = [];
+  if (s.sending !== true && (s.dana === true || s.notes === true)) {
+    out.push('Sending is off, so nothing goes out from Bona’s WhatsApp: AI replies and your notes wait.');
+  }
+  // Reach does not wait: its next due send finds Sending or the assistant off and pauses Reach itself ('system').
+  if (s.reach === true && s.sending !== true) {
+    out.push('Bona Reach is on but Sending is off: Reach turns itself off at its next send. Turn Sending on first, or turn Reach on again afterwards.');
+  }
+  if (s.reach === true && s.notes !== true) {
+    out.push('Bona Reach is on but Notes is off: its daily list note is dropped, so Reach never sends, yet it still pays for its AI reads. Turn Notes on, or Reach off.');
+  }
+  if (s.reach === true && s.dana !== true) {
+    out.push('Bona Reach is on but the AI assistant is off: Reach turns itself off at its next send. Turn the assistant on first, or turn Reach on again afterwards.');
+  }
+  if (s.telegramOn === true && s.telegramReady !== true) out.push('The Telegram hand-off is on but not set up on the server: nothing is sent.');
+  if (s.summary === true && s.ownInbox !== true && s.ownerAsClient !== true) {
+    out.push('The daily summary is on but runs only while “Every chat on Bona’s number” or test mode is on.');
+  }
+  return out;
+}
+
+/**
+ * The AI spend limits (2026-12-11 design §3): `l` is lib/spend-limits.mjs effectiveStops() (the stops in force, the
+ * server's env ceilings, the owner's values or null) plus `spentToday` / `spentMonth` (USD, null when unknown) and
+ * `webChatBrain` (only a real true: the website chat runs on the AI, so the limits cover it). One form per limit, posted
+ * to the owner-only /v1/admin/limits; an empty box is the ceiling.
+ */
+function limitsSection(l) {
+  if (!l || typeof l !== 'object') return '';
+  const num = (v) => typeof v === 'number' && Number.isFinite(v);
+  const usd = (v) => (num(v) ? `$${Number.isInteger(v) ? v : v.toFixed(2)}` : 'not known');
+  const spent = (v) => (num(v) ? `$${v.toFixed(2)}` : 'not known');
+  const row = (key, label, stop, ceiling, set, used, when) => {
+    const own = num(set) ? set : null;
+    const said = own === null ? `stops at ${usd(stop)} (the server’s ceiling)`
+      : own > ceiling ? `stops at ${usd(stop)} (the server’s ceiling; your $${own} is above it)`
+        : `stops at ${usd(stop)}; the server’s ceiling is ${usd(ceiling)}`;
+    return `<form method="post" action="/v1/admin/limits" class="stack" style="margin-top:10px">
+  <input type="hidden" name="_dash" value="1">
+  <label for="l-${key}">${esc(`${label}: ${said}. Spent ${when}: ${spent(used)}.`)}</label>
+  <input id="l-${key}" name="${key}" inputmode="numeric" maxlength="6" dir="ltr" value="${own === null ? '' : esc(String(own))}" placeholder="${esc(num(ceiling) ? String(ceiling) : '')}">
+  <button type="submit">Save</button>
+</form>`;
+  };
+  const web = l.webChatBrain === true;
+  return `<h2 style="margin-top:28px">AI spend limits</h2>
+<p class="sub">These limits cover the Bona AI: WhatsApp answers, Bona Reach, email sorting, and the website chat when it runs on the AI.${web ? '' : ' The website chat runs on Retell now; this limit does not cover it.'}</p>
+<p class="sub">When the AI’s spend reaches a limit, the AI stops until the next day or month (Riyadh time), or until you raise the limit: WhatsApp clients get a holding line and the chat goes to the team${web ? ', and the website chat asks visitors to write on WhatsApp. The website chat stops at half of each limit, so WhatsApp keeps the rest.' : '.'} 0 stops the AI now. The limit is checked before every AI request: one that could pass the limit is not sent, so the AI stops a little before it. A limit can only be lower than the server’s ceiling; leave a box empty to use the ceiling.</p>
+${row('brain_day_stop_usd', 'Per day', l.dayStop, l.dayCeiling, l.daySet, l.spentToday, 'today')}
+${row('brain_month_stop_usd', 'Per month', l.monthStop, l.monthCeiling, l.monthSet, l.spentMonth, 'this month')}`;
+}
+
+/**
  * `switches` maps each go-live key to its state; only a real `true` is on (a missing key is
  * off), the same fail-closed reading as the three switches before it; `controls` does the same
  * for the Bona controls (CONTROLS), and `telegramReady` says whether the server has the Telegram
- * hand-off's env. `ops` is the injected `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
+ * hand-off's env. `who` maps a switch key to team.changedBy's answer (whoLine), and `warnings` lists
+ * controlWarnings' lines, drawn in a box at the top. `ops` is the injected `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
  */
-export function teamPage({ me, users = [], never = [], sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, reachSeen = '', fundsOut = null, brainOut = null, switches = {}, controls = {}, telegramReady = false, ops = {}, ok = null, error = null }) {
+export function teamPage({ me, users = [], never = [], sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, reachSeen = '', fundsOut = null, brainOut = null, switches = {}, controls = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, ok = null, error = null }) {
   // Fails closed like the setting itself: only a real `true` from team.repliesEnabled() is on.
   const repliesOn = repliesEnabled === true;
   const danaOn = danaEnabled === true;
   const reachOn = reachEnabled === true;
   const tests = Number.isInteger(danaTests) && danaTests > 0 ? danaTests : 0;
+  const whoOf = (k) => esc(whoLine(who && typeof who === 'object' ? who[k] : null, k));
   const flash = knownError(error)
     ? `<div class="err">${esc(messageFor(error))}</div>`
     : (ok && Object.hasOwn(TEAM_OK, ok) ? `<div class="ok">${esc(TEAM_OK[ok])}</div>` : '');
@@ -241,8 +347,9 @@ export function teamPage({ me, users = [], never = [], sendingEnabled = true, re
   const state = switches && typeof switches === 'object' ? switches : {};
   const goLive = GO_LIVE.map(({ key, title, on, off, turnOn, turnOff }) => {
     const isOn = state[key] === true;
+    const pending = key === 'email_replies' || key === 'owner_mail_copy' ? ' Email is being built; this switch does nothing yet.' : '';
     return `<h3 style="margin-top:18px">${esc(title)}</h3>
-<p class="sub"><b>${isOn ? 'Saved: on.' : 'Saved: off.'}</b> ${esc(isOn ? on : off)}</p>
+<p class="sub"><b>${isOn ? 'Saved: on.' : 'Saved: off.'}</b> ${esc(isOn ? on : off)}${esc(pending)}${whoOf(key)}</p>
 ${post('/v1/admin/settings', isOn ? turnOff : turnOn, { [key]: isOn ? '0' : '1' })}`;
   }).join('\n');
 
@@ -253,11 +360,13 @@ ${post('/v1/admin/settings', isOn ? turnOff : turnOn, { [key]: isOn ? '0' : '1' 
     const unset = key === 'telegram_handoff' && telegramReady !== true
       ? ' It is not set up on the server yet, so nothing is sent either way.' : '';
     return `<h3 style="margin-top:18px">${esc(title)}</h3>
-<p class="sub">${esc((isOn ? on : off) + unset)}</p>
+<p class="sub">${esc((isOn ? on : off) + unset)}${whoOf(key)}</p>
 ${post('/v1/admin/settings', isOn ? turnOff : turnOn, { [key]: isOn ? '0' : '1' })}`;
   }).join('\n');
 
   const body = `${fundsBanner(fundsOut, { brainOut, nameless: true })}${flash}
+${Array.isArray(warnings) && warnings.length ? `<div class="err"><b>Check these</b><ul>${warnings.map((x) => `<li>${esc(String(x))}</li>`).join('')}</ul></div>` : ''}
+<p style="margin:10px 0 22px"><a href="/dashboard/team/stop-all" style="display:inline-block;padding:.55rem 1rem;border-radius:8px;background:#b42318;color:#fff;font-weight:600;text-decoration:none">Stop everything</a> <span class="sub">Turns the automatic switches off at once; the next page lists them first.</span></p>
 <h2>People</h2>
 <p class="sub">Everyone here logs in with a 6-digit code sent to their own WhatsApp from Bona's WhatsApp number, and sees the same dashboard you do. Only owners see this page.</p>
 ${scrollTable('<th>Name</th><th>WhatsApp</th><th>Role</th><th>Status</th><th>Last login</th><th></th>', people, 'Nobody yet.')}
@@ -283,13 +392,13 @@ ${scrollTable('<th>Number</th><th>Note</th><th></th>', nevers, 'The list is empt
 <h2 style="margin-top:28px">Sending from Bona's WhatsApp</h2>
 <p class="sub">${sendingEnabled
     ? "On. The dashboard may send login codes to your team (and, later, replies to clients) from Bona's WhatsApp number."
-    : "Off. Nothing is sent from Bona's WhatsApp number except your own login code."}</p>
+    : "Off. Nothing is sent from Bona's WhatsApp number except your own login code."}${whoOf('sending_enabled')}</p>
 ${post('/v1/admin/settings', sendingEnabled ? 'Turn sending off' : 'Turn sending on', { sending_enabled: sendingEnabled ? '0' : '1' })}
 
 <h2 style="margin-top:28px">Replies to clients from the dashboard</h2>
 <p class="sub">${repliesOn
     ? "On. Everyone on the team can answer Bona inbox chats from the dashboard; the reply goes from Bona's WhatsApp number (while sending above is on)."
-    : 'Off. Nobody can send a client a message from the dashboard yet; the team can still read the inbox, and login codes still go.'}</p>
+    : 'Off. Nobody can send a client a message from the dashboard yet; the team can still read the inbox, and login codes still go.'}${whoOf('inbox_replies')}</p>
 ${post('/v1/admin/settings', repliesOn ? 'Turn replies off' : 'Turn replies on', { inbox_replies: repliesOn ? '0' : '1' })}
 
 <h2 style="margin-top:28px">Bona Reach: old TK leads</h2>
@@ -297,21 +406,26 @@ ${post('/v1/admin/settings', repliesOn ? 'Turn replies off' : 'Turn replies on',
     ? 'On. Saturday to Thursday from 08:30 (at once if you turn it on later, until 17:00), a list of up to 10 old TK leads comes to your WhatsApp: people whose needs fit Bona’s listings, and owners who want to sell or let. Two hours after that list reaches you, Bona’s number sends each of them one message, between 10:30 and 19:30, unless you write #dana reach stop (all of today) or #dana reach skip with their list numbers (for example #dana reach skip 3 7). Nobody is written to twice. Turning it off holds the messages not sent yet; turned on again the same day, the rest of that day’s list goes out.'
     : reachPaused === true
       ? 'Paused by the system for safety (a WhatsApp alert says why). No list is planned and nothing is sent until you turn it on again.'
-      : 'Off. No daily list is planned and no old TK lead is written to.'}</p>
+      : 'Off. No daily list is planned and no old TK lead is written to.'}${whoOf('reach_enabled')}</p>
 ${post('/v1/admin/settings', reachOn ? 'Turn Bona Reach off' : 'Turn Bona Reach on', { reach_enabled: reachOn ? '0' : '1', reach_seen: typeof reachSeen === 'string' ? reachSeen : '' })}
+<p class="sub">A dry run (#dana reach dry) reads leads’ needs with the AI, so it costs a little even while Reach is off.</p>
 
 <h2 style="margin-top:28px">The AI assistant on WhatsApp</h2>
 <p class="sub">${danaOn
     ? 'On. The AI assistant answers Bona inbox chats when nobody on the team has replied for 24 hours. It says it is an AI assistant, quotes only published prices, and hands the chat to the team when a client asks for a person. Turn it off for one chat from that chat’s page.'
-    : `Off. The AI assistant answers nobody on WhatsApp${tests > 0 ? `, except ${tests} chat${tests === 1 ? '' : 's'} under test` : ''}. To try it on one chat first, open that chat and use its “test on this chat” button.`}${danaConfigured ? '' : ' The AI assistant is not set up for WhatsApp yet, so nothing would be sent either way.'}</p>
+    : danaStopped === true
+      ? 'Off. The AI assistant answers nobody on WhatsApp, chats under test included, until you turn it on here.'
+      : `Off. The AI assistant answers nobody on WhatsApp${tests > 0 ? `, except ${tests} chat${tests === 1 ? '' : 's'} under test` : ''}. To try it on one chat first, open that chat and use its “test on this chat” button.`}${danaConfigured ? '' : ' The AI assistant is not set up for WhatsApp yet, so nothing would be sent either way.'}${whoOf('dana_enabled')}</p>
 ${post('/v1/admin/settings', danaOn ? 'Turn the AI assistant off' : 'Turn the AI assistant on', { dana_enabled: danaOn ? '0' : '1' })}
 
 <h2 style="margin-top:28px">Website and back office</h2>
 <p class="sub">Each of these acts at once.</p>
 ${controlRows}
 
+${limitsSection(limits)}
+
 <h2 style="margin-top:28px">Go-live switches</h2>
-<p class="sub">These belong to the move to full automation. Each one shows the setting saved for it, and does nothing until its part of the automation is running; one changed early starts acting by itself at that point. Leave each one as it ships until the go-live step that names it.</p>
+<p class="sub">These switches act at once. Email replies and Platform mail to your Gmail do nothing yet: email is being built.</p>
 ${goLive}
 
 ${opsPanel(ops)}`;

@@ -26,6 +26,7 @@ import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { answerFrom, handoffDetails } from '../lib/dana-wa.mjs';
 import { extractActions } from '../lib/actions.mjs';
 import { createApp } from '../index.mjs';
+import { createOwnerNotes } from '../lib/owner-notes.mjs';
 import { loadPrompts, systemPrompt, contextNote, clientTurn } from '../lib/brain/prompt.mjs';
 import { identity } from '../lib/persona.mjs';
 import { NAV_ROUTES } from '../lib/actions.mjs';
@@ -617,6 +618,21 @@ test('T28 r1 (Codex 3): a turn capped at a share of the $ stops (spendShare: the
  * atomic add (team.addBrainSpend), and that count is final whatever comes back. Its usage reaches the journal only.
  */
 const mostOf = (req) => costMicroUsd(req.body.model, { in: Buffer.byteLength(req.raw, 'utf8') + 2_000, cached: 0, out: req.body.max_output_tokens });
+/** `step` billed at the most its request can cost (mostOf): the dearest a real response to that request can be. */
+const atMost = (step) => (req) => ({ ...step, json: { ...step.json, usage: { input_tokens: Buffer.byteLength(req.raw, 'utf8') + 2_000, output_tokens: req.body.max_output_tokens } } });
+let waMostMicro = null;
+/**
+ * The most one turnArgs() WhatsApp request can cost (mostOf), measured once on a probe. Since Part D fix round 1 a
+ * request is sent only with room for its most under the stops, so a test that wants one sent near a stop leaves this.
+ */
+async function waMost() {
+  if (waMostMicro === null) {
+    const probe = harness({ script: [reply('Probe.')] });
+    await probe.brain.turn(turnArgs());
+    waMostMicro = mostOf(probe.calls[0]);
+  }
+  return waMostMicro;
+}
 const mostAll = (h) => h.calls.reduce((sum, c) => sum + mostOf(c), 0);
 const microToday = (h, brain = h.brain) => Math.round(brain.ops().usdToday * 1e6);
 const microMonth = (h, brain = h.brain) => Math.round(brain.ops().usdMonth * 1e6);
@@ -642,6 +658,8 @@ const INVALID = http(400, { error: { type: 'invalid_request_error', message: 'In
 const FAILED_200 = { status: 200, json: responseJson([], { status: 'failed', error: { code: 'server_error', message: 'The server had an error' }, usage: { input_tokens: 5, output_tokens: 0 } }) };
 const RATE_RETRY = http(429, { error: { type: 'requests', code: 'rate_limit_exceeded', message: 'Rate limit reached' } }, { 'retry-after': '1' });
 /** Every kind of answer a request can get: [label, the provider's answers in order, turn overrides]. */
+/** The answer kinds whose outcome is unknown: sent, and neither an HTTP error nor a usage came back (fix round 2). */
+const UNKNOWN_KINDS = new Set(['reset after sending', 'answer lost mid-body', 'our timeout']);
 const ANSWER_KINDS = [
   ['answered, its usage read', [reply('Here is one home.')]],
   ['answered, usage {}', [reply('Here is one home.', {})]],
@@ -677,13 +695,16 @@ test('T28 simplified (owner 7 Dec): every answer kind on route web counts exactl
     assert.equal(microMonth(h), most, `${label}: and the counted month`);
     const lines = h.logs.filter((e) => e.evt === 'brain.call');
     assert.equal(lines.length, h.calls.length, `${label}: one brain.call line a request`);
-    for (const e of lines) assert.deepEqual(Object.keys(e), ['evt', 'route', 'model', 'ms', 'code', 'inTok', 'cachedTok', 'outTok', 'reasoningTok'], `${label}: main's journal fields`);
+    // An unknown outcome (fix round 2) adds what it counted to main's journal fields.
+    const fields = ['evt', 'route', 'model', 'ms', 'code', 'inTok', 'cachedTok', 'outTok', 'reasoningTok', ...(UNKNOWN_KINDS.has(label) ? ['outcome', 'usd'] : [])];
+    for (const e of lines) assert.deepEqual(Object.keys(e), fields, `${label}: main's journal fields`);
     if (r.ok) assert.equal(Math.round(r.usd * 1e6), most, `${label}: the turn's usd is what it counted`);
-    // WhatsApp, the same answers: what the provider reported x prices, as on main (0 when nothing can be read).
+    // WhatsApp, the same answers: what the provider reported x prices, as on main (0 when nothing can be read); since fix
+    // round 2 a request whose outcome is unknown (sent, no HTTP error, no usage back) counts its most, as the website's.
     const wa = harness({ script: [...script] });
     await wa.brain.turn(turnArgs(over));
     const read = wa.logs.filter((e) => e.evt === 'brain.call').reduce((sum, e) => sum + costMicroUsd(e.model, { in: e.inTok, cached: e.cachedTok, out: e.outTok }), 0);
-    assert.equal(microToday(wa), read, `${label}: WhatsApp counts what the provider reported, as on main`);
+    assert.equal(microToday(wa), UNKNOWN_KINDS.has(label) ? mostAll(wa) : read, `${label}: WhatsApp counts what the provider reported, or its most when that is unknown`);
   }
   // The journal keeps the provider's tokens for a website request; the counters never read them.
   const j = harness({ script: [reply('Here is one home.')] });
@@ -1054,7 +1075,7 @@ test('T28 fix round 4 (Codex 3): a count that commits just before a Riyadh midni
   assert.deepEqual(counters(f), ['', '']);
 });
 
-test('T28 fix round (Codex item 6): a website request on a model the price table does not list has no real maximum: never sent, nothing counted (budget); WhatsApp meters it as on main; a listed model is sent', async () => {
+test('T28 fix round (Codex item 6): a website request on a model the price table does not list has no real maximum: never sent, nothing counted (budget); WhatsApp too since Part D fix round 2; a listed model is sent', async () => {
   const env = { BONA_BRAIN_MODEL: 'gpt-unlisted-9', BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10' };
   const w = harness({ env, script: [reply('Here is one home.')] });
   assert.equal((await w.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
@@ -1062,8 +1083,8 @@ test('T28 fix round (Codex item 6): a website request on a model the price table
   assert.deepEqual(counters(w), ['', ''], 'nothing counted');
   assert.deepEqual(w.logs.filter((e) => e.evt === 'brain.meter_failed'), [{ level: 'error', evt: 'brain.meter_failed', kind: 'price' }]);
   const wa = harness({ env, script: [reply('WhatsApp answers.')] });
-  assert.equal((await wa.brain.turn(turnArgs())).ok, true, 'WhatsApp is sent as on main');
-  assert.equal(microToday(wa), costMicroUsd('gpt-unlisted-9', { in: 10_000, cached: 8_000, out: 300 }), 'and metered as on main');
+  assert.deepEqual(await wa.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'WhatsApp is not sent either (fix round 2, G3)');
+  assert.equal(wa.calls.length, 0);
   const ok = harness({ script: [reply('Here is one home.')] });
   assert.equal((await ok.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true, 'a listed model is sent');
 });
@@ -1104,7 +1125,8 @@ test('T28 simplified: WhatsApp and email meter as on main: they read and write o
   const mail = await h.brain.classify({ fromName: 'Sara Example', fromDomain: 'example.com', subject: 'Villa', text: 'Hello, I want a villa.', senderKey: 'sara@example.com' });
   assert.deepEqual(mail, { class: 'client', wants: 'a villa' });
   const classified = costMicroUsd(h.calls[2].body.model, { in: 10_000, cached: 8_000, out: 300 });
-  assert.deepEqual([...new Set(seen)].filter((k) => !/^(get|set) brain_(usd_day|usd_month|out|month_alerted)$/.test(k)), [], 'only main\'s settings, no atomic add');
+  // The owner's AI spend limits (Bona controls 2026-12-11, lib/spend-limits.mjs) are read at every stop check, never written.
+  assert.deepEqual([...new Set(seen)].filter((k) => !/^(get|set) brain_(usd_day|usd_month|out|month_alerted)$|^get brain_(day|month)_stop_usd$/.test(k)), [], 'only main\'s settings and the owner\'s limits (read), no atomic add');
   assert.deepEqual(counters(h), [`2026-11-26:${most + wa + classified}`, `2026-11:${most + wa + classified}`]);
   assert.equal(h.brain.health().ok, true);
 });
@@ -1836,7 +1858,7 @@ test('the runaway stops: $20 a day and $300 a month by default → budget with n
   day.team.setSetting('brain_usd_day', '2026-11-26:20000000');
   assert.deepEqual(await day.brain.turn(turnArgs()), { ok: false, code: 'budget' });
   assert.equal(day.calls.length, 0);
-  assert.deepEqual(day.alerts, [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day' } }]);
+  assert.deepEqual(day.alerts, [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day', period: '2026-11-26' } }]);
   await day.brain.turn(turnArgs());
   assert.equal(day.alerts.length, 1, 'one stop alert');
   day.now = Date.parse('2026-11-27T00:00:01+03:00');
@@ -1844,9 +1866,10 @@ test('the runaway stops: $20 a day and $300 a month by default → budget with n
   const month = harness();
   month.team.setSetting('brain_usd_month', '2026-11:300000000');
   assert.deepEqual(await month.brain.turn(turnArgs()), { ok: false, code: 'budget' });
-  assert.deepEqual(month.alerts, [{ code: 'brain_spend', meta: { level: 'stop', stop: 'month' } }]);
+  assert.deepEqual(month.alerts, [{ code: 'brain_spend', meta: { level: 'stop', stop: 'month', period: '2026-11' } }]);
   const shared = harness({ env: { BONA_BRAIN_MONTH_STOP_USD: '50' } });
-  shared.team.setSetting('brain_usd_month', '2026-11:49900000');
+  // Room for this turn's request at its most (Part D fix round 1: a request that could pass the stop is not sent).
+  shared.team.setSetting('brain_usd_month', `2026-11:${50_000_000 - await waMost()}`);
   assert.equal((await shared.brain.turn(turnArgs())).ok, true, 'under $50, also after this turn\'s call');
   shared.team.setSetting('brain_usd_month', '2026-11:50000000');
   assert.deepEqual(await shared.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'the shared-key stop is $50');
@@ -1857,12 +1880,14 @@ test('the runaway stops: $20 a day and $300 a month by default → budget with n
 });
 
 test('without a team the money still counts in memory and the stops still hold', async () => {
-  const h = harness({ teamless: true, env: { BONA_BRAIN_DAY_STOP_USD: '0.03' } });
-  assert.equal((await h.brain.turn(turnArgs())).ok, true, '$0.0192 of $0.03');
-  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'this call crossed the stop: the turn stops at once');
-  assert.equal(h.calls.length, 2);
+  // Room for one request at its most, not two: the first is billed its most, so the next could pass the stop.
+  const m = await waMost();
+  const h = harness({ teamless: true, env: { BONA_BRAIN_DAY_STOP_USD: String((1.5 * m) / 1e6) }, script: [atMost(reply('One.')), reply('never')] });
+  assert.equal((await h.brain.turn(turnArgs())).ok, true, 'one request at its most fits');
+  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'counted in memory: the next could pass the stop, so it is not sent');
+  assert.equal(h.calls.length, 1);
   assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' });
-  assert.equal(h.calls.length, 2, 'over the stop: no call');
+  assert.equal(h.calls.length, 1, 'no call');
 });
 
 test("Codex r14 P1: the spend meter fails closed: a total the store refused to save still counts, and while it cannot be saved no paid request goes out", async () => {
@@ -1875,9 +1900,10 @@ test("Codex r14 P1: the spend meter fails closed: a total the store refused to s
     };
     return ctl;
   };
-  // The answer crosses $20 while the store refuses the write: the in-process total still stops it, and the next turn.
-  const a = harness({ script: [reply('Hello.'), reply('never')] });
-  a.team.setSetting('brain_usd_day', '2026-11-26:19990000');
+  // The answer reaches $20 while the store refuses the write (sent with room for its most, billed its most): the
+  // in-process total still stops it, and the next turn.
+  const a = harness({ script: [atMost(reply('Hello.')), reply('never')] });
+  a.team.setSetting('brain_usd_day', `2026-11-26:${20_000_000 - await waMost()}`);
   full(a);
   assert.deepEqual(await a.brain.turn(turnArgs()), { ok: false, code: 'budget' });
   assert.deepEqual(await a.brain.turn(turnArgs()), { ok: false, code: 'budget' });
@@ -1908,10 +1934,10 @@ test("Codex r15: a spend marker that cannot be READ blocks paid requests and is 
   failRead = false;
   assert.equal(realGet('brain_usd_month'), '2026-11:50000000', 'the saved total is untouched');
   assert.equal((await r.brain.turn(turnArgs())).ok, true, 'readable again: the brain answers');
-  // $49.99 -> past $50 while writes fail; writes recover; a restart still sees the stop.
+  // $50 less one request's most -> $50 (billed its most) while writes fail; writes recover; a restart still sees the stop.
   const env = { BONA_BRAIN_MONTH_STOP_USD: '50' };
-  const w = harness({ env, script: [reply('Hello.'), reply('never'), reply('never')] });
-  w.team.setSetting('brain_usd_month', '2026-11:49990000');
+  const w = harness({ env, script: [atMost(reply('Hello.')), reply('never'), reply('never')] });
+  w.team.setSetting('brain_usd_month', `2026-11:${50_000_000 - await waMost()}`);
   const realSet = w.team.setSetting.bind(w.team);
   let failWrite = true;
   w.team.setSetting = (k, v, o) => { if (failWrite && String(k).startsWith('brain_usd_')) throw new Error('database or disk is full'); return realSet(k, v, o); };
@@ -1926,18 +1952,18 @@ test("Codex r15: a spend marker that cannot be READ blocks paid requests and is 
 
 test("Codex r16: a charge metered while the marker cannot be read is added to the saved total exactly once when reads work again; a stop is decided by the same read as readability", async () => {
   const env = { BONA_BRAIN_MONTH_STOP_USD: '50' };
-  // The response is metered while reads fail: the charge waits unsaved, then lands on top of the saved $49.99.
+  // The response is metered while reads fail: the charge waits unsaved, then lands on top of the saved total, which left
+  // room for the request's most (billed its most).
   let failRead = false;
-  const h = harness({ env, script: [async () => { failRead = true; return reply('Hello.'); }, reply('never')] });
-  h.team.setSetting('brain_usd_month', '2026-11:49990000');
+  const h = harness({ env, script: [async (req) => { failRead = true; return atMost(reply('Hello.'))(req); }, reply('never')] });
+  h.team.setSetting('brain_usd_month', `2026-11:${50_000_000 - await waMost()}`);
   const realGet = h.team.getSetting.bind(h.team);
   h.team.getSetting = (k) => { if (failRead && String(k).startsWith('brain_usd_')) throw new Error('disk I/O error'); return realGet(k); };
   assert.equal((await h.brain.turn(turnArgs())).ok, true, 'the answer already paid for is delivered');
   failRead = false;
-  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' }, '49.99 + the charge reaches the $50 stop');
+  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'the saved total + the charge reaches the $50 stop');
   assert.equal(h.calls.length, 1);
-  const saved = Number(realGet('brain_usd_month').split(':')[1]);
-  assert.ok(saved > 49990000 && saved < 49990000 + 1_000_000, `added once: ${saved}`);
+  assert.equal(Number(realGet('brain_usd_month').split(':')[1]), 50_000_000, 'added once');
   // A total at the stop whose read fails every other time: never a paid request.
   const k = harness({ env, script: [reply('never')] });
   k.team.setSetting('brain_usd_month', '2026-11:50000000');
@@ -1951,15 +1977,16 @@ test("Codex r16: a charge metered while the marker cannot be read is added to th
 test("Codex r17: a save the store committed but could not read back is no unsaved charge (never counted twice); the month alert is checked when a pending charge is saved later", async () => {
   const env = { BONA_BRAIN_MONTH_STOP_USD: '50' };
   // The upsert commits, then its read-back throws: the charge is saved once, not again on the next save.
-  const h = harness({ env, script: [reply('One.'), reply('Two.')] });
-  const start = 50_000_000 - Math.round(2.5 * MICRO);
+  const m = await waMost();
+  const h = harness({ env, script: [atMost(reply('One.')), atMost(reply('Two.'))] });
+  const start = 50_000_000 - Math.round(2.5 * m); // room for two requests at their most, not three
   h.team.setSetting('brain_usd_month', `2026-11:${start}`);
   const realSet = h.team.setSetting.bind(h.team);
   h.team.setSetting = (k, v, o) => { const out = realSet(k, v, o); if (String(k).startsWith('brain_usd_')) throw new Error('read-back failed'); return out; };
   assert.equal((await h.brain.turn(turnArgs())).ok, true);
-  assert.equal(h.team.getSetting('brain_usd_month'), `2026-11:${start + MICRO}`, 'saved once');
+  assert.equal(h.team.getSetting('brain_usd_month'), `2026-11:${start + m}`, 'saved once');
   assert.equal((await h.brain.turn(turnArgs())).ok, true, 'the next turn is not stopped by a charge counted twice');
-  assert.equal(h.team.getSetting('brain_usd_month'), `2026-11:${start + 2 * MICRO}`, 'each charge once');
+  assert.equal(h.team.getSetting('brain_usd_month'), `2026-11:${start + 2 * m}`, 'each charge once');
   // Reads fail while the response that crosses the month alert is metered: the alert goes once it is reconciled.
   let failRead = false;
   const a = harness({ script: [async () => { failRead = true; return reply('Hello.'); }, reply('Later.')] });
@@ -1975,8 +2002,9 @@ test("Codex r17: a save the store committed but could not read back is no unsave
 
 test("Codex r18: a save committed while both read-backs failed is settled by the next good read, never counted twice; a pending charge that crosses the month alert and the day stop alerts before the stop", async () => {
   const env = { BONA_BRAIN_MONTH_STOP_USD: '50' };
-  const h = harness({ env, script: [reply('One.'), reply('Two.')] });
-  const start = 50_000_000 - Math.round(2.5 * MICRO);
+  const m = await waMost();
+  const h = harness({ env, script: [atMost(reply('One.')), atMost(reply('Two.'))] });
+  const start = 50_000_000 - Math.round(2.5 * m); // room for two requests at their most, not three
   h.team.setSetting('brain_usd_month', `2026-11:${start}`);
   const realSet = h.team.setSetting.bind(h.team);
   const realGet = h.team.getSetting.bind(h.team);
@@ -1991,11 +2019,12 @@ test("Codex r18: a save committed while both read-backs failed is settled by the
   h.team.setSetting = realSet;
   h.team.getSetting = realGet;
   assert.equal((await h.brain.turn(turnArgs())).ok, true, 'not stopped by a charge counted twice');
-  assert.equal(realGet('brain_usd_month'), `2026-11:${start + 2 * MICRO}`, 'each charge once');
-  // Day $19.99, month $39.99; the response is metered while reads fail: the next turn saves it, sends the $40 alert, then stops.
+  assert.equal(realGet('brain_usd_month'), `2026-11:${start + 2 * m}`, 'each charge once');
+  // Day $20 less one request's most and half a charge, month $39.99; the response is metered while reads fail: the next
+  // turn saves it, sends the $40 alert, then stops (the next request could pass the day stop).
   let failRead = false;
   const a = harness({ script: [async () => { failRead = true; return reply('Hello.'); }, reply('never')] });
-  a.team.setSetting('brain_usd_day', '2026-11-26:19990000');
+  a.team.setSetting('brain_usd_day', `2026-11-26:${20_000_000 - m - Math.round(MICRO / 2)}`);
   a.team.setSetting('brain_usd_month', '2026-11:39990000');
   const aGet = a.team.getSetting.bind(a.team);
   a.team.getSetting = (k) => { if (failRead && String(k).startsWith('brain_usd_')) throw new Error('disk I/O error'); return aGet(k); };
@@ -2041,17 +2070,20 @@ test("Codex r19: a write of unknown outcome is settled by the very next read: th
     h.team.getSetting = (k) => { if (blind && String(k).startsWith('brain_usd_')) { blind = false; throw new Error('read failed'); } return realGet(k); };
     return { realSet, realGet };
   };
-  // $49.97 + one charge stays under $50: the response is delivered and no stop alert goes out.
-  const h = harness({ env, script: [reply('One.')] });
-  const start = 50_000_000 - Math.round(1.5 * MICRO);
+  // $50 less one and a half requests at their most + one charge (billed its most) stays under $50: the response is
+  // delivered and no stop alert goes out; counted twice it would pass $50.
+  const m = await waMost();
+  const h = harness({ env, script: [atMost(reply('One.'))] });
+  const start = 50_000_000 - Math.round(1.5 * m);
   h.team.setSetting('brain_usd_month', `2026-11:${start}`);
   const { realGet } = blindOnce(h);
   assert.equal((await h.brain.turn(turnArgs())).ok, true, 'the paid answer is not stopped by its own charge counted twice');
   assert.deepEqual(h.alerts.filter((x) => x.code === 'brain_spend' && x.meta.stop), []);
-  assert.equal(realGet('brain_usd_month'), `2026-11:${start + MICRO}`);
-  // Day $19.99, month $39.99: both writes commit while their read-backs fail; settling them sends the $40 alert.
+  assert.equal(realGet('brain_usd_month'), `2026-11:${start + m}`);
+  // Day $20 less one request's most and half a charge, month $39.99: both writes commit while their read-backs fail;
+  // settling them sends the $40 alert.
   const a = harness({ script: [reply('Hello.'), reply('never')] });
-  a.team.setSetting('brain_usd_day', '2026-11-26:19990000');
+  a.team.setSetting('brain_usd_day', `2026-11-26:${20_000_000 - m - Math.round(MICRO / 2)}`);
   a.team.setSetting('brain_usd_month', '2026-11:39990000');
   blindOnce(a);
   await a.brain.turn(turnArgs());
@@ -2099,18 +2131,19 @@ test("Claude r20: the month alert goes once even when its own marker cannot be r
 
 test('the runaway stops are checked before every paid request and after every response: crossing one mid-turn stops the turn at once, with the stop alert in that turn', async () => {
   const stopAlerts = (h) => h.alerts.filter((a) => a.code === 'brain_spend' && a.meta.stop);
-  // A tool round takes the day from $19.99 past $20: no second round.
-  const round = harness({ script: [toolCalls(['search_properties', { query: 'villa' }]), reply('never')] });
-  round.team.setSetting('brain_usd_day', '2026-11-26:19990000');
+  // A tool round (sent with room for its most, billed its most) takes the day to $20: no second round.
+  const m = await waMost();
+  const round = harness({ script: [atMost(toolCalls(['search_properties', { query: 'villa' }])), reply('never')] });
+  round.team.setSetting('brain_usd_day', `2026-11-26:${20_000_000 - m}`);
   assert.deepEqual(await round.brain.turn(turnArgs()), { ok: false, code: 'budget' });
   assert.equal(round.calls.length, 1, 'no paid request after the crossing one');
   assert.equal(round.ran.length, 0, 'no tool runs for a turn that already stopped');
-  assert.deepEqual(stopAlerts(round), [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day' } }], 'the alert is sent in this turn, not the next one');
-  // The answer itself crossed it: never sent as a success (the caller takes the holding/outage path).
-  const answer = harness({ script: [reply('Hello.')] });
-  answer.team.setSetting('brain_usd_day', '2026-11-26:19990000');
+  assert.deepEqual(stopAlerts(round), [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day', period: '2026-11-26' } }], 'the alert is sent in this turn, not the next one');
+  // The answer itself reached it: never sent as a success (the caller takes the holding/outage path).
+  const answer = harness({ script: [atMost(reply('Hello.'))] });
+  answer.team.setSetting('brain_usd_day', `2026-11-26:${20_000_000 - m}`);
   assert.deepEqual(await answer.brain.turn(turnArgs()), { ok: false, code: 'budget' });
-  assert.deepEqual(stopAlerts(answer), [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day' } }]);
+  assert.deepEqual(stopAlerts(answer), [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day', period: '2026-11-26' } }]);
   // Another turn spent past the month stop while this one was on its tools: the next round is never sent.
   let tools;
   tools = harness({
@@ -2119,22 +2152,23 @@ test('the runaway stops are checked before every paid request and after every re
   });
   assert.deepEqual(await tools.brain.turn(turnArgs()), { ok: false, code: 'budget' });
   assert.equal(tools.calls.length, 1);
-  assert.deepEqual(stopAlerts(tools), [{ code: 'brain_spend', meta: { level: 'stop', stop: 'month' } }]);
+  assert.deepEqual(stopAlerts(tools), [{ code: 'brain_spend', meta: { level: 'stop', stop: 'month', period: '2026-11' } }]);
   // Crossed while the main model failed: no backup request.
   let backup;
   backup = harness({ script: [() => { backup.team.setSetting('brain_usd_day', '2026-11-26:20000000'); return http(503, {}); }, reply('never')] });
   assert.deepEqual(await backup.brain.turn(turnArgs()), { ok: false, code: 'budget' });
   assert.equal(backup.calls.length, 1, 'no backup request over the stop');
-  // Crossed by the draft the guard refused: no repair request.
-  const repair = harness({ script: [reply('It is SAR 7,000,000.'), reply('never')] });
-  repair.team.setSetting('brain_usd_day', '2026-11-26:19990000');
+  // Reached by the draft the guard refused: no repair request.
+  const repair = harness({ script: [atMost(reply('It is SAR 7,000,000.')), reply('never')] });
+  repair.team.setSetting('brain_usd_day', `2026-11-26:${20_000_000 - m}`);
   assert.deepEqual(await repair.brain.turn(turnArgs()), { ok: false, code: 'budget' });
   assert.equal(repair.calls.length, 1, 'no repair request over the stop');
-  // A classification is one paid request too ($0.0044 on the classifier model).
+  // A classification is one paid request too: at $19.998 not even its most fits, so it is not sent (Part D fix round 1).
   const mail = harness({ promptDir: promptDirWithClassifier(), script: [reply('{"class":"client","wants":"x"}')] });
   mail.team.setSetting('brain_usd_day', '2026-11-26:19998000');
   assert.deepEqual(await mail.brain.classify({ fromName: 'Sara Example', fromDomain: 'example.com', subject: 'Villa', text: 'Hello' }), { error: 'budget' });
-  assert.deepEqual(stopAlerts(mail), [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day' } }]);
+  assert.equal(mail.calls.length, 0);
+  assert.deepEqual(stopAlerts(mail), [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day', period: '2026-11-26' } }]);
   // One alert per day, however many turns hit the stop.
   await round.brain.turn(turnArgs());
   assert.equal(stopAlerts(round).length, 1);
@@ -2674,4 +2708,340 @@ test('Reach: request_human(stop) and then an empty answer is the stop in a reach
     const y = await o.brain.turn(turnArgs({ batchText: 'not now', turnContext: { firstReply: false } }));
     assert.deepEqual([y.ok, y.code], [false, 'bad_response'], `${kind}: as before`);
   }
+});
+
+/* ---------------- the owner's AI spend limits (Bona controls 2026-12-11 §3, lib/spend-limits.mjs) ---------------- */
+
+test('the owner\'s lower day limit (Team page) stops the website share like the env stop; cleared, it answers again', async () => {
+  const COSTLY = { input_tokens: 10_000, output_tokens: 300 }; // as in the T28 r1 test: $0.056 a request
+  // No BONA_BRAIN_DAY_STOP_USD: the env ceiling is the default $20. The owner's $1 must win.
+  const h = harness({ script: Array.from({ length: 14 }, () => reply('Fine.', COSTLY)) });
+  h.team.setSetting('brain_day_stop_usd', '1');
+  const out = [];
+  for (let i = 0; i < 10; i += 1) out.push(await h.brain.turn(webArgs({ leadId: `web-limit-${i}`, spendShare: 0.5 })));
+  assert.ok(out.some((r) => r.code === 'budget'), 'the $1 owner limit is reached');
+  assert.ok(h.brain.ops().usdToday <= 0.5, 'the website stays within half of the owner\'s $1');
+  h.team.setSetting('brain_day_stop_usd', '');
+  assert.equal((await h.brain.turn(webArgs({ leadId: 'web-limit-after', spendShare: 0.5 }))).ok, true, 'back to the $20 ceiling');
+});
+
+test('the owner\'s limits on WhatsApp: 0 stops at once (budget, no call, one stop alert); a month limit stops at its amount; cleared, it answers', async () => {
+  const h = harness();
+  h.team.setSetting('brain_day_stop_usd', '0');
+  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' });
+  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' });
+  assert.equal(h.calls.length, 0, '0 = no AI spend: no request goes out');
+  assert.deepEqual(h.alerts, [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day', period: '2026-11-26', own: true, usd: 0 } }], 'one stop alert, saying it is the owner\'s own limit');
+  assert.equal(h.brain.health().ok, false, 'health reads the stop as the env stop does');
+  h.team.setSetting('brain_day_stop_usd', '');
+  assert.equal((await h.brain.turn(turnArgs())).ok, true, 'cleared: back to the ceiling, from the next answer');
+  const m = harness();
+  m.team.setSetting('brain_month_stop_usd', '50');
+  m.team.setSetting('brain_usd_month', `2026-11:${50_000_000 - await waMost()}`);
+  assert.equal((await m.brain.turn(turnArgs())).ok, true, 'under the owner\'s $50, with room for the request\'s most');
+  m.team.setSetting('brain_usd_month', '2026-11:50000000');
+  assert.deepEqual(await m.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'the owner\'s $50 month limit');
+  assert.deepEqual(m.alerts.at(-1), { code: 'brain_spend', meta: { level: 'stop', stop: 'month', period: '2026-11', own: true, usd: 50 } });
+});
+
+test('the owner\'s limit never raises the env stop, and a limit that cannot be read is the env stop (never no stop)', async () => {
+  const high = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' } });
+  high.team.setSetting('brain_day_stop_usd', '999999');
+  high.team.setSetting('brain_usd_day', '2026-11-26:1000000');
+  assert.deepEqual(await high.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'the env $1 holds over a $999999 row');
+  assert.equal(high.calls.length, 0);
+  const broken = harness();
+  const real = broken.team.getSetting.bind(broken.team);
+  broken.team.getSetting = (k) => { if (String(k).endsWith('_stop_usd')) throw new Error('database is locked'); return real(k); };
+  broken.team.setSetting('brain_usd_day', `2026-11-26:${20_000_000 - await waMost()}`);
+  assert.equal((await broken.brain.turn(turnArgs())).ok, true, 'under the $20 ceiling it answers');
+  broken.team.setSetting('brain_usd_day', '2026-11-26:20000000');
+  assert.deepEqual(await broken.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'the $20 ceiling still stops it');
+  const junk = harness();
+  // A row set by hand outside the store's rules (the store itself refuses it): read as the ceiling.
+  junk.store.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_day_stop_usd', '-5', 0, 'hand')").run();
+  junk.team.setSetting('brain_usd_day', '2026-11-26:20000000');
+  assert.deepEqual(await junk.brain.turn(turnArgs()), { ok: false, code: 'budget' });
+});
+
+/* ---------------- Part D fix round 1 (Codex HIGH): paid requests in flight hold their most ---------------- */
+
+/** A held answer billed at the most its request can cost (its bounds), released by `open()`. */
+const heldAtMost = (gate, text = 'Here is one home.') => async (req) => {
+  await gate;
+  return reply(text, { input_tokens: Buffer.byteLength(req.raw, 'utf8') + 2_000, output_tokens: req.body.max_output_tokens });
+};
+
+test('fix round 1 (Codex HIGH): 3 WhatsApp answers sent at once at the edge of a $1 stop never end above it, the env stop or the owner\'s', async () => {
+  // One request's most, measured on the same turn shape.
+  const probe = harness({ script: [reply('Here is one home.')] });
+  await probe.brain.turn(turnArgs({ leadId: 'LEAD-edge-0' }));
+  const m = mostOf(probe.calls[0]);
+  assert.ok(m > 10_000 && m < 400_000, `one request's most is cents (${m})`);
+  for (const [label, env, limit] of [['env', { BONA_BRAIN_DAY_STOP_USD: '1' }, null], ['owner', {}, '1']]) {
+    // Room for two at their most, not three: without the hold all three were sent and passed the stop by half of one.
+    let open;
+    const gate = new Promise((resolve) => { open = resolve; });
+    const h = harness({ env, script: Array.from({ length: 6 }, () => heldAtMost(gate)) });
+    if (limit) h.team.setSetting('brain_day_stop_usd', limit);
+    h.team.setSetting('brain_usd_day', `2026-11-26:${1_000_000 - Math.ceil(2.5 * m)}`);
+    const runs = Array.from({ length: 3 }, (_, i) => h.brain.turn(turnArgs({ leadId: `LEAD-edge-${i}` })));
+    await drain();
+    open();
+    const out = await Promise.all(runs);
+    assert.ok(microToday(h) <= 1_000_000, `${label}: spent ${microToday(h)} of $1`);
+    assert.equal(out.filter((r) => r.ok).length, 2, `${label}: the two that fit answer`);
+    assert.deepEqual(out.filter((r) => !r.ok).map((r) => r.code), ['budget'], `${label}: the third is not sent`);
+    assert.equal(h.calls.length, 2);
+    // At $0.99 none fits: nothing is sent, the spend stays where it was.
+    const edge = harness({ env, script: Array.from({ length: 3 }, () => heldAtMost(Promise.resolve())) });
+    if (limit) edge.team.setSetting('brain_day_stop_usd', limit);
+    edge.team.setSetting('brain_usd_day', '2026-11-26:990000');
+    const three = await Promise.all(Array.from({ length: 3 }, (_, i) => edge.brain.turn(turnArgs({ leadId: `LEAD-edge-${i}` }))));
+    assert.deepEqual(three, Array.from({ length: 3 }, () => ({ ok: false, code: 'budget' })));
+    assert.equal(edge.calls.length, 0, `${label}: nothing sent at $0.99`);
+    assert.equal(microToday(edge), 990_000);
+  }
+});
+
+test('fix round 1 (Codex HIGH): mail sorting sent at once holds its most too; a hold is given back when its answer is counted or fails', async () => {
+  const MAIL = { fromName: 'Sara Example', fromDomain: 'example.com', subject: 'Villa', text: 'Hello, I want a villa.', senderKey: 'sara@example.com' };
+  const probe = harness({ promptDir: promptDirWithClassifier(), script: [reply('{"class":"client","wants":"a villa"}')] });
+  await probe.brain.classify(MAIL);
+  const m = mostOf(probe.calls[0]);
+  let open;
+  const gate = new Promise((resolve) => { open = resolve; });
+  const h = harness({ promptDir: promptDirWithClassifier(), env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: Array.from({ length: 3 }, () => heldAtMost(gate, '{"class":"client","wants":"a villa"}')) });
+  h.team.setSetting('brain_usd_day', `2026-11-26:${1_000_000 - Math.ceil(1.5 * m)}`);
+  const runs = Array.from({ length: 3 }, () => h.brain.classify(MAIL));
+  await drain();
+  open();
+  const out = await Promise.all(runs);
+  assert.equal(h.calls.length, 1, 'room for one at its most');
+  assert.deepEqual(out.filter((r) => r.error).map((r) => r.error), ['budget', 'budget']);
+  assert.ok(microToday(h) <= 1_000_000);
+  // A request that fails gives its hold back (the same finally as one that is counted): with room for one, the next is sent.
+  const failed = harness({ promptDir: promptDirWithClassifier(), env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [http(400, { error: { message: 'bad request' } }), reply('{"class":"client","wants":"a villa"}')] });
+  failed.team.setSetting('brain_usd_day', `2026-11-26:${1_000_000 - Math.ceil(1.5 * m)}`);
+  assert.ok((await failed.brain.classify(MAIL)).error);
+  assert.deepEqual(await failed.brain.classify(MAIL), { class: 'client', wants: 'a villa' }, 'no hold is left behind');
+  assert.equal(failed.calls.length, 2);
+});
+
+test('fix round 1 (Codex HIGH): the website\'s requests are checked against what is in flight too: none is sent that could pass the stop', async () => {
+  // A website turn with no share at $0.99 of $1: counted at its most it would pass the stop, so it is not sent.
+  const h = harness({ env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [reply('Fine.')] });
+  h.team.setSetting('brain_usd_day', '2026-11-26:990000');
+  assert.deepEqual(await h.brain.turn(webArgs({ leadId: 'web-edge' })), { ok: false, code: 'budget' });
+  assert.equal(h.calls.length, 0);
+  assert.equal(microToday(h), 990_000, 'nothing counted');
+});
+
+test('Part D fix round 1: spendStop says which stop last refused and whether it is the owner\'s own limit, for that day or month only', async () => {
+  const h = harness();
+  assert.equal(h.brain.spendStop(), null);
+  h.team.setSetting('brain_day_stop_usd', '0');
+  await h.brain.turn(turnArgs());
+  assert.deepEqual(h.brain.spendStop(), { which: 'day', own: true, usd: 0 });
+  h.now = Date.parse('2026-11-27T00:00:01+03:00');
+  assert.equal(h.brain.spendStop(), null, 'a new day');
+  const env = harness();
+  env.team.setSetting('brain_day_stop_usd', '20'); // the same as the ceiling: the env stop
+  env.team.setSetting('brain_usd_day', '2026-11-26:20000000');
+  await env.brain.turn(turnArgs());
+  assert.deepEqual(env.brain.spendStop(), { which: 'day', own: false, usd: null });
+  assert.deepEqual(env.alerts, [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day', period: '2026-11-26' } }]);
+});
+
+test('Part D fix round 1 (Codex MEDIUM): ops() gives no spend totals while the meter cannot be read, never a partial one', async () => {
+  const h = harness();
+  h.team.setSetting('brain_usd_day', '2026-11-26:5000000');
+  h.team.setSetting('brain_usd_month', '2026-11:7000000');
+  assert.deepEqual([h.brain.ops().usdToday, h.brain.ops().usdMonth], [5, 7]);
+  const realGet = h.team.getSetting.bind(h.team);
+  h.team.getSetting = (k) => { if (String(k).startsWith('brain_usd_')) throw new Error('disk I/O error'); return realGet(k); };
+  assert.deepEqual([h.brain.ops().usdToday, h.brain.ops().usdMonth], [null, null]);
+});
+
+/* ---------------- Part D fix round 2 (Codex r2 on e8ef756) ---------------- */
+
+test('fix round 2 (G1): a throw after a request\'s hold is taken and before it is sent gives the hold back, so later requests are not blocked', async () => {
+  const m = await waMost();
+  const h = harness({ backupMode: 'handover', env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: [reply('Here is one home.')] });
+  // Room for exactly one request at its most: a hold left behind would refuse it.
+  h.team.setSetting('brain_usd_day', `2026-11-26:${1_000_000 - m}`);
+  const Real = globalThis.AbortController;
+  globalThis.AbortController = class { constructor() { throw new Error('setup broke'); } };
+  let broken;
+  try { broken = await h.brain.turn(turnArgs()); } finally { globalThis.AbortController = Real; }
+  assert.deepEqual(broken, { ok: false, code: 'bad_response' }, 'a bug of ours, as any throw in a turn');
+  assert.equal(h.calls.length, 0, 'nothing was sent');
+  assert.equal(microToday(h), 1_000_000 - m, 'nothing counted');
+  assert.equal((await h.brain.turn(turnArgs())).ok, true, 'the next request fits: no hold was left behind');
+  assert.equal(h.calls.length, 1);
+});
+
+test('fix round 2 (G2): a WhatsApp request whose outcome is unknown counts its most (OpenAI may have billed it), as the website\'s does; an HTTP error or a refused connection gives its hold back', async () => {
+  const m = await waMost();
+  // A timeout near the stop: room for one and a half requests at their most. Counted at its most, the next one does not fit.
+  const h = harness({ backupMode: 'handover', env: { BONA_BRAIN_DAY_STOP_USD: '1' }, script: ['hang', reply('Here is one home.')] });
+  const start = 1_000_000 - Math.ceil(1.5 * m);
+  h.team.setSetting('brain_usd_day', `2026-11-26:${start}`);
+  assert.equal((await h.brain.turn(turnArgs({ deadlineMs: 59 }))).code, 'timeout');
+  const most = mostOf(h.calls[0]);
+  assert.equal(microToday(h), start + most, 'the timed-out request is counted at its most');
+  const line = h.logs.find((e) => e.evt === 'brain.call');
+  assert.deepEqual([line.code, line.inTok, line.outcome, Math.round(line.usd * 1e6)], ['timeout', 0, 'unknown', most], 'its journal line says why');
+  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'the next could pass the stop: not sent');
+  assert.equal(h.calls.length, 1);
+  // Every kind of end: the unknown ones count the most, the known ones what was reported (0 for an error).
+  for (const [label, step, unknown] of [
+    ['reset after sending', 'network', true],
+    ['answer lost mid-body', LOST, true],
+    ['a 200, then the body breaks', headersThenReset(200), true],
+    ['500', http(500, {}), false],
+    ['502 page', errPage(502), false],
+    ['502 headers, then a reset', headersThenReset(502), false],
+    ['400', INVALID, false],
+    ['connection refused (never sent)', refusedConnect, false],
+  ]) {
+    const k = harness({ backupMode: 'handover', script: [step] });
+    assert.equal((await k.brain.turn(turnArgs())).ok, false, label);
+    assert.equal(k.calls.length, 1, label);
+    assert.equal(microToday(k), unknown ? mostOf(k.calls[0]) : 0, label);
+    const l = k.logs.find((e) => e.evt === 'brain.call');
+    assert.equal(l.outcome, unknown ? 'unknown' : undefined, label);
+  }
+  // Mail sorting too (every paid request goes through the same call).
+  const mail = harness({ promptDir: promptDirWithClassifier(), script: ['network'] });
+  assert.deepEqual(await mail.brain.classify({ fromName: 'Sara Example', fromDomain: 'example.com', subject: 'Villa', text: 'Hello.', senderKey: 'sara@example.com' }), { error: 'down' });
+  assert.equal(microToday(mail), mostOf(mail.calls[0]));
+});
+
+test('fix round 2 (G3): a model the price table does not list is never sent on any route (WhatsApp, mail, Reach): budget, as the website', async () => {
+  const env = { BONA_BRAIN_MODEL: 'gpt-unlisted-9', BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10', BONA_BRAIN_CLASSIFY_MODEL: 'gpt-unlisted-11' };
+  const h = harness({ env, promptDir: promptDirWithClassifier(), script: [reply('WhatsApp answers.'), reply('{"class":"client","wants":"a villa"}')] });
+  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' });
+  assert.deepEqual(await h.brain.classify({ fromName: 'Sara Example', fromDomain: 'example.com', subject: 'Villa', text: 'Hello.', senderKey: 'sara@example.com' }), { error: 'budget' });
+  assert.equal(h.calls.length, 0, 'nothing sent');
+  assert.deepEqual(counters(h), ['', ''], 'nothing counted');
+  assert.ok(h.logs.some((e) => e.evt === 'brain.meter_failed' && e.kind === 'price'));
+  // Bona Reach reads its need on the classifier model too (fix round 3, T1: the test now calls it).
+  const reach = harness({ env, promptDir: promptDirWithReach(), script: [reply(JSON.stringify(NEED_JSON))] });
+  assert.deepEqual(await reach.brain.reachNeed(ENQUIRY), { error: 'budget' });
+  assert.equal(reach.calls.length, 0, 'Reach sends nothing');
+  // A listed main model with an unlisted backup: the main answers; the backup is never sent.
+  const backup = harness({ env: { BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10' }, script: [http(500, {}), reply('Backup.')] });
+  assert.equal((await backup.brain.turn(turnArgs())).code, 'budget');
+  assert.equal(backup.calls.length, 1, 'only the listed main model was sent');
+});
+
+test('fix round 2 (G5): a stop reached on a refused website message (webAlert: the owner\'s $0, or website spend alone) sends the brain\'s stop alert, once a day, shared with WhatsApp', async () => {
+  const h = harness();
+  h.team.setSetting('brain_day_stop_usd', '0');
+  h.brain.webAlert();
+  h.brain.webAlert();
+  assert.deepEqual(h.alerts, [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day', period: '2026-11-26', own: true, usd: 0 } }]);
+  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' });
+  assert.equal(h.alerts.length, 1, 'WhatsApp\'s refusal shares the one alert');
+  assert.deepEqual(h.brain.spendStop(), { which: 'day', own: true, usd: 0 });
+  // The env stop, reached by spend the website counted.
+  const env = harness();
+  env.team.setSetting('brain_usd_day', '2026-11-26:20000000');
+  env.brain.webAlert();
+  assert.deepEqual(env.alerts, [{ code: 'brain_spend', meta: { level: 'stop', stop: 'day', period: '2026-11-26' } }]);
+  // At the website's half only: no stop, no alert.
+  const half = harness();
+  half.team.setSetting('brain_usd_day', '2026-11-26:10000000');
+  half.brain.webAlert();
+  assert.deepEqual(half.alerts, []);
+});
+
+/* ---------------- Part D fix round 3 (Codex r3 on 621e21f) ---------------- */
+
+/** OpenAI took the POST and answered 307 elsewhere: what fetch does with that, by the request's redirect mode. */
+const redirected = (req, init) => {
+  if (init.redirect === 'error') throw Object.assign(new TypeError('fetch failed'), { cause: new Error('unexpected redirect') });
+  if (init.redirect === 'manual') return new Response(null, { status: 307, headers: { Location: 'https://elsewhere.example/v1/responses' } });
+  // 'follow', fetch's default: the next hop's name does not resolve (a connect error, as if nothing had been sent).
+  throw Object.assign(new TypeError('fetch failed'), { cause: Object.assign(new Error('getaddrinfo ENOTFOUND elsewhere.example'), { code: 'ENOTFOUND' }) });
+};
+/** A fetch that hands the 3xx back as it is. */
+const bare307 = () => new Response(null, { status: 307, headers: { Location: 'https://elsewhere.example/v1/responses' } });
+
+test('fix round 3 (H1): a paid request never follows a redirect (redirect: error, every route); a redirect is an unknown outcome, counted at its most', async () => {
+  for (const [label, step] of [['fetch refuses the redirect', redirected], ['a fetch that hands back the 307', bare307]]) {
+    const wa = harness({ backupMode: 'handover', script: [step] });
+    assert.equal((await wa.brain.turn(turnArgs())).ok, false, label);
+    assert.equal(wa.calls.length, 1, label);
+    assert.equal(microToday(wa), mostOf(wa.calls[0]), `${label}: counted at its most, never 0`);
+    assert.equal(wa.logs.find((e) => e.evt === 'brain.call').outcome, 'unknown', label);
+  }
+  // Every paid request asks fetch not to follow: WhatsApp, the website, mail sorting and Reach.
+  const modes = [];
+  const seen = (answer) => (req, init) => { modes.push([req.body.model, init.redirect]); return answer; };
+  const wa = harness({ promptDir: promptDirWithClassifier(), script: [seen(reply('WhatsApp answers.')), seen(reply('Here is one home.')), seen(reply('{"class":"client","wants":"a villa"}'))] });
+  assert.equal((await wa.brain.turn(turnArgs())).ok, true);
+  assert.equal((await wa.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true);
+  assert.equal((await wa.brain.classify({ fromName: 'Sara Example', fromDomain: 'example.com', subject: 'Villa', text: 'Hello.', senderKey: 'sara@example.com' })).class, 'client');
+  const reach = harness({ promptDir: promptDirWithReach(), script: [seen(reply(JSON.stringify(NEED_JSON)))] });
+  assert.deepEqual(await reach.brain.reachNeed(ENQUIRY), { need: NEED_JSON });
+  assert.deepEqual(modes.map(([, mode]) => mode), ['error', 'error', 'error', 'error']);
+});
+
+test('fix round 3 (H2): the stop alert goes once a stop period across restarts and routes: the ledger keys it by the Riyadh day (or month); the next period alerts once', async () => {
+  const h = harness();
+  const sent = [];
+  const notesOf = () => createOwnerNotes({ ledger: true, db: h.store, team: h.team, sendNote: async (text) => { sent.push(text); return { ok: true }; }, now: () => h.now, setTimer: null });
+  let notes = notesOf();
+  const brainOf = () => createBrain({ ...h.deps, alert: (code, meta) => notes.alert(code, meta) });
+  let brain = brainOf();
+  const stopRows = () => h.store.db.prepare("SELECT dedupe_key FROM owner_notes WHERE dedupe_key LIKE 'al:brain_spend:stop:%' ORDER BY rowid").all().map((r) => r.dedupe_key);
+  h.team.setSetting('brain_day_stop_usd', '0');
+  assert.deepEqual(await brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'WhatsApp is refused');
+  brain.webAlert();
+  assert.deepEqual(stopRows(), ['al:brain_spend:stop:day:2026-11-26']);
+  // A restart three hours later, the same Riyadh day: the website, then WhatsApp, refused again.
+  h.advance(3 * 3_600_000);
+  notes = notesOf();
+  brain = brainOf();
+  brain.webAlert();
+  assert.deepEqual(await brain.turn(turnArgs()), { ok: false, code: 'budget' });
+  assert.deepEqual(stopRows(), ['al:brain_spend:stop:day:2026-11-26'], 'no second alert that day');
+  await notes.tick();
+  assert.equal(sent.filter((t) => /AI spend limit/.test(t)).length, 1, 'the owner gets one');
+  // The next Riyadh day: exactly one more, after another restart too.
+  h.now = Date.parse('2026-11-27T09:00:00+03:00');
+  brain.webAlert();
+  notes = notesOf();
+  brain = brainOf();
+  brain.webAlert();
+  assert.deepEqual(await brain.turn(turnArgs()), { ok: false, code: 'budget' });
+  assert.deepEqual(stopRows(), ['al:brain_spend:stop:day:2026-11-26', 'al:brain_spend:stop:day:2026-11-27']);
+  // The month stop is keyed by the Riyadh month: a later day of the same month adds nothing.
+  h.team.setSetting('brain_day_stop_usd', '');
+  h.team.setSetting('brain_month_stop_usd', '0');
+  brain.webAlert();
+  h.now = Date.parse('2026-11-28T09:00:00+03:00');
+  notes = notesOf();
+  brain = brainOf();
+  brain.webAlert();
+  assert.deepEqual(stopRows().filter((k) => k.includes(':month:')), ['al:brain_spend:stop:month:2026-11']);
+});
+
+test('fix round 4 (J2): a stop refused at 23:59:59.9 and read by the ledger after Riyadh midnight keeps the day the brain checked, so the next day still alerts once', async () => {
+  const h = harness();
+  let lag = 0;
+  const notes = createOwnerNotes({ ledger: true, db: h.store, team: h.team, sendNote: async () => ({ ok: true }), now: () => h.now + lag, setTimer: null });
+  const brain = createBrain({ ...h.deps, alert: (code, meta) => notes.alert(code, meta) });
+  const stopRows = () => h.store.db.prepare("SELECT dedupe_key FROM owner_notes WHERE dedupe_key LIKE 'al:brain_spend:stop:%' ORDER BY rowid").all().map((r) => r.dedupe_key);
+  h.team.setSetting('brain_day_stop_usd', '0');
+  h.now = Date.parse('2026-11-26T23:59:59.900+03:00');
+  lag = 200; // the ledger's clock is read after midnight
+  assert.deepEqual(await brain.turn(turnArgs()), { ok: false, code: 'budget' });
+  assert.deepEqual(stopRows(), ['al:brain_spend:stop:day:2026-11-26']);
+  h.now = Date.parse('2026-11-27T09:00:00+03:00');
+  lag = 0;
+  brain.webAlert();
+  assert.deepEqual(stopRows(), ['al:brain_spend:stop:day:2026-11-26', 'al:brain_spend:stop:day:2026-11-27'], 'the 27th\'s alert is not taken');
 });

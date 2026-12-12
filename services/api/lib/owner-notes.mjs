@@ -199,6 +199,27 @@ const BRAIN_OUT = Object.freeze({
   down: 'The AI service (OpenAI) is not answering. Clients get a holding line and are handed to you.',
   budget: 'The AI spend stop was reached. Clients get a holding line until the day or the month rolls over.',
 });
+/**
+ * The stop's words when the stop in force is the owner's own Team-page limit (Part D fix round 1): a saved $0 stays until
+ * he changes it, so no "rolls over", and no "fault or abuse" for a limit he set. Null for anything but a whole amount.
+ */
+function ownStopText(which, usd) {
+  if (!Number.isSafeInteger(usd) || usd < 0 || usd > 999_999) return null;
+  const per = which === 'month' ? 'month' : 'day';
+  if (usd === 0) return `Your AI spend limit on the Team page is $0 per ${per}, so the AI is stopped: clients get a holding line until you raise or clear it.`;
+  return `Your AI spend limit on the Team page ($${usd} per ${per}) was reached: clients get a holding line until you raise or clear it, or until the next ${per} starts (Riyadh time).`;
+}
+/**
+ * The spend stop behind a `budget` outage as its note stores it (Part D fix round 2): { which, own: 1, usd } for the
+ * owner's own Team-page limit, { which, own: 0 } for the server's ceiling, else null. From the brain's spendStop() when
+ * the note is queued, or from a stored one; the brain keeps it in memory only, so a note that waits past a restart
+ * prints what was stored.
+ */
+function stopOf(s) {
+  if (!s || typeof s !== 'object' || (s.which !== 'day' && s.which !== 'month')) return null;
+  if (s.own === true || s.own === 1) return ownStopText(s.which, s.usd) ? { which: s.which, own: 1, usd: s.usd } : null;
+  return { which: s.which, own: 0 };
+}
 
 /**
  * A hand-over's reason in words, by its code: request_human's kinds (DESIGN §4.3) and the
@@ -355,6 +376,22 @@ function createLedgerNotes({
   };
   const rowOf = (r) => (r ? { ...r, meta: parseMeta(r.meta) } : null);
   const byKey = (key) => rowOf(prep('SELECT * FROM owner_notes WHERE dedupe_key = ?').get(key));
+  /**
+   * A stop alert from before the period keys (`al:brain_spend:stop:<hour>`, by the hour it was queued; Part D fix round
+   * 4) in the Riyadh day (the day stop) or month (the month stop) `period`, that went or is still to go (anything but
+   * dropped): that period's alert is already out. Those rows never said which stop they were, so any counts for either.
+   */
+  function legacyStopIn(which, period) {
+    const from = dayStart(which === 'month' ? `${period}-01` : period, off);
+    const [y, mo] = period.split('-').map(Number);
+    const to = which === 'month' ? dayStart(new Date(Date.UTC(y, mo, 1)).toISOString().slice(0, 10), off) : from + 24 * HOUR_MS;
+    const prefix = 'al:brain_spend:stop:';
+    return prep(`SELECT dedupe_key, status, meta FROM owner_notes WHERE kind = 'alert' AND dedupe_key GLOB '${prefix}[0-9]*'`).all().some((r) => {
+      const hour = Number(r.dedupe_key.slice(prefix.length));
+      const stop = parseMeta(r.meta)?.stop;
+      return Number.isSafeInteger(hour) && hour * HOUR_MS >= from && hour * HOUR_MS < to && r.status !== 'dropped' && (stop === undefined || stop === which);
+    });
+  }
   const notesOn = () => {
     if (!team || typeof team.ownerNotesEnabled !== 'function') return true;
     try { return team.ownerNotesEnabled() === true; } catch { return false; }
@@ -456,18 +493,30 @@ function createLedgerNotes({
   const brainCode = (code) => (Object.hasOwn(BRAIN_OUT, code) ? code : 'down');
   /** The one row that holds the outage's latest cause (a code only): never queued, so never a note. */
   const BRAIN_CAUSE_KEY = 'brain_out:cause';
-  /** alert('brain_out', {code}) records its cause here every time, a duplicate or not, notes on or off. */
-  function recordBrainCause(why) {
+  /**
+   * alert('brain_out', {code}) records its cause here every time, a duplicate or not, notes on or off; a spend stop
+   * (`budget`) with the stop that refused (stopOf), so the note says it whenever it goes (fix round 2).
+   */
+  function recordBrainCause(why, stop = null) {
     const t = now();
     prep(`INSERT INTO owner_notes (note_id, kind, lead_id, dedupe_key, due_ts, status, send_id, meta, created, updated)
           VALUES (?, 'alert', NULL, ?, ?, 'dropped', NULL, ?, ?, ?)
           ON CONFLICT(dedupe_key) DO UPDATE SET meta = excluded.meta, updated = excluded.updated`)
-      .run(`NOTE-${t.toString(36)}-${randomId(6)}`, BRAIN_CAUSE_KEY, t, JSON.stringify({ cause: why }), t, t);
+      .run(`NOTE-${t.toString(36)}-${randomId(6)}`, BRAIN_CAUSE_KEY, t, JSON.stringify({ cause: why, ...(stop ? { stop } : {}) }), t, t);
   }
   /** The latest cause an outage alert recorded, or null when none ever was. */
   const latestBrainCause = () => {
     const c = byKey(BRAIN_CAUSE_KEY)?.meta.cause;
     return typeof c === 'string' && Object.hasOwn(BRAIN_OUT, c) ? c : null;
+  };
+  /** The spend stop recorded with the latest cause (stopOf), or null. */
+  const latestBrainStop = () => stopOf(byKey(BRAIN_CAUSE_KEY)?.meta.stop);
+  /** The stop that refused, read from the brain now, as a `budget` outage is recorded (stopOf), or null. */
+  const budgetStop = () => { try { return stopOf(brain?.spendStop?.() ?? null); } catch { return null; } };
+  /** A hand-over's outage alert (openBrainAlert): the latest cause and its stop, else the open hour's own row's. */
+  const causeFor = (row) => {
+    const cause = latestBrainCause();
+    return [cause ?? row?.meta.code, false, cause ? latestBrainStop() : stopOf(row?.meta.stop)];
   };
   /**
    * The first hour, from `hour` on (at most a day ahead), whose brain_out alert has not gone: none
@@ -492,12 +541,15 @@ function createLedgerNotes({
    * with no chat to list (the outage's own news); one only a hand-over opened goes only with chats
    * (renderAlert). An alert() of the hour whose alert a hand-over already queued marks it so.
    */
-  function openBrainAlert(alertHour, due, code, asked = false) {
+  function openBrainAlert(alertHour, due, code, asked = false, stop = null) {
     if (!notesOn()) return false;
     const t = now();
     const key = `al:brain_out:${alertHour}`;
     const id = `NOTE-${t.toString(36)}-${randomId(6)}`;
-    const meta = JSON.stringify({ alert: 'brain_out', code: brainCode(code), hour: alertHour, ...(asked ? { asked: 1 } : {}), since: Math.trunc(due) });
+    const meta = JSON.stringify({
+      alert: 'brain_out', code: brainCode(code), hour: alertHour, ...(asked ? { asked: 1 } : {}), since: Math.trunc(due),
+      ...(brainCode(code) === 'budget' && stop ? { stop } : {}),
+    });
     const r = prep(`INSERT INTO owner_notes (note_id, kind, lead_id, dedupe_key, due_ts, status, send_id, meta, created, updated)
                     VALUES (?, 'alert', NULL, ?, ?, 'queued', NULL, ?, ?, ?)
                     ON CONFLICT(dedupe_key) DO UPDATE SET status = 'queued', due_ts = excluded.due_ts, meta = excluded.meta, updated = excluded.updated
@@ -688,9 +740,14 @@ function createLedgerNotes({
       case 'turns_month': return `The AI assistant passed ${level}% of this month's answer alert level. The Team page has the numbers.`;
       case 'gcal': return `The calendar is not answering${errCode}. Viewings are handed to you until it works again.`;
       case 'mail': return `The mailbox is not answering${errCode}. Emails wait until it works again.`;
-      case 'brain_out': return BRAIN_OUT[meta.code] ?? BRAIN_OUT.down;
+      case 'brain_out': {
+        // A spend stop: the stop stored with it (fix round 2) says whether it is the owner's own limit, never memory.
+        const own = meta.code === 'budget' && meta.stop?.own === 1 ? ownStopText(meta.stop.which, meta.stop.usd) : null;
+        return own || (BRAIN_OUT[meta.code] ?? BRAIN_OUT.down);
+      }
       case 'brain_spend': return meta.level === 'stop'
-        ? 'The AI spend stop was reached: clients get a holding line until the day or the month rolls over. Check the Team page for a fault or abuse.'
+        ? (meta.own === 1 && ownStopText(meta.stop, meta.usd))
+          || 'The AI spend stop was reached: clients get a holding line until the day or the month rolls over. Check the Team page for a fault or abuse.'
         : `AI spend this month passed ${level}% of the check-in level. This OpenAI balance also pays Lisa's voice, the Bona phone line and TK's AI fallback; check it.`;
       case 'brain_bug': return 'The AI gave 3 or more unusable answers in the last hour; the backup model took over. Worth a look on the Team page.';
       // The website chat (T28 fix round 3): a spend counter holds a value that is not a counter.
@@ -735,7 +792,15 @@ function createLedgerNotes({
     // An outage alert says the outage's latest cause as it goes (a later alert() may have brought
     // a new one, even as a duplicate), and its row keeps the code it went with (`meta`, below).
     const brainOut = r.meta.alert === 'brain_out';
-    const meta = brainOut ? { ...r.meta, code: latestBrainCause() ?? brainCode(r.meta.code) } : r.meta;
+    let meta = r.meta;
+    if (brainOut) {
+      // A spend stop goes with the cause it came with: the latest cause's, else the one this row was queued with.
+      const latest = latestBrainCause();
+      const stop = latest ? latestBrainStop() : stopOf(r.meta.stop);
+      meta = { ...r.meta, code: latest ?? brainCode(r.meta.code) };
+      delete meta.stop;
+      if (stop) meta.stop = stop;
+    }
     const sentence = alertSentence(r.meta.alert, meta);
     if (!sentence) return null;
     const lines = [HEADERS.alert, sentence];
@@ -968,7 +1033,7 @@ function createLedgerNotes({
       const own = Number(h.meta.alertHour);
       const { alertHour, row } = openBrainHour(Number.isSafeInteger(own) ? Math.max(own, hour) : hour);
       const due = alertHour <= hour ? t : alertHour * HOUR_MS;
-      openBrainAlert(alertHour, due, latestBrainCause() ?? row?.meta.code);
+      openBrainAlert(alertHour, due, ...causeFor(row));
       if (byKey(`al:brain_out:${alertHour}`)?.status === 'queued') {
         prep("UPDATE owner_notes SET due_ts = ?, meta = ?, updated = ? WHERE note_id = ? AND status = 'queued'")
           .run(Math.trunc(due), JSON.stringify({ ...h.meta, alertHour, since: Math.trunc(due) }), t, h.note_id);
@@ -1168,7 +1233,7 @@ function createLedgerNotes({
         const r = enqueue({ kind: 'handover', leadId: l.lead_id, key, due, meta: hoMeta });
         if (!(r.inserted && r.status === 'queued')) return answer(r);
       }
-      openBrainAlert(alertHour, due, latestBrainCause() ?? row?.meta.code);
+      openBrainAlert(alertHour, due, ...causeFor(row));
       armNext(0);
       return { queued: true };
     }
@@ -1219,22 +1284,22 @@ function createLedgerNotes({
     const hour = Math.floor(t / HOUR_MS);
     if (c === 'brain_out') {
       const why = brainCode(m.code);
+      // A spend stop: which stop refused, read now while the brain still holds it (fix round 2), and kept with the note.
+      const stop = why === 'budget' ? budgetStop() : null;
       // The outage's latest cause, whatever this call returns: the next alert to go says it.
-      recordBrainCause(why);
-      if (!notesOn()) return answer(enqueue({ kind: 'alert', key: `al:brain_out:${hour}`, due: t, meta: { alert: c, code: why, hour } }));
+      recordBrainCause(why, stop);
+      if (!notesOn()) return answer(enqueue({ kind: 'alert', key: `al:brain_out:${hour}`, due: t, meta: { alert: c, code: why, hour, ...(stop ? { stop } : {}) } }));
       // This hour's note: new, or queued again when it was dropped while owner notes were off.
       // Otherwise (queued already, or gone, with the next hour's opened by a hand-over or not
       // yet) a duplicate: the recorded cause is what a note not gone yet will say.
       const { alertHour } = openBrainHour(hour);
-      if (alertHour === hour && openBrainAlert(hour, t, why, true)) return { queued: true };
+      if (alertHour === hour && openBrainAlert(hour, t, why, true, stop)) return { queued: true };
       return { queued: false, reason: 'duplicate' };
     }
     const out = { alert: c };
-    if (c === 'brain_meter') {
-      // Once a Riyadh day, and the ledger decides it (fix round 4, Codex 4): the brain's own once-a-day mark lives in
-      // memory, so with an hourly key a restart later the same day queued a second note. A note of the day dropped while
-      // owner notes were off is queued again once they are on, so the day's note is never lost to that.
-      const key = `al:brain_meter:${dayKey(t, off)}`;
+    // One note a period, and the ledger decides it: a note of the period dropped while owner notes were off is queued
+    // again once they are on, so the period's note is never lost to that.
+    const oncePer = (key) => {
       const r = enqueue({ kind: 'alert', key, due: t, meta: out });
       if (!r.inserted && notesOn()) {
         const again = prep(`UPDATE owner_notes SET status = 'queued', due_ts = ?, meta = ?, updated = ?
@@ -1243,6 +1308,11 @@ function createLedgerNotes({
         if (again.changes === 1) { armNext(0); return { queued: true }; }
       }
       return answer(r);
+    };
+    if (c === 'brain_meter') {
+      // Once a Riyadh day (fix round 4, Codex 4): the brain's own once-a-day mark lives in memory, so with an hourly key a
+      // restart later the same day queued a second note.
+      return oncePer(`al:brain_meter:${dayKey(t, off)}`);
     }
     if (c === 'reach') {
       // A real day: once a Riyadh day per step (the planner makes no list after a failure and tries again the next
@@ -1261,6 +1331,25 @@ function createLedgerNotes({
     if (c === 'gcal' || c === 'mail') { if (ERROR_CODES.has(m.code)) out.code = m.code; }
     let level = '';
     if (c === 'brain_spend') { out.level = ['80', '100', 'stop'].includes(String(m.level)) ? String(m.level) : '80'; level = `:${out.level}`; }
+    // The stop alert: which stop, and (Part D fix round 1) the owner's own limit and its whole amount when it is that one.
+    if (c === 'brain_spend' && out.level === 'stop') {
+      if (m.stop === 'day' || m.stop === 'month') out.stop = m.stop;
+      if (m.own === true && ownStopText(out.stop, m.usd)) Object.assign(out, { own: 1, usd: m.usd });
+      // Once a stop period, WhatsApp's and the website's together (Part D fix round 3, Codex r3): the brain's once-a-period
+      // mark lives in memory, so with an hourly key a restart later in the same Riyadh day (or month) alerted again. The
+      // period is the one the brain checked (`period`, fix round 4), so a stop read here after midnight keeps its own day;
+      // without one, the ledger's own day or month.
+      const which = out.stop === 'month' ? 'month' : 'day';
+      const shape = which === 'month' ? /^\d{4}-(?:0[1-9]|1[0-2])$/ : DAY_RE;
+      // A real calendar day or month only (fix round 5): it reads back the same through Date.UTC, so no 2026-02-31.
+      const real = (p) => {
+        const [y, mo, d = 1] = p.split('-').map(Number);
+        return new Date(Date.UTC(y, mo - 1, d)).toISOString().slice(0, p.length) === p;
+      };
+      const period = typeof m.period === 'string' && shape.test(m.period) && real(m.period) ? m.period : dayKey(t, off).slice(0, which === 'month' ? 7 : 10);
+      if (legacyStopIn(which, period)) return { queued: false, reason: 'duplicate' };
+      return oncePer(`al:brain_spend:stop:${which}:${period}`);
+    }
     if (c === 'turns_month') { out.level = String(m.level) === '100' ? '100' : '80'; level = `:${out.level}`; }
     return answer(enqueue({ kind: 'alert', key: `al:${c}${level}:${hour}`, due: t, meta: out }));
   }

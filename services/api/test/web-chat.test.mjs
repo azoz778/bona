@@ -545,6 +545,48 @@ test('switch on: the website stops at half of the brain\'s day or month $ stop, 
   }
 });
 
+test('the owner\'s lower AI spend limits (Team page) set the website\'s half too; above the env ceiling, junk or cleared, the ceiling holds', async () => {
+  for (const [limits, ops, refused] of [
+    [{ brain_day_stop_usd: '3' }, { usdToday: 1.5, usdMonth: 1.5 }, true], // half of the owner's $3
+    [{ brain_day_stop_usd: '3' }, { usdToday: 1.49, usdMonth: 1.49 }, false],
+    [{ brain_month_stop_usd: '10' }, { usdToday: 1, usdMonth: 5 }, true], // half of the owner's $10 month
+    [{ brain_day_stop_usd: '0' }, { usdToday: 0, usdMonth: 0 }, true], // 0 = no AI spend
+    [{ brain_day_stop_usd: '999999' }, { usdToday: 10, usdMonth: 10 }, true], // never above the $20 ceiling's half
+    [{ brain_day_stop_usd: '' }, { usdToday: 9.99, usdMonth: 9.99 }, false], // cleared: the ceiling
+  ]) {
+    const brain = createFakeBrain({ turns: [() => brainReply('Hi.'), () => brainReply('Hi.')] });
+    brain.ops = () => ops;
+    await withWeb({ brain, config: { brainDayStopUsd: 20, brainMonthStopUsd: 300 } }, async ({ app, open, say }) => {
+      for (const [k, v] of Object.entries(limits)) app.team.setSetting(k, v);
+      const { sessionId } = await open();
+      const a = await say(sessionId, 'hello');
+      assert.equal(a.status, refused ? 503 : 200, JSON.stringify({ limits, ops }));
+      assert.equal(brain.calls.length, refused ? 0 : 1);
+    });
+  }
+  // A stored limit that is junk (set by hand outside the store's rules) is the ceiling too.
+  for (const [junk, ops, refused] of [['-5', { usdToday: 9.99, usdMonth: 9.99 }, false], ['1e3', { usdToday: 10, usdMonth: 10 }, true], ['0.5', { usdToday: 1, usdMonth: 1 }, false]]) {
+    const brain = createFakeBrain({ turns: [() => brainReply('Hi.')] });
+    brain.ops = () => ops;
+    await withWeb({ brain, config: { brainDayStopUsd: 20, brainMonthStopUsd: 300 } }, async ({ app, open, say }) => {
+      app.db.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('brain_day_stop_usd', ?, 0, 'hand')").run(junk);
+      const { sessionId } = await open();
+      assert.equal((await say(sessionId, 'hello')).status, refused ? 503 : 200, junk);
+    });
+  }
+  // A limit that cannot be read is the ceiling: under its half the website answers, at it the website stops.
+  for (const [ops, refused] of [[{ usdToday: 9.99, usdMonth: 9.99 }, false], [{ usdToday: 10, usdMonth: 10 }, true]]) {
+    const brain = createFakeBrain({ turns: [() => brainReply('Hi.')] });
+    brain.ops = () => ops;
+    await withWeb({ brain, config: { brainDayStopUsd: 20, brainMonthStopUsd: 300 } }, async ({ app, open, say }) => {
+      const real = app.team.getSetting.bind(app.team);
+      app.team.getSetting = (k) => { if (String(k).endsWith('_stop_usd')) throw new Error('database is locked'); return real(k); };
+      const { sessionId } = await open();
+      assert.equal((await say(sessionId, 'hello')).status, refused ? 503 : 200, JSON.stringify(ops));
+    });
+  }
+});
+
 /* ---------------- the month alert on a refused website turn (Codex 1 and 3, fix round 2) ---------------- */
 
 const alertRows = (app) => app.db.db.prepare("SELECT dedupe_key, status FROM owner_notes WHERE dedupe_key LIKE 'al:brain_spend:%'").all();
@@ -581,6 +623,18 @@ test('fix round 2 (Codex 3): a month alert whose owner note could not be queued 
     assert.equal((await say(sessionId, 'hello again')).status, 503);
     assert.equal(app.team.getSetting('brain_month_alerted'), '2026-12:100');
     assert.equal(alertRows(app).filter((r) => r.dedupe_key.startsWith('al:brain_spend:100:')).length, 1, 'the alert went out');
+  });
+});
+
+test('Part D fix round 2 (G5): at the owner\'s $0 limit a website message is refused before any turn, and the brain\'s stop alert still goes to the owner, once a day', async () => {
+  await withWeb(MONTH_ALERT_RIG, async ({ app, open, say, ai }) => {
+    app.team.setSetting('brain_day_stop_usd', '0');
+    const { sessionId } = await open();
+    assert.equal((await say(sessionId, 'hello')).status, 503);
+    assert.equal((await say(sessionId, 'hello again')).status, 503);
+    assert.equal(ai.calls.length, 0, 'no model call');
+    const stops = app.db.db.prepare("SELECT meta FROM owner_notes WHERE dedupe_key LIKE 'al:brain_spend:stop:%'").all().map((r) => JSON.parse(r.meta));
+    assert.deepEqual(stops.map(({ since, ...m }) => m), [{ alert: 'brain_spend', level: 'stop', stop: 'day', own: 1, usd: 0 }], 'one stop note, in the owner\'s own words');
   });
 });
 

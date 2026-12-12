@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layout, loginPage, esc } from '../lib/dashboard/render.mjs';
-import { teamPage, fundsBanner, opsPanel } from '../lib/dashboard/render-team.mjs';
+import { teamPage, fundsBanner, opsPanel, whoLine, controlWarnings, stopAllPage, STOP_ALL_LABELS, TEAM_OK } from '../lib/dashboard/render-team.mjs';
 import { threadPage } from '../lib/dashboard/render-inbox.mjs';
 import { leadTasksPanel } from '../lib/dashboard/render-tasks.mjs';
+import { STOP_ALL_KEYS } from '../lib/team.mjs';
 
 const OWNER = { user_id: 'USR-o', name: 'Abdulaziz Zidan', role: 'owner', phone_e164: '966593296933', active: 1, last_login: null };
 const STAFF = { user_id: 'USR-s', name: 'Sara <b>', role: 'staff', phone_e164: '966500000001', active: 1, last_login: 1_790_500_000_000 };
@@ -219,10 +220,11 @@ const SWITCH_ROWS = [
 test('every go-live switch has its own button, off by default, offering the opposite value', () => {
   const off = teamPage({ me: OWNER, users: [OWNER] });
   assert.match(off, /<h2[^>]*>Go-live switches<\/h2>/);
-  // owner_notes and owner_mail_copy ship on, so "turning it on" alone would not cover them; and a
-  // switch changed early is stored, so it acts once the code for its part runs. A merge alone is not
-  // that: repo-sync pulls, and bona-api runs new code only from its next restart (Codex r2).
-  assert.ok(off.includes(esc('These belong to the move to full automation. Each one shows the setting saved for it, and does nothing until its part of the automation is running; one changed early starts acting by itself at that point. Leave each one as it ships until the go-live step that names it.')));
+  // Live code reads every go-live switch now except the two mail ones (2026-12-11): the page says so.
+  assert.ok(off.includes(esc('These switches act at once. Email replies and Platform mail to your Gmail do nothing yet: email is being built.')));
+  assert.match(off, /Email is being built; this switch does nothing yet\./);
+  assert.equal(off.split('Email is being built; this switch does nothing yet.').length - 1, 2, 'only the two mail rows');
+  assert.match(off, /A dry run \(#dana reach dry\) reads leads’ needs with the AI, so it costs a little even while Reach is off\./);
   assert.doesNotMatch(off, /once its part is deployed|as soon as its part is merged/);
   for (const [key, heading, offLabel, onLabel] of SWITCH_ROWS) {
     assert.ok(off.includes(`>${heading}</h3>`), `${key} heading`);
@@ -438,6 +440,9 @@ test('the Website and back office switches: each shows its state and offers the 
   assert.match(html, /name="web_chat_enabled" value="0"/);
   assert.match(html, /Turn the website chat off/);
   assert.match(html, /name="ad_data_enabled" value="0"/);
+  // True to lib/fanout.mjs: leads, WhatsApp clicks and stage moves; GA4 on analytics consent, the ad platforms on ads consent.
+  assert.ok(html.includes(esc('On. The server tells the ad platforms set up on it, such as Meta, Google Analytics and TikTok, about leads, WhatsApp clicks and how leads progress, only for visitors whose cookie choice allows it, so the ads learn what works.')));
+  assert.doesNotMatch(html, /accepted ad cookies/);
   assert.match(html, /name="telegram_handoff" value="1"/);
   assert.match(html, /not set up on the server yet/);
   assert.match(html, /name="daily_summary" value="0"/);
@@ -445,4 +450,129 @@ test('the Website and back office switches: each shows its state and offers the 
   for (const key of Object.keys(all)) assert.match(none, new RegExp(`name="${key}" value="1"`), `${key}: missing = off`);
   assert.match(teamPage({ me: OWNER, users: [OWNER], controls: { web_chat_enabled: 'yes' } }), /name="web_chat_enabled" value="1"/, 'only a real true is on');
   assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER], telegramReady: true }), /not set up on the server yet/);
+});
+
+test('each switch says who last changed it; the AI assistant says when the system turned it off', () => {
+  // 15:02 UTC is 18:02 in Riyadh.
+  const at = Date.UTC(2026, 11, 11, 15, 2);
+  const html = teamPage({ me: OWNER, users: [OWNER], who: {
+    dana_enabled: { by: 'system', name: null, at },
+    web_chat_enabled: { by: 'stop-all', name: 'Abdulaziz', at },
+    own_inbox: { by: 'person', name: 'Sara', at },
+    sending_enabled: { by: 'person', name: null, at },
+    reach_enabled: { by: 'unknown', name: null, at },
+    inbox_replies: { by: 'person', name: 'Sara <b>', at },
+  } });
+  // The breaker (lib/dana-wa.mjs afterFailure) trips on WhatsApp send failures, never on AI errors.
+  assert.match(html, /The system turned the AI assistant off after 3 of its WhatsApp messages failed within 30 minutes, 2026-12-11 18:02 Riyadh time\. Turn it on again once WhatsApp works\./);
+  assert.doesNotMatch(html, /AI errors|Check the AI service/);
+  assert.match(html, /Turned off by Stop everything \(Abdulaziz\), 2026-12-11 18:02 Riyadh time\./);
+  assert.match(html, /Last changed by Sara, 2026-12-11 18:02 Riyadh time\./);
+  assert.match(html, /Last changed by a former team member, 2026-12-11 18:02 Riyadh time\./);
+  assert.match(html, /Last changed 2026-12-11 18:02 Riyadh time\./);
+  assert.match(html, /Last changed by Sara &lt;b&gt;, /, 'escaped');
+  assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER] }), /Last changed|Stop everything \(/);
+  assert.equal(whoLine({ by: 'system', name: null, at }, 'reach_enabled'), ' Last changed by the system, 2026-12-11 18:02 Riyadh time.');
+  assert.equal(whoLine({ by: 'person', name: 'Sara', at: 0 }, 'own_inbox'), '', 'no time, no line');
+  assert.equal(whoLine(null, 'own_inbox'), '');
+  assert.match(teamPage({ me: OWNER, users: [OWNER], who: 'junk' }), /<h1>Team<\/h1>/, 'a who that is not an object draws no line');
+});
+
+test('warnings name a switch that is on but cannot act', () => {
+  const w = (s) => controlWarnings(s);
+  assert.deepEqual(w({ sending: true, notes: true, dana: true, reach: true, summary: false, ownInbox: true, ownerAsClient: false, telegramOn: false, telegramReady: false }), []);
+  assert.deepEqual(w(), [], 'nothing on: nothing to warn about');
+  assert.match(w({ sending: false, dana: true }).join(' '), /Sending is off/);
+  assert.deepEqual(w({ sending: false, dana: true, notes: true }), ['Sending is off, so nothing goes out from Bona’s WhatsApp: AI replies and your notes wait.']);
+  // Reach does not wait: its next due send pauses it (lib/reach/send.mjs), and it stays off until the owner turns it on.
+  assert.deepEqual(w({ sending: false, reach: true, notes: true, dana: true }), [
+    'Sending is off, so nothing goes out from Bona’s WhatsApp: AI replies and your notes wait.',
+    'Bona Reach is on but Sending is off: Reach turns itself off at its next send. Turn Sending on first, or turn Reach on again afterwards.',
+  ]);
+  assert.deepEqual(w({ sending: true, reach: true, notes: true, dana: false }), [
+    'Bona Reach is on but the AI assistant is off: Reach turns itself off at its next send. Turn the assistant on first, or turn Reach on again afterwards.',
+  ]);
+  assert.doesNotMatch(w({ sending: false, reach: true, notes: true, dana: false }).join(' '), /Reach messages|wait until|sends nothing until/);
+  assert.match(w({ sending: true, reach: true, notes: false, dana: true }).join(' '), /Bona Reach is on but Notes is off/);
+  assert.match(w({ sending: true, reach: true, notes: true, dana: false }).join(' '), /Bona Reach is on but the AI assistant is off/);
+  assert.match(w({ sending: true, telegramOn: true, telegramReady: false }).join(' '), /Telegram hand-off is on but not set up/);
+  assert.deepEqual(w({ sending: true, telegramOn: true, telegramReady: true }), []);
+  assert.match(w({ sending: true, notes: true, summary: true, ownInbox: false, ownerAsClient: false }).join(' '), /daily summary is on but runs only while/);
+  assert.deepEqual(w({ sending: true, notes: true, summary: true, ownInbox: false, ownerAsClient: true }), []);
+  const html = teamPage({ me: OWNER, users: [OWNER], warnings: ['X <b>'] });
+  assert.match(html, /Check these/);
+  assert.match(html, /X &lt;b&gt;/);
+  assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER] }), /Check these/, 'no warnings: no box');
+  assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER], warnings: 'junk' }), /Check these/);
+});
+
+test('Stop everything: every key it turns off has a name, the confirm page lists only what is on and says what it leaves', () => {
+  for (const k of STOP_ALL_KEYS) assert.equal(typeof STOP_ALL_LABELS[k], 'string', `${k} has a name`);
+  assert.deepEqual(Object.keys(STOP_ALL_LABELS).sort(), [...STOP_ALL_KEYS].sort(), 'and nothing else has one');
+  const html = stopAllPage({ me: OWNER, on: ['dana_enabled', 'web_chat_enabled'] });
+  assert.match(html, /<h1>Stop everything\?<\/h1>/);
+  assert.match(html, /<li>The AI assistant on WhatsApp, chats under test included<\/li><li>Website AI chat<\/li>/);
+  assert.doesNotMatch(html, /Bona Reach|Viewing bookings/, 'a switch already off is not listed');
+  assert.match(html, /action="\/v1\/admin\/stop-all"/);
+  assert.match(html, /name="_dash" value="1"/);
+  assert.match(html, /name="confirm" value="stop"/);
+  assert.match(html, /href="\/dashboard\/team">Cancel</);
+  assert.match(html, /Not changed: website forms \(leads are still saved\), Sending, notes to your WhatsApp/);
+  assert.match(html, /jobs on your PC/);
+  assert.doesNotMatch(html, /keeps answering|Stop the Dana test here/, 'chats under test do not keep going');
+  // The assistant off by hand still answers the chats under test: Stop everything stops them, and says so.
+  assert.match(stopAllPage({ me: OWNER, on: ['web_chat_enabled'], tests: 2 }), /<li>Website AI chat<\/li><li>The AI assistant on the 2 chats under test<\/li>/);
+  assert.match(stopAllPage({ me: OWNER, on: [], tests: 1 }), /This turns off at once:<\/p><ul><li>The AI assistant on the 1 chat under test<\/li><\/ul>/);
+  assert.doesNotMatch(stopAllPage({ me: OWNER, on: ['dana_enabled'], tests: 2 }), /on the 2 chats/, 'the assistant item already says it');
+  assert.match(stopAllPage({ me: OWNER, on: [] }), /Nothing on its list is on right now/);
+  assert.match(stopAllPage({ me: OWNER, on: ['<b>'] }), /<li>&lt;b&gt;<\/li>/, 'an unknown key is escaped');
+  assert.match(TEAM_OK.stopped, /Every switch on the Stop everything list is off, and the AI assistant answers no chat, chats under test included\./);
+  assert.doesNotMatch(TEAM_OK.stopped, /chats under test (and|are not)/);
+  const team = teamPage({ me: OWNER, users: [OWNER] });
+  assert.match(team, /<a href="\/dashboard\/team\/stop-all"[^>]*>Stop everything<\/a>/);
+  assert.match(teamPage({ me: OWNER, users: [OWNER], ok: 'stopped' }), /Every switch on the Stop everything list is off/);
+});
+
+test('the AI assistant row after Stop everything: off for every chat, chats under test included', () => {
+  const html = teamPage({ me: OWNER, users: [OWNER], danaEnabled: false, danaStopped: true, danaTests: 2, danaConfigured: true });
+  assert.match(html, /Off\. The AI assistant answers nobody on WhatsApp, chats under test included, until you turn it on here\./);
+  assert.doesNotMatch(html, /except 2 chats under test/);
+  assert.match(teamPage({ me: OWNER, users: [OWNER], danaEnabled: false, danaTests: 2, danaConfigured: true }), /except 2 chats under test/, 'off by hand: as before');
+  assert.match(teamPage({ me: OWNER, users: [OWNER], danaEnabled: true, danaStopped: true, danaConfigured: true }), /On\. The AI assistant answers/, 'on wins');
+});
+
+test('the AI spend limits: the stop in force, the server ceiling and the spend, one form each to the owner-only route', () => {
+  const html = teamPage({ me: OWNER, users: [OWNER], limits: { dayStop: 5, monthStop: 300, dayCeiling: 20, monthCeiling: 300, daySet: 5, monthSet: null, spentToday: 0.5, spentMonth: 12.345 } });
+  assert.match(html, /<h2[^>]*>AI spend limits<\/h2>/);
+  assert.match(html, /stops at \$5;/);
+  assert.match(html, /stops at \$300 \(the server’s ceiling\)/);
+  assert.match(html, /Per day: stops at \$5; the server’s ceiling is \$20\. Spent today: \$0\.50\./);
+  assert.match(html, /Per month: stops at \$300 \(the server’s ceiling\)\. Spent this month: \$12\.35\./);
+  assert.match(html, /<form method="post" action="\/v1\/admin\/limits"[^>]*>\s*<input type="hidden" name="_dash" value="1">/);
+  assert.match(html, /name="brain_day_stop_usd" inputmode="numeric" maxlength="6" dir="ltr" value="5" placeholder="20"/);
+  assert.match(html, /name="brain_month_stop_usd" inputmode="numeric" maxlength="6" dir="ltr" value="" placeholder="300"/);
+  assert.match(html, /0 stops the AI now\./);
+  assert.ok(html.indexOf('AI spend limits') < html.indexOf('Go-live switches'), 'before the go-live switches');
+  // A saved value above a lowered ceiling, a fractional env ceiling, and spend that cannot be read.
+  const odd = teamPage({ me: OWNER, users: [OWNER], limits: { dayStop: 2.5, monthStop: 50, dayCeiling: 2.5, monthCeiling: 50, daySet: 3, monthSet: 900, spentToday: null, spentMonth: undefined } });
+  assert.match(odd, /Per day: stops at \$2\.50 \(the server’s ceiling; your \$3 is above it\)\. Spent today: not known\./);
+  assert.match(odd, /Per month: stops at \$50 \(the server’s ceiling; your \$900 is above it\)\. Spent this month: not known\./);
+  // No limits (routes built without them): no section, nothing else changes.
+  assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER] }), /AI spend limits|\/v1\/admin\/limits/);
+  assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER], limits: 'x' }), /AI spend limits/);
+  assert.equal(TEAM_OK.limit, 'Limit saved. It applies from the next AI answer.');
+});
+
+test('Part D fix round 1: the AI spend limits say what they cover, that the website chat on Retell is not covered, and when they are checked', () => {
+  const base = { dayStop: 20, monthStop: 300, dayCeiling: 20, monthCeiling: 300, daySet: null, monthSet: null, spentToday: 1, spentMonth: 2 };
+  const onBrain = teamPage({ me: OWNER, users: [OWNER], limits: { ...base, webChatBrain: true } });
+  assert.match(onBrain, /These limits cover the Bona AI: WhatsApp answers, Bona Reach, email sorting, and the website chat when it runs on the AI\./);
+  assert.match(onBrain, /the website chat asks visitors to write on WhatsApp\. The website chat stops at half of each limit, so WhatsApp keeps the rest\./);
+  assert.doesNotMatch(onBrain, /runs on Retell/);
+  assert.match(onBrain, /The limit is checked before every AI request: one that could pass the limit is not sent, so the AI stops a little before it\./);
+  for (const flag of [false, undefined, 'yes']) {
+    const onRetell = teamPage({ me: OWNER, users: [OWNER], limits: { ...base, webChatBrain: flag } });
+    assert.match(onRetell, /The website chat runs on Retell now; this limit does not cover it\./, String(flag));
+    assert.doesNotMatch(onRetell, /website chat asks visitors|stops at half of each limit/, String(flag));
+  }
 });
