@@ -57,6 +57,28 @@ User-agent: Applebot-Extended
 Allow: /
 Disallow: /dashboard/
 
+# Claude's search index (Claude-SearchBot), Meta AI's search index (meta-webindexer), DuckDuckGo's answers
+# (DuckAssistBot), Amazon's assistant (Amazonbot) and Yandex.
+User-agent: Claude-SearchBot
+Allow: /
+Disallow: /dashboard/
+
+User-agent: meta-webindexer
+Allow: /
+Disallow: /dashboard/
+
+User-agent: DuckAssistBot
+Allow: /
+Disallow: /dashboard/
+
+User-agent: Amazonbot
+Allow: /
+Disallow: /dashboard/
+
+User-agent: YandexBot
+Allow: /
+Disallow: /dashboard/
+
 # Training-only crawlers that cite nothing and send no one stay out.
 User-agent: CCBot
 Disallow: /
