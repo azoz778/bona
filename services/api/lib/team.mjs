@@ -27,7 +27,9 @@ export const ROLES = ['owner', 'staff'];
  * `email_replies` and `dana_brain` (legacy chats move from the Retell agent to the AI
  * service) ship '0', and so does `reach_enabled` (Bona Reach, 2026-12-11: the daily list of
  * old TK leads, lib/reach/index.mjs; its owner commands are `#dana reach on|off`); `owner_notes` and `owner_mail_copy` ship '1' because they only
- * gate queues that do not exist until their own tasks land. The markers below them are
+ * gate queues that do not exist until their own tasks land. The Bona controls (2026-12-11
+ * design §3) ship in the state their feature ran in on 11 Dec, so adding them changes nothing:
+ * `web_chat_enabled`, `ad_data_enabled` and `daily_summary` '1', `telegram_handoff` '0'. The markers below them are
  * code state, never buttons: `owner_summary_day` (the daily summary's day), `mail_cursor`
  * and `mail_since` (the mail poller), `mail_from_ok` (the reply sender checked),
  * `dana_month_alerted` / `brain_month_alerted` (the month alerts), `brain_out` (since when
@@ -45,6 +47,7 @@ export const SETTINGS_DEFAULTS = {
   sending_enabled: '1', inbox_replies: '0', dana_enabled: '0', retell_funds_out: '', retell_funds_alerted: '',
   own_inbox: '0', owner_as_client: '0', calendar_booking: '0', owner_notes: '1', email_replies: '0', owner_mail_copy: '1', dana_brain: '0',
   reach_enabled: '0',
+  web_chat_enabled: '1', ad_data_enabled: '1', telegram_handoff: '0', daily_summary: '1',
   owner_summary_day: '', mail_cursor: '', mail_since: '', mail_from_ok: '', dana_month_alerted: '',
   brain_out: '', brain_usd_day: '', brain_usd_month: '', brain_month_alerted: '', owner_command_ts: '', greeting_seen: '',
 };
@@ -79,6 +82,7 @@ export const SETTINGS_ALLOWED = {
   own_inbox: SWITCH, owner_as_client: SWITCH, calendar_booking: SWITCH, owner_notes: SWITCH,
   email_replies: SWITCH, owner_mail_copy: SWITCH, dana_brain: SWITCH,
   reach_enabled: SWITCH,
+  web_chat_enabled: SWITCH, ad_data_enabled: SWITCH, telegram_handoff: SWITCH, daily_summary: SWITCH,
   owner_summary_day: new RegExp(`^(?:|${DAY})$`),
   // A JMAP Email state string: opaque, so any visible ASCII, but never a blank or a control.
   mail_cursor: /^[\x21-\x7e]{0,256}$/,
@@ -442,6 +446,15 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
   /** Bona Reach plans its daily list (lib/reach/index.mjs); a dry run (`#dana reach dry`) needs no switch. */
   const reachEnabled = () => isOn('reach_enabled');
   /**
+   * The Bona controls (2026-12-11 design §3): the website AI chat (index.mjs chat routes), lead data to ad platforms
+   * (lib/fanout.mjs), the Telegram hand-off (lib/telegram-handoff.mjs) and the 08:00 summary (lib/daily-summary.mjs).
+   * Each module reads its switch when it acts, so the Team page's change applies at once.
+   */
+  const webChatEnabled = () => isOn('web_chat_enabled');
+  const adDataEnabled = () => isOn('ad_data_enabled');
+  const telegramHandoffEnabled = () => isOn('telegram_handoff');
+  const dailySummaryEnabled = () => isOn('daily_summary');
+  /**
    * The `reach_enabled` row's `updated` (ms) as text, '0' when it was never written. The Team page's Bona Reach form
    * carries it, and a post that would change the switch with a stamp that is no longer the row's is refused
    * (lib/dashboard/routes.mjs: a stale page, or one sent again after a system pause, must not switch it). Throws when it cannot be read.
@@ -473,7 +486,8 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     addNever, removeNever, listNever, isExcludedPhone, exceptLid,
     getSetting, setSetting, setSettingWith, addBrainSpend, sendingEnabled, repliesEnabled, danaEnabled,
     isOn, ownInboxEnabled, ownerAsClientEnabled, calendarBookingEnabled, ownerNotesEnabled, emailRepliesEnabled,
-    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, reachPausedBySystem, reachStamp, brainOutSince,
+    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, reachPausedBySystem, reachStamp,
+    webChatEnabled, adDataEnabled, telegramHandoffEnabled, dailySummaryEnabled, brainOutSince,
   };
 }
 

@@ -101,7 +101,8 @@ test('the AI assistant switch: off by default with the way to test it on one cha
   assert.match(off, /open that chat and use its “test on this chat” button/);
   assert.match(off, /name="dana_enabled" value="1"/);
   assert.match(off, /Turn the AI assistant on/);
-  assert.doesNotMatch(off, /not set up/);
+  // The AI assistant's own note only: the Telegram hand-off row has its own "not set up" line (Bona controls, 2026-12-11).
+  assert.doesNotMatch(off, /The AI assistant is not set up/);
   const on = teamPage({ me: OWNER, users: [OWNER], danaEnabled: true, danaConfigured: true });
   assert.match(on, /On\. The AI assistant answers Bona inbox chats when nobody on the team has replied for 24 hours/);
   assert.match(on, /It says it is an AI assistant, quotes only published prices, and hands the chat to the team when a client asks for a person\./);
@@ -428,4 +429,20 @@ test('T14 the Ops panel shows grouped counts as rows of their own, owner copy on
   assert.match(html, /<td>Skips \(24 h\)<\/td><td>human_recent 2 · hold 1<\/td>/, 'a flat object of counts reads as words, not JSON');
   assert.match(html, /<td>AI turns by model \(24 h\)<\/td><td>gpt-test 3<\/td>/);
   assert.match(opsPanel({ 'Skips (24 h)': {} }), /<td>Skips \(24 h\)<\/td><td>none<\/td>/);
+});
+
+test('the Website and back office switches: each shows its state and offers the opposite', () => {
+  const all = { web_chat_enabled: true, ad_data_enabled: true, telegram_handoff: false, daily_summary: true };
+  const html = teamPage({ me: OWNER, users: [OWNER], controls: all, telegramReady: false });
+  assert.match(html, /<h2[^>]*>Website and back office<\/h2>/);
+  assert.match(html, /name="web_chat_enabled" value="0"/);
+  assert.match(html, /Turn the website chat off/);
+  assert.match(html, /name="ad_data_enabled" value="0"/);
+  assert.match(html, /name="telegram_handoff" value="1"/);
+  assert.match(html, /not set up on the server yet/);
+  assert.match(html, /name="daily_summary" value="0"/);
+  const none = teamPage({ me: OWNER, users: [OWNER] });
+  for (const key of Object.keys(all)) assert.match(none, new RegExp(`name="${key}" value="1"`), `${key}: missing = off`);
+  assert.match(teamPage({ me: OWNER, users: [OWNER], controls: { web_chat_enabled: 'yes' } }), /name="web_chat_enabled" value="1"/, 'only a real true is on');
+  assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER], telegramReady: true }), /not set up on the server yet/);
 });

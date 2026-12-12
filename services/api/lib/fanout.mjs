@@ -308,11 +308,14 @@ export function enqueueStage(db, lead, { stage, valueSar = null, now = Date.now(
  * @param {(obj: object) => void} [o.log]
  * @param {typeof globalThis.fetch} [o.fetch]
  * @param {() => number} [o.now]
+ * @param {() => boolean} [o.enabled]   the owner's switch, read once per due row
  */
-export function createFanout({ db, cfg, log = () => {}, fetch: doFetch = globalThis.fetch, now = () => Date.now(), timeoutMs = 10_000 } = {}) {
+export function createFanout({ db, cfg, log = () => {}, fetch: doFetch = globalThis.fetch, now = () => Date.now(), timeoutMs = 10_000, enabled = () => true } = {}) {
   const requireConsent = cfg.fanoutRequireConsent !== false;
   let timer = null;
   let running = false;
+  /** The owner's "Lead data to ad platforms" switch (Team page, 2026-12-11): only a real true sends. */
+  const switchedOn = () => { try { return enabled() === true; } catch { return false; } };
 
   const dests = () => configuredDests(cfg);
 
@@ -358,6 +361,12 @@ export function createFanout({ db, cfg, log = () => {}, fetch: doFetch = globalT
     try {
       const t = now();
       for (const row of db.dueFanout(t, { limit })) {
+        // Off: the row is closed, not kept: what happened while the owner had it off is never sent later.
+        if (!switchedOn()) {
+          db.markFanout(row.event_id, row.dest, { status: 'skipped', lastError: 'switched_off' });
+          tally.skipped += 1;
+          continue;
+        }
         const event = db.getEvent(row.event_id);
         if (!event) {
           db.markFanout(row.event_id, row.dest, { status: 'skipped', lastError: 'event_missing' });

@@ -410,3 +410,15 @@ test('missing analytics event snapshot never borrows consent from a later sessio
   db.db.prepare("UPDATE events SET props='{}'").run();const {fetch,calls}=recorder();await createFanout({db,cfg:CFG,fetch,now:()=>NOW}).drainOnce();assert.equal(calls.length,0);
  }finally{db.close();}
 });
+
+test('the owner\'s ad-data switch: off marks due rows skipped (switched_off) and calls no platform', async () => {
+  for (const enabled of [() => false, () => { throw new Error('db'); }, () => 'yes']) {
+    const db = seeded();
+    const { fetch, calls } = recorder();
+    const fanout = createFanout({ db, cfg: CFG, fetch, now: () => NOW, enabled });
+    assert.deepEqual(await fanout.drainOnce(), { sent: 0, skipped: 3, retried: 0, failed: 0 });
+    assert.equal(calls.length, 0);
+    assert.deepEqual(db.fanoutCounts(), { pending: 0, sent: 0, failed: 0, skipped: 3 });
+    db.close();
+  }
+});

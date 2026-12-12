@@ -1294,10 +1294,21 @@ test('application enquiry wiring sends one mocked private Telegram alert after d
   n++;assert.match(url,/^https:\/\/api.telegram.org\/bot/);assert.equal(JSON.parse(init.body).chat_id,SECRETARY_CHAT_ID);
   return new Response(JSON.stringify({ok:true,result:{message_id:456,chat:{id:SECRETARY_CHAT_ID,type:'private'},from:{id:HERMES_BOT_ID}}}));
  }},async({call,app,sent})=>{
+  app.team.setSetting('telegram_handoff','1'); // the owner's switch ships off (Team page, 2026-12-11); the env alone sends nothing
   const body={...enquiryBody(),budget:'6 million'};
   const first=await call('/v1/enquiry',{method:'POST',body:JSON.stringify(body)});assert.equal(first.status,200);const one=await first.json();
   const replay=await call('/v1/enquiry',{method:'POST',body:JSON.stringify(body)});assert.deepEqual(await replay.json(),one);assert.equal(n,1);assert.equal(sent.length,1);
   assert.equal(app.db.db.prepare('SELECT telegram_status FROM lead_tasks WHERE lead_id=?').get(one.lead_id).telegram_status,'sent');
+ });
+});
+
+test('the Telegram hand-off switch ships off: with the env set, an enquiry sends nothing and claims nothing until the owner turns it on',async()=>{
+ const {SECRETARY_CHAT_ID,HERMES_BOT_ID}=await import('../lib/telegram-handoff.mjs');let n=0;
+ await withServer({config:{env:{BONA_TELEGRAM_HANDOFFS:'1',BONA_TELEGRAM_CHAT_ID:SECRETARY_CHAT_ID,BONA_TELEGRAM_BOT_TOKEN:HERMES_BOT_ID+':'+'synthetic_test_only_'.repeat(3)}},fetchImpl:async()=>{n++;return new Response('{}');}},async({call,app,sent})=>{
+  assert.equal(app.team.getSetting('telegram_handoff'),'0');
+  const res=await call('/v1/enquiry',{method:'POST',body:JSON.stringify({...enquiryBody(),budget:'6 million'})});assert.equal(res.status,200);const one=await res.json();
+  assert.equal(n,0);assert.equal(sent.length,1,'the owner still hears on WhatsApp');
+  assert.equal(app.db.db.prepare('SELECT telegram_status FROM lead_tasks WHERE lead_id=?').get(one.lead_id).telegram_status,'disabled');
  });
 });
 
@@ -1328,6 +1339,7 @@ test('the form acknowledgement deadline: the server waits (form note + Telegram 
 test('slow owner providers cannot consume the form acknowledgement deadline; replay does not send again',async()=>{
  const {SECRETARY_CHAT_ID,HERMES_BOT_ID}=await import('../lib/telegram-handoff.mjs');let telegram=0,whatsapp=0;
  await withServer({config:{env:{BONA_TELEGRAM_HANDOFFS:'1',BONA_TELEGRAM_CHAT_ID:SECRETARY_CHAT_ID,BONA_TELEGRAM_BOT_TOKEN:HERMES_BOT_ID+':'+'synthetic_test_only_'.repeat(3)}},sendWhatsApp:()=>{whatsapp++;return new Promise(()=>{});},fetchImpl:async(_,init)=>{telegram++;return new Promise((_,reject)=>init.signal.addEventListener('abort',()=>reject(Error('mock timeout'))));}},async({call,app})=>{
+  app.team.setSetting('telegram_handoff','1'); // the owner's switch ships off (Team page, 2026-12-11); the env alone sends nothing
   // WhatsApp never answers and Telegram only gives up on its own abort, so any answer proves the form does not wait for them.
   // The bound is a watchdog: the 4 s form wait + the 2 s Telegram abort (~6 s here), plus room for a slow CI machine (the
   // CPU-limited runner took 7.9 s and 9.4 s, PR 131). That those waits fit the browser's deadline is the next test's job.
@@ -1337,4 +1349,19 @@ test('slow owner providers cannot consume the form acknowledgement deadline; rep
   assert.equal(app.db.db.prepare('SELECT telegram_status FROM lead_tasks WHERE lead_id=?').get(result.lead_id).telegram_status,'uncertain');
   const replay=await call('/v1/enquiry',{method:'POST',body:JSON.stringify(body)});assert.deepEqual(await replay.json(),result);assert.equal(telegram,1);assert.equal(whatsapp,1);
  });
+});
+
+test('the Website AI chat switch: off answers 503 ai_unavailable before anything else; on again opens chats', async () => {
+  await withServer({}, async ({ call, app }) => {
+    app.team.setSetting('web_chat_enabled', '0');
+    const s = await call('/v1/chat/session', { method: 'POST', body: JSON.stringify({ locale: 'en' }) });
+    assert.equal(s.status, 503);
+    assert.deepEqual(await s.json(), { error: 'ai_unavailable' });
+    // Before the session lookup: an unknown session is still "off", not "not found".
+    const m = await call('/v1/chat/message', { method: 'POST', body: JSON.stringify({ sessionId: 'nope', text: 'hi' }) });
+    assert.equal(m.status, 503);
+    app.team.setSetting('web_chat_enabled', '1');
+    const back = await call('/v1/chat/session', { method: 'POST', body: JSON.stringify({ locale: 'en' }) });
+    assert.equal(back.status, 200);
+  });
 });

@@ -479,6 +479,11 @@ const NEW_SWITCHES = {
   dana_brain: ['0', 'danaBrainEnabled'],
   // Bona Reach (2026-12-11): the daily list of old TK leads. Off until the owner turns it on (#dana reach on).
   reach_enabled: ['0', 'reachEnabled'],
+  // Bona controls (2026-12-11): each ships in the state its feature ran in on 11 Dec.
+  web_chat_enabled: ['1', 'webChatEnabled'],
+  ad_data_enabled: ['1', 'adDataEnabled'],
+  telegram_handoff: ['0', 'telegramHandoffEnabled'],
+  daily_summary: ['1', 'dailySummaryEnabled'],
 };
 
 test('the automation switches ship with their DESIGN §5.1 defaults, and only an exact "1" is on', () => {

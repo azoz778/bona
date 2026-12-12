@@ -1532,6 +1532,34 @@ test('the owner flips every go-live switch from the Team page; each write is aud
   });
 });
 
+const CONTROL_SWITCHES = ['web_chat_enabled', 'ad_data_enabled', 'telegram_handoff', 'daily_summary'];
+
+test('the Bona controls: owner-only, flipped and audited from the Team page', async () => {
+  await withTeamRoutes(async ({ team, audit, owner, postForm, login, get }) => {
+    const staff = await login('0500000001');
+    for (const key of CONTROL_SWITCHES) {
+      const before = team.getSetting(key);
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: before === '1' ? '0' : '1' }, { cookie: staff });
+      assert.equal(res.status, 403, key);
+      assert.equal(team.getSetting(key), before, key);
+    }
+    const cookie = await login(OWNER_PHONE);
+    for (const key of CONTROL_SWITCHES) {
+      const want = team.getSetting(key) === '1' ? '0' : '1';
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: want }, { cookie });
+      assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting', key);
+      assert.equal(team.getSetting(key), want, key);
+      const row = audit.recent(1)[0];
+      assert.deepEqual([row.user_id, row.action, row.target, row.meta], [owner.user_id, 'setting', key, { value: want }], key);
+    }
+    const html = await (await get('/dashboard/team', { cookie })).text();
+    assert.match(html, /<h2[^>]*>Website and back office<\/h2>/);
+    for (const key of CONTROL_SWITCHES) {
+      assert.match(html, new RegExp(`name="${key}" value="${team.getSetting(key) === '1' ? '0' : '1'}"`), key);
+    }
+  });
+});
+
 test('the Bona Reach switch: owner-only, flipped and audited from the Team page, a stale page changes nothing, a system pause shown', async () => {
   const calls = [];
   await withTeamRoutes(async ({ db, team, audit, owner, postForm, login, get }) => {

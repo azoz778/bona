@@ -95,6 +95,11 @@ export const MAX_NOTE = 2000;
  * each is read only by the module its own task builds.
  */
 export const GO_LIVE_SWITCHES = ['own_inbox', 'owner_as_client', 'calendar_booking', 'owner_notes', 'email_replies', 'owner_mail_copy', 'dana_brain'];
+/**
+ * The Bona controls (2026-12-11 design §3): owner-only switches for features that run with nobody watching, each read
+ * by its own module when it acts. They ship in the state each feature ran in on 11 Dec. Later phases add the PC jobs'.
+ */
+export const CONTROL_SWITCHES = ['web_chat_enabled', 'ad_data_enabled', 'telegram_handoff', 'daily_summary'];
 /** The built-in error classes a hook failure may be named by: their names are never data. */
 const ERROR_CLASSES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError', 'AbortError', 'TimeoutError']);
 /**
@@ -956,6 +961,10 @@ export function createDashboardRoutes({
       brainOut: team.brainOutSince(),
       // The go-live switches (DESIGN §5.1), each read fail-closed: only an exact '1' is on.
       switches: Object.fromEntries(GO_LIVE_SWITCHES.map((k) => [k, team.isOn(k)])),
+      // The Bona controls (2026-12-11), read fail-closed like the go-live switches.
+      controls: Object.fromEntries(CONTROL_SWITCHES.map((k) => [k, team.isOn(k)])),
+      // The Telegram hand-off needs its env too (lib/telegram-handoff.mjs); the page says when it is missing.
+      telegramReady: cfg?.env?.BONA_TELEGRAM_HANDOFFS === '1',
       ops: opsCounts(),
       ok: url.searchParams.get('ok'),
       error: url.searchParams.get('error'),
@@ -1261,7 +1270,7 @@ export function createDashboardRoutes({
    * (`brain_out`, `owner_summary_day`, `mail_from_ok`, …) are not here, so the form can never
    * set one; code and, later, their own audited actions do.
    */
-  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES];
+  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES];
 
   function saveSetting(ctx) {
     const { fields, me } = ctx;

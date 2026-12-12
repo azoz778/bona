@@ -57,3 +57,14 @@ test('disabled startup does not drain old handoffs or schedule follow-up message
 test('notification formatting stays within Telegram limits and strips credentials from dashboard links',()=>{
  const needs=Object.fromEntries(['budget','area','property_type','timeframe','financing'].map(k=>[k,'x'.repeat(1000)]));const text=handoffNote({...payload,needs},'https://user:secret@example.test');assert.ok(text.length<=3900);assert.doesNotMatch(text,/secret|example.test/);
 });
+test('the owner\'s Telegram switch: off sends nothing and claims nothing',async()=>{
+ for(const switchOn of [()=>false,()=>{throw new Error('db');},()=>'yes']){
+  const {db}=fixture();try{
+   // An untouched hand-off task holds the column default ('disabled'); a claim would move it to 'pending'.
+   const fresh=tasksForLead(db,payload.leadId)[0].telegram_status;assert.equal(fresh,'disabled');
+   let n=0;const h=createTelegramHandoffs({db,env,fetchImpl:async()=>{n++;return accepted();},switchOn});
+   assert.deepEqual(await h.notifyLead(payload.leadId),{status:'skipped'});
+   assert.equal(n,0);assert.equal(tasksForLead(db,payload.leadId)[0].telegram_status,fresh);
+  }finally{db.close();}
+ }
+});

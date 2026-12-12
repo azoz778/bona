@@ -84,10 +84,15 @@ export function formatDuration(ms) {
   return `${(s / 3600).toFixed(1)} h`;
 }
 
-/** The same-release gate for every summary: the owner's test switch or the go-live switch. */
+/**
+ * The same-release gate for every summary: the owner's test switch or the go-live switch, and (2026-12-11) the
+ * owner's own "08:00 daily summary" switch. A team object without isOn (an older test fake) keeps the old gate.
+ */
 export function summaryOn(team) {
   try {
-    return team?.ownerAsClientEnabled?.() === true || team?.ownInboxEnabled?.() === true;
+    const gate = team?.ownerAsClientEnabled?.() === true || team?.ownInboxEnabled?.() === true;
+    if (!gate) return false;
+    return typeof team.isOn === 'function' ? team.isOn('daily_summary') === true : true;
   } catch {
     return false;
   }

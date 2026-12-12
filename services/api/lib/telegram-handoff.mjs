@@ -37,11 +37,13 @@ export function createTelegramSender({env={},publicApi,fetchImpl=globalThis.fetc
   }catch{return {ok:false};}finally{clearTimeout(timer);}
  }};
 }
-export function createTelegramHandoffs({db,env={},publicApi,fetchImpl,isExcludedLead=()=>false,log=()=>{}}) {
+export function createTelegramHandoffs({db,env={},publicApi,fetchImpl,isExcludedLead=()=>false,log=()=>{},switchOn=()=>true}) {
  const sender=createTelegramSender({env,publicApi,fetchImpl});
  const notify=createHandoffNotifier({db,enabled:sender.enabled&&sender.configured,route:SECRETARY_ROUTE,send:sender.send});
  return {enabled:sender.enabled,configured:sender.configured,async notifyLead(leadId){
   try {
+   // The owner's Telegram hand-off switch (Team page, 2026-12-11): only a real true sends; unreadable = off.
+   let on=false;try{on=switchOn()===true;}catch{on=false;}if(!on)return {status:'skipped'};
    const lead=db.getLead(leadId);if(!lead||isExcludedLead(lead))return {status:'skipped'};
    const task=db.db.prepare("SELECT task_id FROM lead_tasks WHERE lead_id=? AND kind='handoff' AND status='open'").get(leadId);
    if(!task)return {status:'skipped'};

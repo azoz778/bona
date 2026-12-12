@@ -168,11 +168,43 @@ const GO_LIVE = [
 ];
 
 /**
- * `switches` maps each go-live key to its state; only a real `true` is on (a missing key is
- * off), the same fail-closed reading as the three switches before it. `ops` is the injected
- * `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
+ * The Bona controls (2026-12-11 design §3), shown under "Website and back office". Unlike the go-live rows these act
+ * at once, so each row states the effect, not a saved value.
  */
-export function teamPage({ me, users = [], never = [], sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, reachSeen = '', fundsOut = null, brainOut = null, switches = {}, ops = {}, ok = null, error = null }) {
+export const CONTROLS = [
+  {
+    key: 'web_chat_enabled', title: 'Website AI chat',
+    on: 'On. Visitors to the website can chat with the AI assistant, which answers from the published listings using Bona’s AI service (OpenAI).',
+    off: 'Off. The website chat answers nobody: a visitor who opens it is asked to write on WhatsApp. No AI cost.',
+    turnOn: 'Turn the website chat on', turnOff: 'Turn the website chat off',
+  },
+  {
+    key: 'ad_data_enabled', title: 'Lead data to ad platforms',
+    on: 'On. When a visitor who accepted ad cookies becomes a lead, the server tells Meta, Google Analytics and TikTok, as the privacy page says, so the ads learn what works.',
+    off: 'Off. The server tells no ad platform about leads; what happens while it is off is not sent later. The tags in the website itself are not changed by this switch.',
+    turnOn: 'Send lead data again', turnOff: 'Stop sending lead data',
+  },
+  {
+    key: 'telegram_handoff', title: 'Telegram hand-off',
+    on: 'On. Each new buyer hand-off also goes to the secretary’s Telegram, without the client’s name or number.',
+    off: 'Off. Hand-offs reach you on WhatsApp only.',
+    turnOn: 'Turn the Telegram hand-off on', turnOff: 'Turn the Telegram hand-off off',
+  },
+  {
+    key: 'daily_summary', title: 'The 08:00 daily summary',
+    on: 'On. Each morning at 08:00 a summary of new enquiries, viewings and chats waiting for a reply comes to your WhatsApp, while Notes is on.',
+    off: 'Off. No morning summary; your other notes still come.',
+    turnOn: 'Turn the summary on', turnOff: 'Turn the summary off',
+  },
+];
+
+/**
+ * `switches` maps each go-live key to its state; only a real `true` is on (a missing key is
+ * off), the same fail-closed reading as the three switches before it; `controls` does the same
+ * for the Bona controls (CONTROLS), and `telegramReady` says whether the server has the Telegram
+ * hand-off's env. `ops` is the injected `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
+ */
+export function teamPage({ me, users = [], never = [], sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, reachSeen = '', fundsOut = null, brainOut = null, switches = {}, controls = {}, telegramReady = false, ops = {}, ok = null, error = null }) {
   // Fails closed like the setting itself: only a real `true` from team.repliesEnabled() is on.
   const repliesOn = repliesEnabled === true;
   const danaOn = danaEnabled === true;
@@ -211,6 +243,17 @@ export function teamPage({ me, users = [], never = [], sendingEnabled = true, re
     const isOn = state[key] === true;
     return `<h3 style="margin-top:18px">${esc(title)}</h3>
 <p class="sub"><b>${isOn ? 'Saved: on.' : 'Saved: off.'}</b> ${esc(isOn ? on : off)}</p>
+${post('/v1/admin/settings', isOn ? turnOff : turnOn, { [key]: isOn ? '0' : '1' })}`;
+  }).join('\n');
+
+  // The Bona controls, read the same way: only a real `true` is on, a missing key is off.
+  const ctl = controls && typeof controls === 'object' ? controls : {};
+  const controlRows = CONTROLS.map(({ key, title, on, off, turnOn, turnOff }) => {
+    const isOn = ctl[key] === true;
+    const unset = key === 'telegram_handoff' && telegramReady !== true
+      ? ' It is not set up on the server yet, so nothing is sent either way.' : '';
+    return `<h3 style="margin-top:18px">${esc(title)}</h3>
+<p class="sub">${esc((isOn ? on : off) + unset)}</p>
 ${post('/v1/admin/settings', isOn ? turnOff : turnOn, { [key]: isOn ? '0' : '1' })}`;
   }).join('\n');
 
@@ -262,6 +305,10 @@ ${post('/v1/admin/settings', reachOn ? 'Turn Bona Reach off' : 'Turn Bona Reach 
     ? 'On. The AI assistant answers Bona inbox chats when nobody on the team has replied for 24 hours. It says it is an AI assistant, quotes only published prices, and hands the chat to the team when a client asks for a person. Turn it off for one chat from that chat’s page.'
     : `Off. The AI assistant answers nobody on WhatsApp${tests > 0 ? `, except ${tests} chat${tests === 1 ? '' : 's'} under test` : ''}. To try it on one chat first, open that chat and use its “test on this chat” button.`}${danaConfigured ? '' : ' The AI assistant is not set up for WhatsApp yet, so nothing would be sent either way.'}</p>
 ${post('/v1/admin/settings', danaOn ? 'Turn the AI assistant off' : 'Turn the AI assistant on', { dana_enabled: danaOn ? '0' : '1' })}
+
+<h2 style="margin-top:28px">Website and back office</h2>
+<p class="sub">Each of these acts at once.</p>
+${controlRows}
 
 <h2 style="margin-top:28px">Go-live switches</h2>
 <p class="sub">These belong to the move to full automation. Each one shows the setting saved for it, and does nothing until its part of the automation is running; one changed early starts acting by itself at that point. Leave each one as it ships until the go-live step that names it.</p>

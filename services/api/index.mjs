@@ -356,7 +356,8 @@ export function createApp(options = {}) {
   const retell = options.retell ?? createRetellClient({ apiKey: cfg.retellApiKey, mock: cfg.retellMock });
   // The queue behind `db.enqueueFanout()`. Constructed always, started only by the real
   // server (below): a test drains it by hand so nothing goes out on a timer.
-  const fanout = options.fanout ?? createFanout({ db, cfg, log });
+  // `team` is created a few lines below; the switch is read only when the worker drains (after start), never here.
+  const fanout = options.fanout ?? createFanout({ db, cfg, log, enabled: () => team.isOn('ad_data_enabled') });
   const probeRetell = options.probeRetell ?? createHealthProbe(retell);
   const sendWhatsApp = options.sendWhatsApp ?? ((text) => sendText(text, { env: cfg.env }));
   // Team accounts (2026-09-27 design §3). The owner is (re)seeded on every start from
@@ -429,7 +430,7 @@ export function createApp(options = {}) {
   };
   // The inbox's one exclusion rule (lib/team.mjs), the same the upkeep and the routes use.
   const excludedLead = (lead) => isExcludedLead(team, db, lead);
-  const handoffTelegram = createTelegramHandoffs({db,env:cfg.env??{},publicApi:cfg.publicApi,fetchImpl,isExcludedLead:excludedLead,log});
+  const handoffTelegram = createTelegramHandoffs({db,env:cfg.env??{},publicApi:cfg.publicApi,fetchImpl,isExcludedLead:excludedLead,log,switchOn:()=>team.isOn('telegram_handoff')});
   const notifyHandoff = handoffTelegram.notifyLead;
   // Phone alerts (design §5, Phase 3). Keys from ~/.secrets/bona-services.env (generated once
   // by bin/vapid-keys.mjs); none, or a pair that does not match, means no alerts at all —
@@ -1330,7 +1331,22 @@ export function createApp(options = {}) {
     };
   }
 
+  /**
+   * The owner's Website AI chat switch (Team page, 2026-12-11). Off: no session, no turn and no AI call; the error is the
+   * one every brain failure already uses, so the widget shows its offline card ("write to us on WhatsApp") and the
+   * route hands the day's chat unit back (the catch below). Unreadable = off.
+   */
+  function webChatGate() {
+    let on = false;
+    try { on = team.isOn('web_chat_enabled') === true; } catch { on = false; }
+    if (on) return;
+    const err = new Error('the website chat is switched off');
+    err.code = 'AI_UNAVAILABLE';
+    throw err;
+  }
+
   async function chatSession(body, server = {}) {
+    webChatGate();
     if (cfg.webChatBrain === true) return brainChatSession(body, server);
     const locale = asLocale(body.locale);
     const page = body.page && typeof body.page === 'object' ? body.page : null;
@@ -1356,6 +1372,7 @@ export function createApp(options = {}) {
   }
 
   async function chatMessage(body) {
+    webChatGate();
     const session = store.getSession(String(body.sessionId ?? ''));
     if (!session) {
       const err = new Error('unknown or expired session');

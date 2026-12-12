@@ -10,7 +10,7 @@ import { createTeam } from '../lib/team.mjs';
 import { createInboxStore } from '../lib/inbox/store.mjs';
 import { ensureHandoff } from '../lib/lead-tasks.mjs';
 import { createOwnerNotes } from '../lib/owner-notes.mjs';
-import { createDailySummary, renderSummary, SUMMARY_HOUR, CATCH_UP_BEFORE_HOUR } from '../lib/daily-summary.mjs';
+import { createDailySummary, renderSummary, summaryOn, SUMMARY_HOUR, CATCH_UP_BEFORE_HOUR } from '../lib/daily-summary.mjs';
 
 const API = 'https://api.bona-real-estate.com';
 const SITE = 'https://bona-real-estate.com';
@@ -336,4 +336,12 @@ test('notes held over the day\'s limit, and old Not-a-client chats that wrote, a
   const text = renderSummary(h.deps, { day: '2026-11-30', days: 1 }, MON_0800);
   assert.match(text, /\nNotes over the day's limit: 3 \(new clients 1 · hand-overs 1 · command replies 1\)(\n|$)/);
   assert.ok(text.split('\n').includes(`Marked Not a client, wrote again: 1 → ${API}/dashboard/inbox?tab=unsure`));
+});
+
+test('the owner\'s summary switch turns the summary off on its own', () => {
+  const base = { ownerAsClientEnabled: () => false, ownInboxEnabled: () => true };
+  assert.equal(summaryOn({ ...base, isOn: (k) => k !== 'daily_summary' }), false);
+  assert.equal(summaryOn({ ...base, isOn: () => true }), true);
+  assert.equal(summaryOn({ ...base, isOn: () => { throw new Error('db'); } }), false);
+  assert.equal(summaryOn({ ownerAsClientEnabled: () => false, ownInboxEnabled: () => false, isOn: () => true }), false, 'the old gate still applies');
 });
