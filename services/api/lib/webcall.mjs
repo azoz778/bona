@@ -16,7 +16,7 @@ import { appendJsonl } from './leads.mjs';
 import { minimise } from './brain/minimise.mjs';
 import { routeToolNames } from './brain/tool-schemas.mjs';
 import { WEBCALL_SOURCE } from './tools.mjs';
-import { callSession, GREETING, WRAP_UP } from './webcall-session.mjs';
+import { callSession, GREETING, LANGUAGE_LINE, WRAP_UP } from './webcall-session.mjs';
 
 export const OPENAI_CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
 export const SIDEBAND_URL = (callId) => `wss://api.openai.com/v1/realtime?call_id=${encodeURIComponent(callId)}`;
@@ -132,7 +132,8 @@ export function createWebCalls({
   const timer = (fn, ms) => { const h = setTimer(fn, ms); h?.unref?.(); return h; };
   const live = () => calls.size + pending;
   /** The session's instructions for the page's language, or null (the brain not configured, a prompt that throws). */
-  const promptFor = (lang) => { try { const p = instructions(lang); return typeof p === 'string' && p ? p : null; } catch { return null; } };
+  // The route prompt plus this call's language line (LANGUAGE_LINE): what the session gets and the tamper guard compares.
+  const promptFor = (lang) => { try { const p = instructions(lang); return typeof p === 'string' && p ? `${p}\n\n${LANGUAGE_LINE[lang] ?? LANGUAGE_LINE.en}` : null; } catch { return null; } };
 
   function status() {
     if (cfg.webCall !== true) return { available: false, why: 'off' };

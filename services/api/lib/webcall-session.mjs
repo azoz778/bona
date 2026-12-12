@@ -41,6 +41,15 @@ export function callSession({ cfg, instructions, locale }) {
   };
 }
 
+/**
+ * The call's language, added at the end of the instructions (live test 12 Dec 2026: an English visitor on the English
+ * site asked in English and, after a search whose rows carry both price_en and price_ar, got the answer in Arabic).
+ */
+export const LANGUAGE_LINE = Object.freeze({
+  en: 'This call: the visitor opened the English site. Speak English from your first word, and quote price_en; switch to Arabic only after the visitor speaks Arabic.',
+  ar: 'This call: the visitor opened the Arabic site. Speak Arabic (everyday Jeddah Hijazi) from your first word, and quote price_ar; switch to English only after the visitor speaks English.',
+});
+
 /** The first thing the AI says (sent on the sideband as soon as it opens), in the page's language. */
 export const GREETING = Object.freeze({
   en: "Greet the visitor in one or two short English sentences: you are Bona's AI assistant, a text record of this call is kept, and ask how you can help.",

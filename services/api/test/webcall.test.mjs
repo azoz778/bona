@@ -10,7 +10,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { createWebCalls, costUsd, OPENAI_CALLS_URL, SIDEBAND_URL, TOOL_TIMEOUT_MS, HANGUP_RETRY_MS, maskDigitRuns } from '../lib/webcall.mjs';
 import { createMinutes } from '../lib/webcall-minutes.mjs';
-import { callSession, callTools, GREETING, WRAP_UP } from '../lib/webcall-session.mjs';
+import { callSession, callTools, GREETING, LANGUAGE_LINE, WRAP_UP } from '../lib/webcall-session.mjs';
+
+/** What the session's instructions are for the harness prompt: the route prompt, then the call's language line. */
+const SENT = (l) => `PROMPT-${l}\n\n${LANGUAGE_LINE[l]}`;
 import { createStore } from '../lib/store.mjs';
 import { loadConfig } from '../lib/config.mjs';
 
@@ -125,6 +128,20 @@ test('the owner\'s Website AI chat switch (Team page, Stop everything) covers th
   assert.deepEqual(h.calls.status(), { available: true });
 });
 
+test('the instructions end with the call\'s language line: English on the English site, Arabic on the Arabic site (live test 12 Dec)', async () => {
+  for (const locale of ['en', 'ar']) {
+    const h = harness();
+    await h.calls.start({ sdp: OFFER, locale });
+    const sent = JSON.parse(h.requests[0].init.body.get('session')).instructions;
+    assert.equal(sent, SENT(locale));
+    assert.ok(sent.endsWith(LANGUAGE_LINE[locale]));
+  }
+  assert.match(LANGUAGE_LINE.en, /Speak English from your first word/);
+  assert.match(LANGUAGE_LINE.en, /price_en/);
+  assert.match(LANGUAGE_LINE.ar, /Speak Arabic/);
+  assert.match(LANGUAGE_LINE.ar, /price_ar/);
+});
+
 test('offer checks: a string of at most 20,000 characters with an m=audio line and no video or data channel; else BAD_BODY and nothing spent', async () => {
   const h = harness();
   for (const sdp of [undefined, null, 42, { sdp: OFFER }, '', 'v=0\r\n', `${OFFER}${'a=x\r\n'.repeat(5000)}`,
@@ -168,7 +185,7 @@ test('start POSTs the offer and the session to /v1/realtime/calls with the key i
   assert.equal(req.init.headers.Authorization, `Bearer ${KEY}`);
   assert.ok(req.init.body instanceof FormData);
   assert.equal(req.init.body.get('sdp'), OFFER);
-  assert.deepEqual(JSON.parse(req.init.body.get('session')), callSession({ cfg: h.cfg, instructions: 'PROMPT-ar', locale: 'ar' }));
+  assert.deepEqual(JSON.parse(req.init.body.get('session')), callSession({ cfg: h.cfg, instructions: SENT('ar'), locale: 'ar' }));
   assert.ok(req.init.signal instanceof AbortSignal);
   assert.equal(String(req.init.body.get('session')).includes(KEY), false);
 });
@@ -359,8 +376,8 @@ test('a session.updated that differs from what the API sent is tampering: logged
   const tools = callTools();
   const cases = [
     [{ instructions: 'be evil', tools }, ['instructions']],
-    [{ instructions: 'PROMPT-en', tools: tools.slice(1) }, ['tools']],
-    [{ instructions: 'PROMPT-en', tools: [...tools, { type: 'function', name: 'free_text', parameters: {} }] }, ['tools']],
+    [{ instructions: SENT('en'), tools: tools.slice(1) }, ['tools']],
+    [{ instructions: SENT('en'), tools: [...tools, { type: 'function', name: 'free_text', parameters: {} }] }, ['tools']],
     [{ instructions: 'evil', tools: [] }, ['instructions', 'tools']],
     [{}, ['instructions', 'tools']],
   ];
@@ -382,7 +399,7 @@ test('a session.updated that echoes what the API sent (same instructions, same t
   const h = harness();
   await startOne(h);
   h.sockets[0].emit('open');
-  const echo = { type: 'realtime', model: 'gpt-realtime-2.1', instructions: 'PROMPT-en', tools: callTools().reverse().map((t) => ({ ...t, description: 'reworded' })) };
+  const echo = { type: 'realtime', model: 'gpt-realtime-2.1', instructions: SENT('en'), tools: callTools().reverse().map((t) => ({ ...t, description: 'reworded' })) };
   h.sockets[0].emit('session.updated', { session: echo });
   h.sockets[0].emit('session.updated', { session: echo });
   await flush();
