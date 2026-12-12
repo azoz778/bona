@@ -39,6 +39,15 @@ export const WA_SOURCE = 'bona-whatsapp';
  */
 export const WEB_SOURCE = 'bona-web';
 /**
+ * The website voice call's source (lib/webcall.mjs, in-process only; 12 Dec 2026). Its search is the website chat's
+ * (the wider fallback, the concierge's row). Its create_lead keeps the phone argument: on a call the visitor says the
+ * number and the model reads it back, nothing masks it (only `bona-web` takes the phone from code). The envelope is
+ * `{ call: ... }`, so its leads save as concierge_voice.
+ */
+export const WEBCALL_SOURCE = 'bona-webcall';
+/** The website chat or the website voice call, on the in-process route (never the HTTP /v1/tools route). */
+const websiteSource = (ctx) => ctx.inProcess === true && [WEB_SOURCE, WEBCALL_SOURCE].includes(ctx.attr?.source ?? null);
+/**
  * The tools keyed on the chat's lead (ctx.attr.lead_id) and refused outside a WhatsApp chat in auto mode
  * (DESIGN §2's same-release rule, §4.3). They run only in-process (`run(name, body, { inProcess: true })`,
  * `runInProcess`: the brain), never on the HTTP /v1/tools route, where a token holder could forge the
@@ -244,12 +253,12 @@ export function createToolHandlers({
   async function search_properties(args, ctx) {
     const wanted = normaliseSearchArgs(args);
     let listings = inventory.search({ ...wanted, limit: 5 });
-    // The website chat (T28, the brain's in-process route) only: words that match no home are dropped and the rest of the
+    // The website chat (T28, the brain's in-process route) and the website voice call only: words that match no home are dropped and the rest of the
     // request is searched again (owner 11 Dec 2026: the website bot "doesn't have information about any of the
     // properties" — a general question as free text emptied the whole portfolio). The rows say they are not an exact
     // match; nothing that fits the rest either keeps the no-match note. Every other caller keeps today's answer.
     let exact = true;
-    if (!listings.length && wanted.query !== undefined && ctx.inProcess === true && (ctx.attr?.source ?? null) === WEB_SOURCE) {
+    if (!listings.length && wanted.query !== undefined && websiteSource(ctx)) {
       const { query: _words, ...rest } = wanted;
       listings = inventory.search({ ...rest, limit: 5 });
       exact = listings.length === 0;
@@ -257,8 +266,8 @@ export function createToolHandlers({
     // Today's row for every caller on the HTTP route (the concierge, the legacy WhatsApp agent, the phone line);
     // the brain's in-process route gets the brochure flag and the pin too (PR-B4), except the website chat (T28),
     // which keeps the concierge's row: no pin can reach the website model. A held brochure is no brochure to the
-    // model (send_brochure answers false for it).
-    const assistant = ctx.inProcess === true && (ctx.attr?.source ?? null) !== WEB_SOURCE;
+    // model (send_brochure answers false for it). The website voice call (bona-webcall) keeps the concierge's row too.
+    const assistant = ctx.inProcess === true && !websiteSource(ctx);
     const results = listings.map((l) => inventory.row(l, { assistant }))
       .map((r) => (assistant && r.has_brochure && blocked.has(r.id) ? { ...r, has_brochure: false } : r));
     for (const l of listings.slice(0, 3)) store.addCard(ctx.conversationId, inventory.card(l));

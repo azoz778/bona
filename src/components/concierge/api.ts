@@ -35,6 +35,14 @@ export interface ChatMessageResponse {
   leadCaptured?: boolean;
 }
 
+/* The website voice call (design 2026-12-12 §3). `/v1/call/status`: can a call start now (switch, minutes, live calls)?
+   `/v1/call/start`: the browser's SDP offer in, OpenAI's answer out (the API holds the key and the sideband).
+   `/v1/call/<id>/context`: the homes shown so far, and `ended` once the API hung up (the 5-minute cap): the browser's
+   peer connection does not notice a hang-up by itself. */
+export interface CallStatusResponse { available: boolean }
+export interface CallStartResponse { sdp: string; callId: string; maxSeconds: number }
+export interface CallContextResponse { listings?: Card[]; updatedAt?: string; ended?: boolean }
+
 export const API_KEY = 'bona.concierge.api';
 
 const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', '::1']);
@@ -104,6 +112,28 @@ export function postJson<T>(base: string, path: string, body: unknown, timeoutMs
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
   }, timeoutMs);
+}
+
+export function getJson<T>(base: string, path: string, timeoutMs = 6000): Promise<T> {
+  return request<T>(`${base}${path}`, { method: 'GET', headers: { accept: 'application/json' } }, timeoutMs);
+}
+
+/** A JSON POST that outlives the page (fetch `keepalive`, no credentials). The call's End uses it: a JSON Blob beacon to
+    the API's origin is preflighted with credentials, which the API does not allow, so Chrome sends the preflight and
+    never the POST (checked 12 Dec 2026, Chrome 158), and as sendBeacon has already said yes, no fallback runs. */
+export function postKeepalive(base: string, path: string, body: unknown): void {
+  try {
+    void fetch(`${base}${path}`, {
+      method: 'POST',
+      // text/plain keeps this a CORS "simple request": no preflight, so the keepalive POST survives a closing tab
+      // on mobile (the API reads JSON from text/plain on /v1/call/end, as on /v1/enquiry).
+      headers: { 'content-type': 'text/plain;charset=UTF-8' },
+      body: JSON.stringify(body),
+      keepalive: true,
+      cache: 'no-store',
+      credentials: 'omit',
+    }).catch(() => {});
+  } catch { /* ignore */ }
 }
 
 /** Fire-and-forget (used to close a chat session on "new conversation"). */

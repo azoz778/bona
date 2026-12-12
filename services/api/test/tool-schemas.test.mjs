@@ -32,7 +32,9 @@ test('the WhatsApp route offers exactly the nine tools; the email route the five
   assert.deepEqual(routeToolNames('web'), WEB);
   assert.deepEqual(toolsFor('web').map((t) => t.function.name), WEB);
   assert.deepEqual(routeToolNames('sms'), []);
-  assert.deepEqual(Object.keys(ROUTE_TOOLS).sort(), ['mail', 'wa', 'web']);
+  // 12 Dec 2026: the website voice call (route `call`) offers the website chat's five; only lib/webcall.mjs uses it.
+  assert.deepEqual(routeToolNames('call'), WEB);
+  assert.deepEqual(Object.keys(ROUTE_TOOLS).sort(), ['call', 'mail', 'wa', 'web']);
   assert.deepEqual(Object.keys(TOOL_SCHEMAS).sort(), [...new Set([...WA, ...WEB])].sort(), 'one schema per offered tool, nothing else');
   for (const n of NEW) assert.ok(TOOL_NAMES.includes(n), `${n} has a handler name (TOOL_NAMES)`);
   // create_lead and show_property are the website's only (the panel shows cards; the chat is no lead on WhatsApp or email).
@@ -205,14 +207,17 @@ test('prompts/assistant.md: nameless (only the identity line says "never call yo
   for (const s of ['إيش', 'أبغى', 'دحين', 'كمان', 'تمام', 'طيب', 'أبشر', 'من عيوني', 'Jeddah Hijazi', 'speak of yourself in the feminine']) assert.ok(wa.includes(s), s);
   assert.doesNotMatch(wa, /\{\{/);
   const lines = assistant.trim().split('\n').length;
-  assert.ok(lines >= 30 && lines <= 70, `~50 lines, not ${lines}`);
+  // 12 Dec 2026: the website voice call's section (## On a website voice call) took it past 70.
+  assert.ok(lines >= 30 && lines <= 85, `~50-75 lines, not ${lines}`);
   assert.ok(fs.existsSync(new URL('../prompts/assistant.md', import.meta.url)));
 });
 
 test('prompts/assistant.md (Reach, PR 2): the reach bullets sit inside "## On WhatsApp" only, the partner sentence verbatim in both languages', () => {
   const wa = render();
   const web = systemPrompt({ template: assistant, route: 'web', siteFacts: 'FACTS', identity: identity() });
-  assert.equal((assistant.match(/^## /gm) ?? []).length, 5, 'no new ## heading (it would leak into the other routes)');
+  // 12 Dec 2026: + "## On a website voice call", a channel section (prompt.mjs CHANNEL_SECTIONS.call), so the other
+  // routes drop it; any other new ## heading would leak into every route.
+  assert.equal((assistant.match(/^## /gm) ?? []).length, 6, 'only the voice call\'s channel section is new (any other ## heading would leak into the other routes)');
   assert.match(wa, /usually the client wrote first/);
   assert.doesNotMatch(wa, /; the client wrote first\./, 'the old line is gone');
   for (const line of [PARTNER_LINE.en, PARTNER_LINE.ar]) {

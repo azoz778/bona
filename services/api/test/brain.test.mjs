@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { createBrain, LIMITS, historyFromInbox, inboxTurn, retellMessages, KEY_NAME } from '../lib/brain.mjs';
+import { createBrain, LIMITS, historyFromInbox, inboxTurn, retellMessages, KEY_NAME, KEY_FILE_NAME, defaultKeyFile } from '../lib/brain.mjs';
 import { createFakeBrain, brainReply, brainError } from '../lib/brain/fake.mjs';
 import { REPAIR_NOTE } from '../lib/reply-guard.mjs';
 import { costMicroUsd } from '../lib/brain/prices.mjs';
@@ -443,7 +443,9 @@ test('a tool result is clipped to 4,000 characters', async () => {
 
 test('a route with no prompt section or no tools is off (mail before T22; web is on since T28)', async () => {
   const h = harness();
-  for (const route of ['mail', 'sms']) assert.deepEqual(await h.brain.turn(turnArgs({ route })), { ok: false, code: 'off' }, route);
+  // `call` (the website voice call, 12 Dec 2026) has a prompt section and tools but no brain source: the brain never
+  // takes a call turn (lib/webcall.mjs runs the call on OpenAI Realtime).
+  for (const route of ['mail', 'sms', 'call']) assert.deepEqual(await h.brain.turn(turnArgs({ route })), { ok: false, code: 'off' }, route);
   assert.equal(h.calls.length, 0);
 });
 
@@ -482,7 +484,8 @@ test('T28: systemPrompt(web) has the website rules, in both languages, and only 
     assert.equal(web.includes('{{'), false);
   }
   const lines = assistant.trim().split('\n').length;
-  assert.ok(lines >= 30 && lines <= 70, `~50 lines, not ${lines}`);
+  // 12 Dec 2026: the website voice call's section (## On a website voice call) took it past 70.
+  assert.ok(lines >= 30 && lines <= 85, `~50-75 lines, not ${lines}`);
 });
 
 // Reach PR 2 changed the WhatsApp prompt (six reach bullets, "usually the client wrote first"; r2 split the stop bullet
@@ -2708,6 +2711,29 @@ test('Reach: request_human(stop) and then an empty answer is the stop in a reach
     const y = await o.brain.turn(turnArgs({ batchText: 'not now', turnContext: { firstReply: false } }));
     assert.deepEqual([y.ok, y.code], [false, 'bad_response'], `${kind}: as before`);
   }
+});
+
+/* ---------------- the website voice call's prompt (route call, 12 Dec 2026) ---------------- */
+
+test('callInstructions(language): the route call prompt with the site facts while configured; null when not; never a network call', () => {
+  const h = harness();
+  const { assistant } = loadPrompts();
+  assert.equal(h.brain.configured, true);
+  for (const language of ['en', 'ar']) {
+    assert.equal(h.brain.callInstructions(language), systemPrompt({ template: assistant, route: 'call', siteFacts: `SITE-FACTS-${language}`, identity: identity() }));
+  }
+  assert.equal(h.brain.callInstructions('fr'), h.brain.callInstructions('en'), 'anything but ar is English');
+  assert.ok(h.brain.callInstructions('en').includes('## On a website voice call'));
+  assert.equal(harness({ key: false }).brain.callInstructions('en'), null);
+  assert.equal(h.calls.length, 0);
+});
+
+test('defaultKeyFile(cfg): <cfg.env.HOME>/.secrets/bona-brain.env, as the brain reads it; no absolute HOME, no file', () => {
+  assert.equal(defaultKeyFile({ env: { HOME: '/home/bona' } }), path.join('/home/bona', '.secrets', KEY_FILE_NAME));
+  assert.equal(KEY_FILE_NAME, 'bona-brain.env');
+  for (const env of [{}, { HOME: 'relative/home' }, { HOME: 42 }]) assert.equal(defaultKeyFile({ env }), null, JSON.stringify(env));
+  assert.equal(defaultKeyFile({}), null);
+  assert.equal(defaultKeyFile(), null);
 });
 
 /* ---------------- the owner's AI spend limits (Bona controls 2026-12-11 §3, lib/spend-limits.mjs) ---------------- */

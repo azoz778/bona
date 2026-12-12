@@ -310,10 +310,11 @@ html[dir="rtl"] .strip-progress i { transform-origin: right; }
 }
 
 /* =====================================================================
-   Concierge — Dana. Floating cluster + panel (chat / call).
+   Concierge. Floating cluster + panel (chat, and the website voice call).
    Ivory, ink and champagne only; square corners; hairline borders; the
-   only motion is a slow breathing dot and the speaking ring, both of
-   which stop under prefers-reduced-motion (block at the end).
+   only motion is a slow breathing dot (stops under prefers-reduced-motion,
+   block at the end) and the speaking rings of a call (only under
+   prefers-reduced-motion: no-preference).
    ===================================================================== */
 
 .cg-sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); clip-path: inset(50%); white-space: nowrap; border: 0; }
@@ -373,6 +374,21 @@ html[dir="rtl"] .cg-call-label, html[dir="rtl"] .cg-call-note { font-family: var
 .cg-call-go { flex: 0 0 auto; display: grid; place-items: center; opacity: .55; transition: opacity .3s var(--ease-luxe), transform .3s var(--ease-luxe); }
 .cg-call:hover .cg-call-go { opacity: 1; transform: translateX(2px); }
 html[dir="rtl"] .cg-call:hover .cg-call-go { transform: translateX(-2px); }
+/* The website voice call's talk button (design 2026-12-12) wears the bar's look; the client unhides it only when the API
+   says a call can start, and then the phone line below shrinks to its "or call +966 …" line. */
+.cg-bar[hidden], .cg-talk[hidden] { display: none; }
+.cg-talk { width: 100%; border: 0; border-bottom: 1px solid color-mix(in oklab, var(--color-ink) 10%, transparent); font: inherit; text-align: start; cursor: pointer; }
+.cg-talk .cg-call-icon { background: var(--color-champagne); color: var(--color-ink); }
+.cg-call-or { display: none; }
+.cg-bar.is-talk .cg-talk { border-bottom: 0; padding-bottom: .4rem; }
+.cg-bar.is-talk .cg-tel { padding-block: 0 .75rem; padding-inline: 4.4rem 1.15rem; }
+.cg-bar.is-talk .cg-tel:hover { background: var(--color-ivory-2); }
+.cg-bar.is-talk .cg-tel .cg-call-icon, .cg-bar.is-talk .cg-tel .cg-call-text, .cg-bar.is-talk .cg-tel .cg-call-go { display: none; }
+.cg-bar.is-talk .cg-call-or { display: inline; font-family: var(--font-sans); font-size: 12px; line-height: 1.4; color: color-mix(in oklab, var(--color-ink) 62%, transparent); }
+html[dir="rtl"] .cg-bar.is-talk .cg-call-or { font-family: var(--font-arabic); font-size: 13px; }
+.cg-call-or [dir="ltr"] { color: var(--color-ink); border-bottom: 1px solid color-mix(in oklab, var(--color-champagne) 70%, transparent); }
+/* The panel clips its overflow: inside it, focus rings sit inside the control. */
+.cg-call:focus-visible, .cg-talk:focus-visible, .cg-round:focus-visible, .cg-call-back:focus-visible { outline-offset: -3px; }
 
 /* ---- Pane ---- */
 .cg-pane { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
@@ -454,6 +470,48 @@ html[dir="rtl"] .cg-send-icon { transform: scaleX(-1); }
 .cg-foot { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; padding: 0 1.15rem 1rem; font-size: 11px; color: var(--color-stone); }
 .cg-link { background: none; border: 0; padding: 0; color: var(--color-stone-2); font: inherit; text-decoration: none; border-bottom: 1px solid color-mix(in oklab, var(--color-ink) 25%, transparent); cursor: pointer; transition: color .3s var(--ease-luxe), border-color .3s var(--ease-luxe); }
 .cg-link:hover { color: var(--color-ink); border-color: var(--color-champagne); }
+
+/* ---- The website voice call: the call view takes the chat's place while a call runs ---- */
+.cg-callview { display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0; }
+.cg-callview[hidden] { display: none; }
+.cg-callview-main { display: flex; flex-direction: column; align-items: center; text-align: center; padding-top: 1.75rem; }
+.cg-orb { position: relative; display: grid; place-items: center; width: 6rem; height: 6rem; border-radius: 999px; background: var(--color-ink); color: var(--color-champagne-2); border: 1px solid var(--color-champagne); }
+.cg-orb.is-live { background: var(--color-ink-2); }
+.cg-orb-ring { position: absolute; inset: -1px; border-radius: 999px; border: 1px solid var(--color-champagne); opacity: 0; pointer-events: none; }
+.cg-orb.is-speaking .cg-orb-ring { opacity: .6; }
+.cg-orb.is-speaking .cg-orb-ring-2 { inset: -7px; opacity: .3; }
+.cg-call-status { margin-top: 1.25rem; font-family: var(--font-display); font-size: 1.5rem; line-height: 1.2; }
+html[dir="rtl"] .cg-call-status { font-family: var(--font-arabic-display); font-weight: 700; line-height: 1.5; font-size: 1.3rem; }
+.cg-call-status[hidden], .cg-call-timer[hidden], .cg-call-actions[hidden], .cg-call-error[hidden], .cg-call-back[hidden] { display: none; }
+.cg-call-timer { margin-top: .35rem; font-size: 13px; letter-spacing: .06em; color: var(--color-stone-2); font-variant-numeric: tabular-nums; }
+.cg-call-max { color: var(--color-stone); }
+.cg-call-actions { display: flex; justify-content: center; gap: 1.5rem; margin-top: 1.5rem; }
+.cg-round { display: flex; flex-direction: column; align-items: center; gap: .5rem; padding: .4rem .6rem; background: none; border: 0; color: var(--color-ink); font: inherit; cursor: pointer; }
+.cg-round:disabled { cursor: default; opacity: .45; }
+.cg-round-icon { position: relative; display: grid; place-items: center; width: 3.5rem; height: 3.5rem; border-radius: 999px; background: var(--color-ivory); border: 1px solid color-mix(in oklab, var(--color-ink) 22%, transparent); }
+.cg-round:hover:not(:disabled) .cg-round-icon { border-color: var(--color-champagne); }
+.cg-round-label { font-family: var(--font-sans); font-size: 10px; letter-spacing: var(--tracking-luxe); text-transform: uppercase; font-weight: 600; line-height: 1.2; }
+html[dir="rtl"] .cg-round-label { font-family: var(--font-arabic); font-size: 12px; letter-spacing: 0; text-transform: none; font-weight: 500; }
+/* Muted: the toggle is pressed, and its microphone is struck through. */
+.cg-round[aria-pressed="true"] .cg-round-icon { background: var(--color-champagne); border-color: var(--color-champagne); }
+.cg-round[aria-pressed="true"] .cg-round-icon::after { content: ""; position: absolute; width: 1.7rem; height: 1.5px; background: currentColor; transform: rotate(-45deg); }
+.cg-round-end .cg-round-icon { background: var(--color-ink); color: var(--color-ivory); border-color: var(--color-ink); }
+.cg-round-end .cg-round-icon svg { transform: rotate(135deg); }
+.cg-round-end:hover .cg-round-icon { background: var(--color-ink-3); }
+.cg-call-error { margin-top: 1.25rem; max-width: 34ch; font-size: 13px; line-height: 1.65; color: var(--color-stone-2); }
+.cg-call-error .cg-link { color: var(--color-ink); white-space: nowrap; }
+.cg-call-back { margin-top: 1.1rem; font-size: 12px; }
+.cg-call-note-ai { margin-top: 1.5rem; max-width: 36ch; font-size: 11px; line-height: 1.6; color: var(--color-stone); }
+.cg-call-cards { display: flex; flex-direction: column; gap: .9rem; margin-top: 1.75rem; }
+.cg-call-cards:empty { display: none; }
+
+/* Motion only for visitors who allow it: the speaking rings pulse, the round buttons fade between states. */
+@media (prefers-reduced-motion: no-preference) {
+  html.js .cg-orb.is-speaking .cg-orb-ring { animation: cg-pulse 2s var(--ease-luxe) infinite; }
+  html.js .cg-orb.is-speaking .cg-orb-ring-2 { inset: -1px; animation: cg-pulse 2s var(--ease-luxe) .7s infinite; }
+  .cg-round-icon { transition: background-color .3s var(--ease-luxe), border-color .3s var(--ease-luxe), color .3s var(--ease-luxe); }
+  @keyframes cg-pulse { 0% { opacity: .7; transform: scale(1); } 100% { opacity: 0; transform: scale(1.45); } }
+}
 
 /* ---- Reduced motion ---- */
 @media (prefers-reduced-motion: reduce) {

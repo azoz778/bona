@@ -1,6 +1,6 @@
 ---
 /* Small inline icon set. Stroke icons inherit currentColor. */
-interface Props { name: 'whatsapp' | 'instagram' | 'phone' | 'menu' | 'close' | 'chevron-left' | 'chevron-right' | 'pin' | 'clock' | 'download' | 'tour' | 'external' | 'check' | 'play' | 'cube' | 'arrow-down'; class?: string; size?: number }
+interface Props { name: 'whatsapp' | 'instagram' | 'phone' | 'menu' | 'close' | 'chevron-left' | 'chevron-right' | 'pin' | 'clock' | 'download' | 'tour' | 'external' | 'check' | 'play' | 'cube' | 'arrow-down' | 'mic'; class?: string; size?: number }
 const { name, class: cls = '', size = 20 } = Astro.props;
 const stroke = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'stroke-linecap': 'round', 'stroke-linejoin': 'round' } as const;
 ---
@@ -48,6 +48,9 @@ const stroke = { fill: 'none', stroke: 'currentColor', 'stroke-width': 1.5, 'str
 )}
 {name === 'arrow-down' && (
   <svg class={cls} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...stroke}><path d="M12 4v16m0 0l-5-5m5 5l5-5"/></svg>
+)}
+{name === 'mic' && (
+  <svg class={cls} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...stroke}><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21M8.5 21h7"/></svg>
 )}
 {name === 'check' && (
   <svg class={cls} width={size} height={size} viewBox="0 0 24 24" aria-hidden="true" {...stroke}><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>

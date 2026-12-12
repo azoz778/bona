@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { inspect, isDeepStrictEqual } from 'node:util';
-import { createToolHandlers, tokenMatches, extractToken, conversationId, conversationLocale, toolArgs, leadKey, HANDOVER_TOOL, TOOL_NAMES, FULL_UNIT_ROW_SOURCES, UNITS_NOTE, UNITS_NOT_PUBLISHED_NOTE, BLOCKED_BROCHURES, BROCHURE_HEAD_MS, BROCHURE_CACHE_MS, BROCHURE_MAX_BYTES, BROCHURE_FAIL_CACHE_MS, HANDOVER_KINDS, WA_ONLY_TOOLS, PDF_PER_CHAT_MS, PDF_PROMISE_MS } from '../lib/tools.mjs';
+import { createToolHandlers, tokenMatches, extractToken, conversationId, conversationLocale, toolArgs, leadKey, HANDOVER_TOOL, TOOL_NAMES, WEBCALL_SOURCE, FULL_UNIT_ROW_SOURCES, UNITS_NOTE, UNITS_NOT_PUBLISHED_NOTE, BLOCKED_BROCHURES, BROCHURE_HEAD_MS, BROCHURE_CACHE_MS, BROCHURE_MAX_BYTES, BROCHURE_FAIL_CACHE_MS, HANDOVER_KINDS, WA_ONLY_TOOLS, PDF_PER_CHAT_MS, PDF_PROMISE_MS } from '../lib/tools.mjs';
 import { saveNeeds as realSaveNeeds } from '../lib/lead-tasks.mjs';
 import { createInventory, kindOf, readInventoryFile, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { createUnits, WORKTREE_UNITS } from '../lib/units.mjs';
@@ -1684,5 +1684,68 @@ test('T28: on the HTTP route (the Retell concierge, switch off) create_lead is m
     // A body cannot hand itself a visitorPhone: extra comes from code only.
     const forged = JSON.parse(await h.tools.run('create_lead', { ...webBody({ name: 'Mona', phone: '0500000095' }), visitorPhone: '0500000011', chat: { ...webBody({}).chat, chat_id: 'web:forged' } }));
     assert.equal(h.db.getLead(forged.id).phone_e164, '966500000095');
+  } finally { h.cleanup(); }
+});
+
+/* ---------------- Website voice call (source bona-webcall, in-process; 12 Dec 2026) ---------------- */
+
+const CALL_META = { source: 'bona-webcall', locale: 'en', page: '/properties/bona-w003/', anon_id: ANON, session_id: 'mf3k2a-7b1c', ref: 'K7Q2XR', listing_id: 'BONA-W003' };
+const callBody = (args, callId = 'rtc_1', metadata = CALL_META) => ({ call: { call_id: callId, metadata }, args });
+
+test('web call: WEBCALL_SOURCE is bona-webcall; its search widens general words like the website chat and keeps the concierge row (no pin, no brochure flag)', async () => {
+  assert.equal(WEBCALL_SOURCE, 'bona-webcall');
+  const h = harness();
+  try {
+    h.store.createCall({ callId: 'rtc_1', locale: 'en', page: '/' });
+    const wide = JSON.parse(await h.tools.run('search_properties', callBody({ query: 'zzqx qqvv' }), { inProcess: true }));
+    assert.equal(wide.count, 5);
+    assert.equal(wide.exact, false);
+    assert.match(wide.note, /not an exact match/i);
+    for (const args of [{ district: 'Jeddah' }, { district: 'Al Khalidiyah' }, { district: 'Atlantis' }]) {
+      const http = await h.tools.run('search_properties', callBody(args, 'rtc_http'));
+      const call = await h.tools.run('search_properties', callBody(args, 'rtc_1'), { inProcess: true });
+      assert.equal(call, http, `${JSON.stringify(args)}: the concierge's row and note`);
+      assert.doesNotMatch(call, /"(pin|lat|lng|has_brochure)"/);
+    }
+    const cards = h.store.getCall('rtc_1').cards;
+    assert.ok(cards.length >= 1 && cards.length <= 12);
+    // One search puts at most three cards on screen.
+    const fresh = harness();
+    try {
+      fresh.store.createCall({ callId: 'rtc_2' });
+      await fresh.tools.run('search_properties', callBody({ district: 'Jeddah' }, 'rtc_2'), { inProcess: true });
+      assert.ok(fresh.store.getCall('rtc_2').cards.length <= 3);
+      assert.ok(fresh.store.getCall('rtc_2').cards.length >= 1);
+    } finally { fresh.cleanup(); }
+    // Not in-process (the HTTP route with a forged source): today's answer, no widening.
+    const http = JSON.parse(await h.tools.run('search_properties', callBody({ query: 'zzqx qqvv' }, 'rtc_http')));
+    assert.equal(http.count, 0);
+  } finally { h.cleanup(); }
+});
+
+test('web call: show_property puts the card on the call\'s screen', async () => {
+  const h = harness();
+  try {
+    h.store.createCall({ callId: 'rtc_1' });
+    const out = JSON.parse(await h.tools.run('show_property', callBody({ id: 'BONA-W003' }), { inProcess: true }));
+    assert.equal(out.shown, true);
+    assert.equal(h.store.getCall('rtc_1').cards[0].id, 'BONA-W003');
+  } finally { h.cleanup(); }
+});
+
+test('web call: create_lead keeps the phone the visitor said, saves a concierge_voice lead and marks the call', async () => {
+  const h = harness();
+  h.db.upsertSession({ session_id: 'mf3k2a-7b1c', anon_id: ANON, ref: 'K7Q2XR', started: 1, last_seen: 2, pages: 2, locale: 'en', first_touch: touch(), last_touch: touch(), consent_ads: true, consent_analytics: true });
+  try {
+    h.store.createCall({ callId: 'rtc_1' });
+    const out = JSON.parse(await h.tools.run('create_lead', callBody({ name: 'Test', phone: '0500000031', interest: 'villa' }), { inProcess: true }));
+    assert.equal(out.saved, true);
+    assert.equal('phone_on_file' in out, false, 'the website chat\'s phone_on_file is bona-web only');
+    const lead = h.db.getLead(out.id);
+    assert.equal(lead.phone_e164, '966500000031');
+    assert.equal(lead.channel, 'concierge_voice');
+    assert.equal(lead.name, 'Test');
+    assert.equal(lead.session_id, 'mf3k2a-7b1c');
+    assert.equal(h.store.getCall('rtc_1').leadCaptured, true);
   } finally { h.cleanup(); }
 });

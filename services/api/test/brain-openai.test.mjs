@@ -272,7 +272,8 @@ test('the prompt: nameless identity, the channel, the channel section only, the 
   assert.equal(typeof assistant, 'string');
   assert.ok(fs.existsSync(path.join(PROMPT_DIR, 'assistant.md')));
   const lines = assistant.trim().split('\n').length;
-  assert.ok(lines >= 30 && lines <= 70, `~50 lines, not ${lines}`);
+  // 12 Dec 2026: the website voice call's section (## On a website voice call) took it past 70.
+  assert.ok(lines >= 30 && lines <= 85, `~50-75 lines, not ${lines}`);
   const wa = systemPrompt({ template: assistant, route: 'wa', siteFacts: 'FACTS-EN-BLOCK', identity: identity() });
   assert.ok(wa.startsWith("You are Bona's AI assistant (in Arabic: مساعدة بونا الذكية), answering clients of Bona Real Estate (بونا), a private real-estate boutique in Jeddah, on WhatsApp."));
   assert.ok(wa.includes('## On WhatsApp'));

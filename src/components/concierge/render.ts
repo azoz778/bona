@@ -7,6 +7,8 @@ export interface PluralForms { en: [string, string]; ar: { zero: string; one: st
 export interface ConciergeConfig {
   enabled: boolean;
   apiBase: string;
+  /** site.json concierge.webCall: may the talk button show (when the API says a call can start)? */
+  webCall?: boolean;
   locale: Loc;
   name: string;
   waHref: string;

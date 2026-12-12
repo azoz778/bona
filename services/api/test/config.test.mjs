@@ -274,3 +274,31 @@ test('siteNumbers() (T28 r1, r2): Bona\'s own numbers from site.json (phone, Wha
   empty.cleanup();
   assert.deepEqual(siteNumbers('/nonexistent/site.json'), ['966576267694']);
 });
+
+/* ---------------- Website voice call (12 Dec 2026): off by default ---------------- */
+
+test('website voice call: off by default, only an exact 1 is on; limits default to the owner\'s choices', () => {
+  const off = loadConfig({ env: {}, ids: {} });
+  assert.equal(off.webCall, false);
+  assert.equal(off.webCallMinPerDay, 120);
+  assert.equal(off.webCallMaxS, 300);
+  assert.equal(off.webCallMaxLive, 3);
+  assert.equal(off.webCallModel, 'gpt-realtime-2.1');
+  assert.equal(off.webCallVoice, 'marin');
+  assert.equal(off.webCallEffort, 'none');
+  for (const v of ['', '0', 'true', 'TRUE', 'yes', 'on', ' 1', '1 ', '01']) {
+    assert.equal(loadConfig({ env: { BONA_WEB_CALL: v }, ids: {} }).webCall, false, JSON.stringify(v));
+  }
+  const on = loadConfig({ env: { BONA_WEB_CALL: '1', BONA_WEB_CALL_MIN_PER_DAY: '30', BONA_WEB_CALL_MAX_S: '180', BONA_WEB_CALL_MAX_LIVE: '2' }, ids: {} });
+  assert.deepEqual([on.webCall, on.webCallMinPerDay, on.webCallMaxS, on.webCallMaxLive], [true, 30, 180, 2]);
+  // A bad number falls back to the default, never to 0 or NaN (0 minutes would look like "used up" for ever).
+  for (const v of ['x', '0', '-5', '1.5', '']) {
+    assert.equal(loadConfig({ env: { BONA_WEB_CALL_MIN_PER_DAY: v }, ids: {} }).webCallMinPerDay, 120, JSON.stringify(v));
+  }
+  const tuned = loadConfig({ env: { BONA_WEB_CALL_MODEL: 'gpt-realtime-3', BONA_WEB_CALL_VOICE: 'cedar', BONA_WEB_CALL_EFFORT: 'low' }, ids: {} });
+  assert.deepEqual([tuned.webCallModel, tuned.webCallVoice, tuned.webCallEffort], ['gpt-realtime-3', 'cedar', 'low']);
+  assert.equal(loadConfig({ env: { BONA_WEB_CALL_MODEL: 'bad model!' }, ids: {} }).webCallModel, 'gpt-realtime-2.1', 'a garbled id is never sent');
+  const r = redacted(on);
+  assert.equal(r.webCall, true, 'redacted() says whether it is on (not a secret)');
+  assert.deepEqual([r.webCallMinPerDay, r.webCallMaxS, r.webCallMaxLive, r.webCallModel], [30, 180, 2, 'gpt-realtime-2.1']);
+});

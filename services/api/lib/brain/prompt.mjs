@@ -21,8 +21,11 @@ import { minimise } from './minimise.mjs';
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const PROMPT_DIR = path.resolve(HERE, '../../prompts');
 
-export const CHANNEL_SECTIONS = Object.freeze({ wa: 'On WhatsApp', mail: 'On email', web: 'On the website' });
-export const CHANNEL_NAMES = Object.freeze({ wa: 'WhatsApp', mail: 'email', web: "Bona's website" });
+// `call` (12 Dec 2026): the website voice call (lib/webcall.mjs). Its section is a channel section like the others, so
+// every other route drops it and their prompts stay byte for byte (brain.test.mjs pins them). The brain never takes a
+// `call` turn (brain.mjs SOURCES has no `call`): the prompt is the Realtime session's instructions.
+export const CHANNEL_SECTIONS = Object.freeze({ wa: 'On WhatsApp', mail: 'On email', web: 'On the website', call: 'On a website voice call' });
+export const CHANNEL_NAMES = Object.freeze({ wa: 'WhatsApp', mail: 'email', web: "Bona's website", call: "a voice call on Bona's website" });
 
 export class PromptError extends Error {
   constructor(code) {

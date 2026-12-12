@@ -196,10 +196,11 @@ test('the AI assistant paragraph (D1): no name, OpenAI, the hand-over, the 24 ho
   assert.doesNotMatch(body(s, 'ar') + body(section('ai-concierge'), 'ar'), /دانا/, 'no other spelling of the old name either');
   const sharing = section('sharing');
   // D3 (PLAN T28): the website chat runs on the same AI, so sharing names no Retell any more.
-  assert.match(body(sharing, 'en'), /Google for analytics and for Bona’s viewing calendar; OpenAI for the AI phone assistant and for our AI assistant’s replies on WhatsApp and in the website chat; and ElevenLabs for the AI phone assistant’s voice\./);
+  // The website voice call (2026-12-12) runs on OpenAI too.
+  assert.match(body(sharing, 'en'), /Google for analytics and for Bona’s viewing calendar; OpenAI for the AI phone assistant, for the website voice call and for our AI assistant’s replies on WhatsApp and in the website chat; and ElevenLabs for the AI phone assistant’s voice\./);
   assert.match(body(sharing, 'en'), /OpenAI for the AI phone assistant/);
   assert.match(body(sharing, 'ar'), /وGoogle للتحليلات ولتقويم معاينات بونا/);
-  assert.match(body(sharing, 'ar'), /وOpenAI للمساعدة الهاتفية بالذكاء الاصطناعي ولردود مساعدتنا الذكية عبر واتساب وفي محادثة الموقع، وElevenLabs لصوت المساعدة الهاتفية بالذكاء الاصطناعي\./);
+  assert.match(body(sharing, 'ar'), /وOpenAI للمساعدة الهاتفية بالذكاء الاصطناعي وللمكالمة الصوتية على الموقع ولردود مساعدتنا الذكية عبر واتساب وفي محادثة الموقع، وElevenLabs لصوت المساعدة الهاتفية بالذكاء الاصطناعي\./);
   assert.doesNotMatch(body(sharing, 'en') + body(sharing, 'ar'), /Retell/, 'D3: sharing names no Retell');
   // D3 (PLAN T28): the website chat is the same nameless AI assistant on OpenAI; WhatsApp is no AI-free route.
   const concierge = section('ai-concierge');
@@ -1089,4 +1090,59 @@ test('the phone voice: when it is on, ElevenLabs gets the text of the replies (k
     if (today() < VOICE_FLAG_UNTIL) assert.equal(lines.length, 1, `${locale}: the phone-voice Changes line stays until ${VOICE_FLAG_UNTIL}`);
   }
   assert.ok(policy.updated >= '2026-12-11', 'the page date moves with the voice line');
+});
+
+// ---- The website voice call (design 2026-12-12): talking to the AI assistant by voice in the website chat ----
+// What the code does (services/api lib/webcall.mjs, src/components/concierge/call.ts): the browser's audio goes over
+// WebRTC straight to OpenAI (so OpenAI also sees the visitor's IP address); Bona's API only sets the call up and runs it
+// on a text connection (transcripts, tool calls). No audio is recorded; the transcript is kept with the numbers the
+// service recognises masked (phone shapes, and every run of 3+ digits the visitor says); the details given for a
+// call-back are saved as an enquiry; a call lasts at most five minutes.
+const WEBCALL_RELEASED = '2026-12-12';
+const webCallParagraph = (locale) => section('ai-concierge').body[locale].find((p) => p.startsWith(
+  locale === 'en' ? 'You can also talk to the same AI assistant by voice in the website chat' : 'ويمكنك أيضاً أن تتحدث صوتياً إلى مساعدة بونا الذكية نفسها من محادثة الموقع'));
+
+test('the website voice call: an AI that says so, the voice straight to OpenAI, no audio kept, a masked transcript, the enquiry, five minutes, deletion on WhatsApp (EN and AR)', () => {
+  const [en, ar] = [webCallParagraph('en'), webCallParagraph('ar')];
+  assert.ok(en && ar, 'the website voice call paragraph in both languages');
+  const concierge = section('ai-concierge');
+  assert.equal(concierge.body.en.indexOf(en), concierge.body.ar.indexOf(ar), 'at the same place in both languages');
+  assert.equal(concierge.body.en.indexOf(en), concierge.body.en.length - 1, 'after the website chat paragraphs');
+
+  assert.match(en, /^You can also talk to the same AI assistant by voice in the website chat \(“Talk to our AI now”\)\. It is an AI, not a person, and says so when the call starts\./);
+  assert.match(en, /During the call your browser sends your voice directly to OpenAI, the AI provider that runs the assistant, which processes it outside Saudi Arabia; OpenAI also receives your device’s internet \(IP\) address, which the connection needs\./);
+  assert.match(en, /Bona’s service sets up the call, and what you say and the assistant’s replies reach it as text\. Bona does not record the audio of these calls\./);
+  // "that the service recognises" (review r1 #6): the masks are patterns, as in the website chat paragraph.
+  assert.match(en, /It keeps a written transcript of each call, in which phone numbers and other numbers that the service recognises are masked, and the details you give, such as a name and a number to call you back, are saved as an enquiry so that a principal can follow up\./);
+  assert.doesNotMatch(en, /with phone numbers masked/);
+  assert.match(en, /A call lasts at most five minutes\./);
+  assert.ok(en.endsWith(`To have a call transcript or the enquiry deleted, write to us on WhatsApp at ${site.whatsapp.display}.`), 'deletion on WhatsApp');
+
+  assert.match(ar, /^ويمكنك أيضاً أن تتحدث صوتياً إلى مساعدة بونا الذكية نفسها من محادثة الموقع \(«تحدّث مع مساعدتنا الآن»\)\. وهي تعمل بالذكاء الاصطناعي وليست شخصاً، وتوضّح ذلك عند بدء المكالمة\./);
+  assert.match(ar, /وأثناء المكالمة يُرسل متصفّحك صوتك مباشرةً إلى OpenAI، مزوّد الذكاء الاصطناعي الذي يشغّل المساعدة، والذي يعالجه خارج المملكة؛ ويصل إلى OpenAI كذلك عنوان الإنترنت \(IP\) الخاص بجهازك، لأن الاتصال يتطلّبه\./);
+  assert.match(ar, /وتتولّى خدمة بونا إعداد المكالمة، ويصلها ما تقوله وردود المساعدة نصّاً مكتوباً\. ولا تسجّل بونا صوت هذه المكالمات/);
+  assert.match(ar, /لكنها تحتفظ بنصّ مكتوب لكل مكالمة تُخفى فيه أرقام الهواتف وغيرها من الأرقام التي تتعرّف عليها الخدمة، وتُحفظ البيانات التي تذكرها، كاسمك ورقمٍ نعاود الاتصال بك عليه، بوصفها استفساراً كي يتابعه أحد شركاء الدار\./);
+  assert.match(ar, /ولا تتجاوز المكالمة خمس دقائق\./);
+  assert.ok(ar.endsWith(`ولطلب حذف نصّ مكالمة أو الاستفسار الناتج عنها، راسلنا على واتساب: ${site.whatsapp.display}.`), 'deletion on WhatsApp (ar)');
+
+  // OpenAI gets the call: sharing says so, and no other AI vendor or old name appears (the page-wide checks above).
+  assert.match(providersParagraph('en'), /OpenAI for the AI phone assistant, for the website voice call and for our AI assistant’s replies/);
+  assert.match(providersParagraph('ar'), /وOpenAI للمساعدة الهاتفية بالذكاء الاصطناعي وللمكالمة الصوتية على الموقع ولردود مساعدتنا الذكية/);
+  assert.ok(policy.updated >= WEBCALL_RELEASED, 'the version date moves with the website voice call');
+});
+
+test('Changes: the website voice call is flagged for 30 days, after the 11 December lines, and points to “The AI concierge”', () => {
+  if (today() >= plusDays(WEBCALL_RELEASED, 30)) return;
+  const changes = section('changes');
+  const TEXT = {
+    en: `${writtenDate(WEBCALL_RELEASED, 'en')}: you can now talk to our AI assistant by voice in the website chat; see “The AI concierge”.`,
+    ar: `${writtenDate(WEBCALL_RELEASED, 'ar')}: أصبح بإمكانك أن تتحدث صوتياً إلى مساعدتنا الذكية في محادثة الموقع؛ انظر قسم «الكونسيرج الذكي».`,
+  };
+  for (const locale of ['en', 'ar']) {
+    const lines = changes.body[locale].filter((p) => p.startsWith(`${writtenDate(WEBCALL_RELEASED, locale)}:`));
+    assert.deepEqual(lines, [TEXT[locale]], `${locale}: one 12 December line`);
+    assert.equal(changes.body[locale].at(-1), TEXT[locale], `${locale}: the newest line comes last`);
+  }
+  assert.equal(section('ai-concierge').heading.en, 'The AI concierge');
+  assert.equal(section('ai-concierge').heading.ar, 'الكونسيرج الذكي');
 });

@@ -199,6 +199,15 @@ const REACH_INPUT_CHARS = 3000;
 /** An amount in SAR the matcher may compare: above 0, at most 10 billion (anything more is a misread). */
 const sar = (v) => (typeof v === 'number' && Number.isFinite(v) && v > 0 && v <= 1e10 ? Math.round(v) : null);
 
+/**
+ * The key file createBrain reads when it is handed none: `<cfg.env.HOME>/.secrets/bona-brain.env` (never os.homedir():
+ * no HOME in the configured env, no key). The website voice call (lib/webcall.mjs) reads the same file through it.
+ */
+export function defaultKeyFile(cfg = {}) {
+  const home = typeof cfg?.env?.HOME === 'string' && path.isAbsolute(cfg.env.HOME) ? cfg.env.HOME : null;
+  return home ? path.join(home, '.secrets', KEY_FILE_NAME) : null;
+}
+
 /** The key from bona-brain.env, or null: one printable token, nothing else read from the file. */
 export function readKey(file) {
   const v = loadEnvFile(file)[KEY_NAME];
@@ -1394,9 +1403,19 @@ export function createBrain(deps = {}) {
     };
   }
 
+  /**
+   * The website voice call's prompt (route `call`, lib/webcall.mjs): the session's instructions, built like every
+   * route's (the shared top, the voice section, the site facts). Null while the brain is not configured. The brain
+   * itself never takes a `call` turn (SOURCES has no `call`).
+   */
+  function callInstructions(language) {
+    if (!configured) return null;
+    return promptFor('call', language === 'ar' ? 'ar' : 'en');
+  }
+
   return {
     get configured() { return configured; },
-    turn, classify, reachNeed, probe, health, ops, webAlert, spendStop,
+    turn, classify, reachNeed, probe, health, ops, webAlert, spendStop, callInstructions,
   };
 }
 

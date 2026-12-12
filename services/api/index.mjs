@@ -80,7 +80,9 @@ import { createPushPolicy } from './lib/push-policy.mjs';
 import { createDanaCommit } from './lib/dana-commit.mjs';
 import { effectiveStops } from './lib/spend-limits.mjs';
 import { createMail } from './lib/mail/index.mjs';
-import { createBrain } from './lib/brain.mjs';
+import { createBrain, defaultKeyFile, readKey } from './lib/brain.mjs';
+import { createWebCalls } from './lib/webcall.mjs';
+import { createMinutes } from './lib/webcall-minutes.mjs';
 import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
 import { phonesIn, clipWhole } from './lib/brain/minimise.mjs';
 import { routeToolNames } from './lib/brain/tool-schemas.mjs';
@@ -293,11 +295,23 @@ const asText = (v, max = 2000) => String(v ?? '').replace(/\s+/g, ' ').trim().sl
 export const asPageTitle = (v, max = 80) =>
   String(v ?? '').replace(/[[\]{}<>]/g, '').replace(/\s+/g, ' ').trim().slice(0, max);
 
-/** POST routes the browser widget may call. Anything else is 404 before any budget is spent. */
-export const BROWSER_ROUTES = new Set(['/v1/chat/session', '/v1/chat/message', '/v1/chat/end', '/v1/call/token', '/v1/enquiry']);
+/**
+ * POST routes the browser widget may call. Anything else is 404 before any budget is spent. The website voice call
+ * (12 Dec 2026, lib/webcall.mjs): /v1/call/status (also GET, the page's way), /v1/call/start, /v1/call/end.
+ */
+export const BROWSER_ROUTES = new Set([
+  '/v1/chat/session', '/v1/chat/message', '/v1/chat/end', '/v1/call/token', '/v1/enquiry',
+  '/v1/call/status', '/v1/call/start', '/v1/call/end',
+]);
 
-/** The two routes that open something Retell bills for, and the day counter each one spends. */
-export const BILLABLE_ROUTES = new Map([['/v1/chat/session', 'chats'], ['/v1/call/token', 'calls']]);
+/**
+ * The routes that open something billed (Retell, or OpenAI for the website voice call), and the day counter each one
+ * spends. /v1/call/start spends the same `calls` unit the Retell web call did (60 a day), on top of its minutes.
+ */
+export const BILLABLE_ROUTES = new Map([['/v1/chat/session', 'chats'], ['/v1/call/token', 'calls'], ['/v1/call/start', 'calls']]);
+
+/** /v1/call/start carries a WebRTC offer (up to 20,000 characters, lib/webcall.mjs), so its body may be this big. */
+export const CALL_START_MAX_BODY_BYTES = 32 * 1024;
 
 /**
  * Shape check for the billable routes, run *before* the day's budget is charged. A body
@@ -735,6 +749,26 @@ export function createApp(options = {}) {
     toolAuth: createLimiter({ capacity: cfg.toolAuthFailRatePerMin ?? 10, perMs: perMin }),
   };
 
+  // The website voice call (12 Dec 2026, lib/webcall.mjs): off unless BONA_WEB_CALL=1. The key is the brain's own file
+  // (bona-brain.env), read on use and never logged; the prompt is the brain's route `call`, so a brain that is not
+  // configured is no call either. The day's minutes are kept in the data folder so a restart does not reset them.
+  const webCallKeyFile = defaultKeyFile(cfg);
+  const webcalls = options.webcalls ?? createWebCalls({
+    cfg,
+    key: () => (webCallKeyFile ? readKey(webCallKeyFile) : null),
+    fetchImpl: fetchImpl ?? ((...a) => globalThis.fetch(...a)),
+    WebSocketImpl: options.WebSocketImpl ?? globalThis.WebSocket,
+    tools, store,
+    // The Website AI chat switch (Team page) covers the voice call too: the talk bar is in the chat panel, and Stop
+    // everything turns that switch off. Unreadable = off.
+    switchedOn: () => team.isOn('web_chat_enabled') === true,
+    minutes: createMinutes({
+      file: cfg.dataDir ? path.join(cfg.dataDir, 'webcall-minutes.json') : null, perDaySeconds: (cfg.webCallMinPerDay ?? 120) * 60, now: clock, log,
+    }),
+    instructions: (locale) => brain?.callInstructions?.(locale) ?? null,
+    dataDir: cfg.dataDir, now: clock, log,
+  });
+
   const startedAt = Date.now();
 
   // Built before the routes so the dashboard can read what the process is running —
@@ -743,7 +777,7 @@ export function createApp(options = {}) {
   const app = {
     cfg, inventory, publishedListings, store, db, retell, tools, limiters, fanout, budget, team, audit, sender,
     inboxStore, ingest, backfill, alerts, dana, funds, handoffTelegram,
-    ownerTest, notes, viewing, waLink, pacing, pushPolicy, danaCommit, mail, brain, reach,
+    ownerTest, notes, viewing, waLink, pacing, pushPolicy, danaCommit, mail, brain, reach, webcalls,
     poller: options.poller ?? null,
   };
 
@@ -1196,11 +1230,33 @@ export function createApp(options = {}) {
 
   /** Every timer off, the link probe stopped, and the notes' own wake-up timer too (shutdown, tests). */
   app.stopTimers = function stopTimers() {
+    // Live website voice calls are hung up and no new one starts, so a restart does not leave one billing at OpenAI
+    // with no 5:00 limit; shutdown awaits `app.webcallsEnding` (app.drain) before the process exits (review r1 #1).
+    try { app.webcallsEnding = Promise.resolve(webcalls.endAll?.('shutdown')).catch(() => {}); } catch { app.webcallsEnding = Promise.resolve(); }
     if (running) {
       for (const h of running.handles) { try { running.clear(h); } catch { /* gone anyway */ } }
       running = null;
     }
     try { waLink.stop?.(); } catch { /* stopping */ }
+  };
+
+  /**
+   * Shutdown's drain, bounded: every timer off, the poller's tick in flight finished, then Dana (armed batches dropped,
+   * the answers in flight finished, each may raise a push), the pushes on their way, and the website voice calls'
+   * hang-ups, given up to `waitMs` together (a Retell call can take 30 s). A hang-up must leave before the process
+   * exits, or the call keeps running at OpenAI (review r1 #1).
+   */
+  app.drain = async function drain({ waitMs = 4000 } = {}) {
+    app.stopTimers();
+    app.notes.stop?.();
+    await app.poller?.stop();
+    await Promise.race([
+      Promise.all([
+        Promise.resolve().then(() => app.dana.stop()).then(() => app.alerts.flush()),
+        app.webcallsEnding,
+      ]),
+      new Promise((r) => { setTimeout(r, waitMs).unref(); }),
+    ]);
   };
 
   function dynamicVariables({ locale, page, sessionId }) {
@@ -1683,6 +1739,34 @@ export function createApp(options = {}) {
     return out;
   }
 
+  /**
+   * The website voice call's availability for the page: `{ available }` only. The reason goes to the log, once each
+   * time it changes (the page asks on every panel open).
+   */
+  let webCallWhy = null;
+  function webCallStatus() {
+    const st = webcalls.status();
+    const why = st.available ? null : (st.why ?? 'unknown');
+    if (why !== webCallWhy) {
+      webCallWhy = why;
+      log({ level: 'info', evt: 'webcall.status', available: st.available === true, why });
+    }
+    return { available: st.available === true };
+  }
+
+  /**
+   * POST /v1/call/start: the page's WebRTC offer to OpenAI (lib/webcall.mjs start). The page path is one the site
+   * really has (actions.safePath), the attribution ids are cleaned; the answer is `{ sdp, callId, maxSeconds }`.
+   */
+  async function webCallStart(body, server) {
+    const locale = asLocale(body.locale);
+    const pagePath = pagePathOf(body.page);
+    const attr = cleanAttrIds(body.attr);
+    const out = await webcalls.start({ sdp: body.sdp, locale, page: pagePath, attr });
+    recordConciergeStart('concierge_webcall_start', { attr, page: { url: pagePath }, locale, conversationId: out.callId, server });
+    return out;
+  }
+
   function callContext(callId) {
     const entry = store.getCall(callId);
     if (!entry) return { listings: [], updatedAt: null, ended: false };
@@ -1771,9 +1855,9 @@ export function createApp(options = {}) {
   }
 
   /** Read + parse the body, or answer 413/400 and return `undefined`. */
-  async function bodyOf(req, res, cors) {
+  async function bodyOf(req, res, cors, maxBytes = cfg.maxBodyBytes) {
     try {
-      return parseJsonBody(await readBody(req, cfg.maxBodyBytes));
+      return parseJsonBody(await readBody(req, maxBytes));
     } catch (err) {
       if (err?.code === 'BODY_TOO_LARGE') return sendTooLarge(req, res, cors);
       sendJson(res, 400, { error: 'invalid_json' }, cors);
@@ -1916,6 +2000,19 @@ export function createApp(options = {}) {
     // well as JSON, and they must never be handed the site's CORS headers.
     if (dashboard.owns(p)) return dashboard.handle({ req, res, url, p, ip });
 
+    // The website voice call's availability, asked by the page with a plain GET (no body, so outside the JSON-only
+    // gate below); origin-checked fail-closed and on the chat limiter like the POST form, which the pipeline serves.
+    if (p === '/v1/call/status' && req.method !== 'POST') {
+      if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' }, cors);
+      if (!isAllowedOrigin(origin, cfg.origins)) {
+        log({ level: 'warn', evt: 'origin.rejected', path: p, origin: origin ? String(origin).slice(0, 200) : null, ip });
+        return sendJson(res, 403, { error: 'forbidden_origin' }, cors);
+      }
+      const gate = limiters.chat.take(`chat:${ip}`);
+      if (!gate.ok) return sendJson(res, 429, { error: 'rate_limited' }, { ...cors, 'Retry-After': String(gate.retryAfterS) });
+      return sendJson(res, 200, webCallStatus(), cors);
+    }
+
     /* Browser-facing routes. */
     if (req.method !== 'POST' || !BROWSER_ROUTES.has(p)) return sendJson(res, 404, { error: 'not_found' }, cors);
 
@@ -1941,16 +2038,19 @@ export function createApp(options = {}) {
     // upstream is billed by an enquiry, and the Origin check above already refuses a
     // stated foreign origin. The chat and call routes — the ones that spend Retell
     // money — stay JSON-only, so a cross-site form post cannot reach them at all.
+    // `/v1/call/end` (the website voice call) takes `text/plain` too, for the same reason:
+    // the page sends it as a beacon while the tab closes, and ending a call spends nothing.
     const ct = req.headers['content-type'];
-    if (!isJsonContentType(ct) && !(p === '/v1/enquiry' && isPlainTextContentType(ct))) {
+    const plainOk = (p === '/v1/enquiry' || p === '/v1/call/end') && isPlainTextContentType(ct);
+    if (!isJsonContentType(ct) && !plainOk) {
       return sendJson(res, 415, { error: 'unsupported_media_type' }, cors);
     }
 
-    const limiterKey = p === '/v1/call/token' ? 'token' : p === '/v1/enquiry' ? 'enquiry' : 'chat';
+    const limiterKey = p === '/v1/call/token' || p === '/v1/call/start' ? 'token' : p === '/v1/enquiry' ? 'enquiry' : 'chat';
     const gate = limiters[limiterKey].take(`${limiterKey}:${ip}`);
     if (!gate.ok) return sendJson(res, 429, { error: 'rate_limited' }, { ...cors, 'Retry-After': String(gate.retryAfterS) });
 
-    const body = await bodyOf(req, res, cors);
+    const body = await bodyOf(req, res, cors, p === '/v1/call/start' ? Math.max(cfg.maxBodyBytes, CALL_START_MAX_BODY_BYTES) : cfg.maxBodyBytes);
     if (body === undefined) return undefined;
 
     // The day's ceiling stands for money Retell actually takes, so it is charged only once
@@ -1971,6 +2071,9 @@ export function createApp(options = {}) {
         case '/v1/chat/message': payload = await chatMessage(body); break;
         case '/v1/chat/end': payload = await chatEnd(body); break;
         case '/v1/call/token': payload = await callToken(body, serverContext(req, ip)); break;
+        case '/v1/call/status': payload = webCallStatus(); break;
+        case '/v1/call/start': payload = await webCallStart(body, serverContext(req, ip)); break;
+        case '/v1/call/end': payload = { ok: await webcalls.end(typeof body.callId === 'string' || typeof body.callId === 'number' ? String(body.callId) : '', 'visitor') }; break;
         case '/v1/enquiry': payload = await enquiry(body, serverContext(req, ip)); break;
         default: return sendJson(res, 404, { error: 'not_found' }, cors);
       }
@@ -1989,6 +2092,8 @@ export function createApp(options = {}) {
       // The website chat on the brain (T28): one message at a time; any brain failure is the widget's offline card.
       if (err?.code === 'BUSY') return sendJson(res, 429, { error: 'busy' }, cors);
       if (err?.code === 'AI_UNAVAILABLE') return sendJson(res, 503, { error: 'ai_unavailable' }, cors);
+      // The website voice call: off, no key or prompt, the day's minutes used up, or the live calls at their cap.
+      if (err?.code === 'NOT_AVAILABLE') return sendJson(res, 503, { error: 'not_available' }, cors);
       if (err?.code === 'NOT_PROVISIONED') return sendJson(res, 503, { error: 'not_provisioned', message: err.message }, cors);
       if (err instanceof RetellError) return sendRetellError(res, err, { p, cors });
       log({ level: 'error', evt: 'route.failed', path: p, status: 500, error: String(err?.message ?? err) });
@@ -2080,17 +2185,12 @@ if (isMain) {
     setTimeout(() => process.exit(0), 5000).unref();
     // The poller first — off its timer, and the tick in flight finished, so every alert it
     // raises and every Dana wake is in. Then Dana (armed batches dropped, the answers in flight
-    // finished — each may raise a push) and the pushes on their way (each writes to the store:
-    // `last_ok`, a gone device), given up to 4 s together: a Retell call can take 30 s. A run
-    // cut before its send leaves no row — the next client message wakes her; one cut mid-send
-    // is `uncertain` at start-up. Then the server, whose close stops the fan-out and the store.
-    app.stopTimers();
-    app.notes.stop?.();
-    await app.poller?.stop();
-    await Promise.race([
-      Promise.resolve().then(() => app.dana.stop()).then(() => app.alerts.flush()),
-      new Promise((r) => { setTimeout(r, 4000).unref(); }),
-    ]);
+    // finished — each may raise a push), the pushes on their way (each writes to the store:
+    // `last_ok`, a gone device) and the website voice calls' hang-ups, given up to 4 s together
+    // (app.drain): a Retell call can take 30 s. A run cut before its send leaves no row — the next
+    // client message wakes her; one cut mid-send is `uncertain` at start-up. Then the server,
+    // whose close stops the fan-out and the store.
+    await app.drain({ waitMs: 4000 });
     app.server.close(() => process.exit(0));
   };
   // Nothing in `shutdown` rejects (`stop` and `flush` swallow their own failures); should one

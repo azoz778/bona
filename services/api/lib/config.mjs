@@ -269,6 +269,17 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     // Unset, or anything else, keeps today's Retell chat path byte for byte, so PR-W merges inert (PLAN §0) and the
     // rollback is one line out of bona-vps.env plus a restart.
     webChatBrain: env.BONA_WEB_CHAT_BRAIN === '1',
+    // The website voice call (owner 12 Dec 2026: 5 min a call, 120 min a day, 3 at once; lib/webcall.mjs). Only an
+    // exact '1' is on, so the merge changes nothing live; the rollback is one line out of bona-vps.env plus a restart.
+    // A bad number is the default, never 0 (0 minutes would look like "used up" for ever). Model, voice and effort
+    // default to the phone line's.
+    webCall: env.BONA_WEB_CALL === '1',
+    webCallMinPerDay: positiveCount(env.BONA_WEB_CALL_MIN_PER_DAY, 120),
+    webCallMaxS: positiveCount(env.BONA_WEB_CALL_MAX_S, 300),
+    webCallMaxLive: positiveCount(env.BONA_WEB_CALL_MAX_LIVE, 3),
+    webCallModel: modelId(env.BONA_WEB_CALL_MODEL, 'gpt-realtime-2.1'),
+    webCallVoice: modelId(env.BONA_WEB_CALL_VOICE, 'marin'),
+    webCallEffort: modelId(env.BONA_WEB_CALL_EFFORT, 'none'),
     env: withoutAiKeys(env),
     ids,
     version: version(),
@@ -305,5 +316,7 @@ export function redacted(cfg) {
     brainModel: cfg.brainModel, brainBackupModel: cfg.brainBackupModel, brainClassifyModel: cfg.brainClassifyModel,
     brainBackupMode: cfg.brainBackupMode, brainMonthAlertUsd: cfg.brainMonthAlertUsd, brainDayStopUsd: cfg.brainDayStopUsd,
     brainMonthStopUsd: cfg.brainMonthStopUsd, webChatBrain: cfg.webChatBrain === true,
+    webCall: cfg.webCall === true, webCallMinPerDay: cfg.webCallMinPerDay, webCallMaxS: cfg.webCallMaxS,
+    webCallMaxLive: cfg.webCallMaxLive, webCallModel: cfg.webCallModel, webCallVoice: cfg.webCallVoice, webCallEffort: cfg.webCallEffort,
   };
 }

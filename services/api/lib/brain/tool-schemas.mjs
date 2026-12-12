@@ -201,6 +201,9 @@ export const ROUTE_TOOLS = Object.freeze({
   wa: Object.freeze(['search_properties', 'search_units', 'listing_details', 'viewing_slots', 'book_viewing', 'send_brochure', 'send_location', 'save_needs', 'request_human']),
   mail: Object.freeze(['search_properties', 'search_units', 'listing_details', 'save_needs', 'request_human']),
   web: Object.freeze(['search_properties', 'show_property', 'listing_details', 'search_units', 'create_lead']),
+  // The website voice call (12 Dec 2026, lib/webcall-session.mjs callTools): the website chat's five, in the Realtime
+  // API's flat form; its create_lead takes the phone the visitor says. The brain never offers these (no `call` source).
+  call: Object.freeze(['search_properties', 'show_property', 'listing_details', 'search_units', 'create_lead']),
 });
 
 export const routeToolNames = (route) => [...(Object.hasOwn(ROUTE_TOOLS, route) ? ROUTE_TOOLS[route] : [])];

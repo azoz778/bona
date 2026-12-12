@@ -138,6 +138,34 @@ code merges inert; with the switch off the chat routes are the Retell path above
 
 ---
 
+### The website voice call (`BONA_WEB_CALL=1`, 12 Dec 2026)
+
+A visitor taps "Talk to our AI now" in the chat panel and talks to Bona's AI by voice in the browser. Design:
+`docs/superpowers/specs/2026-12-12-web-voice-call-design.md`; code: `lib/webcall.mjs` (the runner),
+`lib/webcall-session.mjs` (OpenAI session + the five tools in Realtime form), `lib/webcall-minutes.mjs` (the day's
+minutes), `src/components/concierge/call.ts` (the browser side). Off until `BONA_WEB_CALL=1` is in `bona-vps.env`
+(exactly `1`); off, `/v1/call/status` says `available: false` and the panel shows the phone bar.
+
+- **How it connects:** the page POSTs its WebRTC offer (audio only: one `m=audio` line, no data channel) to
+  `POST /v1/call/start`; the API creates the call at OpenAI with the brain's key (`POST /v1/realtime/calls`, model
+  `gpt-realtime-2.1`, voice `marin`, effort `none`), returns the answer and joins the call on a sideband WebSocket
+  (`?call_id=`) that sends the greeting, runs the tools (source `bona-webcall`, leads as `concierge_voice`), sends the
+  wrap-up at 4:30 and hangs up at 5:00. The audio goes browser <-> OpenAI; the key never reaches the browser.
+- **Routes:** `GET|POST /v1/call/status` -> `{ available }`; `POST /v1/call/start` `{ sdp, locale, page, attr }` ->
+  `{ sdp, callId, maxSeconds }` (one `calls` unit of the day, 60); `POST /v1/call/end` `{ callId }` (JSON or
+  `text/plain`); `GET /v1/call/<id>/context` -> cards and `ended` (the page polls it: a browser does not notice a
+  server hang-up by itself).
+- **Limits:** `BONA_WEB_CALL_MAX_S` (300 s a call), `BONA_WEB_CALL_MIN_PER_DAY` (120; a call starts only while its
+  full 5 minutes still fit; kept in `<dataDir>/webcall-minutes.json`, Jeddah day), `BONA_WEB_CALL_MAX_LIVE` (3).
+  There is no dollar stop: 120 min is at most about USD 12-30 a day; each call logs `webcall.end` with `usd`
+  (estimate, transcription not included). Not counted in the brain's day/month stops.
+- **Records:** one line per call in `<dataDir>/calls.jsonl` (`engine: 'webcall'`), the transcript masked
+  (`minimise()`, plus every 3+ digit run in the visitor's lines). No audio is kept.
+- **Guards:** the offer allow-list; a `session.updated` that differs from what the API sent hangs up
+  (`webcall.tamper`); on shutdown (`app.drain`) live calls are hung up before the process exits.
+- **Rollback:** remove `BONA_WEB_CALL=1` from `~/.secrets/bona-vps.env` and restart `bona-api`; the panel falls back
+  to the phone bar by itself. `site.json concierge.webCall: false` hides the button without an API change.
+
 ## 2. HTTP contract
 
 Every response is `Cache-Control: no-store`, and every response but the dashboard's own

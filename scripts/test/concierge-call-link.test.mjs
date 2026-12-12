@@ -1,14 +1,16 @@
-// T28 (PLAN T28 PR-W): the concierge panel's Call tab (a browser voice call on Retell) is gone. The panel is the chat
-// alone, with a "Call us" link to Bona's phone line (tel: site.phone.e164, data-cta concierge_tel), and nothing on the
-// site loads or allows Retell or LiveKit any more. Source-level, so it runs whether the chat is shown or hidden
-// (site.json concierge.enabled); test/concierge-panel.test.mjs checks the built pages when it is shown.
+// The concierge panel's call bar and the website voice call. T28 (PLAN T28 PR-W) took the old Retell browser call off
+// the panel; the website voice call (design 2026-12-12) brings a browser call back on plain WebRTC to Bona's own API:
+// no SDK, no data channel, no key in the browser. Under the panel head there is one bar: Bona's phone line (tel:
+// site.phone.e164, data-cta concierge_tel), which turns into the small "or call …" line under a "Talk to our AI now"
+// button while the API says a call can start (POST /v1/call/status). Nothing on the site loads or allows Retell or
+// LiveKit. Source-level, so it runs whether the chat is shown or hidden (site.json concierge.enabled);
+// test/concierge-panel.test.mjs checks the built pages when it is shown.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { test } from 'node:test';
 
 const root = new URL('../../', import.meta.url);
 const read = (rel) => fs.readFileSync(new URL(rel, root), 'utf8');
-const exists = (rel) => fs.existsSync(new URL(rel, root));
 const site = JSON.parse(read('src/data/site.json'));
 const NAME_RE = /(?<![\p{L}])(?:dana|دانة)(?![\p{L}])/iu;
 const CONCIERGE_DIR = 'src/components/concierge/';
@@ -22,23 +24,99 @@ function conciergeStrings() {
   return out;
 }
 
-test('the Retell browser SDK is gone: not a dependency, not in the lock file, not imported by the concierge', () => {
+/** The body of method `name` in a TypeScript class source: from its signature to the next member at the same indent. */
+function method(src, name) {
+  const start = src.search(new RegExp(`\\n  (?:private |public )?(?:async )?${name}\\(`));
+  assert.ok(start >= 0, `${name}() is there`);
+  const rest = src.slice(start + 1);
+  const end = rest.slice(1).search(/\n  (?:private |public |static |get |set )?(?:async )?\w+\(.*\)\s*(?::[^{]*)?\{\n/);
+  return end < 0 ? rest : rest.slice(0, end + 1);
+}
+
+test('the Retell browser SDK stays gone: not a dependency, not in the lock file, not used by the concierge', () => {
   const pkg = JSON.parse(read('package.json'));
-  for (const deps of [pkg.dependencies ?? {}, pkg.devDependencies ?? {}]) assert.equal(Object.keys(deps).some((d) => /retell/i.test(d)), false);
+  for (const deps of [pkg.dependencies ?? {}, pkg.devDependencies ?? {}]) assert.equal(Object.keys(deps).some((d) => /retell|livekit/i.test(d)), false);
   assert.doesNotMatch(read('package-lock.json'), /retell/i, 'package-lock.json');
-  assert.equal(exists(`${CONCIERGE_DIR}call.ts`), false, 'call.ts is deleted');
-  for (const f of conciergeFiles()) assert.doesNotMatch(read(f), /retell|livekit|CallSession|\/v1\/call\//i, f);
+  for (const f of conciergeFiles()) {
+    assert.doesNotMatch(read(f), /retell|livekit/i, f);
+    // The dead Retell web-call route: the website call starts on /v1/call/start.
+    assert.doesNotMatch(read(f), /\/v1\/call\/token/, f);
+  }
 });
 
-test('the Content-Security-Policy no longer allows Retell or LiveKit', () => {
+test('call.ts is a plain WebRTC call to Bona’s API: audio only, no data channel, no key, no SDK', () => {
+  const call = read(`${CONCIERGE_DIR}call.ts`);
+  // Only the concierge's own modules: no SDK, nothing loaded at runtime.
+  for (const m of call.matchAll(/^import [^;]*from '([^']+)';/gm)) assert.match(m[1], /^\.\//, `imports ${m[1]}`);
+  assert.doesNotMatch(call, /\bimport\(/, 'no lazy import');
+  assert.match(call, /getUserMedia\(\{ audio: \{ echoCancellation: true, noiseSuppression: true, autoGainControl: true \} \}\)/);
+  assert.match(call, /new RTCPeerConnection\(\)/);
+  assert.match(call, /\.addTransceiver\(track, \{ direction: 'sendrecv'/);
+  // The browser sends no events to the model: every control is on the API's sideband (design §2).
+  for (const f of conciergeFiles()) assert.doesNotMatch(read(f), /createDataChannel|ondatachannel/, f);
+  // Never a key in the browser, not even a short-lived one, and no direct line to OpenAI.
+  for (const f of conciergeFiles()) assert.doesNotMatch(read(f), /Authorization|Bearer |\bsk-[A-Za-z0-9]|client_secret|api\.openai\.com/i, f);
+  assert.match(call, /postJson<CallStartResponse>\(apiBase, '\/v1\/call\/start', \{ sdp, locale, page, attr: visitorAttr\(\) \}/);
+  assert.match(call, /setRemoteDescription\(\{ type: 'answer', sdp: res\.sdp \}\)/);
+  // The peer connection does not notice a server hang-up: the context poll does (`ended: true`).
+  assert.match(call, /getJson<CallContextResponse>\(this\.apiBase, `\/v1\/call\/\$\{encodeURIComponent\(id\)\}\/context`/);
+  assert.match(call, /ctx\?\.ended === true/);
+  assert.match(call, /POLL_MS = 2000/);
+  // End tells the API at once, so billing stops (a closed peer connection takes long to be noticed).
+  assert.match(call, /postKeepalive\(this\.apiBase, '\/v1\/call\/end', \{ callId \}\)/);
+  // A busy API (503) is told apart from a failure.
+  assert.match(call, /statusOf\(err\) === 503 \? 'busy' : 'failed'/);
+});
+
+test('call.ts ends the call when the audio path is lost: failed (or closed) at once, disconnected after a 5 s grace (review r1 #1)', () => {
+  const call = read(`${CONCIERGE_DIR}call.ts`);
+  assert.match(call, /const DISCONNECT_GRACE_MS = 5000;/);
+  const on = call.match(/private onConnection\(state: RTCPeerConnectionState\) \{[\s\S]*?\n  \}\n/)?.[0] ?? '';
+  assert.ok(on, 'onConnection()');
+  // 'disconnected' often heals by itself (a Wi-Fi blip): wait, then end the call if it did not come back.
+  const disc = on.match(/state === 'disconnected'[\s\S]*?\n    \}/)?.[0] ?? '';
+  assert.ok(disc, 'a disconnected branch');
+  assert.match(disc, /this\.dropTimer = window\.setTimeout\(/);
+  assert.match(disc, /DISCONNECT_GRACE_MS\)/);
+  assert.match(disc, /this\.lost\(\)/);
+  assert.match(on, /state === 'failed' \|\| state === 'closed'\) \{\s*this\.lost\(\);/);
+  // Back to connected: the grace timer is off. The teardown clears it too.
+  const conn = on.match(/if \(state === 'connected'\) \{[\s\S]*?\n    \}/)?.[0] ?? '';
+  assert.match(conn, /clearTimeout\(this\.dropTimer\); this\.dropTimer = 0;/);
+  const teardown = call.match(/private teardown\(\) \{[\s\S]*?\n  \}\n/)?.[0] ?? '';
+  assert.match(teardown, /clearTimeout\(this\.dropTimer\); this\.dropTimer = 0;/);
+  // A call that ran has ended (the API is told, so billing stops); one that never connected failed.
+  const lost = call.match(/private lost\(\) \{[\s\S]*?\n  \}\n/)?.[0] ?? '';
+  assert.match(lost, /if \(this\.state\.startedAt\) this\.finish\('ended'\);\s*else this\.finish\('error', 'failed'\);/);
+  // The poll guard stays: no word from the API past the cap plus GRACE_S ends it too.
+  assert.match(call, /this\.state\.maxSeconds \+ GRACE_S\) \* 1000/);
+});
+
+test('api.ts: getJson for the call context, the call types, and a keepalive POST for /v1/call/end', () => {
+  const api = read(`${CONCIERGE_DIR}api.ts`);
+  assert.match(api, /export function getJson<T>\(base: string, path: string, timeoutMs = \d+\): Promise<T>/);
+  assert.match(api, /export interface CallStatusResponse \{ available: boolean \}/);
+  assert.match(api, /export interface CallStartResponse \{ sdp: string; callId: string; maxSeconds: number \}/);
+  assert.match(api, /export interface CallContextResponse \{ listings\?: Card\[\]; updatedAt\?: string; ended\?: boolean \}/);
+  // A JSON beacon to the API's origin is preflighted with credentials and never sent (Chrome 158, 12 Dec 2026):
+  // the call's End goes out as a keepalive fetch without credentials.
+  const keep = api.match(/export function postKeepalive\([\s\S]*?\n\}/)?.[0] ?? '';
+  assert.ok(keep, 'postKeepalive()');
+  assert.match(keep, /keepalive: true/);
+  assert.match(keep, /credentials: 'omit'/);
+  // text/plain: a CORS simple request, so no preflight can stop the keepalive POST of a closing tab.
+  assert.match(keep, /'content-type': 'text\/plain;charset=UTF-8'/);
+});
+
+test('the Content-Security-Policy does not allow Retell or LiveKit, and needs nothing new for the call', () => {
   const head = read('src/components/seo/Head.astro');
-  assert.doesNotMatch(head, /retellai|livekit/i);
+  assert.doesNotMatch(head, /retellai|livekit|openai/i);
   assert.match(head, /connect-src 'self'/, 'the policy itself stays');
 });
 
-test('the panel is the chat alone: no tablist, no call pane, no call controls; a call bar (tel: link to site.phone) right under the panel head', () => {
+test('the panel: one bar under the head (the talk button, then Bona’s phone line), the chat, then the call view', () => {
   const panel = read(`${CONCIERGE_DIR}Concierge.astro`);
-  for (const gone of ['role="tablist"', 'role="tab"', 'data-cg-tab', 'cg-pane-call', 'data-cg-call', 'data-cg-mute', 'data-cg-end', 'data-cg-mentioned', 'data-cg-captions', 'data-cg-timer']) {
+  for (const gone of ['role="tablist"', 'role="tab"', 'role="tabpanel"', 'data-cg-tab', 'cg-pane-call', 'data-cg-mentioned', 'data-cg-captions', 'data-cg-call-start']) {
     assert.equal(panel.includes(gone), false, gone);
   }
   // Owner 11 Dec 2026: a clear call button in the chat, not a small link. It sits between the head and the chat pane, so
@@ -50,17 +128,101 @@ test('the panel is the chat alone: no tablist, no call pane, no call controls; a
   assert.ok(link.includes('href={`tel:${site.phone.e164}`}'), 'its href is tel: site.phone.e164');
   assert.ok(link.includes('t(ui.conciergeCallUs, locale)'), 'its label is conciergeCallUs');
   assert.ok(link.includes('{site.phone.display}') && link.includes('t(ui.conciergeCallUsNote, locale)'), 'the number and the 24/7 note');
+  // Owner 12 Dec 2026: with the talk button shown, the same link is its second line, "or call +966 …".
+  assert.match(link, /t\(ui\.conciergeOrCall, locale\)\}?\s*<span dir="ltr">\{site\.phone\.display\}<\/span>/, 'the "or call" line writes the number out');
   assert.match(site.phone.e164, /^\+9665\d{8}$/);
+
+  const talk = bar.match(/<button [^>]*data-cg-talk[^>]*>[\s\S]*?<\/button>/)?.[0] ?? '';
+  assert.ok(talk, 'the talk button sits in the bar');
+  assert.ok(bar.indexOf(talk) < bar.indexOf(link), 'above the phone line');
+  const open = talk.match(/^<button [^>]*>/)[0];
+  assert.match(open, /type="button"/);
+  assert.match(open, /\shidden[\s>]/, 'hidden until the API says a call can start');
+  assert.match(open, /data-cta="concierge_webcall"/);
+  assert.ok(talk.includes('t(ui.conciergeTalkNow, locale)') && talk.includes('t(ui.conciergeTalkNote, locale)'), 'its label and note');
+  assert.match(bar, /\{webCall && \(/, 'site.json concierge.webCall switches the talk button off');
+
+  // The call view replaces the chat while a call runs: after the chat pane, hidden until then.
+  const chatAt = panel.indexOf('<div id="cg-pane-chat"');
+  const viewAt = panel.search(/<div [^>]*data-cg-callview/);
+  assert.ok(viewAt > chatAt, 'the call view comes after the chat pane');
+  const view = panel.slice(viewAt, panel.indexOf('</section>', viewAt));
+  assert.match(view.match(/^<div [^>]*>/)[0], /\shidden[\s>]/, 'hidden until a call starts');
+  assert.match(view, /data-cg-call-status/, 'the status line');
+  assert.match(view, /role="status"[^>]*data-cg-call-announce|data-cg-call-announce[^>]*role="status"/, 'a live region announces the status');
+  assert.match(view, /data-cg-call-timer/, 'the timer');
+  const buttons = [...view.matchAll(/<button [^>]*>/g)].map((m) => m[0]);
+  const mute = buttons.find((b) => b.includes('data-cg-mute')) ?? '';
+  const end = buttons.find((b) => b.includes('data-cg-end')) ?? '';
+  const back = buttons.find((b) => b.includes('data-cg-back')) ?? '';
+  assert.ok(mute && end && back, 'Mute, End and Back to chat');
+  for (const b of buttons) assert.match(b, /type="button"/, b);
+  assert.match(mute, /aria-pressed="false"/, 'Mute is a toggle button');
+  assert.ok(view.includes('t(ui.conciergeTalkMute, locale)') && view.includes('t(ui.conciergeTalkEnd, locale)') && view.includes('t(ui.conciergeTalkBack, locale)'));
+  assert.match(view, /data-cg-call-cards/, 'the homes the AI talks about');
+  // When the call cannot start the error line offers the phone number; it is not the bar's link (one concierge_tel).
+  const error = view.match(/<p [^>]*data-cg-call-error[\s\S]*?<\/p>/)?.[0] ?? '';
+  assert.match(error, /<a [^>]*href=\{`tel:\$\{site\.phone\.e164\}`\}[^>]*data-cta="concierge_webcall_tel"/);
+  assert.ok(view.includes('t(ui.conciergeTalkRecordNote, locale)'), 'it says it is an AI and that a text record is kept');
+
   assert.ok(panel.includes('t(ui.conciergeAiNote, locale)'), 'the chat says it is an AI assistant');
-  assert.equal(panel.includes('role="tabpanel"'), false);
 });
 
-test('i18n: the call bar in both languages, the voice-call strings gone, the AI note the D3 copy', () => {
+test('client.ts: asks the API once per page view before it shows the talk button; closing the panel ends the call', () => {
+  const src = read(`${CONCIERGE_DIR}client.ts`);
+  const ask = method(src, 'askTalk');
+  assert.match(ask, /this\.cfg\.webCall/, 'site.json concierge.webCall');
+  assert.match(ask, /browserSupportsCall\(\)/, 'a browser without WebRTC or a microphone API keeps the phone bar');
+  assert.match(ask, /postJson<CallStatusResponse>\(this\.cfg\.apiBase, '\/v1\/call\/status', \{\}/);
+  assert.match(ask, /available === true/, 'only an explicit yes shows it');
+  // Once the panel is shut there is no visible way to stop a call, so closing is what stops it.
+  assert.match(method(src, 'setOpen'), /\} else \{\s*(?:\/\/[^\n]*\n\s*)?if \(this\.call\.active\) this\.call\.end\(\);/);
+  // Leaving the site (or closing the tab) ends it too; an in-site page swap does not.
+  assert.match(method(src, 'dispose'), /this\.call\.dispose\(\);/);
+  assert.doesNotMatch(method(src, 'unbind'), /this\.call\.(?:end|dispose)\(/);
+});
+
+test('site.json: the talk button is on (concierge.webCall), the API decides when it shows', () => {
+  assert.equal(site.concierge.webCall, true);
+});
+
+test('CSS: the call view, a focus ring that stays inside the panel, and motion only when the visitor allows it', () => {
+  const css = read('src/styles/global.css');
+  assert.match(css, /\.cg-callview \{/);
+  assert.match(css, /\.cg-talk:focus-visible[^{]*\{[^}]*outline-offset: -3px/);
+  // The speaking ring pulses only under prefers-reduced-motion: no-preference.
+  const pulse = css.indexOf('@keyframes cg-pulse');
+  assert.ok(pulse > 0, 'the pulse animation');
+  const motionOk = css.lastIndexOf('@media (prefers-reduced-motion: no-preference)', pulse);
+  assert.ok(motionOk > 0 && css.slice(motionOk, pulse).split('@media').length === 2, 'inside the no-preference block');
+  assert.equal((css.match(/animation: cg-pulse/g) ?? []).length, (css.slice(motionOk).match(/animation: cg-pulse/g) ?? []).length);
+});
+
+test('i18n: the call bar and the talk strings in both languages, no old voice-call keys, the AI note the D3 copy', () => {
   const ui = conciergeStrings();
   assert.deepEqual(ui.conciergeCallUs, ['Call our AI assistant', 'اتصل بمساعدتنا الذكية']);
   assert.deepEqual(ui.conciergeCallUsNote, ['answers 24/7', 'ترد على مدار الساعة']);
+  const TALK = {
+    conciergeTalkNow: ['Talk to our AI now', 'تحدّث مع مساعدتنا الآن'],
+    conciergeTalkNote: ['in your browser', 'من متصفحك'],
+    conciergeOrCall: ['or call', 'أو اتصل على'],
+    conciergeTalkConnecting: ['Connecting…', 'جارٍ الاتصال…'],
+    conciergeTalkListening: ['Listening', 'أسمعك'],
+    conciergeTalkSpeaking: ['Speaking', 'أتكلم'],
+    conciergeTalkMute: ['Mute', 'كتم'],
+    conciergeTalkEnd: ['End call', 'إنهاء المكالمة'],
+    conciergeTalkEnded: ['Call ended', 'انتهت المكالمة'],
+    conciergeTalkMicBlocked: ['Microphone blocked. Allow it, or call us:', 'الميكروفون مقفل. اسمح به أو اتصل بنا:'],
+    conciergeTalkFailed: ['Could not connect. Call us:', 'تعذّر الاتصال. اتصل بنا:'],
+    conciergeTalkBusy: ['Voice calls are busy right now. Call us:', 'المكالمات الصوتية مشغولة الآن. اتصل بنا:'],
+    conciergeTalkBack: ['Back to chat', 'العودة إلى المحادثة'],
+    conciergeTalkRecordNote: ['AI assistant · a text record of the call is kept', 'مساعدة ذكية · نحتفظ بنص مكتوب للمكالمة'],
+    conciergeTalkTime: ['Call time', 'مدة المكالمة'],
+  };
+  for (const [k, v] of Object.entries(TALK)) assert.deepEqual(ui[k], v, k);
   for (const k of Object.keys(ui)) {
-    assert.doesNotMatch(k, /^concierge(?:Tab|Tabs|TabChat|TabCall|Call(?!Us)\w*|MicDenied)$/, `${k} belongs to the voice call`);
+    // The old Retell call's keys stay gone; the website call's are named conciergeTalk*.
+    assert.doesNotMatch(k, /^concierge(?:Tab|Tabs|TabChat|TabCall|Call(?!Us)\w*|MicDenied)$/, `${k} belongs to the old voice call`);
   }
   assert.deepEqual(ui.conciergeAiNote, ['This is Bona’s AI assistant. Conversations may be stored for quality.', 'هذه مساعدة بونا الذكية، وتعمل بالذكاء الاصطناعي. قد تُحفظ المحادثات لأغراض الجودة.']);
 });
@@ -74,4 +236,5 @@ test('nameless: site.json concierge.name and every concierge string say Bona’s
     assert.doesNotMatch(ar, NAME_RE, `${k} (ar)`);
   }
   assert.doesNotMatch(read(`${CONCIERGE_DIR}Concierge.astro`), NAME_RE);
+  assert.doesNotMatch(read(`${CONCIERGE_DIR}call.ts`), NAME_RE);
 });

@@ -1,16 +1,19 @@
-/* Concierge panel controller: the chat with Bona's AI assistant.
+/* Concierge panel controller: the chat with Bona's AI assistant, and the website voice call.
 
    Lifecycle: the module runs once. The controller lives in module scope and re-binds to the DOM on every
-   `astro:page-load`, releasing it on `astro:before-swap` — so a conversation survives in-site navigation, while the
-   per-page WhatsApp deep link is re-rendered normally.
+   `astro:page-load`, releasing it on `astro:before-swap` — so a conversation (and a running voice call) survive
+   in-site navigation, while the per-page WhatsApp deep link is re-rendered normally.
    Chat state is mirrored into sessionStorage so a hard reload restores it too — versioned, validated on the way
    back in, and dropped after two hours (see STATE_VERSION below and docs/qa/concierge/README.md).
-   The browser voice call (the old Call tab) is gone (PLAN T28): the panel head links to Bona's phone line instead. */
+   The website voice call (design 2026-12-12): when the panel first opens on a page, the API is asked whether a call
+   can start (/v1/call/status); only a yes shows "Talk to our AI now" above the phone line. A call takes the chat's
+   place with the call view; closing the panel or leaving the site ends it, an in-site page swap does not. */
 
 import { navigate } from 'astro:transitions/client';
-import { postBeacon, postJson, resolveApiBase, statusOf, type Card, type ChatAction, type ChatMessageResponse, type ChatSessionResponse } from './api';
+import { postBeacon, postJson, resolveApiBase, statusOf, type Card, type CallStatusResponse, type ChatAction, type ChatMessageResponse, type ChatSessionResponse } from './api';
 import { bubble, el, listingCard, note, type ConciergeConfig } from './render';
 import { visitorAttr } from './attr';
+import { browserSupportsCall, CallSession, type CallStatus } from './call';
 import { createConciergeLifecycle } from './lifecycle.mjs';
 
 type Item =
@@ -53,6 +56,10 @@ const drop = (key: string) => { try { sessionStorage.removeItem(key); } catch { 
 const dropChats = () => { for (const l of ['en', 'ar']) drop(chatKey(l)); };
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+/** 83 -> "1:23". */
+const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.max(0, Math.floor(seconds % 60))).padStart(2, '0')}`;
+/** After a call ends, the call view goes back to the chat on its own after this long (an error stays until Back). */
+const BACK_AFTER_MS = 1500;
 const isSheet = () => window.matchMedia('(max-width: 639px)').matches;
 
 /** Only ever navigate inside this site: API-supplied paths are resolved against our own origin. */
@@ -71,8 +78,18 @@ class Concierge {
   private q = <T extends HTMLElement = HTMLElement>(sel: string) => this.root?.querySelector<T>(sel) ?? null;
 
   private chat: ChatState = { sessionId: null, items: [], greeted: false, quickUsed: false };
+  private call = new CallSession();
 
   private open = false;
+  /** Can a voice call start? Asked once per page view, when the panel first opens; only 'yes' shows the talk button. */
+  private talk: 'unknown' | 'asking' | 'yes' | 'no' = 'unknown';
+  /** What the panel shows under the bar: the chat, or the call view. */
+  private view: 'chat' | 'call' = 'chat';
+  /** The call state the last render saw: the end of a call is acted on once. */
+  private seen: CallStatus = 'idle';
+  private announced = '';
+  private ticker = 0;
+  private backTimer = 0;
   private busy = false;
   /** Counts conversations: "New conversation" starts the next one, and work begun for an older one never writes into it. */
   private epoch = 0;
@@ -82,6 +99,10 @@ class Concierge {
   private modal = false;
   private navTimer = 0;
   private off: (() => void)[] = [];
+
+  constructor() {
+    this.call.onChange = () => this.renderCall();
+  }
 
   /* ---------------------------------------------------------------- binding */
 
@@ -104,6 +125,12 @@ class Concierge {
       on(btn, 'click', () => { this.hideQuick(); void this.send(btn.dataset.text || btn.textContent || ''); }));
     on(this.q('[data-cg-new]'), 'click', () => void this.reset());
     on(this.q('[data-cg-retry]'), 'click', () => void this.retry());
+    on(this.q('[data-cg-talk]'), 'click', () => this.startTalk());
+    on(this.q('[data-cg-mute]'), 'click', () => this.call.toggleMute());
+    on(this.q('[data-cg-end]'), 'click', () => this.call.end());
+    on(this.q('[data-cg-back]'), 'click', () => this.backToChat(true));
+    // A new page view asks the API again (a call slot may have freed up, or the day's minutes run out).
+    if (this.talk !== 'asking') this.talk = 'unknown';
 
     const form = this.q<HTMLFormElement>('[data-cg-form]');
     const input = this.q<HTMLTextAreaElement>('[data-cg-input]');
@@ -150,7 +177,11 @@ class Concierge {
     const ui = read(UI_KEY) as { open?: boolean } | null;
     this.loadChat();
     this.renderChat();
-    if (ui?.open) this.setOpen(true, undefined, false);
+    // A call still running (an in-site page swap) comes back on the call view, with its End and Mute in view.
+    this.view = this.call.active ? 'call' : 'chat';
+    this.applyView();
+    this.renderCall();
+    if (ui?.open || this.call.active) this.setOpen(true, undefined, false);
   }
 
   /** sessionStorage is not trusted: another version, older than two hours, or a malformed item and it is dropped. */
@@ -210,14 +241,18 @@ class Concierge {
         if (input) { input.value = prefill; this.grow(input); }
       }
       if (focus) {
-        const target = this.q<HTMLElement>('[data-cg-input]');
+        const target = this.q<HTMLElement>(this.view === 'call' ? '[data-cg-end]' : '[data-cg-input]');
         window.setTimeout(() => (target ?? panel).focus({ preventScroll: true }), reduced() ? 0 : 220);
       } else {
         panel.focus({ preventScroll: true });
       }
+      this.askTalk();
       void this.ensureSession();
       this.scrollLog(false);
     } else {
+      // Once the panel is shut there is no visible way to stop a call, so closing is what stops it.
+      if (this.call.active) this.call.end();
+      if (this.view === 'call') this.backToChat(false);
       this.releaseModal();
       if (focus) opener.focus({ preventScroll: true });
     }
@@ -450,9 +485,199 @@ class Concierge {
     input.style.height = `${Math.min(input.scrollHeight, 120)}px`;
   }
 
+  /* -------------------------------------------------------------------- call */
+
+  /** Asks the API, once per page view, whether a call can start. Only an explicit yes shows the talk button; no
+      answer, an error, or a browser without WebRTC or a microphone API keeps the phone bar as it is. */
+  private askTalk() {
+    if (!this.cfg || !this.cfg.webCall || this.talk !== 'unknown' || !browserSupportsCall()) return;
+    if (!this.q('[data-cg-talk]')) return;
+    this.talk = 'asking';
+    postJson<CallStatusResponse>(this.cfg.apiBase, '/v1/call/status', {}, 5000)
+      .then((res) => { this.talk = res?.available === true ? 'yes' : 'no'; })
+      .catch(() => { this.talk = 'no'; })
+      .finally(() => this.renderBar());
+  }
+
+  /** The bar under the head: the phone line alone, or the talk button with the phone line as its second line. During a
+      call the call view has its own controls, and the bar steps aside. */
+  private renderBar() {
+    const bar = this.q('[data-cg-bar]');
+    const talk = this.q<HTMLButtonElement>('[data-cg-talk]');
+    const on = this.talk === 'yes' && !!talk;
+    if (talk) talk.hidden = !on;
+    if (bar) {
+      bar.classList.toggle('is-talk', on);
+      bar.hidden = this.view === 'call';
+    }
+  }
+
+  /** Shows the chat or the call view (the bar steps aside during a call). */
+  private applyView() {
+    const callView = this.q('[data-cg-callview]');
+    const onCall = this.view === 'call' && !!callView;
+    const chat = this.q('[data-cg-pane="chat"]');
+    if (chat) chat.hidden = onCall;
+    if (callView) callView.hidden = !onCall;
+    this.renderBar();
+  }
+
+  private startTalk() {
+    if (!this.cfg || !this.q('[data-cg-callview]')) return;
+    this.clearBack();
+    this.view = 'call';
+    this.applyView();
+    if (!this.call.active) void this.call.start(this.cfg.apiBase, this.cfg.locale, window.location.pathname);
+    // The talk button has just gone: keep the focus in the panel, on End (or on Back when it could not even start).
+    this.focusCall();
+  }
+
+  private focusCall() {
+    const end = this.q<HTMLButtonElement>('[data-cg-end]');
+    const back = this.q<HTMLButtonElement>('[data-cg-back]');
+    const target = this.call.active ? end : back;
+    if (target && !target.closest('[hidden]')) target.focus({ preventScroll: true });
+  }
+
+  /** From the call view back to the chat (never while a call runs: its End and Mute must stay in view). */
+  private backToChat(focus: boolean) {
+    this.clearBack();
+    if (this.call.active || this.view !== 'call') return;
+    const panel = this.q('[data-cg-panel]');
+    const active = document.activeElement;
+    const hadFocus = !!panel && (panel.contains(active) || active === document.body || !active);
+    this.view = 'chat';
+    this.applyView();
+    this.scrollLog(false);
+    if (focus && this.open && hadFocus) this.q<HTMLElement>('[data-cg-input]')?.focus({ preventScroll: true });
+  }
+
+  private clearBack() {
+    if (this.backTimer) { window.clearTimeout(this.backTimer); this.backTimer = 0; }
+  }
+
+  /** The call is over: what it showed stays in the chat (a note and the homes' cards), and the view goes back to the
+      chat after a moment. A call that never connected leaves nothing behind. */
+  private afterCall() {
+    const s = this.call.state;
+    if (s.status === 'ended' && s.startedAt) {
+      const ended = this.q('[data-cg-call-status]')?.dataset.ended;
+      if (ended) this.push({ t: 'note', text: ended });
+      for (const card of s.cards) this.push({ t: 'card', card });
+    }
+    if (s.status === 'error' && s.errorKind === 'busy') this.talk = 'no';
+    // End and Mute have just gone: a focus that was on them moves to Back to chat, not to the page.
+    const view = this.q('[data-cg-callview]');
+    const active = document.activeElement;
+    if (view && (!active || active === document.body || view.contains(active))) this.focusCall();
+    if (s.status === 'ended' && this.view === 'call') {
+      this.clearBack();
+      this.backTimer = window.setTimeout(() => { this.backTimer = 0; this.backToChat(true); }, BACK_AFTER_MS);
+    }
+  }
+
+  private renderCall() {
+    const s = this.call.state;
+    const was = this.seen;
+    this.seen = s.status;
+    const justEnded = (was === 'permission' || was === 'connecting' || was === 'live' || was === 'speaking') && !this.call.active;
+    if (this.call.active && s.startedAt) this.startTicker(); else this.stopTicker();
+
+    const view = this.q('[data-cg-callview]');
+    if (this.root && this.cfg && view) this.paintCall(view);
+    if (justEnded) this.afterCall();
+  }
+
+  private paintCall(view: HTMLElement) {
+    const s = this.call.state;
+    view.setAttribute('data-state', s.status);
+
+    // permission and connecting read the same to the visitor; the browser shows its own microphone prompt.
+    const key = s.status === 'permission' ? 'connecting' : s.status;
+    const status = this.q('[data-cg-call-status]');
+    if (status) {
+      status.textContent = status.dataset[key] ?? '';
+      status.hidden = s.status === 'error' || s.status === 'idle';
+    }
+    const orb = this.q('[data-cg-orb]');
+    orb?.classList.toggle('is-speaking', s.status === 'speaking');
+    orb?.classList.toggle('is-live', s.status === 'live' || s.status === 'speaking');
+
+    const errorLine = this.q('[data-cg-call-error]');
+    const kind = s.errorKind === 'mic' ? 'mic' : s.errorKind === 'busy' ? 'busy' : 'failed';
+    const errorText = s.status === 'error' ? (errorLine?.dataset[kind] ?? '') : '';
+    if (errorLine) {
+      const textEl = errorLine.querySelector<HTMLElement>('[data-cg-call-error-text]');
+      if (textEl) textEl.textContent = errorText;
+      errorLine.hidden = !errorText;
+    }
+
+    // The live region speaks on a change of state, not on every turn between Listening and Speaking (that would talk
+    // over the assistant).
+    const say = s.status === 'error' ? `${errorText} ${errorLine?.querySelector('a')?.textContent ?? ''}`.trim()
+      : s.status === 'idle' ? ''
+      : (status?.dataset[s.status === 'speaking' ? 'live' : key] ?? '');
+    const announce = this.q('[data-cg-call-announce]');
+    if (announce && say !== this.announced) {
+      this.announced = say;
+      announce.textContent = say;
+    }
+
+    const actions = this.q('[data-cg-call-actions]');
+    if (actions) actions.hidden = !this.call.active;
+    const mute = this.q<HTMLButtonElement>('[data-cg-mute]');
+    if (mute) {
+      mute.setAttribute('aria-pressed', String(s.muted));
+      mute.disabled = s.status === 'permission';
+    }
+    const back = this.q<HTMLButtonElement>('[data-cg-back]');
+    if (back) back.hidden = this.call.active || s.status === 'idle';
+
+    const timer = this.q('[data-cg-call-timer]');
+    if (timer) {
+      timer.hidden = !s.startedAt || s.status === 'error';
+      if (!timer.hidden) this.paintTimer();
+    }
+
+    const list = this.q('[data-cg-call-cards]');
+    if (list && this.cfg) {
+      // Re-render on the set of ids, not the count: two different homes are both "one card".
+      const sig = s.cards.map((c) => c.id).join('|');
+      if (list.dataset.sig !== sig) {
+        list.dataset.sig = sig;
+        list.textContent = '';
+        for (const card of s.cards) list.append(listingCard(card, this.cfg));
+      }
+    }
+  }
+
+  /** Only the values change: the visually hidden "Call time:" label in the markup survives every tick. */
+  private paintTimer() {
+    const s = this.call.state;
+    const value = this.q('[data-cg-call-timer-value]');
+    const max = this.q('[data-cg-call-max]');
+    if (s.startedAt && value) {
+      const end = this.call.active ? Date.now() : (s.endedAt ?? Date.now());
+      value.textContent = clock(Math.min(s.maxSeconds, Math.max(0, (end - s.startedAt) / 1000)));
+    }
+    if (max) max.textContent = ` / ${clock(s.maxSeconds)}`;
+  }
+
+  private startTicker() {
+    if (this.ticker) return;
+    this.ticker = window.setInterval(() => this.paintTimer(), 1000);
+  }
+
+  private stopTicker() {
+    if (this.ticker) { window.clearInterval(this.ticker); this.ticker = 0; }
+  }
+
   /** The page itself is going away (close, reload, real navigation): leave nothing running. */
   dispose() {
     if (this.navTimer) { window.clearTimeout(this.navTimer); this.navTimer = 0; }
+    this.clearBack();
+    this.stopTicker();
+    this.call.dispose();
   }
 }
 

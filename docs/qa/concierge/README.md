@@ -84,6 +84,19 @@ are kept. This is disclosed in `src/data/privacy.json` → `ai-concierge`.
 Zero console errors, with one exception, deliberate: drill 6 logs one `404 (Not Found)` for `/v1/chat/message` —
 that *is* the expired-session drill.
 
+## The website voice call drill (12 Dec 2026)
+
+Needs `BONA_WEB_CALL=1` on the API. Desktop Chrome, a real microphone (or a test Chrome started with
+`--use-fake-device-for-media-stream --use-file-for-fake-audio-capture=<question.wav>%noloop`):
+1. Open the chat: the bar reads "Talk to our AI now · in your browser" with "or call +966 57 626 7694" under it
+   (switch off, no WebRTC or the day's minutes used up: the phone bar instead).
+2. Tap it, allow the microphone: Connecting, then the AI greets (AI assistant, a text record is kept).
+3. Ask for villas in Al Shati: a card shows under the controls; the timer runs to 5:00; Mute toggles (aria-pressed).
+4. End call: the view says "Call ended", the cards go into the chat, and back to the chat after 1.5 s.
+5. Server: `journalctl -u bona-api | grep webcall.` shows `webcall.end` with seconds and usd, no `webcall.tamper`;
+   `tail -1 ~/bona-data/calls.jsonl` has the masked transcript.
+6. Block the microphone: "Microphone blocked" with the phone number; nothing is spent.
+
 ## Screenshots
 
 `NN-state-<locale>-<width>.png`:

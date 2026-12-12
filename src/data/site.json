@@ -96,6 +96,7 @@
   "concierge": {
     "enabled": true,
     "apiBase": "https://api.bona-real-estate.com",
+    "webCall": true,
     "name": {
       "en": "Bona’s AI assistant",
       "ar": "مساعدة بونا الذكية"

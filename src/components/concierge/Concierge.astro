@@ -1,9 +1,11 @@
 ---
 /* The Bona concierge — a floating cluster (WhatsApp circle + "Concierge" pill) and the panel it opens: a chat with
-   Bona's AI assistant (text, inline listing cards; nameless). The browser voice call (the old Call tab) is gone
-   (PLAN T28): the panel head has a "Call us" link to Bona's phone line instead, which an AI phone assistant
-   answers. Everything the visitor reads is server-rendered here in the page locale; the client script only fills in
-   messages and cards. Switch the whole thing off with site.json → concierge.enabled = false. */
+   Bona's AI assistant (text, inline listing cards; nameless). Under the panel head, one bar: Bona's phone line, which
+   an AI phone assistant answers, and, once the API says a call can start, a "Talk to our AI now" button above it for
+   the website voice call (design 2026-12-12; the phone line then becomes its small "or call …" line). During a call
+   the call view takes the chat's place. Everything the visitor reads is server-rendered here in the page locale; the
+   client script only fills in messages, cards and the call's state. Switch the whole thing off with
+   site.json → concierge.enabled = false, and the talk button alone with concierge.webCall. */
 import Icon from '../Icon.astro';
 import WhatsAppFloat from '../WhatsAppFloat.astro';
 import site from '../../data/site.json';
@@ -13,8 +15,10 @@ import { localePath, t, ui, waLink, countForms_, type Locale } from '../../lib/i
 interface Props { locale: Locale; waMessage?: string }
 const { locale, waMessage } = Astro.props;
 
-const cfgSite = (site as { concierge?: { enabled?: boolean; apiBase?: string; name?: { en: string; ar: string } } }).concierge;
+const cfgSite = (site as { concierge?: { enabled?: boolean; apiBase?: string; webCall?: boolean; name?: { en: string; ar: string } } }).concierge;
 const enabled = cfgSite?.enabled !== false;
+// The website voice call's button: only an explicit true. It still shows only when the API says a call can start.
+const webCall = cfgSite?.webCall === true;
 const name = cfgSite?.name ? t(cfgSite.name, locale) : t(ui.conciergeRole, locale);
 const waHref = waLink(site.whatsapp.wa, t(ui.formGreeting, locale));
 const privacyHref = localePath(locale, '/privacy/');
@@ -22,6 +26,7 @@ const privacyHref = localePath(locale, '/privacy/');
 const config = {
   enabled,
   apiBase: cfgSite?.apiBase ?? '',
+  webCall,
   locale,
   name,
   waHref,
@@ -73,16 +78,31 @@ const quick = [
         </button>
       </header>
 
-      {/* Bona's phone line, answered by the AI phone assistant (owner 11 Dec 2026: a clear call button in the chat, not a
-          small link). A plain tel: link; the number is written out so a visitor on a computer can dial it from a phone. */}
-      <a class="cg-call" href={`tel:${site.phone.e164}`} data-cta="concierge_tel">
-        <span class="cg-call-icon" aria-hidden="true"><Icon name="phone" size={16} /></span>
-        <span class="cg-call-text">
-          <span class="cg-call-label">{t(ui.conciergeCallUs, locale)}</span>
-          <span class="cg-call-note"><span dir="ltr">{site.phone.display}</span> · {t(ui.conciergeCallUsNote, locale)}</span>
-        </span>
-        <span class="cg-call-go" aria-hidden="true"><Icon name={locale === 'ar' ? 'chevron-left' : 'chevron-right'} size={18} /></span>
-      </a>
+      {/* The bar under the head. Bona's phone line, answered by the AI phone assistant (owner 11 Dec 2026: a clear call
+          button in the chat, not a small link): a plain tel: link, the number written out so a visitor on a computer can
+          dial it from a phone. While the API says a call can start, the client unhides the talk button above it and the
+          bar takes .is-talk: the same link then shows only its "or call +966 …" line (owner 12 Dec 2026). */}
+      <div class="cg-bar" data-cg-bar>
+        {webCall && (
+          <button type="button" class="cg-call cg-talk" data-cg-talk data-cta="concierge_webcall" hidden>
+            <span class="cg-call-icon" aria-hidden="true"><Icon name="mic" size={16} /></span>
+            <span class="cg-call-text">
+              <span class="cg-call-label">{t(ui.conciergeTalkNow, locale)}</span>
+              <span class="cg-call-note">{t(ui.conciergeTalkNote, locale)}</span>
+            </span>
+            <span class="cg-call-go" aria-hidden="true"><Icon name={locale === 'ar' ? 'chevron-left' : 'chevron-right'} size={18} /></span>
+          </button>
+        )}
+        <a class="cg-call cg-tel" href={`tel:${site.phone.e164}`} data-cta="concierge_tel">
+          <span class="cg-call-icon" aria-hidden="true"><Icon name="phone" size={16} /></span>
+          <span class="cg-call-text">
+            <span class="cg-call-label">{t(ui.conciergeCallUs, locale)}</span>
+            <span class="cg-call-note"><span dir="ltr">{site.phone.display}</span> · {t(ui.conciergeCallUsNote, locale)}</span>
+          </span>
+          <span class="cg-call-or">{t(ui.conciergeOrCall, locale)} <span dir="ltr">{site.phone.display}</span></span>
+          <span class="cg-call-go" aria-hidden="true"><Icon name={locale === 'ar' ? 'chevron-left' : 'chevron-right'} size={18} /></span>
+        </a>
+      </div>
 
       {/* ---------------------------------------------------------- Chat */}
       <div id="cg-pane-chat" class="cg-pane" data-cg-pane="chat">
@@ -124,6 +144,50 @@ const quick = [
           <a class="cg-link" href={privacyHref}>{t(ui.navPrivacy, locale)}</a>
         </p>
       </div>
+
+      {/* ---------------------------------------------------------- The website voice call. Takes the chat's place while
+          a call runs (client.ts); the status words wait in data attributes, the error words on the error line. */}
+      {webCall && (
+        <div id="cg-callview" class="cg-callview" data-cg-callview data-state="idle" hidden>
+          <div class="cg-scroll">
+            <div class="cg-callview-main">
+              <span class="cg-orb" data-cg-orb aria-hidden="true">
+                <span class="cg-orb-ring"></span>
+                <span class="cg-orb-ring cg-orb-ring-2"></span>
+                <Icon name="mic" size={26} />
+              </span>
+              <p class="cg-call-status" data-cg-call-status
+                 data-connecting={t(ui.conciergeTalkConnecting, locale)}
+                 data-live={t(ui.conciergeTalkListening, locale)}
+                 data-speaking={t(ui.conciergeTalkSpeaking, locale)}
+                 data-ended={t(ui.conciergeTalkEnded, locale)}>{t(ui.conciergeTalkConnecting, locale)}</p>
+              <p class="cg-sr" role="status" aria-live="polite" data-cg-call-announce></p>
+              <p class="cg-call-timer" data-cg-call-timer dir="ltr" hidden><span class="cg-sr">{t(ui.conciergeTalkTime, locale)}: </span><span data-cg-call-timer-value>0:00</span><span class="cg-call-max" data-cg-call-max aria-hidden="true"> / 5:00</span></p>
+
+              <div class="cg-call-actions" data-cg-call-actions>
+                <button type="button" class="cg-round" data-cg-mute aria-pressed="false">
+                  <span class="cg-round-icon" aria-hidden="true"><Icon name="mic" size={18} /></span>
+                  <span class="cg-round-label">{t(ui.conciergeTalkMute, locale)}</span>
+                </button>
+                <button type="button" class="cg-round cg-round-end" data-cg-end>
+                  <span class="cg-round-icon" aria-hidden="true"><Icon name="phone" size={18} /></span>
+                  <span class="cg-round-label">{t(ui.conciergeTalkEnd, locale)}</span>
+                </button>
+              </div>
+
+              <p class="cg-call-error" data-cg-call-error hidden
+                 data-mic={t(ui.conciergeTalkMicBlocked, locale)}
+                 data-failed={t(ui.conciergeTalkFailed, locale)}
+                 data-busy={t(ui.conciergeTalkBusy, locale)}><span data-cg-call-error-text></span> <a class="cg-link" href={`tel:${site.phone.e164}`} dir="ltr" data-cta="concierge_webcall_tel">{site.phone.display}</a></p>
+              <button type="button" class="cg-link cg-call-back" data-cg-back hidden>{t(ui.conciergeTalkBack, locale)}</button>
+
+              <p class="cg-call-note-ai">{t(ui.conciergeTalkRecordNote, locale)} · <a class="cg-link" href={privacyHref}>{t(ui.navPrivacy, locale)}</a></p>
+            </div>
+
+            <div class="cg-call-cards" data-cg-call-cards></div>
+          </div>
+        </div>
+      )}
     </section>
   </aside>
 )}
