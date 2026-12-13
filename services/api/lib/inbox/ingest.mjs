@@ -111,6 +111,7 @@
  */
 import { createHash } from 'node:crypto';
 import { isCodeMessage } from '../dashboard/auth.mjs';
+import { isAlertMessage } from '../dashboard/devices.mjs';
 import { isDanaCommandText } from '../owner-test.mjs';
 import { normalisePhone } from '../phone.mjs';
 import { createTeam, isExcludedLead as sharedIsExcludedLead } from '../team.mjs';
@@ -502,7 +503,8 @@ export function createIngest({
         return { stored: false, reason: 'excluded' };
       }
       // Whichever way it went, and whether or not an outbox row still names its id.
-      if (isCodeMessage(rec.text)) return { stored: false, reason: 'code' };
+      // A new-device alert carries a live sign-out link (2026-12-13 easy-staff-sign-in design §7): refused the same way.
+      if (isCodeMessage(rec.text) || isAlertMessage(rec.text)) return { stored: false, reason: 'code' };
       // And by the id its outbox row keeps, however the record is filed: refused before the
       // direction is looked at, so a code record filed as received is neither stored nor
       // learned from. The row is reused below to find who sent an outbound record.

@@ -803,9 +803,12 @@ test('login.js: Face ID follows only a dashboard path, and any failure says to u
  * app.js on a page with the Face ID offer (`data-pk-add`, `data-pk-offer`, `data-pk-msg`). `can`: the browser has
  * PublicKeyCredential. `answers`: the fetches' answers; `made`: what navigator.credentials.create resolves to.
  */
-function runPasskeyApp({ can = true, answers = [], made = null } = {}) {
+function runPasskeyApp({ can = true, answers = [], made = null, back = null } = {}) {
   const calls = { fetch: [], assign: [], create: [] };
-  const btn = { hidden: true, disabled: false, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; } };
+  const btn = {
+    hidden: true, disabled: false, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; },
+    getAttribute: (k) => (k === 'data-pk-back' ? back : null),
+  };
   const offer = { hidden: true };
   const msg = { hidden: true, textContent: '' };
   const queue = [...answers];
@@ -915,4 +918,105 @@ test('app.js: when the phone menu scrolls sideways, the current page\'s item is 
   assert.deepEqual(runRail({ scrollWidth: 900, clientWidth: 360 }), [{ block: 'nearest', inline: 'center' }]);
   assert.deepEqual(runRail({ scrollWidth: 360, clientWidth: 360 }), [], 'a desktop rail (no sideways scroll) is left alone');
   assert.deepEqual(runRail(null), [], 'no menu, nothing');
+});
+
+/* ---------------- login.js (2026-12-13 easy-staff-sign-in design §5): the PC's QR ---------------- */
+
+/**
+ * login.js on a login page with the QR panel. `wide`: what matchMedia('(min-width: 860px)') answers (null = a browser
+ * without matchMedia). Each fetch takes the next of `answers`. Timers are queued; `next()` runs the oldest.
+ */
+function runQr({ wide = true, answers = [], next } = {}) {
+  const calls = { fetch: [], assign: [], timers: [], media: [] };
+  let clock = 1_790_000_000_000;
+  const img = { src: '', hidden: true };
+  const panel = { hidden: true, querySelector: (q) => (q === 'img' ? img : null) };
+  const field = next === undefined ? null : { value: next };
+  const queue = [...answers];
+  vm.runInNewContext(LOGIN_SRC(), {
+    document: { querySelector: (q) => ({ '[data-qr]': panel, 'input[name="next"]': field })[q] ?? null },
+    window: wide === null ? {} : { matchMedia: (m) => { calls.media.push(m); return { matches: wide }; } },
+    Date: { now: () => clock },
+    setTimeout: (fn, ms) => { calls.timers.push({ fn, ms }); return calls.timers.length; },
+    fetch: async (url, init) => {
+      calls.fetch.push({ url, init: JSON.parse(JSON.stringify(init)) });
+      const a = queue.shift();
+      if (a instanceof Error) throw a;
+      return { ok: a?.ok ?? true, json: async () => a?.body };
+    },
+    location: { assign: (u) => calls.assign.push(u) },
+  }, { filename: 'login.js' });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  return {
+    calls, img, panel, settle,
+    tick: (ms) => { clock += ms; },
+    async next() { const t = calls.timers.shift(); assert.ok(t, 'a timer was due'); await t.fn(); },
+  };
+}
+
+const QR_IMG = 'data:image/svg+xml;base64,PHN2Zy8+';
+
+test('login.js QR: nothing on a narrow screen or without matchMedia; on a wide one a QR at once, then a poll every 2 s until a phone approves', async () => {
+  for (const wide of [false, null]) {
+    const r = runQr({ wide });
+    await r.settle();
+    assert.deepEqual([r.calls.fetch, r.calls.timers], [[], []], String(wide));
+    assert.equal(r.panel.hidden, true);
+  }
+  const r = runQr({ next: '/dashboard/leads/LEAD-20261213-aaaa0001', answers: [
+    { body: { img: QR_IMG, ttl: 120000 } },
+    { body: { state: 'waiting' } },
+    new Error('offline'),
+    { body: { state: 'in', next: '/dashboard/leads/LEAD-20261213-aaaa0001' } },
+  ] });
+  await r.settle();
+  assert.deepEqual(r.calls.media, ['(min-width: 860px)']);
+  assert.equal(r.calls.fetch[0].url, '/dashboard/login/qr/new');
+  assert.deepEqual(r.calls.fetch[0].init, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'X-Bona-Dash': '1', 'Content-Type': 'application/json' }, body: '{}' });
+  assert.deepEqual([r.img.src, r.img.hidden, r.panel.hidden], [QR_IMG, false, false]);
+  assert.deepEqual(r.calls.timers.map((t) => t.ms), [2000]);
+  await r.next();
+  assert.equal(r.calls.fetch[1].url, '/dashboard/login/qr/wait');
+  assert.equal(r.calls.fetch[1].init.body, JSON.stringify({ next: '/dashboard/leads/LEAD-20261213-aaaa0001' }));
+  await r.next();
+  assert.deepEqual(r.calls.timers.map((t) => t.ms), [2000], 'an error: asked again in 2 s');
+  await r.next();
+  assert.deepEqual(r.calls.assign, ['/dashboard/leads/LEAD-20261213-aaaa0001']);
+  assert.equal(r.calls.timers.length, 0, 'no more asking once in');
+});
+
+test('login.js QR: a new QR before two minutes are up and after "expired"; only a data: URL of an SVG is ever shown; an hour, then it stops', async () => {
+  const r = runQr({ answers: [
+    { body: { img: QR_IMG, ttl: 120000 } },
+    { body: { state: 'expired' } },
+    { body: { img: 'https://evil.example/x.svg', ttl: 120000 } },
+    { body: { img: `${QR_IMG}Mg==`, ttl: 120000 } },
+    { body: { state: 'waiting' } },
+    { body: { img: `${QR_IMG}Mw==`, ttl: 120000 } },
+  ] });
+  await r.settle();
+  await r.next(); // wait → expired
+  await r.next(); // a new QR: not a data URL, refused
+  assert.equal(r.img.src, QR_IMG, 'never an outside address');
+  await r.next(); // a new QR again
+  assert.equal(r.img.src, `${QR_IMG}Mg==`);
+  await r.next(); // wait
+  r.tick(115_000);
+  await r.next(); // 5 s before the two minutes: a fresh QR
+  assert.equal(r.img.src, `${QR_IMG}Mw==`);
+  assert.deepEqual(r.calls.fetch.map((f) => f.url.split('/').pop()), ['new', 'wait', 'new', 'new', 'wait', 'new']);
+  r.tick(60 * 60_000);
+  await r.next();
+  assert.equal(r.panel.hidden, true, 'after an hour the panel goes');
+  assert.equal(r.calls.timers.length, 0);
+});
+
+test('app.js: Face ID added from My devices goes back to My devices (data-pk-back="account"); anything else to Setup', async () => {
+  const opts = { body: { publicKey: { challenge: b64u(Buffer.alloc(32, 1)), rp: { id: 'x', name: 'Bona' }, user: { id: b64u([1]), name: 'S', displayName: 'S' }, pubKeyCredParams: [], excludeCredentials: [] } } };
+  const made = { rawId: ab([1]), response: { clientDataJSON: ab([2]), attestationObject: ab([3]) } };
+  for (const [back, want] of [['account', '/dashboard/account?ok=passkey_added'], ['https://evil.example', '/dashboard/integrations?ok=passkey_added'], [null, '/dashboard/integrations?ok=passkey_added']]) {
+    const r = runPasskeyApp({ answers: [opts, { body: { ok: true } }], made, back });
+    await r.click();
+    assert.deepEqual(r.calls.assign, [want], String(back));
+  }
 });

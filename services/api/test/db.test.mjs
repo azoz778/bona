@@ -676,6 +676,10 @@ const V11_TABLES = ['passkeys'];
 /** What v12 (the Calls page, 2026-12-13) adds: one table. Earlier steps' tests leave it out. */
 const V12_TABLES = ['calls', 'calls_deleted'];
 const V11_USER_COLUMNS = ['webauthn_id'];
+/** What v13 (easy staff sign-in, 2026-12-13) adds: seven tables and five session columns. Earlier steps' tests leave them out. */
+const V13_TABLES = ['known_devices', 'linked_identities', 'oauth_states', 'qr_logins', 'signin_alerts', 'signin_emails', 'signin_events'];
+const V13_SESSION_COLUMNS = ['sid', 'method', 'device_hash', 'device_label', 'last_used'];
+const NOT_EARLIER = [...V11_TABLES, ...V12_TABLES, ...V13_TABLES, 'sqlite_sequence'];
 
 /** Every row of every table, in rowid order: what a migration must leave exactly as it found it. */
 function dumpTables(db) {
@@ -745,10 +749,10 @@ test('v8: a v7 file opens as v8 with the inbox, hold, media and guard columns an
 
     // Nothing that was there moved: every table and row of the v7 file, less the new columns.
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V9_TABLES.includes(name) && !V11_TABLES.includes(name) && !V12_TABLES.includes(name)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V9_TABLES.includes(name) && !NOT_EARLIER.includes(name)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
     for (const name of Object.keys(before)) {
       const added = name === 'leads' ? V8_LEAD_COLUMNS : name === 'wa_outbox' ? [...V8_OUTBOX_COLUMNS, ...V9_OUTBOX_COLUMNS]
-        : name === 'users' ? V11_USER_COLUMNS : [];
+        : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.ok(before[name].length === after[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v7 row is unchanged`);
     }
@@ -1130,9 +1134,9 @@ test('v9: a v8 file opens as v9 with wa_outbox.origin and the three reach tables
     // wa_outbox: one nullable column at the end; NULL = every send there was before reach (staff, Dana, codes, notes).
     assert.deepEqual(info('wa_outbox').slice(-1).map(shape), [['origin', 'TEXT', 0, null]]);
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V11_TABLES.includes(name) && !V12_TABLES.includes(name)), V9_TABLES, 'three new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !NOT_EARLIER.includes(name)), V9_TABLES, 'three new tables, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'wa_outbox' ? V9_OUTBOX_COLUMNS : name === 'users' ? V11_USER_COLUMNS : [];
+      const added = name === 'wa_outbox' ? V9_OUTBOX_COLUMNS : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v8 row is unchanged`);
     }
@@ -1282,9 +1286,9 @@ test('v10: a v9 file opens as v10 with link_hash, match_n and approved_at on aut
     assert.deepEqual(a.db.prepare('PRAGMA table_info(auth_challenges)').all().slice(-3).map(shape),
       [['link_hash', 'TEXT', 0, null], ['match_n', 'INTEGER', 0, null], ['approved_at', 'INTEGER', 0, null]]);
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !V11_TABLES.includes(name) && !V12_TABLES.includes(name)), Object.keys(before), 'no table added or lost');
+    assert.deepEqual(Object.keys(after).filter((name) => !NOT_EARLIER.includes(name)), Object.keys(before).filter((name) => name !== 'sqlite_sequence'), 'no table added or lost');
     for (const name of Object.keys(before)) {
-      const added = name === 'auth_challenges' ? V10_CHALLENGE_COLUMNS : name === 'users' ? V11_USER_COLUMNS : [];
+      const added = name === 'auth_challenges' ? V10_CHALLENGE_COLUMNS : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v9 row is unchanged`);
     }
     assert.deepEqual(after.auth_challenges.map((r) => V10_CHALLENGE_COLUMNS.map((c) => r[c])), [[null, null, null], [null, null, null]]);
@@ -1328,7 +1332,7 @@ test('v11: a v10 file opens as v11 with the passkeys table and users.webauthn_id
   seed.close();
   const a = openDb(file);
   try {
-    assert.ok(SCHEMA_VERSION >= 11);
+    assert.ok(SCHEMA_VERSION >= 11, 'v12 (calls) and v13 (easy staff sign-in) follow; this test pins what v11 itself adds');
     assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const info = (table) => a.db.prepare(`PRAGMA table_info(${table})`).all();
     const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk];
@@ -1345,9 +1349,9 @@ test('v11: a v10 file opens as v11 with the passkeys table and users.webauthn_id
       'a WebAuthn user id is unique when set');
 
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V12_TABLES.includes(name)), V11_TABLES, 'one new table, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V12_TABLES.includes(name) && !V13_TABLES.includes(name) && name !== 'sqlite_sequence'), V11_TABLES, 'one new table, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'users' ? V11_USER_COLUMNS : [];
+      const added = name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v10 row is unchanged`);
     }
@@ -1378,6 +1382,95 @@ test('v11 CHECKs: a passkey is ES256 or RS256 with a count of 0 or more, its id 
     user.run('USR-2', '966500000002', null);
     user.run('USR-3', '966500000003', 'w1');
     assert.throws(() => user.run('USR-4', '966500000004', 'w1'), /UNIQUE/);
+  } finally {
+    s.close();
+  }
+});
+
+/* ---------------- v13: easy staff sign-in (2026-12-13 easy-staff-sign-in design §4-§9) ---------------- */
+
+test('v13: a v12 file (main\'s Calls page step) opens as v13 with the seven sign-in tables and the session columns; every v12 row is unchanged and each session gets a sid', (t) => {
+  const { file, cleanup } = tmp();
+  t.after(cleanup);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const seed = new DatabaseSync(file);
+  migrate(seed, { upTo: 12 });
+  assert.equal(seed.prepare('PRAGMA user_version').get().user_version, 12, 'a genuine v12 file: the Calls page step ran');
+  for (const name of V12_TABLES) assert.ok(seed.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(name), `${name} exists at v12`);
+  assert.equal(seed.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'signin_events'").get(), undefined, 'no sign-in table at v12');
+  seed.exec(`INSERT INTO users (user_id, name, phone_e164, wa_jid, role, active, created) VALUES
+      ('USR-1', 'Owner', '966500000009', '966500000009@s.whatsapp.net', 'owner', 1, 1);
+    INSERT INTO auth_sessions (token_hash, created, expires, ua, user_id) VALUES ('th1', 1, 2, 'UA', 'USR-1'), ('th2', 3, 4, 'UA', 'USR-1');
+    INSERT INTO passkeys (cred_id, user_id, public_key, alg, sign_count, created) VALUES ('c1', 'USR-1', 'k', -7, 0, 1);
+    INSERT INTO calls (call_id, kind, started, seconds, received) VALUES ('CALL-1', 'web', 1, 30, 2);
+    INSERT INTO calls_deleted (call_id, ts) VALUES ('CALL-0', 1)`);
+  const before = dumpTables(seed);
+  seed.close();
+  const a = openDb(file);
+  try {
+    assert.equal(SCHEMA_VERSION, 13);
+    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, 13);
+    const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value];
+    assert.deepEqual(a.db.prepare('PRAGMA table_info(auth_sessions)').all().slice(-5).map(shape), [
+      ['sid', 'TEXT', 0, null], ['method', 'TEXT', 0, null], ['device_hash', 'TEXT', 0, null], ['device_label', 'TEXT', 0, null], ['last_used', 'INTEGER', 0, null],
+    ]);
+    const after = dumpTables(a.db);
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before)).sort(), V13_TABLES, 'seven new tables, nothing else');
+    for (const name of Object.keys(before)) {
+      const added = name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
+      assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
+      assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v12 row is unchanged`);
+    }
+    const sids = after.auth_sessions.map((r) => r.sid);
+    assert.ok(sids.every((sid) => /^[0-9a-f]{24}$/.test(sid)), 'every older session has a sid');
+    assert.notEqual(sids[0], sids[1]);
+    assert.deepEqual(after.auth_sessions.map((r) => [r.method, r.device_hash, r.device_label, r.last_used]), [[null, null, null, null], [null, null, null, null]]);
+    for (const name of V13_TABLES) assert.deepEqual(after[name], [], `${name} starts empty`);
+    assert.equal(after.calls.length, 1, 'the calls are kept');
+    // The v12 code's own session insert (db.mjs createAuthSession before v13) names no v13 column and still works.
+    a.db.prepare('INSERT OR REPLACE INTO auth_sessions (token_hash, created, expires, ua, user_id) VALUES (?,?,?,?,?)').run('th3', 5, 6, 'UA', 'USR-1');
+    assert.equal(a.db.prepare("SELECT sid FROM auth_sessions WHERE token_hash = 'th3'").get().sid, null);
+  } finally {
+    a.close();
+  }
+});
+
+test('v13 CHECKs: providers, modes, QR states and history results are fixed lists; one identity per (provider, iss, sub); a sid is unique', () => {
+  const s = openDb(':memory:');
+  try {
+    const ident = s.db.prepare('INSERT INTO linked_identities (provider, iss, sub, user_id, created) VALUES (?, ?, ?, ?, 1)');
+    ident.run('google', 'https://accounts.google.com', 's1', 'USR-1');
+    assert.throws(() => ident.run('google', 'https://accounts.google.com', 's1', 'USR-2'), /UNIQUE|PRIMARY KEY/, 'one person per identity');
+    assert.throws(() => ident.run('apple', 'x', 's2', 'USR-1'), /CHECK/);
+    const state = s.db.prepare("INSERT INTO oauth_states (state_hash, provider, mode, nonce, verifier, created, expires) VALUES (?, 'zoho', ?, 'n', 'v', 1, 2)");
+    state.run('h1', 'signin');
+    state.run('h2', 'link');
+    assert.throws(() => state.run('h3', 'app'), /CHECK/);
+    const qr = s.db.prepare('INSERT INTO qr_logins (token_hash, poll_hash, created, expires, state) VALUES (?, ?, 1, 2, ?)');
+    for (const [i, st] of ['waiting', 'approved', 'denied', 'used'].entries()) qr.run(`t${i}`, `p${i}`, st);
+    assert.throws(() => qr.run('t9', 'p9', 'open'), /CHECK/);
+    assert.throws(() => qr.run('t8', 'p0', 'waiting'), /UNIQUE/, 'a poll secret is one row');
+    const ev = s.db.prepare("INSERT INTO signin_events (ts, method, result) VALUES (1, 'code', ?)");
+    for (const r of ['ok', 'wrong_code', 'not_on_team', 'expired', 'refused', 'alert_signout']) ev.run(r);
+    assert.throws(() => ev.run('maybe'), /CHECK/);
+    s.db.prepare("INSERT INTO auth_sessions (token_hash, created, expires, user_id, sid) VALUES ('a', 1, 2, 'U', 'x1')").run();
+    assert.throws(() => s.db.prepare("INSERT INTO auth_sessions (token_hash, created, expires, user_id, sid) VALUES ('b', 1, 2, 'U', 'x1')").run(), /UNIQUE/);
+  } finally {
+    s.close();
+  }
+});
+
+test('v13: createAuthSession stores how and where, a fresh sid each time and last_used = now; the old call shape still works', () => {
+  const s = openDb(':memory:');
+  try {
+    const out = s.createAuthSession('tok-1', { now: 1000, userId: 'USR-1', method: 'google', deviceHash: 'd'.repeat(64), deviceLabel: 'Chrome on Windows' });
+    assert.match(out.sid, /^[0-9a-f]{24}$/);
+    const row = s.db.prepare('SELECT * FROM auth_sessions WHERE token_hash = ?').get(tokenHash('tok-1'));
+    assert.deepEqual([row.sid, row.method, row.device_hash, row.device_label, row.last_used], [out.sid, 'google', 'd'.repeat(64), 'Chrome on Windows', 1000]);
+    const plain = s.createAuthSession('tok-2', { now: 2000, userId: 'USR-1' });
+    const row2 = s.db.prepare('SELECT * FROM auth_sessions WHERE token_hash = ?').get(tokenHash('tok-2'));
+    assert.deepEqual([row2.method, row2.device_hash, row2.device_label, row2.last_used], [null, null, null, 2000]);
+    assert.notEqual(plain.sid, out.sid);
   } finally {
     s.close();
   }

@@ -288,7 +288,7 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     return insertUser({ name: clean, digits, role });
   }
 
-  /** Off, logged out everywhere, codes and sign-in links void, phone alerts and passkeys gone — one transaction. */
+  /** Off, logged out everywhere, codes and sign-in links void, phone alerts, passkeys, linked accounts and devices gone — one transaction. */
   function deactivateUser(userId) {
     return transaction(() => {
       const user = getUser(userId);
@@ -303,6 +303,15 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
       // Their passkeys go too (2026-12-13 spec §3.4): Face ID on a phone they keep must not sign them in again if they
       // are taken back later. Reactivating brings none back; they add a new one.
       prep('DELETE FROM passkeys WHERE user_id = ?').run(user.user_id);
+      // And every other way back in (2026-12-13 easy-staff-sign-in design §4.2): their linked Google / Zoho / Microsoft
+      // accounts, their known devices, their new-device alert links, a "Connect …" in flight, and a PC sign-in they
+      // approved by QR but that PC has not collected yet. Their typed sign-in emails stay (the owner's own words) and
+      // match only an active person.
+      prep('DELETE FROM linked_identities WHERE user_id = ?').run(user.user_id);
+      prep('DELETE FROM known_devices WHERE user_id = ?').run(user.user_id);
+      prep('DELETE FROM signin_alerts WHERE user_id = ?').run(user.user_id);
+      prep('DELETE FROM oauth_states WHERE user_id = ?').run(user.user_id);
+      prep("UPDATE qr_logins SET state = 'denied', decided = ? WHERE approver_id = ? AND state IN ('waiting', 'approved')").run(now(), user.user_id);
       // Their sign-in links stop working and an approval waiting to be collected is withdrawn
       // (2026-12-13 spec §2.5): a decoy has neither. Before the decoy step below, which is what
       // still finds their rows by user_id.

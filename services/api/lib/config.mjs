@@ -160,7 +160,19 @@ const backupMode = (v) => {
  * from `cfg.env`, which every tool handler sees, as well as never being read here.
  */
 const AI_KEY_NAME = /^(?:BONA_)?(?:OPENAI|ANTHROPIC)_/i;
-const withoutAiKeys = (env) => Object.fromEntries(Object.entries(env ?? {}).filter(([k]) => !AI_KEY_NAME.test(k)));
+/** The Google / Zoho / Microsoft client secrets go to `cfg.signin` only, never into `cfg.env` either. */
+const SIGNIN_SECRET_NAME = /^SIGNIN_[A-Z]+_CLIENT_SECRET$/i;
+const withoutAiKeys = (env) => Object.fromEntries(Object.entries(env ?? {}).filter(([k]) => !AI_KEY_NAME.test(k) && !SIGNIN_SECRET_NAME.test(k)));
+/**
+ * Continue with Google / Zoho / Microsoft (2026-12-13 easy-staff-sign-in design §4.1): a provider is on only with both
+ * its client id and its secret (SIGNIN_GOOGLE_CLIENT_ID + SIGNIN_GOOGLE_CLIENT_SECRET, and the same for ZOHO and
+ * MICROSOFT); otherwise null, its button is hidden and its routes answer 404.
+ */
+const signinProviders = (env) => Object.fromEntries(['google', 'zoho', 'microsoft'].map((name) => {
+  const id = String(env[`SIGNIN_${name.toUpperCase()}_CLIENT_ID`] ?? '').trim();
+  const secret = String(env[`SIGNIN_${name.toUpperCase()}_CLIENT_SECRET`] ?? '').trim();
+  return [name, id && secret ? { clientId: id, clientSecret: secret } : null];
+}));
 
 export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir() } = {}) {
   const fromSite = siteDefaults();
@@ -282,6 +294,7 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     webCallModel: modelId(env.BONA_WEB_CALL_MODEL, 'gpt-realtime-2.1'),
     webCallVoice: modelId(env.BONA_WEB_CALL_VOICE, 'marin'),
     webCallEffort: modelId(env.BONA_WEB_CALL_EFFORT, 'none'),
+    signin: signinProviders(env),
     env: withoutAiKeys(env),
     ids,
     version: version(),
@@ -320,5 +333,7 @@ export function redacted(cfg) {
     brainMonthStopUsd: cfg.brainMonthStopUsd, webChatBrain: cfg.webChatBrain === true,
     webCall: cfg.webCall === true, webCallMinPerDay: cfg.webCallMinPerDay, webCallMaxS: cfg.webCallMaxS,
     webCallMaxLive: cfg.webCallMaxLive, webCallModel: cfg.webCallModel, webCallVoice: cfg.webCallVoice, webCallEffort: cfg.webCallEffort,
+    // Which sign-in providers are on: names only, never an id or a secret.
+    signinProviders: Object.entries(cfg.signin ?? {}).filter(([, v]) => v).map(([k]) => k),
   };
 }

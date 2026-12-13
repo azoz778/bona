@@ -451,11 +451,45 @@ button.alt:hover{background:var(--l2)}
 .login .pk{margin-top:1rem;display:grid;gap:10px}
 .login .pk button{width:100%}
 .login .pkmsg{color:var(--red);font-size:13px}
+.login .or{display:flex;align-items:center;gap:10px;margin:1.1rem 0 .9rem;color:var(--t4);font-size:11.5px}
+.login .or::before,.login .or::after{content:"";flex:1;height:1px;background:var(--bd)}
+.login .oauth{display:grid;gap:10px}
+.login a.oauthbtn{display:flex;align-items:center;justify-content:center;gap:10px;min-height:var(--tap);padding:9px 16px;
+border:1px solid var(--bd);border-radius:7px;background:var(--l3);color:var(--t1);font-weight:500;font-size:12.5px;text-decoration:none}
+.login a.oauthbtn:hover{background:var(--l2)}
+.login a.oauthbtn svg{width:16px;height:16px;flex:none}
+.login a.oauthbtn svg[viewBox="0 0 24 18"]{width:21px}
+.loginwrap{display:flex;justify-content:center;align-items:flex-start;gap:0 48px}
+.loginwrap>.login{flex:0 1 23rem;min-width:0;margin:10vh 0}
+.qrpanel{flex:0 0 280px;margin-top:calc(10vh + 38px);padding-inline-start:44px;border-inline-start:1px solid var(--bd);text-align:center}
+.qrpanel .qrt{margin:0 0 12px;font-weight:600;color:var(--t1)}
+.qrpanel img{display:block;width:200px;height:200px;margin:0 auto 12px;border-radius:8px;background:#fff}
+.qrpanel .muted{font-size:12px}
+@media (max-width:859px){.qrpanel{display:none!important}}
 .pkoffer{margin-bottom:16px}
 .pkoffer p{margin:0 0 10px}
 .pkl{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:8px}
 .pkl li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
 .pkrow td{padding-top:0;color:var(--t3);font-size:12.5px}
+/* A member's sign-in part on the People tab, and the Sign-ins tab's filter (2026-12-13 easy-staff-sign-in design §8-§9). */
+.sgn{margin-top:8px;display:grid;gap:6px}
+.sgn p{margin:0}
+.sgnmail{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.sgnmail>span{flex-basis:100%}
+.sgnmail input{flex:1 1 180px;min-width:0}
+.sgnfilter{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin:0 0 6px}
+.sgnfilter select{width:auto;flex:0 1 260px}
+.sgnfilter .sgnchk{display:flex;align-items:center;gap:6px;margin:0;color:var(--t2);font-size:13px}
+.sgnfilter .sgnchk input{width:18px;height:18px;min-height:0;padding:0;margin:0}
+.sgnfilter button{width:auto}
+/* On a phone the People table scrolls sideways; a member's sign-in part stays in view at its start. */
+.sgn{position:sticky;inset-inline-start:0;max-width:calc(100vw - 28px)}
+.sgn a{color:var(--gold);text-decoration:underline}
+.sgnacts{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sgnacts .btn,.sgnacts a{width:auto}
+.sgntag{display:inline-block;font-size:10.5px;font-weight:500;padding:1px 7px;border-radius:99px;background:var(--greent);color:var(--green);margin-inline-start:4px;vertical-align:middle}
+.sgnok{color:var(--green)}
+td.sgnt{white-space:nowrap;font-variant-numeric:tabular-nums}
 .login .picks{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
 .login .picks button{width:100%;min-height:56px;font-size:22px;font-variant-numeric:tabular-nums}
 footer{color:var(--t4);font-size:11.5px;padding:22px 0 6px;text-align:center}
@@ -569,6 +603,8 @@ export const NAV = [
   ['/dashboard/listings', 'Listings', '<path d="M2.3 6.8 8 2.2l5.7 4.6v7H2.3z"/><path d="M6.3 13.8V9.3h3.4v4.5"/>', 'Workspace'],
   ['/dashboard/spend', 'Spend', '<path d="M8 1.8v12.4M11.2 4.3H6.5a2 2 0 0 0 0 4h3a2 2 0 0 1 0 4H4.4"/>', 'Marketing'],
   ['/dashboard/integrations', 'Setup', '<circle cx="8" cy="8" r="2"/><path d="M8 2v2.2M8 11.8V14M14 8h-2.2M4.2 8H2"/>', 'System'],
+  // Every person's own sessions, Face IDs and linked accounts (2026-12-13 easy-staff-sign-in design §8).
+  ['/dashboard/account', 'My devices', '<rect x="4.2" y="1.8" width="7.6" height="12.4" rx="1.6"/><path d="M7 11.9h2"/>', 'System'],
 ];
 
 /** Owner-only rail entries. Kept out of `NAV` so a staff page never even contains the link. */
@@ -857,6 +893,11 @@ export const MESSAGES = {
   replies_off: 'Replies from the dashboard are not switched on yet.',
   not_yet: 'Not approved yet. Tap the link on your phone and pick the number.',
   passkey_not_found: 'That Face ID is not on the list: it may have been removed already.',
+  // Sign-in emails and linked accounts on the People tab (2026-12-13 easy-staff-sign-in design §4).
+  bad_email: 'That is not an email address. Nothing was saved.',
+  too_many_emails: 'At most three sign-in emails per person. Nothing was saved.',
+  email_taken: 'That email is already a sign-in email of another active person. Nothing was saved.',
+  identity_not_found: 'That account is not linked any more: it may have been removed already.',
 };
 
 /** A code the templates will render, or null. Anything unrecognised is nothing at all. */
@@ -891,7 +932,20 @@ const loginMessage = (code) => (typeof code === 'string' && LOGIN_ERRORS.has(cod
 /** A match number the code page may show: two digits, as auth.mjs draws them. Anything else is none. */
 const isMatch = (n) => Number.isInteger(n) && n >= 10 && n <= 99;
 
-export function loginPage({ step = 'request', error = null, sent = false, next = null, match = null } = {}) {
+/**
+ * The providers' own small marks (2026-12-13 easy-staff-sign-in design §1): inline SVG, nothing loaded from anywhere.
+ */
+const PROVIDER_MARKS = {
+  google: '<svg viewBox="0 0 18 18" aria-hidden="true"><path fill="#4285F4" d="M17.64 9.2c0-.64-.06-1.25-.16-1.84H9v3.48h4.84a4.14 4.14 0 0 1-1.8 2.72v2.26h2.92c1.7-1.57 2.68-3.88 2.68-6.62z"/><path fill="#34A853" d="M9 18c2.43 0 4.47-.8 5.96-2.18l-2.92-2.26c-.8.54-1.84.86-3.04.86-2.34 0-4.32-1.58-5.03-3.7H.96v2.33A9 9 0 0 0 9 18z"/><path fill="#FBBC05" d="M3.97 10.72A5.4 5.4 0 0 1 3.68 9c0-.6.1-1.18.29-1.72V4.95H.96A9 9 0 0 0 0 9c0 1.45.35 2.83.96 4.05l3.01-2.33z"/><path fill="#EA4335" d="M9 3.58c1.32 0 2.5.45 3.44 1.35l2.58-2.58A9 9 0 0 0 .96 4.95l3.01 2.33C4.68 5.16 6.66 3.58 9 3.58z"/></svg>',
+  zoho: '<svg viewBox="0 0 24 18" aria-hidden="true"><rect x="0.5" y="5" width="5" height="8" rx="1" fill="#E42527" transform="rotate(-10 3 9)"/><rect x="6.5" y="5" width="5" height="8" rx="1" fill="#089949" transform="rotate(8 9 9)"/><rect x="12.5" y="5" width="5" height="8" rx="1" fill="#226DB4" transform="rotate(-10 15 9)"/><rect x="18.5" y="5" width="5" height="8" rx="1" fill="#F9B21D" transform="rotate(8 21 9)"/></svg>',
+  microsoft: '<svg viewBox="0 0 18 18" aria-hidden="true"><path fill="#F25022" d="M1 1h7.5v7.5H1z"/><path fill="#7FBA00" d="M9.5 1H17v7.5H9.5z"/><path fill="#00A4EF" d="M1 9.5h7.5V17H1z"/><path fill="#FFB900" d="M9.5 9.5H17V17H9.5z"/></svg>',
+};
+
+/**
+ * `providers`: the configured Google / Zoho / Microsoft buttons, `{ name, label, href }` (routes-signin.mjs
+ * `loginProviders`), shown on the first step after an "or" line; none configured, nothing is drawn.
+ */
+export function loginPage({ step = 'request', error = null, sent = false, next = null, match = null, providers = [], qr = false } = {}) {
   const returnTo = typeof next === 'string' && next ? next : null;
   const nextField = returnTo ? `\n  <input type="hidden" name="next" value="${esc(returnTo)}">` : '';
   const again = returnTo ? `/dashboard/login?next=${encodeURIComponent(returnTo)}` : '/dashboard/login';
@@ -920,6 +974,14 @@ export function loginPage({ step = 'request', error = null, sent = false, next =
   <button type="button" id="pk-signin" class="alt" hidden>Sign in with Face ID or fingerprint</button>
   <div class="pkmsg" id="pk-msg" role="status" hidden></div>
 </div>`;
+  const buttons = (Array.isArray(providers) ? providers : []).filter((p) => p && Object.hasOwn(PROVIDER_MARKS, p.name) && typeof p.href === 'string');
+  const oauth = step !== 'code' && buttons.length
+    ? `
+<div class="or" role="separator"><span>or</span></div>
+<div class="oauth">
+${buttons.map((p) => `  <a class="oauthbtn" href="${esc(p.href)}">${PROVIDER_MARKS[p.name]}<span>Continue with ${esc(p.label)}</span></a>`).join('\n')}
+</div>`
+    : '';
   const body = step === 'code'
     ? `<form method="post" action="/dashboard/login/verify">
   <input type="hidden" name="_dash" value="1">${nextField}
@@ -933,13 +995,24 @@ export function loginPage({ step = 'request', error = null, sent = false, next =
   <div><label for="phone">Your WhatsApp number</label>
   <input id="phone" name="phone" inputmode="tel" autocomplete="tel" dir="ltr" placeholder="05XXXXXXXX" maxlength="20" required autofocus></div>
   <button type="submit">Send me a code</button>
-</form>${passkey}`;
+</form>${passkey}${oauth}`;
+  const column = `<div class="login"><h1>Bona</h1>${message}${notice}${body}<footer>Private dashboard</footer></div>`;
+  // The PC's QR (2026-12-13 easy-staff-sign-in design §5): beside the first step, hidden until login.js finds a wide
+  // screen (860 px and more) and has a code to show; a phone never sees it.
+  const panel = step !== 'code' && qr === true
+    ? `
+<aside class="qrpanel" data-qr hidden>
+  <p class="qrt">Scan with your phone to sign in</p>
+  <img alt="QR code: scan it with your phone's camera to sign in" width="200" height="200" hidden>
+  <p class="muted">Use the camera of a phone where you are already signed in. A new code comes every two minutes.</p>
+</aside>`
+    : '';
   return layout({
     title: 'Sign in',
     chrome: false,
-    // login.js: the passkey button on both steps, and the code step's wait for a phone's approval.
+    // login.js: the passkey button on both steps, the code step's wait for a phone's approval, and the PC's QR.
     loginScript: true,
-    body: `<div class="login"><h1>Bona</h1>${message}${notice}${body}<footer>Private dashboard</footer></div>`,
+    body: panel ? `<div class="loginwrap">${column}${panel}</div>` : column,
   });
 }
 
@@ -1822,7 +1895,7 @@ const isInstant = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 export function passkeyList(keys, { from = 'setup' } = {}) {
   const list = Array.isArray(keys) ? keys : [];
   if (!list.length) return '<p class="muted">No Face ID yet.</p>';
-  const back = from === 'people' ? 'people' : 'setup';
+  const back = from === 'people' ? 'people' : from === 'account' ? 'account' : 'setup';
   return `<ul class="pkl">${list.map((k) => {
     const used = isInstant(k.last_used) ? `last used ${riyadhTime(k.last_used)}` : 'never used';
     const added = isInstant(k.created) ? `added ${riyadhTime(k.created)}` : 'added —';

@@ -58,8 +58,9 @@ test('v12: a v11 file opens with the calls table, and the v11 rows are untouched
     seed.close();
     const db = openDb(file);
     try {
-      assert.equal(SCHEMA_VERSION, 12);
-      assert.equal(db.db.prepare('PRAGMA user_version').get().user_version, 12);
+      // v13 (easy staff sign-in) follows; this test pins what v12 itself adds.
+      assert.ok(SCHEMA_VERSION >= 12);
+      assert.equal(db.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
       assert.equal(db.db.prepare("SELECT value FROM settings WHERE key = 'k'").get().value, 'v');
       const cols = db.db.prepare('PRAGMA table_info(calls)').all().map((c) => c.name);
       assert.ok(cols.includes('audio_file') && cols.includes('caller_e164') && cols.includes('turns'));

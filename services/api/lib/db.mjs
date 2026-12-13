@@ -22,15 +22,17 @@
  * Since v8 it holds the owner-notes ledger (codes only, never a note's text) and the
  * viewing bookings (a lead id, a listing, a time and the calendar event's id). Since v11 it holds the team's
  * passkeys (credential ids and public keys: nothing that signs anyone in on its own; never logged). Since v12 it holds
- * the calls (lib/calls.mjs): caller numbers, transcripts and summaries; the recordings are files beside it.
+ * the calls (lib/calls.mjs): caller numbers, transcripts and summaries; the recordings are files beside it. Since
+ * v13 it holds the team's sign-in emails, linked Google / Zoho / Microsoft accounts (provider, subject, the email shown
+ * at link time), their known devices (a cookie's hash and a label) and 90 days of sign-in history (never logged).
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 12;
+export const SCHEMA_VERSION = 13;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -554,6 +556,70 @@ const MIGRATIONS = [
       CREATE TABLE IF NOT EXISTS calls_deleted (call_id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
     `,
   },
+  {
+    // Easy staff sign-in (2026-12-13 easy-staff-sign-in design §4-§9). Nothing here signs anyone in on its own:
+    // - `auth_sessions` gains a public id (`sid`, 12 random bytes in hex: My devices names a session by it, never by
+    //   its token's hash), how it was signed in (`method`: code, link, qr, passkey, google, zoho, microsoft), the
+    //   device (`device_hash` = sha256 of the `bona_dev` cookie, `device_label` = "Chrome on Windows") and when it was
+    //   last used. Every session from before gets a `sid` here; the rest stays NULL ("unknown").
+    // - `signin_emails`: up to three sign-in emails the owner typed per person (§4.2, lower-case).
+    // - `linked_identities`: a Google / Zoho / Microsoft account (provider, iss, sub) linked to one person, with the
+    //   email it showed when it was linked (My devices shows it).
+    // - `oauth_states`: one row per "Continue with …" in flight: sha256(state), the nonce and PKCE verifier, the mode,
+    //   the person for a link, the return path; 10 minutes, one use.
+    // - `known_devices`: the devices a person has signed in on (§7), so a new one can be told to their WhatsApp.
+    // - `qr_logins`: a PC's QR sign-in (§5): sha256(token) and sha256(poll secret), 2 minutes, one use.
+    // - `signin_alerts`: the "Not you? Tap to sign it out" links (§7): sha256(token), 7 days, one use.
+    // - `signin_events`: the owner's sign-in history (§9): time, person (or none), how, result, device label. Kept
+    //   90 days (lib/dashboard/signin-log.mjs). No phone number, code, email or address.
+    // All additive (new tables, nullable columns): the v12 code names none of them, so a code rollback still starts and
+    // signs in. A person turned off loses their identities, devices and open tokens (lib/team.mjs deactivateUser).
+    version: 13,
+    sql: `
+      ALTER TABLE auth_sessions ADD COLUMN sid TEXT;
+      ALTER TABLE auth_sessions ADD COLUMN method TEXT;
+      ALTER TABLE auth_sessions ADD COLUMN device_hash TEXT;
+      ALTER TABLE auth_sessions ADD COLUMN device_label TEXT;
+      ALTER TABLE auth_sessions ADD COLUMN last_used INTEGER;
+      UPDATE auth_sessions SET sid = lower(hex(randomblob(12))) WHERE sid IS NULL;
+      CREATE UNIQUE INDEX IF NOT EXISTS auth_sessions_sid ON auth_sessions(sid) WHERE sid IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS signin_emails (
+        user_id TEXT NOT NULL, email TEXT NOT NULL, created INTEGER NOT NULL, PRIMARY KEY (user_id, email)
+      );
+      CREATE INDEX IF NOT EXISTS signin_emails_email ON signin_emails(email);
+      CREATE TABLE IF NOT EXISTS linked_identities (
+        provider TEXT NOT NULL CHECK (provider IN ('google','zoho','microsoft')), iss TEXT NOT NULL, sub TEXT NOT NULL,
+        user_id TEXT NOT NULL, email TEXT, created INTEGER NOT NULL, last_used INTEGER, PRIMARY KEY (provider, iss, sub)
+      );
+      CREATE INDEX IF NOT EXISTS linked_identities_user ON linked_identities(user_id);
+      CREATE TABLE IF NOT EXISTS oauth_states (
+        state_hash TEXT PRIMARY KEY, provider TEXT NOT NULL CHECK (provider IN ('google','zoho','microsoft')),
+        mode TEXT NOT NULL CHECK (mode IN ('signin','link')), user_id TEXT, nonce TEXT NOT NULL, verifier TEXT NOT NULL,
+        return_path TEXT, created INTEGER NOT NULL, expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0,1))
+      );
+      CREATE INDEX IF NOT EXISTS oauth_states_expires ON oauth_states(expires);
+      CREATE TABLE IF NOT EXISTS known_devices (
+        user_id TEXT NOT NULL, device_hash TEXT NOT NULL, label TEXT, first_seen INTEGER NOT NULL, last_seen INTEGER NOT NULL,
+        PRIMARY KEY (user_id, device_hash)
+      );
+      CREATE TABLE IF NOT EXISTS qr_logins (
+        token_hash TEXT PRIMARY KEY, poll_hash TEXT NOT NULL UNIQUE, label TEXT, created INTEGER NOT NULL, expires INTEGER NOT NULL,
+        state TEXT NOT NULL CHECK (state IN ('waiting','approved','denied','used')), approver_id TEXT, decided INTEGER
+      );
+      CREATE INDEX IF NOT EXISTS qr_logins_expires ON qr_logins(expires);
+      CREATE TABLE IF NOT EXISTS signin_alerts (
+        token_hash TEXT PRIMARY KEY, user_id TEXT NOT NULL, session_hash TEXT, label TEXT, created INTEGER NOT NULL,
+        expires INTEGER NOT NULL, used INTEGER NOT NULL DEFAULT 0 CHECK (used IN (0,1)), all_until INTEGER, device_hash TEXT
+      );
+      CREATE INDEX IF NOT EXISTS signin_alerts_user ON signin_alerts(user_id);
+      CREATE TABLE IF NOT EXISTS signin_events (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, ts INTEGER NOT NULL, user_id TEXT, method TEXT NOT NULL,
+        result TEXT NOT NULL CHECK (result IN ('ok','wrong_code','not_on_team','expired','refused','alert_signout')), device_label TEXT
+      );
+      CREATE INDEX IF NOT EXISTS signin_events_ts ON signin_events(ts);
+      CREATE INDEX IF NOT EXISTS signin_events_user ON signin_events(user_id, ts);
+    `,
+  },
 ];
 
 /** Columns of each table, in order — the single source for the insert/update helpers. */
@@ -884,11 +950,17 @@ export function openDb(file = ':memory:') {
    * would be handed to the owner by `team.ensureOwner()` on the next start-up (that
    * adoption exists only for sessions from before accounts).
    */
-  function createAuthSession(token, { now = Date.now(), ttlMs = 30 * 86_400_000, ua = null, userId } = {}) {
+  function createAuthSession(token, {
+    now = Date.now(), ttlMs = 30 * 86_400_000, ua = null, userId, method = null, deviceHash = null, deviceLabel = null,
+  } = {}) {
     if (typeof userId !== 'string' || !userId) throw new TypeError('createAuthSession needs a userId');
-    prep('INSERT OR REPLACE INTO auth_sessions (token_hash, created, expires, ua, user_id) VALUES (?,?,?,?,?)')
-      .run(tokenHash(token), toInt(now), toInt(now + ttlMs), ua == null ? null : String(ua).slice(0, 300), userId);
-    return { expires: now + ttlMs };
+    // `sid` names the session on My devices (v13); the token's hash never leaves the server.
+    const sid = randomBytes(12).toString('hex');
+    const text = (v, max) => (typeof v === 'string' && v ? v.slice(0, max) : null);
+    prep('INSERT OR REPLACE INTO auth_sessions (token_hash, created, expires, ua, user_id, sid, method, device_hash, device_label, last_used) VALUES (?,?,?,?,?,?,?,?,?,?)')
+      .run(tokenHash(token), toInt(now), toInt(now + ttlMs), ua == null ? null : String(ua).slice(0, 300), userId,
+        sid, text(method, 20), text(deviceHash, 64), text(deviceLabel, 60), toInt(now));
+    return { expires: now + ttlMs, sid };
   }
 
   function checkAuthSession(token, { now = Date.now() } = {}) {

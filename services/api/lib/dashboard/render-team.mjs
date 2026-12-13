@@ -21,6 +21,7 @@
  */
 import { esc, fullPhone, dateTime, layout, scrollTable, knownError, messageFor, passkeyList } from './render.mjs';
 import { TZ_OFFSET_MS } from './stats.mjs';
+import { peopleSignin, signinsTab } from './render-signin.mjs';
 
 export const TEAM_OK = {
   added: 'Added. They can log in with their WhatsApp number now.',
@@ -34,6 +35,10 @@ export const TEAM_OK = {
   stopped: 'Stopped. Every switch on the Stop everything list is off, and the AI assistant answers no chat, chats under test included. Forms, Sending, notes, replies by hand and the jobs on your PC are not changed. Turn things back on one by one below.',
   passkey_added: 'Face ID is set up on this device.',
   passkey_removed: 'Removed.',
+  // Sign-in (2026-12-13 easy-staff-sign-in design §4, §8).
+  signin_emails: 'Sign-in emails saved.',
+  signed_out_all: 'Signed out on every device.',
+  identity_removed: 'Removed.',
 };
 
 const post = (action, label, fields = {}, cls = '') => `<form method="post" action="${esc(action)}" style="display:inline;margin:0 .35rem 0 0">` +
@@ -439,7 +444,7 @@ export function confirmSwitchPage({ me, def, to, isOn, reachSeen = '', tests = 0
 }
 
 /** The Team page's tabs (2026-12-13 spec §1.1), in the strip's order: each its own page, /dashboard/team/<key>. */
-export const TEAM_TABS = Object.freeze([['people', 'People'], ['switches', 'Switches'], ['money', 'Money'], ['stats', 'Stats']]);
+export const TEAM_TABS = Object.freeze([['people', 'People'], ['switches', 'Switches'], ['money', 'Money'], ['stats', 'Stats'], ['signins', 'Sign-ins']]);
 const TAB_KEYS = TEAM_TABS.map(([k]) => k);
 
 /**
@@ -455,7 +460,8 @@ function tabStrip(tab, checks) {
 }
 
 /**
- * `tab` picks which of the four tabs is drawn (TEAM_TABS; anything else is Switches): People (members, Add a person,
+ * `tab` picks which tab is drawn (TEAM_TABS; anything else is Switches); Sign-ins (2026-12-13 easy-staff-sign-in
+ * design §9) draws `history` with signinsTab, and People adds each member's `signin` part (peopleSignin). People (members, Add a person,
  * the never list), Switches (the "Check these" box and every switch), Money (the AI spend limits), Stats (the Ops
  * table). The banners, the flash, Stop everything and the tab strip are on every tab.
  *
@@ -465,7 +471,7 @@ function tabStrip(tab, checks) {
  * hand-off's env. `who` maps a switch key to team.changedBy's answer (whoLine), and `warnings` lists
  * controlWarnings' lines, drawn in a box at the top of the Switches tab. `ops` is the injected `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
  */
-export function teamPage({ me, tab = 'switches', users = [], never = [], passkeys = {}, sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, fundsOut = null, brainOut = null, switches = {}, controls = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, ok = null, error = null }) {
+export function teamPage({ me, tab = 'switches', users = [], never = [], passkeys = {}, sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, fundsOut = null, brainOut = null, switches = {}, controls = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, signin = {}, history = null, ok = null, error = null }) {
   const current = typeof tab === 'string' && TAB_KEYS.includes(tab) ? tab : 'switches';
   const checks = Array.isArray(warnings) ? warnings : [];
   // Fails closed like the setting itself: only a real `true` from team.repliesEnabled() is on.
@@ -482,6 +488,7 @@ export function teamPage({ me, tab = 'switches', users = [], never = [], passkey
     const list = passkeys && typeof passkeys === 'object' && Object.hasOwn(passkeys, userId) ? passkeys[userId] : null;
     return Array.isArray(list) ? list : [];
   };
+  const signinOf = (userId) => (signin && typeof signin === 'object' && Object.hasOwn(signin, userId) ? signin[userId] : null);
   const people = users.map((u) => {
     const self = me && u.user_id === me.user_id;
     // Same reasoning as `lead.lead_id` in render.mjs: a `user_id` reaches this template
@@ -503,8 +510,9 @@ export function teamPage({ me, tab = 'switches', users = [], never = [], passkey
       `<td>${u.active ? 'Active' : 'Deactivated'}</td><td>${Number.isFinite(lastLogin) && lastLogin > 0 ? esc(riyadh(lastLogin)) : '—'}</td>` +
       `<td class="wrap">${buttons.join('')}</td></tr>` +
       // Their passkeys (2026-12-13 spec §3.4), each with Remove back to this tab; a deactivated member has none left.
+      // Then their sign-in part (2026-12-13 easy-staff-sign-in design §8): last sign-in, devices, accounts, emails.
       (u.active ? `<tr class="pkrow"><td colspan="6">${passkeysOf(u.user_id).length ? '<span class="muted">Face ID</span>' : ''}${
-        passkeyList(passkeysOf(u.user_id), { from: 'people' })}</td></tr>` : '');
+        passkeyList(passkeysOf(u.user_id), { from: 'people' })}${signinOf(u.user_id) ? peopleSignin(u, signinOf(u.user_id), { self }) : ''}</td></tr>` : '');
   });
 
   const nevers = never.map((n) => `<tr><td dir="ltr">${esc(fullPhone(n.phone_e164))}</td><td dir="auto">${esc(n.note ?? '')}</td>` +
@@ -587,7 +595,7 @@ ${scrollTable('<th>Number</th><th>Note</th><th></th>', nevers, 'The list is empt
 ${switchList}`;
 
   const moneyTab = limitsSection(limits) || '<p class="sub">No limits to show.</p>';
-  const tabs = { people: peopleTab, switches: switchesTab, money: moneyTab, stats: opsPanel(ops) };
+  const tabs = { people: peopleTab, switches: switchesTab, money: moneyTab, stats: opsPanel(ops), signins: signinsTab({ history: history ?? {}, users }) };
   // The bar says "Team": the page's one title (P1 2026-12-13), so the body starts with the banners and the strip.
   return layout({ title: 'Team', active: '/dashboard/team', me, body: `${top}\n${tabs[current]}` });
 }

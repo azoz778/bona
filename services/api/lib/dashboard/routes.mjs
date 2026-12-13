@@ -43,6 +43,7 @@ import { createAuth, parseCookies, ipBucket, CODE_TTL_MS } from './auth.mjs';
 import { createPasskeys, labelFromUa, pkCookieValue, clearedPkCookie, PK_COOKIE_NAME, CHALLENGE_TTL_MS } from './passkeys.mjs';
 import { verifyRegistration, verifyAssertion, WebAuthnError, ALG_ES256, ALG_RS256 } from './webauthn.mjs';
 import { createTiktokAccounts, AccountsError } from '../tiktok-accounts.mjs';
+import { createSigninRoutes, maskPath, codeResult } from './routes-signin.mjs';
 import { tiktokAccountsPage, tiktokContinuePage, validateTiktokDraft } from './render-tiktok.mjs';
 import { teamPage, controlWarnings, stopAllPage, confirmSwitchPage, SWITCH_ROWS, BIG_SWITCHES } from './render-team.mjs';
 import { inboxPage, unsurePage, threadPage, INBOX_OK } from './render-inbox.mjs';
@@ -238,7 +239,7 @@ export function linkBaseFor(publicApi) {
 const LINK_PATH = /^\/dashboard\/login\/link\/([^/]+)(\/approve)?$/;
 /** What a log line says for any address under the link: the token is never written to a log. */
 const LINK_LOG_PATH = '/dashboard/login/link/:token';
-const loggedPath = (p) => (typeof p === 'string' && p.startsWith('/dashboard/login/link/') ? LINK_LOG_PATH : p);
+const loggedPath = (p) => (typeof p === 'string' && p.startsWith('/dashboard/login/link/') ? LINK_LOG_PATH : maskPath(p));
 /**
  * The link pages' own referrer rule. Their address holds the token, so no request they make may
  * carry it: `strict-origin` sends our origin and never a path. Not `no-referrer`: that makes
@@ -366,6 +367,9 @@ export function createDashboardRoutes({
   inbox = null, sender = null, backfill = null, alerts = null, ownerTest = null,
   onSettingChanged = () => {}, hooks = {}, ops = () => ({}),
   auth = null, stats = null, tiktokAccounts = null, passkeys = null, log = () => {}, now = () => Date.now(),
+  // The easy staff sign-in (routes-signin.mjs): the new-device alert's sender (default: the code sender, Bona's number),
+  // and for tests and the local run only, the fetch and the provider table the sign-in providers use.
+  sendAlert = null, fetchImpl = globalThis.fetch, oidcProviders = null,
   calls = null,
 } = {}) {
   const statistics = stats ?? createStats({ db, now });
@@ -705,7 +709,9 @@ export function createDashboardRoutes({
     // The number a phone approving by the link must pick, while this browser's challenge is live
     // (a decoy has one too: the page reads the same for anyone).
     const match = step === 'code' ? authenticator.matchNumber(authenticator.readTryCookie(req)) : null;
-    return loginPage({ step, error: knownError(error), sent, next: loginNext(url.searchParams.get('next')), match });
+    const next = loginNext(url.searchParams.get('next'));
+    // Continue with Google / Zoho / Microsoft (2026-12-13 easy-staff-sign-in design §1): the configured ones only.
+    return loginPage({ step, error: knownError(error), sent, next, match, providers: signin.loginProviders(next), qr: signin.loginQr() });
   }
 
   async function loginCode({ req, res, ip }) {
@@ -755,8 +761,13 @@ export function createDashboardRoutes({
     const dropNext = () => { if (!dropped) { dropped = true; clearNextCookie(req, res); } };
     if (given && !next) dropNext();
 
-    const out = authenticator.verify(parsed.fields.code, uaOf(req), { nonce: authenticator.readTryCookie(req) });
+    const nonce = authenticator.readTryCookie(req);
+    const device = signin.deviceFor(req);
+    const out = authenticator.verify(parsed.fields.code, uaOf(req), { nonce, device });
     if (!out.ok) {
+      // The owner's history (design §9): a refused try of a member's code; a decoy's or a missing one writes nothing.
+      // Written after the response, so the answer takes no longer for a member than for a decoy.
+      signin.recordFailure({ userId: authenticator.challengeUser(nonce), method: 'code', result: codeResult(out.error), label: device.label }, { later: true });
       // A burnt or spent code is finished; take its nonce with it rather than leaving a
       // cookie that can only ever produce the same refusal.
       if (out.error === 'attempts' || out.error === 'used' || out.error === 'expired') {
@@ -768,6 +779,7 @@ export function createDashboardRoutes({
     authenticator.clearTryCookie(res);
     dropNext();
     authenticator.setCookie(res, out.token);
+    signin.afterSignIn({ res, user: out.user, method: 'code', device, token: out.token });
     return redirect(res, next ?? '/dashboard');
   }
 
@@ -809,8 +821,10 @@ export function createDashboardRoutes({
       const page = out.ok ? linkDonePage() : out.error === 'mismatch' ? linkMismatchPage() : linkGonePage();
       return sendHtml(res, 200, page, LINK_HEADERS);
     }
-    const out = authenticator.linkSignIn(token, { nonce: authenticator.readTryCookie(req), ua: uaOf(req) });
+    const device = signin.deviceFor(req);
+    const out = authenticator.linkSignIn(token, { nonce: authenticator.readTryCookie(req), ua: uaOf(req), device });
     if (out.ok) {
+      signin.afterSignIn({ res, user: out.user, method: 'link', device, token: out.token });
       // The browser that asked: in at once, to where its login was going (the return-to cookie the
       // code step set; this form carries no field), its try nonce and return-to spent with the code.
       const next = nextCookie(req);
@@ -848,8 +862,10 @@ export function createDashboardRoutes({
     // Already signed in (the link tapped in another tab of this browser, say): the old code tab goes to the Desk. No new
     // session, and the challenge is neither collected nor burnt.
     if (currentUser(req)) return parsed.form ? redirect(res, '/dashboard') : sendJson(res, 200, { state: 'in', next: '/dashboard' });
-    const out = authenticator.collect(authenticator.readTryCookie(req), uaOf(req));
+    const device = signin.deviceFor(req);
+    const out = authenticator.collect(authenticator.readTryCookie(req), uaOf(req), { device });
     if (out.state === 'in') {
+      signin.afterSignIn({ res, user: out.user, method: 'link', device, token: out.token });
       authenticator.clearTryCookie(res);
       clearNextCookie(req, res);
       authenticator.setCookie(res, out.token);
@@ -914,7 +930,13 @@ export function createDashboardRoutes({
     const key = passkeyStore().find(f.credId);
     if (!key) return passkeyFailed(res, 'signin', 'unknown');
     const user = team.getUser(key.user_id);
-    if (!user || !user.active || !user.webauthn_id) return passkeyFailed(res, 'signin', 'user');
+    // From here the key names a person: a refusal is a Sign-ins row for them (design §9), written after the answer.
+    // An unknown key names nobody and writes none.
+    const refused = (reason) => {
+      if (user) signin.recordFailure({ userId: user.user_id, method: 'passkey', result: 'refused', label: signin.deviceFor(req).label }, { later: true });
+      return passkeyFailed(res, 'signin', reason);
+    };
+    if (!user || !user.active || !user.webauthn_id) return refused('user');
     let signCount;
     try {
       ({ signCount } = verifyAssertion({
@@ -925,13 +947,15 @@ export function createDashboardRoutes({
     } catch (err) {
       const reason = err instanceof WebAuthnError ? err.code : 'error';
       if (reason === 'counter') log({ level: 'warn', evt: 'dash.passkey_counter', role: user.role });
-      return passkeyFailed(res, 'signin', reason);
+      return refused(reason);
     }
+    const device = signin.deviceFor(req);
     const out = db.transaction(() => {
       if (!passkeyStore().touch(key.cred_id, signCount, { from: key.sign_count })) return { ok: false, error: 'moved' };
-      return authenticator.sessionFor(user.user_id, uaOf(req), 'passkey');
+      return authenticator.sessionFor(user.user_id, uaOf(req), 'passkey', { device });
     });
-    if (!out.ok) return passkeyFailed(res, 'signin', out.error);
+    if (!out.ok) return refused(out.error);
+    signin.afterSignIn({ res, user: out.user, method: 'passkey', device, token: out.token });
     // In, to where the login was going: the login page's hidden return-to (login.js sends it; a signed-out deep link sets
     // no cookie), else the cookie the code step set; only a return-to path counts. Any code step of this browser spent.
     const next = loginNext(f.next) ?? nextCookie(req) ?? '/dashboard';
@@ -1358,6 +1382,9 @@ export function createDashboardRoutes({
       never: team.listNever(),
       // Each member's passkeys, for the People tab only (spec §3.4).
       passkeys: tab === 'people' ? Object.fromEntries(users.map((u) => [u.user_id, passkeyStore().list(u.user_id)])) : {},
+      // Each active member's sign-in part, and the Sign-ins tab's page (2026-12-13 easy-staff-sign-in design §8, §9).
+      signin: tab === 'people' ? signin.peopleExtras(users) : {},
+      history: tab === 'signins' ? signin.historyPage(url, users) : null,
       sendingEnabled: team.sendingEnabled(),
       repliesEnabled: team.repliesEnabled(),
       danaEnabled: team.danaEnabled(),
@@ -2523,7 +2550,8 @@ export function createDashboardRoutes({
   function passkeyWrite({ req, res, fields, form, me }, p) {
     if (p === '/v1/admin/passkeys/remove') {
       const owner = me.role === 'owner';
-      const back = owner && fields.from === 'people' ? '/dashboard/team/people' : '/dashboard/integrations';
+      const back = owner && fields.from === 'people' ? '/dashboard/team/people'
+        : fields.from === 'account' ? '/dashboard/account' : '/dashboard/integrations';
       const removed = passkeyStore().remove(asText(fields.cred), { userId: owner ? null : me.user_id });
       if (!removed) {
         return answer(res, {
@@ -2572,6 +2600,15 @@ export function createDashboardRoutes({
     return sendJson(res, 200, { ok: true });
   }
 
+  /* -------------------- the easy staff sign-in (2026-12-13 design §4-§9) -------------------- */
+
+  // Its routes live in routes-signin.mjs; it gets this file's responses and gates, nothing else.
+  const signin = createSigninRoutes({
+    db, cfg, team, audit, authenticator, alerts, sendAlert: sendAlert ?? sendCode, fetchImpl, oidcProviders, log, now,
+    kit: { sendHtml, sendJson, redirect, addSetCookie, sameOrigin, hasMarker, fieldsOf, refuseBody, currentUser, uaOf, loginNext, answer, sessionToken },
+    passkeyStore,
+  });
+
   /* -------------------- dispatch -------------------- */
 
   const LEAD_PATH = /^\/dashboard\/leads\/([A-Za-z0-9_-]{1,64})$/;
@@ -2582,9 +2619,11 @@ export function createDashboardRoutes({
   const ADMIN_CALL = /^\/v1\/admin\/calls\/([A-Za-z0-9_-]{1,140})\/delete$/;
   const INBOX_PATH = /^\/dashboard\/inbox\/([A-Za-z0-9_-]{1,64})$/;
   /** The Team page and its four tabs (2026-12-13 spec §1.1); /dashboard/team alone is the Switches tab. */
-  const TEAM_TAB_PATH = /^\/dashboard\/team(?:\/(people|switches|money|stats))?$/;
+  const TEAM_TAB_PATH = /^\/dashboard\/team(?:\/(people|switches|money|stats|signins))?$/;
+  /** The confirm page before "Sign out everywhere" for one member (2026-12-13 easy-staff-sign-in design §8). */
+  const TEAM_SIGNOUT_PATH = /^\/dashboard\/team\/people\/([A-Za-z0-9_-]{1,64})\/signout$/;
   const ADMIN_LEAD = /^\/v1\/admin\/leads\/([A-Za-z0-9_-]{1,64})(?:\/(stage|note|task))?$/;
-  const ADMIN_TEAM = /^\/v1\/admin\/team\/([A-Za-z0-9_-]{1,64})\/(deactivate|reactivate|role)$/;
+  const ADMIN_TEAM = /^\/v1\/admin\/team\/([A-Za-z0-9_-]{1,64})\/(deactivate|reactivate|role|emails|signout-all)$/;
   const ADMIN_INBOX = /^\/v1\/admin\/inbox\/([A-Za-z0-9_-]{1,64})\/(reply|handler|move|out|dana|answer_again)$/;
   /** Inbox writes only an owner makes (D9); reply, handler, the Dana switch and "Let the AI answer again" are anyone's on the team. */
   const OWNER_INBOX_WRITES = new Set(['move', 'out']);
@@ -2595,6 +2634,8 @@ export function createDashboardRoutes({
   const PUSH_WRITES = new Set(['/v1/admin/push/subscribe', '/v1/admin/push/unsubscribe']);
   /** Passkeys (spec §3.2, §3.4): anyone on the team adds their own; removing another's is the owner's (passkeyWrite). */
   const PASSKEY_WRITES = new Set(['/v1/admin/passkeys/options', '/v1/admin/passkeys', '/v1/admin/passkeys/remove']);
+  /** My devices (2026-12-13 easy-staff-sign-in design §8): anyone on the team, their own sessions and accounts only. */
+  const ACCOUNT_WRITES = new Set(['/v1/admin/account/signout', '/v1/admin/account/signout-others', '/v1/admin/account/identity/remove']);
 
   const owns = ownsDashboardPath;
 
@@ -2611,6 +2652,8 @@ export function createDashboardRoutes({
       // is none, and an earlier login's cookie must not stand in for it at the verify.
       if (url.searchParams.has('next') && !loginNext(url.searchParams.get('next'))) clearNextCookie(req, res);
       if (signedIn(req)) return redirect(res, loginNext(url.searchParams.get('next')) ?? '/dashboard', 302);
+      // A browser's device cookie (2026-12-13 easy-staff-sign-in design §7), once.
+      signin.ensureDevice(req, res);
       return sendHtml(res, 200, loginView(req, url));
     }
     if (p === '/dashboard/login/code') {
@@ -2629,6 +2672,7 @@ export function createDashboardRoutes({
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
       return passkeyLogin({ req, res, ip, step: p.endsWith('/options') ? 'options' : 'verify' });
     }
+    if (signin.ownsPublic(p)) return signin.handle({ req, res, url, p, ip });
     const linkMatch = LINK_PATH.exec(p);
     if (linkMatch) return linkRoute({ req, res, ip, token: linkMatch[1], approve: Boolean(linkMatch[2]) });
     if (p === '/dashboard/logout') {
@@ -2680,6 +2724,7 @@ export function createDashboardRoutes({
     if (p === '/dashboard/listings') return listings({ res, me });
     if (p === '/dashboard/spend') return spend({ res, url, me });
     if (p === '/dashboard/integrations') return integrations({ res, url, me });
+    if (p === '/dashboard/account') return signin.accountView({ req, res, url, me });
     if (p === '/dashboard/tiktok') {
       if (me.role !== 'owner') return sendHtml(res, 403, messagePage({ title: 'Owners only', message: 'Only an owner can manage TikTok authorization.', me }));
       return sendHtml(res, 200, tiktokAccountsPage({ me, state: accounts.status(), error: url.searchParams.get('error'), ok: url.searchParams.get('ok') }));
@@ -2688,6 +2733,8 @@ export function createDashboardRoutes({
     if (p === '/dashboard/team/confirm') return confirmView({ res, url, me });
     const teamTab = TEAM_TAB_PATH.exec(p);
     if (teamTab) return teamView({ res, url, me, tab: teamTab[1] ?? 'switches' });
+    const signoutMatch = TEAM_SIGNOUT_PATH.exec(p);
+    if (signoutMatch) return signin.signoutConfirmView({ res, me, userId: signoutMatch[1] });
     if (p === '/dashboard/inbox') return inboxList({ res, url, me });
     return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'There is no such page.', me }));
   }
@@ -2729,7 +2776,7 @@ export function createDashboardRoutes({
     const ownerWrite = Boolean((leadMatch && leadMatch[2] === 'task') || teamMatch || tiktokMatch || candMatch || callDelMatch || OWNER_WRITES.has(p) || (inboxMatch && OWNER_INBOX_WRITES.has(inboxMatch[2])));
     const writes = (leadMatch && leadMatch[2]) || (p === '/v1/admin/spend' ? 'spend' : null)
       || ((inboxMatch || candMatch || p === '/v1/admin/inbox/add') ? 'inbox' : null) || (PUSH_WRITES.has(p) ? 'push' : null)
-      || (PASSKEY_WRITES.has(p) ? 'passkey' : null) || (callDelMatch ? 'calls' : null) || (ownerWrite ? 'team' : null);
+      || (PASSKEY_WRITES.has(p) ? 'passkey' : null) || (ACCOUNT_WRITES.has(p) ? 'account' : null) || (callDelMatch ? 'calls' : null) || (ownerWrite ? 'team' : null);
     if (!writes) return sendJson(res, 404, { error: 'not_found' });
 
     const replyWrite = Boolean(inboxMatch && inboxMatch[2] === 'reply');
@@ -2762,6 +2809,7 @@ export function createDashboardRoutes({
     if (tiktokMatch) return tiktokWrite({ ...ctx, req, me: withUnread(me) }, tiktokMatch[1]);
     if (writes === 'push') return pushWrite({ ...ctx, req }, p);
     if (writes === 'passkey') return passkeyWrite({ ...ctx, req }, p);
+    if (writes === 'account') return signin.accountWrite({ ...ctx, req }, p);
     if (writes === 'calls') return callDelete(ctx, callDelMatch[1]);
     if (writes === 'inbox') {
       // index.mjs always wires the inbox; routes built without it (older tests, tools) have none.
@@ -2780,6 +2828,7 @@ export function createDashboardRoutes({
     if (writes === 'stage') return setStage(ctx, leadMatch[1]);
     if (writes === 'note') return addNote(ctx, leadMatch[1]);
     if (writes === 'spend') return saveSpend(ctx);
+    if (teamMatch && (teamMatch[2] === 'emails' || teamMatch[2] === 'signout-all')) return signin.teamWrite(ctx, teamMatch[1], teamMatch[2]);
     if (teamMatch) return changePerson(ctx, teamMatch[1], teamMatch[2]);
     if (p === '/v1/admin/team') return addPerson(ctx);
     if (p === '/v1/admin/never') return neverWrite(ctx, false);
@@ -2809,5 +2858,5 @@ export function createDashboardRoutes({
     }
   }
 
-  return { handle, owns, auth: authenticator, stats: statistics };
+  return { handle, owns, auth: authenticator, stats: statistics, signin };
 }

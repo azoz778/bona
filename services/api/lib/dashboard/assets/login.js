@@ -11,8 +11,13 @@
 //    sets the session cookie itself and answers where to go. The page's hidden return-to
 //    (`input[name="next"]`, a lead's link) goes with it; the server checks it like the forms' field.
 //
+// 3. The PC's QR (2026-12-13 easy-staff-sign-in design §5): on a wide screen only (860 px and more), the panel
+//    (`data-qr`) asks /dashboard/login/qr/new for a QR (a data: URL of an SVG the server drew) and shows it, asks
+//    /dashboard/login/qr/wait every 2 s whether a phone approved it, and takes a new QR every 2 minutes, for an hour.
+//
 // Every request is one same-origin JSON POST with the write marker. Only a dashboard path is ever
-// followed. Nothing here writes markup; the one text it changes is set as text.
+// followed. Nothing here writes markup; the one text it changes is set as text, and the QR is set
+// as an image's address only when it is a data: URL of an SVG.
 (() => {
   'use strict';
   const WAIT = '/dashboard/login/wait';
@@ -58,6 +63,56 @@
       setTimeout(tick, 2000);
     };
     setTimeout(tick, 2000);
+  }
+
+  /* ---------------- 3. the PC's QR (wide screens only; before 2, which ends early without passkeys) ---------------- */
+
+  const panel = document.querySelector('[data-qr]');
+  const wide = typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && Boolean(window.matchMedia('(min-width: 860px)').matches);
+  if (panel && wide) {
+    const img = panel.querySelector('img');
+    const SVG_URL = 'data:image/svg+xml;base64,';
+    const stopAt = Date.now() + 60 * 60_000;
+    // The page's hidden return-to (a lead's link), as the passkey sends it; the server checks it.
+    const field = document.querySelector('input[name="next"]');
+    const body = field && typeof field.value === 'string' && field.value ? { next: field.value } : {};
+    let due = 0;
+    const fresh = async () => {
+      const r = await post('/dashboard/login/qr/new', {});
+      const j = r.ok ? await r.json() : null;
+      if (!j || typeof j.img !== 'string' || j.img.indexOf(SVG_URL) !== 0) throw new Error('qr');
+      if (img) {
+        img.src = j.img;
+        img.hidden = false;
+      }
+      panel.hidden = false;
+      // A little before the server's two minutes, so the phone never scans a code that has just gone.
+      due = Date.now() + (typeof j.ttl === 'number' && j.ttl > 10000 ? j.ttl : 120000) - 5000;
+    };
+    const loop = async () => {
+      if (Date.now() > stopAt) {
+        panel.hidden = true;
+        return;
+      }
+      try {
+        if (Date.now() >= due) {
+          await fresh();
+        } else {
+          const r = await post('/dashboard/login/qr/wait', body);
+          const j = r.ok ? await r.json() : null;
+          if (j && j.state === 'in') {
+            location.assign(target(j.next));
+            return;
+          }
+          if (j && j.state === 'expired') due = 0;
+        }
+      } catch {
+        // Offline, refused or not JSON: try again in 2 s.
+      }
+      setTimeout(loop, 2000);
+    };
+    loop();
   }
 
   /* ---------------- 2. Face ID / fingerprint ---------------- */

@@ -413,10 +413,9 @@ test('Team v2 tabs: the strip names the four tabs, marks the current one, and th
   for (const tab of Object.keys(want)) {
     const html = teamPage({ ...full, tab });
     const s = strip(html);
-    assert.equal(s, ['people', 'switches', 'money', 'stats'].map((t) => {
-      const label = t[0].toUpperCase() + t.slice(1);
-      return `<a href="/dashboard/team/${t}"${t === tab ? ' aria-current="page"' : ''}>${label}</a>`;
-    }).join(''), tab);
+    // Sign-ins, the fifth, since the 2026-12-13 easy-staff-sign-in design §9.
+    assert.equal(s, [['people', 'People'], ['switches', 'Switches'], ['money', 'Money'], ['stats', 'Stats'], ['signins', 'Sign-ins']].map(([t, label]) =>
+      `<a href="/dashboard/team/${t}"${t === tab ? ' aria-current="page"' : ''}>${label}</a>`).join(''), tab);
     for (const re of want[tab]) assert.match(html, re, `${tab}: ${re}`);
     for (const other of Object.keys(want).filter((t) => t !== tab)) {
       for (const re of want[other]) assert.doesNotMatch(html, re, `${tab} must not hold ${other}: ${re}`);

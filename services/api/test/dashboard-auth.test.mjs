@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { openDb } from '../lib/db.mjs';
 import { createTeam } from '../lib/team.mjs';
-import { createAudit } from '../lib/audit.mjs';
+import { createAudit, AUDIT_ACTIONS } from '../lib/audit.mjs';
 import {
   createAuth, COOKIE_NAME, TRY_COOKIE_NAME, parseCookies, hashEquals, generateCode, codeMessage, isCodeMessage,
   PHONE_CODES, GLOBAL_PER_MIN, CODE_TTL_MS, MAX_CODE_ATTEMPTS, DAY_MS,
@@ -753,4 +753,67 @@ test('C4 sessionFor: a passkey sign-in opens its session through the one session
   assert.throws(() => h.auth.sessionFor(h.owner.user_id, null, 'magic'), TypeError, 'only a known way in');
   assert.throws(() => h.auth.sessionFor(h.owner.user_id, null), TypeError);
   h.db.close();
+});
+
+/* ---------------- easy staff sign-in (2026-12-13 easy-staff-sign-in design §6) ---------------- */
+
+const DEVICE = { hash: 'e'.repeat(64), label: 'Chrome on Windows' };
+const sessionRow = (h, token) => ({ ...h.db.db.prepare('SELECT method, device_hash, device_label, last_used, sid FROM auth_sessions WHERE token_hash = ?').get(sha256(token)) });
+
+test('S6-1 every way in stores how and on which device: code, link, collect, and the ways checked outside (passkey, qr, google, zoho, microsoft)', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const byCode = h.auth.verify(s.code, 'UA', { nonce: s.nonce, device: DEVICE });
+  assert.equal(byCode.ok, true);
+  assert.deepEqual(Object.values(sessionRow(h, byCode.token)).slice(0, 4), ['code', DEVICE.hash, DEVICE.label, NOW]);
+  const l = await asked(h, '0500000001', '1.1.1.2');
+  const byLink = h.auth.linkSignIn(linkOf(l.msg.text), { nonce: l.nonce, ua: 'UA', device: DEVICE });
+  assert.equal(sessionRow(h, byLink.token).method, 'link');
+  const w = await asked(h, '0500000001', '1.1.1.3');
+  h.auth.linkApprove(linkOf(w.msg.text), rowOf(h, w.nonce).match_n);
+  const byWait = h.auth.collect(w.nonce, 'UA', { device: DEVICE });
+  assert.equal(byWait.state, 'in');
+  assert.deepEqual([sessionRow(h, byWait.token).method, sessionRow(h, byWait.token).device_label], ['link', DEVICE.label]);
+  for (const via of ['passkey', 'qr', 'google', 'zoho', 'microsoft']) {
+    const out = h.auth.sessionFor(h.staff.user_id, 'UA', via, { device: DEVICE });
+    assert.equal(out.ok, true, via);
+    assert.equal(sessionRow(h, out.token).method, via);
+    assert.deepEqual(h.audit.recent(1).map((r) => r.meta), [{ via }]);
+  }
+  // Code and link are proven in auth.mjs itself: no caller may name them.
+  for (const via of ['code', 'link', 'app', 'password']) assert.throws(() => h.auth.sessionFor(h.staff.user_id, 'UA', via), TypeError, via);
+  // Without a device the session still opens (an old caller): device unknown.
+  const bare = h.auth.sessionFor(h.staff.user_id, 'UA', 'qr');
+  assert.deepEqual([sessionRow(h, bare.token).device_hash, sessionRow(h, bare.token).device_label], [null, null]);
+  h.db.close();
+});
+
+test('S6-2 check() moves last_used at most once in five minutes, and a session still lasts thirty days', async () => {
+  const h = harness();
+  const out = h.auth.sessionFor(h.staff.user_id, 'UA', 'passkey');
+  assert.equal(out.expires, NOW + 30 * DAY_MS);
+  h.tick(60_000);
+  assert.equal(h.auth.check(out.token).user_id, h.staff.user_id);
+  assert.equal(sessionRow(h, out.token).last_used, NOW, 'a minute later: not written');
+  h.tick(5 * 60_000);
+  h.auth.check(out.token);
+  assert.equal(sessionRow(h, out.token).last_used, NOW + 6 * 60_000, 'past five minutes: written');
+  h.db.close();
+});
+
+test('S9-1 challengeUser: the member behind a try nonce for the history (a decoy has none); it reads only', async () => {
+  const h = harness();
+  const s = await asked(h, '0500000001');
+  const d = await asked(h, '0511111111', '1.1.1.2');
+  assert.equal(h.auth.challengeUser(s.nonce), h.staff.user_id);
+  assert.equal(h.auth.challengeUser(d.nonce), null);
+  for (const bad of [null, '', 'x', 'f'.repeat(32)]) assert.equal(h.auth.challengeUser(bad), null);
+  assert.equal(rowOf(h, s.nonce).attempts, 0, 'nothing spent');
+  h.db.close();
+});
+
+test('S4-0 the audit log knows the sign-in actions of the easy-sign-in design', () => {
+  for (const a of ['identity_link', 'identity_remove', 'oauth_unknown', 'qr_approve', 'alert_signout', 'session_signout', 'signin_emails']) {
+    assert.ok(AUDIT_ACTIONS.includes(a), a);
+  }
 });

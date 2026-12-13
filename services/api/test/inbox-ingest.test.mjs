@@ -10,6 +10,7 @@ import { createTeam, learnTeamLid, isExcludedLead as isExcludedLeadOf } from '..
 import { createInboxStore } from '../lib/inbox/store.mjs';
 import { createIngest, RESOLVE_WINDOW_MS, SEND_SKEW_MS, GREETING_MARKS } from '../lib/inbox/ingest.mjs';
 import { codeMessage } from '../lib/dashboard/auth.mjs';
+import { alertMessage } from '../lib/dashboard/devices.mjs';
 import { createBackfill } from '../lib/inbox/backfill.mjs';
 import { createSender } from '../lib/wa-send.mjs';
 
@@ -391,6 +392,16 @@ test("a login code's own text is refused even when its outbox row carries no mes
   assert.equal(JSON.stringify(gone.logs).includes('482913'), false);
   assert.equal(JSON.stringify(gone.logs).includes('Ab1_-Ab1_-'), false);
   gone.s.close();
+});
+
+test("a new-device alert's text is refused like a code's: it carries a live sign-out link (2026-12-13 easy-staff-sign-in design §7)", () => {
+  const alert = alertMessage({ label: 'Chrome on Windows', at: NOW, link: `https://api.bona-real-estate.com/dashboard/login/alert/${'Ab1_-'.repeat(8)}xyz` });
+  const h = harness();
+  assert.deepEqual(h.ingest(h.lead(), rec({ id: 'ALERT-1', fromMe: true, jid: PHONE_JID, jidAlt: null, text: alert })), { stored: false, reason: 'code' });
+  assert.deepEqual(h.ingest(h.lead(), rec({ id: 'ALERT-2', text: ` ${alert}\n` })), { stored: false, reason: 'code' });
+  assert.equal(h.inbox.hasMessages(LEAD_ID), false);
+  assert.equal(JSON.stringify(h.logs).includes('Ab1_-Ab1_-'), false);
+  h.s.close();
 });
 
 test("an inbound record is stored as the client's message and moves the chat's last-message time", () => {

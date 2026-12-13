@@ -243,8 +243,18 @@ export function parseCookies(header) {
 }
 
 const isHex32 = (v) => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
-/** The ways in `sessionFor` may name: those whose proof is checked outside this file. Code and link stay in here. */
-const SESSION_VIAS = new Set(['passkey']);
+/**
+ * The ways in `sessionFor` may name: those whose proof is checked outside this file (a passkey, a QR approval, a
+ * Google / Zoho / Microsoft ID token: 2026-12-13 easy-staff-sign-in design §4, §5). Code and link stay in here.
+ */
+const SESSION_VIAS = new Set(['passkey', 'qr', 'google', 'zoho', 'microsoft']);
+/** A session's `last_used` is written at most this often (My devices shows it; every page view would be a write). */
+export const LAST_USED_EVERY_MS = 5 * 60_000;
+/** The device a session is opened on (§6-§7), as the routes read it: sha256 of the `bona_dev` cookie and a label. */
+const deviceOf = (device) => ({
+  deviceHash: typeof device?.hash === 'string' && /^[0-9a-f]{64}$/.test(device.hash) ? device.hash : null,
+  deviceLabel: typeof device?.label === 'string' && device.label ? device.label : null,
+});
 
 /**
  * @param {object} o
@@ -381,9 +391,10 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
    * challenge it spent is marked used. The token is returned once, for the cookie, and only
    * its hash is stored.
    */
-  function startSession(user, ua, t, via) {
+  function startSession(user, ua, t, via, device = null) {
     const token = crypto.randomBytes(16).toString('hex');
-    const { expires } = db.createAuthSession(token, { now: t, ttlMs: sessionTtlMs, ua, userId: user.user_id });
+    // How and where (2026-12-13 easy-staff-sign-in design §6): My devices lists them, the new-device alert reads them.
+    const { expires } = db.createAuthSession(token, { now: t, ttlMs: sessionTtlMs, ua, userId: user.user_id, method: via, ...deviceOf(device) });
     team.touchLogin(user.user_id);
     audit?.record({ userId: user.user_id, action: 'login', meta: { via } });
     log({ evt: 'dash.login', days: cookieDays, role: user.role, via });
@@ -397,13 +408,13 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
    * the session are one step. `via` must be a way in this file knows: no caller can invent one.
    * @returns {{ ok: true, token: string, expires: number, user: object } | { ok: false, error: 'no_user' }}
    */
-  function sessionFor(userId, ua = null, via) {
+  function sessionFor(userId, ua = null, via, { device = null } = {}) {
     if (!SESSION_VIAS.has(via)) throw new TypeError(`sessionFor: unknown way in: ${String(via)}`);
     const t = now();
     return db.transaction(() => {
       const user = typeof userId === 'string' && userId ? team.getUser(userId) : null;
       if (!user || !user.active) return { ok: false, error: 'no_user' };
-      return startSession(user, ua, t, via);
+      return startSession(user, ua, t, via, device);
     });
   }
 
@@ -413,7 +424,7 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
    * Redeem a code for a session.
    * @returns {{ ok: true, token: string, expires: number, user: object } | { ok: false, error: 'no_request'|'used'|'expired'|'attempts'|'bad_code' }}
    */
-  function verify(code, ua = null, { nonce = null } = {}) {
+  function verify(code, ua = null, { nonce = null, device = null } = {}) {
     if (!isHex32(nonce)) return refuse('no_request');
     const t = now();
     return db.transaction(() => {
@@ -428,7 +439,7 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
       const user = team.getUser(row.user_id);
       if (!user || !user.active) return refuse('no_request');
       markUsed(row);
-      return startSession(user, ua, t, 'code');
+      return startSession(user, ua, t, 'code', device);
     });
   }
 
@@ -480,7 +491,7 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
    * @returns {{ ok: true, token: string, expires: number, user: object }
    *   | { ok: false, error: 'other_browser', choices: number[] } | { ok: false, error: 'gone' }}
    */
-  function linkSignIn(token, { nonce = null, ua = null } = {}) {
+  function linkSignIn(token, { nonce = null, ua = null, device = null } = {}) {
     const t = now();
     return db.transaction(() => {
       const live = liveByLink(token, t);
@@ -490,7 +501,7 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
       }
       markUsed(live.row);
       audit?.record({ userId: live.user.user_id, action: 'link_signin' });
-      return startSession(live.user, ua, t, 'link');
+      return startSession(live.user, ua, t, 'link', device);
     });
   }
 
@@ -529,7 +540,7 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
    * expired or unknown → 'expired'.
    * @returns {{ state: 'in', ok: true, token: string, expires: number, user: object } | { state: 'waiting'|'expired' }}
    */
-  function collect(nonce, ua = null) {
+  function collect(nonce, ua = null, { device = null } = {}) {
     if (!isHex32(nonce)) return { state: 'expired' };
     const t = now();
     return db.transaction(() => {
@@ -539,8 +550,18 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
       const user = team.getUser(row.user_id);
       if (!user || !user.active) return { state: 'waiting' };
       markUsed(row);
-      return { state: 'in', ...startSession(user, ua, t, 'link') };
+      return { state: 'in', ...startSession(user, ua, t, 'link', device) };
     });
+  }
+
+  /**
+   * Whose challenge a try nonce holds, for the owner's sign-in history (2026-12-13 easy-staff-sign-in design §9): the
+   * member's id, or null for a decoy or no challenge. Reads only; never shown to the browser that holds the nonce.
+   */
+  function challengeUser(nonce) {
+    if (!isHex32(nonce)) return null;
+    const row = prep('SELECT user_id FROM auth_challenges WHERE nonce_hash = ?').get(sha256(nonce));
+    return typeof row?.user_id === 'string' && row.user_id ? row.user_id : null;
   }
 
   /** The number the asking browser's code page shows while its challenge is live (a decoy's too), else null. */
@@ -564,6 +585,10 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
     if (!user || !user.active) {
       db.deleteAuthSession(token);
       return null;
+    }
+    // When it was last used (My devices), written at most once in LAST_USED_EVERY_MS.
+    if (!(Number(row.last_used) > t - LAST_USED_EVERY_MS)) {
+      prep('UPDATE auth_sessions SET last_used = ? WHERE token_hash = ?').run(t, row.token_hash);
     }
     return user;
   }
@@ -609,7 +634,7 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
 
   return {
     requestCode, verify, check, logout, flush,
-    linkState, linkSignIn, linkApprove, collect, matchNumber, sessionFor,
+    linkState, linkSignIn, linkApprove, collect, matchNumber, sessionFor, challengeUser,
     setCookie, clearCookie, readCookie,
     setTryCookie, clearTryCookie, readTryCookie,
     cookieValue, clearedCookie,

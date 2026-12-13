@@ -863,6 +863,9 @@ export function createApp(options = {}) {
         if (r.rows || r.recordings || r.orphans) upkeepLog({ evt: 'calls.retention', rows: r.rows, recordings: r.recordings, orphans: r.orphans });
         return r;
       });
+      // Sign-in leftovers (2026-12-13 easy-staff-sign-in design §7, §9): spent alert links, OAuth states, QR rows,
+      // and sign-in history past 90 days. Counts are not logged; a failure is one maintenance_failed line.
+      step('signin', () => dashboard.signin?.prune?.());
       const counts = {
         excludedOut,
         purgedChats: retention?.leads ?? null,

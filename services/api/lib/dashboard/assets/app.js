@@ -349,7 +349,10 @@
         });
         var j = saved.ok ? await saved.json() : null;
         if (j && j.ok === true) {
-          location.assign('/dashboard/integrations?ok=passkey_added');
+          // Back to the page the button is on: My devices (data-pk-back="account"), else Setup.
+          var back = btn && typeof btn.getAttribute === 'function' && btn.getAttribute('data-pk-back') === 'account'
+            ? '/dashboard/account' : '/dashboard/integrations';
+          location.assign(back + '?ok=passkey_added');
           return;
         }
         throw new Error('refused');

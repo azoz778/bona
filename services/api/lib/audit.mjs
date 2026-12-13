@@ -16,6 +16,8 @@ import { newId } from './db.mjs';
 
 export const AUDIT_ACTIONS = [
   'login', 'logout', 'code_request', 'link_signin', 'link_approve', 'passkey_add', 'passkey_remove',
+  // Easy staff sign-in (2026-12-13 easy-staff-sign-in design §4-§9): ids, providers and counts only, never an email.
+  'identity_link', 'identity_remove', 'oauth_unknown', 'qr_approve', 'alert_signout', 'session_signout', 'signin_emails',
   'team_add', 'team_deactivate', 'team_reactivate', 'team_role',
   'never_add', 'never_remove', 'setting', 'stop_all', 'limit',
   'stage', 'note', 'lead_task',
