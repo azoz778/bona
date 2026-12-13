@@ -87,8 +87,10 @@
         img.hidden = false;
       }
       panel.hidden = false;
-      // A little before the server's two minutes, so the phone never scans a code that has just gone.
-      due = Date.now() + (typeof j.ttl === 'number' && j.ttl > 10000 ? j.ttl : 120000) - 5000;
+      // 7 s before the server's two minutes. The server takes an approval until 10 s before the end (qr-login.mjs
+      // QR_LAST_MS); this page polls every 2 s, so it still collects one made just before that, and only the last 3 s of
+      // a code show the phone the expired page. Renewing earlier would leave a late approval with nobody to collect it.
+      due = Date.now() + (typeof j.ttl === 'number' && j.ttl > 30000 ? j.ttl : 120000) - 7000;
     };
     const loop = async () => {
       if (Date.now() > stopAt) {

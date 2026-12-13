@@ -57,8 +57,11 @@ test('G4-2 start: the state cookie (Lax, its own path, 10 minutes) and a redirec
     assert.match(q.get('nonce'), /^[A-Za-z0-9_-]{43}$/);
     const zoho = new URL((await h.get('/dashboard/login/oauth/zoho/start')).headers.get('location'));
     assert.equal(zoho.searchParams.has('prompt'), false);
+    assert.equal(zoho.searchParams.get('scope'), 'openid,email,profile', 'Zoho separates scopes with commas');
+    assert.match(zoho.search, /scope=openid%2Cemail%2Cprofile(&|$)/);
     const ms = new URL((await h.get('/dashboard/login/oauth/microsoft/start')).headers.get('location'));
     assert.equal(ms.searchParams.get('prompt'), 'select_account');
+    assert.equal(ms.searchParams.get('scope'), 'openid email profile');
     assert.equal((await h.postForm('/dashboard/login/oauth/google/start', { _dash: '1' })).status, 405);
   });
 });
@@ -219,5 +222,26 @@ test('G4-10 connect: a sign-out while Zoho\'s userinfo is awaited means no link'
     assert.equal(cb.status, 403);
     assert.equal(accountsOf(h).identitiesOf(h.staff.user_id).length, 0);
     assert.equal(h.auditRows('identity_link').length, 0);
+  });
+});
+
+test('G4-11 an owner-typed email links a Google account by itself only where Google is authoritative (@gmail.com, or Workspace hd); otherwise the person connects it from My devices', async () => {
+  await withSignin(async (h) => {
+    accountsOf(h).setEmails(h.staff.user_id, ['sara@office.example']);
+    const outside = await h.oauthRound('google', { claims: { email: 'sara@office.example' } });
+    assert.equal(outside.cb.status, 403, 'a Google account on an outside mailbox: not linked by the email');
+    assert.equal(accountsOf(h).identitiesOf(h.staff.user_id).length, 0);
+    assert.equal(h.sessionRows(h.staff.user_id).length, 0);
+    const other = await h.oauthRound('google', { claims: { email: 'sara@office.example', hd: 'other.example', sub: 'g-other' } });
+    assert.equal(other.cb.status, 403);
+    const workspace = await h.oauthRound('google', { claims: { email: 'sara@office.example', hd: 'office.example', sub: 'g-ws' } });
+    assert.equal(workspace.cb.headers.get('location'), '/dashboard', 'Workspace for that domain: linked and in');
+    assert.deepEqual(h.auditRows('identity_link').map((r) => r.meta), [{ provider: 'google', via: 'owner_email' }]);
+    // The outside-mailbox account, connected by Sara herself, then signs her in.
+    const { session } = await h.login(STAFF_PHONE, { dev: devValue('a') });
+    const own = await h.oauthRound('google', { cookies: [session], startQuery: '?mode=link', claims: { email: 'sara@office.example' } });
+    assert.equal(own.cb.headers.get('location'), '/dashboard/account?ok=connected_google');
+    const again = await h.oauthRound('google', { claims: { email: 'sara@office.example' } });
+    assert.equal(again.cb.headers.get('location'), '/dashboard');
   });
 });

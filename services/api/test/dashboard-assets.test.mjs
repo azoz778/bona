@@ -10,6 +10,9 @@ import vm from 'node:vm';
 import { ASSETS } from '../lib/dashboard/assets.mjs';
 import { PAGE_CSP, PAGE_SECURITY_HEADERS, SECURITY_HEADERS } from '../lib/dashboard/routes.mjs';
 import { layout } from '../lib/dashboard/render.mjs';
+import { openDb } from '../lib/db.mjs';
+import { createTeam } from '../lib/team.mjs';
+import { createQrLogins, QR_TTL_MS } from '../lib/dashboard/qr-login.mjs';
 
 const PATHS = ['/dashboard/sw.js', '/dashboard/app.js', '/dashboard/login.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/apple-touch-icon.png'];
 
@@ -1001,14 +1004,99 @@ test('login.js QR: a new QR before two minutes are up and after "expired"; only 
   await r.next(); // a new QR again
   assert.equal(r.img.src, `${QR_IMG}Mg==`);
   await r.next(); // wait
-  r.tick(115_000);
-  await r.next(); // 5 s before the two minutes: a fresh QR
+  r.tick(113_000);
+  await r.next(); // 7 s before the two minutes: a fresh QR
   assert.equal(r.img.src, `${QR_IMG}Mw==`);
   assert.deepEqual(r.calls.fetch.map((f) => f.url.split('/').pop()), ['new', 'wait', 'new', 'new', 'wait', 'new']);
   r.tick(60 * 60_000);
   await r.next();
   assert.equal(r.panel.hidden, true, 'after an hour the panel goes');
   assert.equal(r.calls.timers.length, 0);
+});
+
+test('login.js QR: renewed 7 s before the server\'s two minutes, not earlier', async () => {
+  const r = runQr({ answers: [
+    { body: { img: QR_IMG, ttl: 120000 } },
+    { body: { state: 'waiting' } },
+    { body: { img: `${QR_IMG}Mg==`, ttl: 120000 } },
+  ] });
+  await r.settle();
+  r.tick(112_999);
+  await r.next(); // 7 s + 1 ms left: still this QR, a poll
+  assert.equal(r.img.src, QR_IMG);
+  r.tick(1);
+  await r.next(); // exactly 7 s left: a fresh QR
+  assert.equal(r.img.src, `${QR_IMG}Mg==`);
+  assert.deepEqual(r.calls.fetch.map((f) => f.url.split('/').pop()), ['new', 'wait', 'new']);
+});
+
+/**
+ * login.js's QR loop against the real qr-login store, on one clock: the PC asks for QRs and polls every 2 s (each request
+ * `lat` ms); the phone taps Approve on the first QR at `approveAt` ms. 'in' when the PC signs in, 'refused' when the
+ * server said no (the phone sees the expired page), 'orphaned' when the phone was told Approved and the PC never got in.
+ */
+async function qrRound(approveAt, { lat = 200 } = {}) {
+  let clock = 1_790_500_000_000;
+  const t0 = clock;
+  const db = openDb(':memory:');
+  const team = createTeam(db, { now: () => clock });
+  const owner = team.ensureOwner({ phone: '966593296933', name: 'O' });
+  const qr = createQrLogins({ db, team, now: () => clock });
+  const timers = [];
+  const assigned = [];
+  let poll = null;
+  let first = null;
+  let approved = null;
+  const at = t0 + approveAt;
+  vm.runInNewContext(LOGIN_SRC(), {
+    document: { querySelector: (q) => ({ '[data-qr]': { hidden: true, querySelector: () => ({ src: '', hidden: true }) } })[q] ?? null },
+    window: { matchMedia: () => ({ matches: true }) },
+    Date: { now: () => clock },
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    fetch: async (url) => {
+      clock += lat / 2;
+      let body;
+      if (url === '/dashboard/login/qr/new') {
+        const c = qr.create({ label: 'PC' });
+        first ??= c;
+        poll = c.poll;
+        body = { img: 'data:image/svg+xml;base64,PHN2Zy8+', ttl: QR_TTL_MS };
+      } else {
+        const got = qr.collect(poll);
+        body = got.state === 'in' ? { state: 'in', next: '/dashboard' } : { state: got.state };
+      }
+      clock += lat / 2;
+      return { ok: true, json: async () => body };
+    },
+    location: { assign: (u) => assigned.push(u) },
+  }, { filename: 'login.js' });
+  const settle = () => new Promise((resolve) => setImmediate(resolve));
+  await settle();
+  while (timers.length && !assigned.length && clock < t0 + 200_000) {
+    const t = timers.shift();
+    const next = clock + t.ms;
+    // The phone's tap falls in this 2 s wait: approve then.
+    if (approved === null && at < next) { clock = Math.max(clock, at); approved = qr.approve(first.token, owner); }
+    clock = next;
+    await t.fn();
+    await settle();
+  }
+  db.close();
+  if (approved === false) return 'refused';
+  return assigned.length ? 'in' : 'orphaned';
+}
+
+test('login.js + the QR store: an approval up to the server\'s cut-off (10 s before the end) is always collected; later ones are refused; none is orphaned', async () => {
+  assert.equal(await qrRound(109_000), 'in', 'approved at 109 s: the PC still polls this QR and signs in');
+  assert.equal(await qrRound(109_999), 'in');
+  assert.equal(await qrRound(60_000), 'in');
+  for (let ms = 100_000; ms <= 113_000; ms += 250) {
+    const out = await qrRound(ms);
+    assert.notEqual(out, 'orphaned', `approve at ${ms / 1000} s`);
+    // The QR is made ~0.1 s after the start (request time), so its cut-off is ~110.1 s.
+    if (ms <= 109_750) assert.equal(out, 'in', `approve at ${ms / 1000} s`);
+    if (ms >= 110_250) assert.equal(out, 'refused', `approve at ${ms / 1000} s`);
+  }
 });
 
 test('app.js: Face ID added from My devices goes back to My devices (data-pk-back="account"); anything else to Setup', async () => {

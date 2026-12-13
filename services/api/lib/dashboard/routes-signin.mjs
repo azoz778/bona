@@ -330,7 +330,8 @@ export function createSigninRoutes({
       }
       user = u;
     } else {
-      const email = await oidc.verifiedEmail(provider, claims, accessToken);
+      // Google only where it is authoritative for the address (oidc.mjs matchableEmail).
+      const email = await oidc.matchableEmail(provider, claims, accessToken);
       const match = email ? accounts.userByEmail(email) : null;
       if (match) {
         const out = accounts.link({ ...key, userId: match.user_id, email });

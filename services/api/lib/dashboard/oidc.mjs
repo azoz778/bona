@@ -33,6 +33,7 @@ export const PROVIDERS = Object.freeze({
     jwksUrl: 'https://www.googleapis.com/oauth2/v3/certs',
     issuers: Object.freeze(['https://accounts.google.com', 'accounts.google.com']),
     algs: Object.freeze(['RS256']),
+    scope: 'openid email profile',
     prompt: 'select_account',
   }),
   zoho: Object.freeze({
@@ -47,6 +48,8 @@ export const PROVIDERS = Object.freeze({
     algs: Object.freeze(['RS256', 'RS384']),
     keyIdHeaders: Object.freeze(['kid', 'key_id']),
     nonceOptional: true,
+    // Zoho's docs: several scopes are separated by commas (Google and Microsoft use spaces, as OAuth says).
+    scope: 'openid,email,profile',
     prompt: null,
   }),
   microsoft: Object.freeze({
@@ -57,6 +60,7 @@ export const PROVIDERS = Object.freeze({
     jwksUrl: 'https://login.microsoftonline.com/common/discovery/v2.0/keys',
     issuers: null,
     algs: Object.freeze(['RS256']),
+    scope: 'openid email profile',
     prompt: 'select_account',
   }),
 });
@@ -163,7 +167,7 @@ export function createOidc({ db, providers = {}, publicApi, fetchImpl = globalTh
       client_id: p.clientId,
       redirect_uri: redirectUri(publicApi, p.name),
       response_type: 'code',
-      scope: 'openid email profile',
+      scope: p.scope,
       state,
       nonce,
       code_challenge: crypto.createHash('sha256').update(verifier).digest('base64url'),
@@ -211,7 +215,10 @@ export function createOidc({ db, providers = {}, publicApi, fetchImpl = globalTh
 
   /* -------------------- the keys -------------------- */
 
-  /** provider → { keys: Map<kid, KeyObject>, fetchedAt } */
+  /**
+   * provider → { keys: Map<kid, { key, alg, issuer }>, fetchedAt }. `issuer`: Microsoft's JWKS may tie a key to one
+   * issuer (with `{tenantid}` in it); such a key only checks tokens of that issuer.
+   */
   const jwks = new Map();
 
   async function fetchKeys(p) {
@@ -224,7 +231,7 @@ export function createOidc({ db, providers = {}, publicApi, fetchImpl = globalTh
       try {
         const key = crypto.createPublicKey({ key: { kty: 'RSA', n: k.n, e: k.e }, format: 'jwk' });
         if ((key.asymmetricKeyDetails?.modulusLength ?? 0) < 2048) continue;
-        keys.set(k.kid, { key, alg: k.alg ?? null });
+        keys.set(k.kid, { key, alg: k.alg ?? null, issuer: typeof k.issuer === 'string' && k.issuer ? k.issuer : null });
       } catch { /* a key that does not load is not used */ }
     }
     return keys;
@@ -273,7 +280,7 @@ export function createOidc({ db, providers = {}, publicApi, fetchImpl = globalTh
     // The key id: `kid`; for Zoho, `key_id` when there is no `kid`.
     const kid = (p.keyIdHeaders ?? ['kid']).map((h) => header[h]).find((v) => typeof v === 'string' && v);
     if (!kid) throw new OidcError('kid');
-    const { key, alg: keyAlg } = await keyFor(p, kid);
+    const { key, alg: keyAlg, issuer: keyIssuer } = await keyFor(p, kid);
     // A key that names its algorithm signs only with that one.
     if (keyAlg !== null && keyAlg !== header.alg) throw new OidcError('alg');
     let good = false;
@@ -284,6 +291,8 @@ export function createOidc({ db, providers = {}, publicApi, fetchImpl = globalTh
     }
     if (!good) throw new OidcError('signature');
     if (!checkIssuer(p, claims)) throw new OidcError('iss');
+    // Microsoft's multi-tenant rule: a key that names its issuer signs only for that issuer, {tenantid} = the token's tid.
+    if (p.name === 'microsoft' && keyIssuer !== null && keyIssuer.replace('{tenantid}', claims.tid) !== claims.iss) throw new OidcError('iss');
     const aud = claims.aud;
     const audOk = typeof aud === 'string' ? aud === p.clientId
       : Array.isArray(aud) && aud.length > 0 && aud.every((a) => a === p.clientId);
@@ -345,5 +354,20 @@ export function createOidc({ db, providers = {}, publicApi, fetchImpl = globalTh
     }
   }
 
-  return { configured, begin, consume, exchange, verifyIdToken, verifiedEmail, prune };
+  /**
+   * The email an owner-typed sign-in email may be matched with, to link the account by itself (design §4.2 step 3):
+   * the verified email, and for Google only where Google is authoritative for the address: an @gmail.com address, or a
+   * Workspace account whose `hd` is the address's domain. Any other Google account (made on an outside mailbox) may
+   * show past ownership only, so a reused mailbox could let its former holder in: that person connects the account
+   * themselves from My devices. Zoho and Microsoft (`xms_edov`) as verifiedEmail.
+   */
+  async function matchableEmail(provider, claims, accessToken = null) {
+    const email = await verifiedEmail(provider, claims, accessToken);
+    if (!email || provider !== 'google') return email;
+    const domain = email.slice(email.lastIndexOf('@') + 1);
+    if (domain === 'gmail.com') return email;
+    return typeof claims.hd === 'string' && claims.hd.toLowerCase() === domain ? email : null;
+  }
+
+  return { configured, begin, consume, exchange, verifyIdToken, verifiedEmail, matchableEmail, prune };
 }

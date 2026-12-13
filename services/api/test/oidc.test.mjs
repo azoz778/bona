@@ -109,6 +109,8 @@ test('O4-3 begin: the redirect asks for a code with state, nonce and an S256 cha
   assert.equal(crypto.createHash('sha256').update(row.verifier).digest('base64url'), q.get('code_challenge'));
   assert.deepEqual([row.provider, row.mode, row.user_id, row.return_path, row.expires, row.used], ['google', 'signin', null, '/dashboard/leads', NOW + 600_000, 0]);
   assert.equal(new URL(h.oidc.begin({ provider: 'zoho', mode: 'signin' }).url).searchParams.has('prompt'), false, 'Zoho has no account picker prompt');
+  assert.equal(new URL(h.oidc.begin({ provider: 'zoho', mode: 'signin' }).url).searchParams.get('scope'), 'openid,email,profile', 'Zoho: commas, as its docs say');
+  assert.equal(new URL(h.oidc.begin({ provider: 'microsoft', mode: 'signin' }).url).searchParams.get('scope'), 'openid email profile');
   assert.equal(new URL(h.oidc.begin({ provider: 'microsoft', mode: 'signin' }).url).searchParams.get('prompt'), 'select_account');
   assert.throws(() => h.oidc.begin({ provider: 'apple', mode: 'signin' }), OidcError);
   assert.throws(() => h.oidc.begin({ provider: 'google', mode: 'admin' }), OidcError);
@@ -331,5 +333,40 @@ test('O4-18 nonce: Zoho checks one it sends and accepts none; Google and Microso
   assert.equal(await codeOf(h.round('zoho', { claims: { nonce: '' } })), 'nonce', 'an empty nonce is a nonce, and wrong');
   assert.equal(await codeOf(h.round('google', { claims: { nonce: undefined } })), 'nonce');
   assert.equal(await codeOf(h.round('microsoft', { claims: { nonce: undefined } })), 'nonce');
+  h.db.close();
+});
+
+test('O4-19 the email an owner-typed sign-in email may match: Google only for @gmail.com or a Workspace hd equal to the domain; Zoho and Microsoft as verified', async () => {
+  const h = harness();
+  const m = async (provider, claims) => { const r = await h.round(provider, { claims }); return h.oidc.matchableEmail(provider, r.claims, r.accessToken); };
+  assert.equal(await m('google', { email: 'Sara@Gmail.com' }), 'sara@gmail.com');
+  assert.equal(await m('google', { email: 'sara@office.example' }), null, 'a Google account on an outside mailbox');
+  assert.equal(await m('google', { email: 'sara@office.example', hd: 'office.example' }), 'sara@office.example', 'Workspace for that domain');
+  assert.equal(await m('google', { email: 'sara@office.example', hd: 'Office.Example' }), 'sara@office.example');
+  assert.equal(await m('google', { email: 'sara@office.example', hd: 'other.example' }), null, 'another Workspace');
+  assert.equal(await m('google', { email: 'sara@office.example', hd: ' office.example' }), null, 'hd exactly the domain (case aside)');
+  assert.equal(await m('google', { email: 'sara@gmail.com.evil.example' }), null);
+  assert.equal(await m('google', { email: 'sara@gmail.com', email_verified: false }), null, 'still verified first');
+  // verifiedEmail itself (what My devices shows) is unchanged.
+  const r = await h.round('google', { claims: { email: 'sara@office.example' } });
+  assert.equal(await h.oidc.verifiedEmail('google', r.claims, r.accessToken), 'sara@office.example');
+  assert.equal(await m('zoho', { email: 'sara@office.example' }), 'sara@office.example');
+  assert.equal(await m('microsoft', { email: 'sara@office.example' }), 'sara@office.example');
+  assert.equal(await m('microsoft', { email: 'sara@office.example', xms_edov: false }), null);
+  h.db.close();
+});
+
+test('O4-20 Microsoft: a JWKS key that names its issuer checks only tokens of that issuer ({tenantid} = the token\'s tid); a key without one any tenant', async () => {
+  const h = harness();
+  const otherTid = '72f988bf-86f1-41af-91ab-2d7cd011db47';
+  const issOf = (tid) => `https://login.microsoftonline.com/${tid}/v2.0`;
+  h.fake.keyMeta('k1', { issuer: 'https://login.microsoftonline.com/{tenantid}/v2.0' });
+  h.fake.keyMeta('k2', { issuer: issOf(MS_PERSONAL_TID) });
+  assert.equal((await h.round('microsoft')).claims.tid, MS_PERSONAL_TID, 'the {tenantid} template, any tenant');
+  assert.equal((await h.round('microsoft', { claims: { tid: otherTid, iss: issOf(otherTid) } })).claims.tid, otherTid);
+  assert.equal((await h.round('microsoft', { tamper: { kid: 'k2', signWith: 'k2' } })).claims.tid, MS_PERSONAL_TID, 'its own tenant');
+  assert.equal(await codeOf(h.round('microsoft', { tamper: { kid: 'k2', signWith: 'k2' }, claims: { tid: otherTid, iss: issOf(otherTid) } })), 'iss', 'a tenant key, another tenant\'s token');
+  // Google keys are not checked this way.
+  assert.equal((await h.round('google', { tamper: { kid: 'k2', signWith: 'k2' } })).claims.sub, 'google-sub-1');
   h.db.close();
 });
