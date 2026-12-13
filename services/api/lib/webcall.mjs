@@ -200,7 +200,7 @@ export function offerOk(sdp) {
  *   call already running ends at its own limit (at most 5 minutes).
  */
 export function createWebCalls({
-  cfg, key, fetchImpl, WebSocketImpl, tools, store, minutes, instructions, dataDir,
+  cfg, key, fetchImpl, WebSocketImpl, tools, store, minutes, instructions, dataDir, onRecord = null,
   now = () => Date.now(), setTimer = setTimeout, clearTimer = clearTimeout, log = () => {}, switchedOn = () => true,
 }) {
   const maxS = cfg.webCallMaxS ?? 300;
@@ -564,18 +564,34 @@ export function createWebCalls({
     const seconds = Math.max(0, Math.round((now() - call.startedAt) / 1000));
     try { store.endCall(callId); } catch { /* the record still goes */ }
     minutes.settle(callId, seconds);
-    const leadCaptured = store.getCall(callId)?.leadCaptured === true;
+    const stored = store.getCall(callId);
+    const leadCaptured = stored?.leadCaptured === true;
+    const leadId = typeof stored?.leadId === 'string' ? stored.leadId : null;
+    const shown = (Array.isArray(stored?.cards) ? stored.cards : []).map((c) => String(c?.id ?? '')).filter(Boolean);
     const usd = priceTokens(model, call.tokens);
     try {
+      // leadId + shown (review r2, Codex C1): the Calls page's backfill reads them from here too.
       appendJsonl(dataDir, 'calls.jsonl', {
         ts: new Date(now()).toISOString(), callId, engine: 'webcall', locale: call.locale, page: call.page, seconds,
-        endedBy: why, leadCaptured, usd, transcript: call.transcript.join('\n').slice(0, TRANSCRIPT_MAX_CHARS),
+        endedBy: why, leadCaptured, leadId, shown, usd, transcript: call.transcript.join('\n').slice(0, TRANSCRIPT_MAX_CHARS),
       });
     } catch (err) {
       say({ level: 'error', evt: 'webcall.record_failed', callId, error: short(err?.code ?? err?.name) });
     }
     say({ evt: 'webcall.end', callId, seconds, endedBy: why, usd, lead: leadCaptured });
-    await hangUp(callId, call.key);
+    // The hang-up at OpenAI starts first (billing, Codex r1 C10); the Calls page's row (index.mjs: lib/calls.mjs
+    // addWeb, text only) is written while it is on its way, so a shutdown that stops waiting for a slow hang-up still
+    // has the row before db.close() (review r2: Codex C2, Claude C1). Its failure is only a log line.
+    const hung = hangUp(callId, call.key);
+    try {
+      onRecord?.({
+        callId, startedAt: call.startedAt, seconds, locale: call.locale, page: call.page, endedBy: why,
+        leadId, leadCaptured, shown, transcript: call.transcript.join('\n'),
+      });
+    } catch (err) {
+      say({ level: 'error', evt: 'webcall.calls_row_failed', callId, error: short(err?.code ?? err?.name) });
+    }
+    await hung;
     try { call.ws?.close(); } catch { /* already closed */ }
     return true;
   }

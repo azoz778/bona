@@ -45,6 +45,10 @@ import { tiktokAccountsPage, tiktokContinuePage, validateTiktokDraft } from './r
 import { teamPage, controlWarnings, stopAllPage, confirmSwitchPage, SWITCH_ROWS, BIG_SWITCHES } from './render-team.mjs';
 import { inboxPage, unsurePage, threadPage, INBOX_OK } from './render-inbox.mjs';
 import { ASSETS } from './assets.mjs';
+import { callsPage, callDetailPage, leadCallsPanel, CALLS_PAGE } from './render-calls.mjs';
+import { SHOWS as CALL_SHOWS } from '../calls.mjs';
+import { propertyPath } from '../inventory.mjs';
+import fs from 'node:fs';
 import { TeamError, isExcludedLead, STOP_ALL_KEYS } from '../team.mjs';
 import { effectiveStops } from '../spend-limits.mjs';
 import { createOrMergeLead } from '../leads.mjs';
@@ -81,9 +85,10 @@ export const SECURITY_HEADERS = {
  * manifest. Still no inline script: a lead's name that slipped past an escape cannot run.
  * JSON answers and redirects keep SECURITY_HEADERS' `default-src 'none'`.
  * `'self'` trusts every same-origin GET, so every route that answers a body must keep
- * `X-Content-Type-Options: nosniff`.
+ * `X-Content-Type-Options: nosniff`. `media-src 'self'` (13 Dec 2026): the Calls page plays a call's recording from
+ * its own signed-in route, /dashboard/calls/<id>/audio.
  */
-export const PAGE_CSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'";
+export const PAGE_CSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; form-action 'self'";
 export const PAGE_SECURITY_HEADERS = { ...SECURITY_HEADERS, 'Content-Security-Policy': PAGE_CSP };
 /**
  * The service worker's own CSP: it loads nothing but the notification icon, and makes one
@@ -356,6 +361,7 @@ export function createDashboardRoutes({
   inbox = null, sender = null, backfill = null, alerts = null, ownerTest = null,
   onSettingChanged = () => {}, hooks = {}, ops = () => ({}),
   auth = null, stats = null, tiktokAccounts = null, passkeys = null, log = () => {}, now = () => Date.now(),
+  calls = null,
 } = {}) {
   const statistics = stats ?? createStats({ db, now });
   const accounts = tiktokAccounts ?? createTiktokAccounts({ cfg, now });
@@ -1142,11 +1148,106 @@ export function createDashboardRoutes({
       tasks: tasksForLead(db, leadId),
       notifications: enquiryNotifications(db, leadId),
       chatHidden: viaHidden(lead),
+      callsHtml: calls ? leadCallsPanel(calls.forLead(lead)) : '',
       saved: saved === 'stage' || saved === 'note' || saved === 'task' ? saved : null,
       error: knownError(error),
       now: now(),
       me,
     }));
+  }
+
+  /* -------------------- calls (2026-12-13 plan: every team member reads and listens; the owner deletes) -------------------- */
+
+  /** The lead a call shows, as `me` may see it: the website call's own lead, else the lead with the caller's number. */
+  function leadOfCall(me, call) {
+    const lead = call.lead_id ? db.getLead(call.lead_id) : call.caller_e164 ? db.getLeadByPhone(call.caller_e164) : null;
+    return lead ? leadFor(me, lead.lead_id) : null;
+  }
+
+  function callsList({ res, url, me }) {
+    if (!calls) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'There is no such page.', me }));
+    const asked = url.searchParams.get('show');
+    const show = CALL_SHOWS.includes(asked) ? asked : 'all';
+    const total = calls.count(show);
+    const pages = Math.max(1, Math.ceil(total / CALLS_PAGE));
+    const page = Math.min(pages, Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1));
+    const rows = calls.list({ show, limit: CALLS_PAGE, offset: (page - 1) * CALLS_PAGE }).map((call) => ({ call, lead: leadOfCall(me, call) }));
+    return sendHtml(res, 200, callsPage({ rows, show, page, total, me, ok: url.searchParams.get('ok') === 'deleted' ? 'deleted' : null }));
+  }
+
+  /** The homes a call asked about (else the ones it found), with their public page when the listing is still on the site. */
+  function homesOf(call) {
+    const d = call.details ?? {};
+    const l = call.listings ?? {};
+    let wanted = [...new Set([...(l.shown ?? []), ...(d.listing_ids ?? [])])];
+    if (!wanted.length) wanted = [...new Set(l.found ?? [])];
+    return wanted.slice(0, 20).map((id) => {
+      let listing = null;
+      try { listing = inventory?.find?.(id) ?? null; } catch { listing = null; }
+      const found = listing && String(listing.id ?? '').toUpperCase() === id ? listing : null;
+      const site = String(cfg.siteUrl ?? '').replace(/\/+$/, '');
+      return {
+        id, title: found?.title?.en ?? found?.title?.ar ?? null,
+        url: found?.slug && site ? `${site}${propertyPath(found.slug, 'en')}` : null,
+      };
+    });
+  }
+
+  function callDetail({ res, url, me }, callId) {
+    const call = calls?.get(callId) ?? null;
+    if (!call) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'No call with that id.', me }));
+    return sendHtml(res, 200, callDetailPage({
+      call, lead: leadOfCall(me, call), homes: homesOf(call), me, error: url.searchParams.get('error') ? 'failed' : null,
+    }));
+  }
+
+  /**
+   * A call's recording, to a signed-in member only (the dispatcher answers 401 before this). Byte ranges are served
+   * (Safari on an iPhone plays nothing without them); never cached, never sniffed.
+   */
+  function callAudio({ req, res }, callId) {
+    const found = calls?.audioFile(callId) ?? null;
+    if (!found) return sendJson(res, 404, { error: 'not_found' });
+    const size = found.bytes;
+    const headers = { ...SECURITY_HEADERS, 'Content-Type': 'audio/mpeg', 'Accept-Ranges': 'bytes', 'Cache-Control': 'private, no-store', 'Content-Disposition': 'inline' };
+    let start = 0;
+    let end = size - 1;
+    let status = 200;
+    const range = req.headers.range;
+    if (typeof range === 'string') {
+      const m = /^bytes=(\d{0,15})-(\d{0,15})$/.exec(range.trim());
+      if (m && (m[1] !== '' || m[2] !== '')) {
+        if (m[1] === '') start = Math.max(0, size - Number(m[2]));
+        else { start = Number(m[1]); end = m[2] === '' ? size - 1 : Math.min(Number(m[2]), size - 1); }
+      }
+      if (!m || (m[1] === '' && m[2] === '') || (m[1] === '' && Number(m[2]) === 0) || start > end || start >= size) {
+        res.writeHead(416, { ...SECURITY_HEADERS, 'Content-Range': `bytes */${size}`, 'Content-Length': 0 });
+        return res.end();
+      }
+      status = 206;
+      headers['Content-Range'] = `bytes ${start}-${end}/${size}`;
+    }
+    headers['Content-Length'] = end - start + 1;
+    if (start === 0) log({ evt: 'dash.call_audio', callId });
+    res.writeHead(status, headers);
+    if (req.method === 'HEAD') return res.end();
+    return new Promise((resolve) => {
+      const stream = fs.createReadStream(found.file, { start, end });
+      stream.on('error', () => { res.destroy(); resolve(); });
+      res.on('close', () => { stream.destroy(); resolve(); });
+      stream.pipe(res);
+    });
+  }
+
+  /** The owner's delete of a call, or of every call from that person (a deletion request). */
+  function callDelete({ res, fields, form, me }, callId) {
+    if (!calls) return sendJson(res, 404, { error: 'not_found' });
+    const scope = fields.scope === 'caller' ? 'caller' : 'call';
+    const back = `/dashboard/calls/${encodeURIComponent(callId)}`;
+    const out = calls.remove(callId, { scope });
+    if (!out.ok) return answer(res, { form, back: `${back}?error=failed`, status: out.status ?? 400, payload: { error: out.error } });
+    audit?.record({ userId: me.user_id, action: 'call_delete', target: callId, meta: { scope, calls: out.calls, recordings: out.recordings } });
+    return answer(res, { form, back: '/dashboard/calls?ok=deleted', status: 200, payload: { ok: true, calls: out.calls, recordings: out.recordings } });
   }
 
   const listings = ({ res, me }) => sendHtml(res, 200, listingsPage({ rows: listingRows(), me }));
@@ -2447,6 +2548,11 @@ export function createDashboardRoutes({
   /* -------------------- dispatch -------------------- */
 
   const LEAD_PATH = /^\/dashboard\/leads\/([A-Za-z0-9_-]{1,64})$/;
+  const CALL_PATH = /^\/dashboard\/calls\/([A-Za-z0-9_-]{1,140})$/;
+  /** A phone call's recording (only phone calls have one; a missed ring's id never does). */
+  const CALL_AUDIO_PATH = /^\/dashboard\/calls\/(bona-\d{8}-\d{6}-[0-9a-f]{6})\/audio$/;
+  /** The owner's delete of a call (a deletion request). */
+  const ADMIN_CALL = /^\/v1\/admin\/calls\/([A-Za-z0-9_-]{1,140})\/delete$/;
   const INBOX_PATH = /^\/dashboard\/inbox\/([A-Za-z0-9_-]{1,64})$/;
   /** The Team page and its four tabs (2026-12-13 spec §1.1); /dashboard/team alone is the Switches tab. */
   const TEAM_TAB_PATH = /^\/dashboard\/team(?:\/(people|switches|money|stats))?$/;
@@ -2519,6 +2625,13 @@ export function createDashboardRoutes({
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' });
       return pushLatest({ res, me: user });
     }
+    // A call's recording: signed out is a plain 401 with no bytes (an <audio> element cannot follow a login page).
+    const callAudioMatch = CALL_AUDIO_PATH.exec(p);
+    if (callAudioMatch) {
+      if (!user) return sendJson(res, 401, { error: 'unauthorised' });
+      if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
+      return callAudio({ req, res }, callAudioMatch[1]);
+    }
     // A deep link to a lead or a chat (a note's lead link) keeps where it was going (DESIGN §3.3).
     if (!user) return toLogin(res, withNext('', loginNext(p)));
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -2534,6 +2647,9 @@ export function createDashboardRoutes({
     if (p === '/dashboard/leads') return leads({ res, url, me });
     const leadMatch = LEAD_PATH.exec(p);
     if (leadMatch) return leadDetail({ res, url, me }, leadMatch[1]);
+    if (p === '/dashboard/calls') return callsList({ res, url, me });
+    const callMatch = CALL_PATH.exec(p);
+    if (callMatch) return callDetail({ res, url, me }, callMatch[1]);
     if (p === '/dashboard/listings') return listings({ res, me });
     if (p === '/dashboard/spend') return spend({ res, url, me });
     if (p === '/dashboard/integrations') return integrations({ res, url, me });
@@ -2582,10 +2698,11 @@ export function createDashboardRoutes({
     const teamMatch = ADMIN_TEAM.exec(p);
     const inboxMatch = ADMIN_INBOX.exec(p);
     const candMatch = ADMIN_CANDIDATE.exec(p);
-    const ownerWrite = Boolean((leadMatch && leadMatch[2] === 'task') || teamMatch || tiktokMatch || candMatch || OWNER_WRITES.has(p) || (inboxMatch && OWNER_INBOX_WRITES.has(inboxMatch[2])));
+    const callDelMatch = ADMIN_CALL.exec(p);
+    const ownerWrite = Boolean((leadMatch && leadMatch[2] === 'task') || teamMatch || tiktokMatch || candMatch || callDelMatch || OWNER_WRITES.has(p) || (inboxMatch && OWNER_INBOX_WRITES.has(inboxMatch[2])));
     const writes = (leadMatch && leadMatch[2]) || (p === '/v1/admin/spend' ? 'spend' : null)
       || ((inboxMatch || candMatch || p === '/v1/admin/inbox/add') ? 'inbox' : null) || (PUSH_WRITES.has(p) ? 'push' : null)
-      || (PASSKEY_WRITES.has(p) ? 'passkey' : null) || (ownerWrite ? 'team' : null);
+      || (PASSKEY_WRITES.has(p) ? 'passkey' : null) || (callDelMatch ? 'calls' : null) || (ownerWrite ? 'team' : null);
     if (!writes) return sendJson(res, 404, { error: 'not_found' });
 
     const replyWrite = Boolean(inboxMatch && inboxMatch[2] === 'reply');
@@ -2608,7 +2725,7 @@ export function createDashboardRoutes({
     const me = currentUser(req);
     if (!me) return sendJson(res, 401, { error: 'unauthorised' });
     if (ownerWrite && me.role !== 'owner') {
-      const shown = teamMatch ? '/v1/admin/team/:id' : inboxMatch ? `/v1/admin/inbox/:id/${inboxMatch[2]}`
+      const shown = teamMatch ? '/v1/admin/team/:id' : callDelMatch ? '/v1/admin/calls/:id/delete' : inboxMatch ? `/v1/admin/inbox/:id/${inboxMatch[2]}`
         : candMatch ? `/v1/admin/inbox/candidates/:id/${candMatch[2]}` : p;
       log({ level: 'warn', evt: 'dash.owner_only', path: shown });
       return sendJson(res, 403, { error: 'owner_only' });
@@ -2618,6 +2735,7 @@ export function createDashboardRoutes({
     if (tiktokMatch) return tiktokWrite({ ...ctx, req, me: withUnread(me) }, tiktokMatch[1]);
     if (writes === 'push') return pushWrite({ ...ctx, req }, p);
     if (writes === 'passkey') return passkeyWrite({ ...ctx, req }, p);
+    if (writes === 'calls') return callDelete(ctx, callDelMatch[1]);
     if (writes === 'inbox') {
       // index.mjs always wires the inbox; routes built without it (older tests, tools) have none.
       if (!inbox) return sendJson(res, 404, { error: 'not_found' });

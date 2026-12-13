@@ -20,6 +20,8 @@ export const AUDIT_ACTIONS = [
   'never_add', 'never_remove', 'setting', 'stop_all', 'limit',
   'stage', 'note', 'lead_task',
   'reply_sent', 'inbox_move', 'inbox_out', 'inbox_add', 'handler', 'dana_chat',
+  // The owner's delete on the Calls page (2026-12-13): target the call id, meta the scope and counts, never a number.
+  'call_delete',
 ];
 
 export function createAudit(store, { now = () => Date.now(), log = () => {} } = {}) {

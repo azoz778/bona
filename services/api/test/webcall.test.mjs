@@ -47,7 +47,7 @@ function fakeSocketClass() {
 
 const flush = () => new Promise((resolve) => setImmediate(resolve));
 
-function harness({ cfg: over = {}, key = KEY, fetchPlan = null, toolsRun = null, instructions = (l) => `PROMPT-${l}`, switchedOn = () => true } = {}) {
+function harness({ cfg: over = {}, key = KEY, fetchPlan = null, toolsRun = null, instructions = (l) => `PROMPT-${l}`, switchedOn = () => true, onRecord = null } = {}) {
   const dataDir = path.join(ROOT, `d${++dirN}`);
   fs.mkdirSync(dataDir, { recursive: true });
   const clock = { t: Date.parse('2026-12-12T09:00:00Z') };
@@ -87,7 +87,7 @@ function harness({ cfg: over = {}, key = KEY, fetchPlan = null, toolsRun = null,
   const logs = [];
   const calls = createWebCalls({
     cfg, key: () => key, fetchImpl, WebSocketImpl: FakeWS, tools, store, minutes, instructions, dataDir, now,
-    setTimer, clearTimer, log: (e) => logs.push(e), switchedOn,
+    setTimer, clearTimer, log: (e) => logs.push(e), switchedOn, onRecord,
   });
   const records = () => {
     const file = path.join(dataDir, 'calls.jsonl');
@@ -640,7 +640,7 @@ test('the record: one calls.jsonl line, transcript lines masked (phones) and cli
   h.clock.t += 42_000;
   await h.calls.end('rtc_t1', 'visitor');
   const [rec] = h.records();
-  assert.deepEqual(Object.keys(rec).sort(), ['callId', 'endedBy', 'engine', 'leadCaptured', 'locale', 'page', 'seconds', 'transcript', 'ts', 'usd']);
+  assert.deepEqual(Object.keys(rec).sort(), ['callId', 'endedBy', 'engine', 'leadCaptured', 'leadId', 'locale', 'page', 'seconds', 'shown', 'transcript', 'ts', 'usd']);
   assert.equal(rec.engine, 'webcall');
   assert.equal(rec.callId, 'rtc_t1');
   assert.equal(rec.locale, 'en');
@@ -951,4 +951,53 @@ test('fix round (Codex 153 r1 C2, C3; Claude r1 C1, C5): standard and Najdi numb
   ok.sockets[0].emit('open');
   ok.fire(SIDEBAND_OPEN_MS);
   assert.equal(ok.calls.live(), 1);
+});
+
+test('the Calls page row (2026-12-13): each ended call is handed to onRecord once, with the lead it saved; a throw there still hangs up', async () => {
+  const rows = [];
+  const h = harness({ onRecord: (r) => rows.push(r) });
+  await startOne(h);
+  h.sockets[0].emit('open');
+  h.sockets[0].emit('conversation.item.input_audio_transcription.completed', { transcript: 'hello' });
+  h.store.markLead('rtc_t1', 'LEAD-20261213-abcd0001');
+  const started = h.clock.t;
+  h.clock.t += 30_000;
+  await h.calls.end('rtc_t1', 'visitor');
+  await h.calls.end('rtc_t1', 'visitor');
+  assert.equal(rows.length, 1);
+  assert.deepEqual(rows[0], {
+    callId: 'rtc_t1', startedAt: started, seconds: 30, locale: 'en', page: '/properties/', endedBy: 'visitor',
+    leadId: 'LEAD-20261213-abcd0001', leadCaptured: true, shown: [], transcript: 'Visitor: hello',
+  });
+  const bad = harness({ onRecord: () => { throw new Error('db gone'); } });
+  await startOne(bad);
+  assert.equal(await bad.calls.end('rtc_t1', 'visitor'), true);
+  assert.ok(bad.requests.some((r) => /\/hangup$/.test(r.url)), 'hung up at OpenAI all the same');
+  assert.ok(bad.logs.some((l) => l.evt === 'webcall.calls_row_failed'));
+});
+
+test('review r2 (Codex C1/C2): the Calls row is written while a slow hang-up is still on its way; calls.jsonl has leadId and shown', async () => {
+  const rows = [];
+  let release;
+  const slow = new Promise((resolve) => { release = resolve; });
+  const h = harness({
+    onRecord: (r) => rows.push(r),
+    fetchPlan: async (u) => {
+      if (u === OPENAI_CALLS_URL) return new Response(ANSWER, { status: 201, headers: { Location: '/v1/realtime/calls/rtc_t1' } });
+      if (/\/hangup$/.test(u)) { await slow; return new Response('', { status: 200 }); }
+      throw new Error(`no network in tests: ${u}`);
+    },
+  });
+  await startOne(h);
+  h.sockets[0].emit('open');
+  h.store.markLead('rtc_t1', 'LEAD-20261213-abcd0002');
+  const ending = h.calls.end('rtc_t1', 'shutdown');
+  await new Promise((r) => setImmediate(r));
+  assert.equal(rows.length, 1, 'the row is there before the hang-up answers');
+  assert.ok(h.requests.some((r) => /\/hangup$/.test(r.url)), 'the hang-up was sent first');
+  release();
+  assert.equal(await ending, true);
+  const line = JSON.parse(fs.readFileSync(path.join(h.dataDir, 'calls.jsonl'), 'utf8').trim().split('\n').at(-1));
+  assert.equal(line.leadId, 'LEAD-20261213-abcd0002');
+  assert.deepEqual(line.shown, []);
 });

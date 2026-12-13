@@ -175,10 +175,15 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
     return target;
   }
 
-  function markLead(externalId) {
+  /** The conversation saved a lead; `leadId` (when given) is kept so a website call's Calls row can name it. */
+  function markLead(externalId, leadId = null) {
     const sessionId = byExternal.get(externalId) ?? externalId;
     const entry = sessions.get(sessionId) ?? calls.get(externalId);
-    if (entry) { entry.leadCaptured = true; entry.touchedAt = now(); }
+    if (entry) {
+      entry.leadCaptured = true;
+      if (typeof leadId === 'string' && leadId) entry.leadId = leadId;
+      entry.touchedAt = now();
+    }
     return entry ?? null;
   }
 

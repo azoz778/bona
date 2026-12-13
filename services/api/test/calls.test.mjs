@@ -1,0 +1,624 @@
+/**
+ * The Calls page (docs/superpowers/plans/2026-12-13-bona-calls-page.md): the store, the PC's signed upload, the
+ * website call's row, the pages, who hears a recording, the owner's delete, retention and the one-time backfill.
+ * Every number here is made up (this repo is public).
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import http from 'node:http';
+import { DatabaseSync } from 'node:sqlite';
+import { openDb, migrate, SCHEMA_VERSION } from '../lib/db.mjs';
+import {
+  createCalls, parsePhoneRecord, verifyUpload, signUpload, webTurns, looksLikeMp3, AUDIO_KEEP_MS, CALL_KEEP_MS, OLD_AUDIO_KEEP_MS,
+} from '../lib/calls.mjs';
+import { createCallUpload } from '../lib/calls-upload.mjs';
+import { createDashboardRoutes } from '../lib/dashboard/routes.mjs';
+import { createTeam } from '../lib/team.mjs';
+import { createAudit } from '../lib/audit.mjs';
+import { createStore } from '../lib/store.mjs';
+import { webRows, backfill } from '../bin/calls-backfill.mjs';
+
+const SECRET = 's'.repeat(40);
+const OWNER_PHONE = '966500000009';
+const STAFF_PHONE = '966500000001';
+const CALLER = '+966500000077';
+const T0 = Date.parse('2026-12-13T15:20:51Z');
+const MP3 = Buffer.concat([Buffer.from([0xff, 0xfb, 0x90, 0x64]), Buffer.alloc(4000, 7)]);
+
+const tmpDir = () => fs.mkdtempSync(path.join(os.homedir(), '.bona-calls-test-'));
+
+function record(over = {}) {
+  return {
+    schema: 'bona-call-record/1', call_id: 'bona-20261213-182051-ee74ea', line: '+966500000000', direction: 'inbound',
+    caller: CALLER, started_at: '2026-12-13T18:20:51+03:00', ended_at: '2026-12-13T18:21:48+03:00', duration_s: 57.2,
+    end_reason: 'goodbye', language: 'Arabic', voice: 'v', model: 'm',
+    turns: [{ role: 'assistant', text: 'أهلاً، معك بونا', t: 0.4 }, { role: 'caller', text: 'I want a villa in Abhur', t: 3.1 }],
+    details: { name: 'Test Caller', need: 'buy', property_type: 'villa', area: 'Abhur', budget: '', timing: '', viewing_times: '',
+      callback_number: '', notes: '', listing_ids: ['BONA-W003', 'not-an-id'], recording_declined: false },
+    listings: { found: ['BONA-W003', 'BONA-W004'], shown: ['BONA-W003'] },
+    summary: 'Inbound call, 0 min 57 s, Arabic, ended: goodbye.',
+    audio: { wav: 'x.wav', caller_tsr: 'a', assistant_tsr: 'b', transcript: 'c', status: 'ok' },
+    upload: { status: 'pending' },
+    ...over,
+  };
+}
+
+/* ---------------- migration ---------------- */
+
+test('v12: a v11 file opens with the calls table, and the v11 rows are untouched', () => {
+  const dir = tmpDir();
+  try {
+    const file = path.join(dir, 'bona.db');
+    const seed = new DatabaseSync(file);
+    migrate(seed, { upTo: 11 });
+    seed.exec("INSERT INTO settings (key, value, updated) VALUES ('k', 'v', 1)");
+    seed.close();
+    const db = openDb(file);
+    try {
+      assert.equal(SCHEMA_VERSION, 12);
+      assert.equal(db.db.prepare('PRAGMA user_version').get().user_version, 12);
+      assert.equal(db.db.prepare("SELECT value FROM settings WHERE key = 'k'").get().value, 'v');
+      const cols = db.db.prepare('PRAGMA table_info(calls)').all().map((c) => c.name);
+      assert.ok(cols.includes('audio_file') && cols.includes('caller_e164') && cols.includes('turns'));
+      assert.throws(() => db.db.prepare("INSERT INTO calls (call_id, kind, started, received) VALUES ('x', 'fax', 1, 1)").run(), /CHECK/);
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/* ---------------- the record ---------------- */
+
+test('a phone record is checked, capped and reduced to its known keys', () => {
+  const ok = parsePhoneRecord(record());
+  assert.equal(ok.ok, true);
+  assert.equal(ok.row.caller_e164, '966500000077');
+  assert.equal(ok.row.seconds, 57);
+  assert.equal(ok.row.started, Date.parse('2026-12-13T15:20:51Z'));
+  assert.deepEqual(JSON.parse(ok.row.details).listing_ids, ['BONA-W003'], 'only Bona ids');
+  assert.equal(ok.row.audio_status, 'ok');
+  assert.equal(parsePhoneRecord(record({ caller: 'hidden' })).row.caller_e164, null);
+  assert.equal(parsePhoneRecord(record({ schema: 'other/1' })).error, 'bad_schema');
+  assert.equal(parsePhoneRecord(record({ call_id: '../etc/passwd' })).error, 'bad_call_id');
+  assert.equal(parsePhoneRecord(record({ started_at: 'yesterday' })).error, 'bad_time');
+  assert.equal(parsePhoneRecord([]).error, 'bad_record');
+  const long = parsePhoneRecord(record({ turns: [{ role: 'caller', text: 'x'.repeat(9000), t: 1 }] }));
+  assert.equal(JSON.parse(long.row.turns)[0].text.length, 2000);
+  const declined = parsePhoneRecord(record({ details: { ...record().details, recording_declined: true } }));
+  assert.equal(declined.declined, true);
+  assert.equal(declined.row.audio_status, 'declined', 'a declined flag wins over audio "ok"');
+  const missed = parsePhoneRecord(record({ call_id: 'bona-20261213-182051-m00012', end_reason: 'missed', audio: { status: 'none' } }));
+  assert.equal(missed.row.missed, 1);
+});
+
+test('the signature covers the timestamp, the method, the path and the exact body', () => {
+  const body = Buffer.from('{"a":1}');
+  const ts = String(Math.floor(T0 / 1000));
+  const sig = signUpload({ secret: SECRET, timestamp: ts, method: 'POST', path: '/v1/calls', body });
+  const base = { secret: SECRET, timestamp: ts, signature: sig, method: 'POST', path: '/v1/calls', body, now: T0 };
+  assert.equal(verifyUpload(base), true);
+  assert.equal(verifyUpload({ ...base, body: Buffer.from('{"a":2}') }), false, 'another body');
+  assert.equal(verifyUpload({ ...base, path: '/v1/calls/x/audio' }), false, 'another path');
+  assert.equal(verifyUpload({ ...base, method: 'PUT' }), false, 'another method');
+  assert.equal(verifyUpload({ ...base, now: T0 + 301_000 }), false, 'too old');
+  assert.equal(verifyUpload({ ...base, now: T0 - 301_000 }), false, 'from the future');
+  assert.equal(verifyUpload({ ...base, secret: 'x'.repeat(40) }), false, 'another secret');
+  assert.equal(verifyUpload({ ...base, secret: 'short' }), false, 'a short secret is none');
+  assert.equal(verifyUpload({ ...base, signature: sig.toUpperCase() }), false);
+  assert.equal(verifyUpload({ ...base, signature: undefined }), false);
+  assert.equal(verifyUpload({ ...base, timestamp: undefined }), false);
+});
+
+test('MP3 sniffing: an ID3 tag or a frame sync', () => {
+  assert.equal(looksLikeMp3(MP3), true);
+  assert.equal(looksLikeMp3(Buffer.from('ID3\x04rest')), true);
+  assert.equal(looksLikeMp3(Buffer.from('<html>')), false);
+  assert.equal(looksLikeMp3(Buffer.from('RIFF....WAVE')), false);
+});
+
+/* ---------------- the store ---------------- */
+
+function withStore(fn) {
+  const dir = tmpDir();
+  const db = openDb(':memory:');
+  let t = T0;
+  const calls = createCalls({ db, dataDir: dir, now: () => t });
+  try {
+    return fn({ db, calls, dir, setNow: (v) => { t = v; } });
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('upsert, audio, resend: the audio is wanted once, stored 0600 in a 0700 folder, and a resend keeps it', () => withStore(({ calls, dir }) => {
+  assert.deepEqual(calls.upsertPhone(record()), { ok: true, audio: 'wanted', created: true });
+  const stored = calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+  assert.equal(stored.ok, true);
+  assert.equal(stored.bytes, MP3.length);
+  const file = path.join(dir, 'call-audio', 'bona-20261213-182051-ee74ea.mp3');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  assert.equal(fs.statSync(path.join(dir, 'call-audio')).mode & 0o777, 0o700);
+  assert.equal(calls.storeAudio('bona-20261213-182051-ee74ea', MP3).ok, true, 'the same bytes again: ok');
+  const again = calls.upsertPhone(record({ summary: 'changed' }));
+  assert.equal(again.audio, 'stored');
+  const row = calls.get('bona-20261213-182051-ee74ea');
+  assert.equal(row.summary, 'changed');
+  assert.equal(row.has_audio, true);
+  assert.equal(row.audio_status, 'stored');
+  assert.equal(calls.audioFile('bona-20261213-182051-ee74ea').bytes, MP3.length);
+  assert.equal(calls.count(), 1);
+}));
+
+test('a declined recording is never stored, and a record that turns declined deletes the stored file', () => withStore(({ calls, dir }) => {
+  const declined = record({ call_id: 'bona-20261213-182253-e51c80', audio: { status: 'declined' } });
+  assert.equal(calls.upsertPhone(declined).audio, 'none');
+  assert.deepEqual(calls.storeAudio('bona-20261213-182253-e51c80', MP3), { ok: false, status: 409, error: 'declined' });
+  assert.equal(fs.existsSync(path.join(dir, 'call-audio', 'bona-20261213-182253-e51c80.mp3')), false);
+  calls.upsertPhone(record());
+  calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+  const turned = calls.upsertPhone(record({ details: { ...record().details, recording_declined: true } }));
+  assert.equal(turned.audio, 'none');
+  assert.equal(fs.existsSync(path.join(dir, 'call-audio', 'bona-20261213-182051-ee74ea.mp3')), false);
+  assert.equal(calls.get('bona-20261213-182051-ee74ea').audio_status, 'declined');
+}));
+
+test('audio for an unknown call, a missed ring, a call with no audio, or not an MP3 is refused', () => withStore(({ calls }) => {
+  assert.equal(calls.storeAudio('bona-20261213-182051-ee74ea', MP3).status, 404);
+  calls.upsertPhone(record({ call_id: 'bona-20261213-182051-m00012', end_reason: 'missed', audio: { status: 'none' } }));
+  assert.equal(calls.storeAudio('bona-20261213-182051-m00012', MP3).status, 404);
+  calls.upsertPhone(record({ audio: { status: 'missing' } }));
+  assert.equal(calls.storeAudio('bona-20261213-182051-ee74ea', MP3).error, 'not_wanted');
+  calls.upsertPhone(record());
+  assert.equal(calls.storeAudio('bona-20261213-182051-ee74ea', Buffer.from('<script>')).status, 415);
+}));
+
+test('a website call row: turns from the transcript lines, the lead, no audio, written once', () => withStore(({ calls }) => {
+  assert.deepEqual(webTurns('Visitor: hello\nAI: مرحبا\nnoise'), [
+    { role: 'caller', text: 'hello', t: null }, { role: 'assistant', text: 'مرحبا', t: null },
+  ]);
+  const r = { callId: 'rtc_u0_Test1', startedAt: T0, seconds: 45, locale: 'en', page: '/', endedBy: 'visitor', leadId: 'LEAD-1', transcript: 'Visitor: hi\nAI: hello' };
+  assert.equal(calls.addWeb(r), true);
+  assert.equal(calls.addWeb(r), false, 'once');
+  const row = calls.get('rtc_u0_Test1');
+  assert.equal(row.kind, 'web');
+  assert.equal(row.lead_id, 'LEAD-1');
+  assert.equal(row.audio_status, 'none');
+  assert.equal(row.turns.length, 2);
+  assert.match(row.summary, /Website call, 0 min 45 s, English page/);
+  assert.equal(calls.addWeb({ ...r, callId: 'bona-20261213-182051-ee74ea' }), false, 'a phone id is not a web id');
+}));
+
+test('list filters, newest first; a lead sees its own calls', () => withStore(({ db, calls }) => {
+  calls.upsertPhone(record());
+  calls.upsertPhone(record({ call_id: 'bona-20261213-190000-m00001', started_at: '2026-12-13T19:00:00+03:00', end_reason: 'missed', audio: { status: 'none' } }));
+  calls.addWeb({ callId: 'rtc_u0_Test1', startedAt: T0 + 10 * 3600_000, seconds: 10, locale: 'ar', leadId: 'LEAD-X' });
+  assert.deepEqual(calls.list().map((c) => c.call_id), ['rtc_u0_Test1', 'bona-20261213-190000-m00001', 'bona-20261213-182051-ee74ea']);
+  assert.deepEqual(calls.list({ show: 'missed' }).map((c) => c.call_id), ['bona-20261213-190000-m00001']);
+  assert.deepEqual(calls.list({ show: 'web' }).map((c) => c.call_id), ['rtc_u0_Test1']);
+  assert.equal(calls.count('phone'), 2);
+  db.insertLead({ lead_id: 'LEAD-X', created: T0, updated: T0, phone_e164: '966500000077', stage: 'new' });
+  assert.equal(calls.forLead(db.getLead('LEAD-X')).length, 3, 'its web call and both calls from its number');
+}));
+
+test('delete: one call, or every call of the person (their number and their lead), files too', () => withStore(({ db, calls, dir }) => {
+  db.insertLead({ lead_id: 'LEAD-X', created: T0, updated: T0, phone_e164: '966500000077', stage: 'new' });
+  calls.upsertPhone(record());
+  calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+  calls.upsertPhone(record({ call_id: 'bona-20261213-190000-aaaaaa' }));
+  calls.addWeb({ callId: 'rtc_u0_Test1', startedAt: T0, seconds: 10, leadId: 'LEAD-X' });
+  calls.upsertPhone(record({ call_id: 'bona-20261213-200000-bbbbbb', caller: '+966500000055' }));
+  assert.deepEqual(calls.remove('bona-20261213-190000-aaaaaa'), { ok: true, calls: 1, recordings: 0 });
+  assert.deepEqual(calls.remove('bona-20261213-182051-ee74ea', { scope: 'caller' }), { ok: true, calls: 2, recordings: 1 });
+  assert.equal(fs.existsSync(path.join(dir, 'call-audio', 'bona-20261213-182051-ee74ea.mp3')), false);
+  assert.deepEqual(calls.list().map((c) => c.call_id), ['bona-20261213-200000-bbbbbb'], 'another person is untouched');
+  assert.equal(calls.remove('nope').status, 404);
+}));
+
+test('retention: a recording goes after a year (the row says expired), a call after five, stray files after an hour', () => withStore(({ calls, dir }) => {
+  calls.upsertPhone(record());
+  calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+  const stray = path.join(dir, 'call-audio', '.bona-x.1.2.tmp');
+  fs.writeFileSync(stray, 'x');
+  const old = new Date(T0 - 2 * 3600_000);
+  fs.utimesSync(stray, old, old);
+  assert.deepEqual(calls.retention(T0 + 1000), { rows: 0, recordings: 0, orphans: 1 });
+  assert.deepEqual(calls.retention(T0 + OLD_AUDIO_KEEP_MS + 1000), { rows: 0, recordings: 1, orphans: 0 }, 'a call from before 14 Dec keeps its 90 days');
+  assert.equal(calls.get('bona-20261213-182051-ee74ea').audio_status, 'expired');
+  assert.equal(fs.existsSync(path.join(dir, 'call-audio', 'bona-20261213-182051-ee74ea.mp3')), false);
+  assert.deepEqual(calls.retention(T0 + CALL_KEEP_MS + 1000), { rows: 1, recordings: 0, orphans: 0 });
+  assert.equal(calls.count(), 0);
+}));
+
+/* ---------------- the upload route ---------------- */
+
+async function withUpload({ secret = SECRET } = {}, fn) {
+  const dir = tmpDir();
+  const db = openDb(':memory:');
+  const logs = [];
+  const calls = createCalls({ db, dataDir: dir });
+  const upload = createCallUpload({ calls, secret, log: (o) => logs.push(o) });
+  const server = http.createServer((req, res) => {
+    const p = new URL(req.url, 'http://x').pathname;
+    upload.handle({ req, res, p, ip: '127.0.0.1' }).catch(() => { res.writeHead(500); res.end(); });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const send = (method, p, body, { type, sign = secret, ts = Math.floor(Date.now() / 1000) } = {}) => fetch(base + p, {
+    method, body,
+    headers: {
+      'Content-Type': type ?? (p === '/v1/calls' ? 'application/json' : 'audio/mpeg'),
+      'X-Bona-Timestamp': String(ts),
+      'X-Bona-Signature': signUpload({ secret: sign, timestamp: String(ts), method, path: p, body }),
+    },
+  });
+  try {
+    await fn({ calls, send, base, logs, dir });
+  } finally {
+    await new Promise((r) => server.close(r));
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('upload: a signed record then its audio; a bad signature changes nothing; nothing private in the log', async () => {
+  await withUpload({}, async ({ calls, send, logs }) => {
+    const body = Buffer.from(JSON.stringify(record()));
+    const bad = await send('POST', '/v1/calls', body, { sign: 'x'.repeat(40) });
+    assert.equal(bad.status, 401);
+    assert.equal(calls.count(), 0);
+    const old = await send('POST', '/v1/calls', body, { ts: Math.floor(Date.now() / 1000) - 3600 });
+    assert.equal(old.status, 401);
+    const ok = await send('POST', '/v1/calls', body);
+    assert.equal(ok.status, 200);
+    assert.deepEqual(await ok.json(), { ok: true, audio: 'wanted' });
+    const put = await send('PUT', '/v1/calls/bona-20261213-182051-ee74ea/audio', MP3);
+    assert.equal(put.status, 200);
+    const got = await put.json();
+    assert.equal(got.bytes, MP3.length);
+    assert.match(got.sha256, /^[0-9a-f]{64}$/);
+    const again = await send('POST', '/v1/calls', body);
+    assert.deepEqual(await again.json(), { ok: true, audio: 'stored' });
+    const text = JSON.stringify(logs);
+    assert.doesNotMatch(text, /500000077|Test Caller|villa|Abhur/);
+  });
+});
+
+test('upload: off without a secret, wrong method, wrong type, too big, declined', async () => {
+  await withUpload({ secret: null }, async ({ send }) => {
+    assert.equal((await send('POST', '/v1/calls', Buffer.from('{}'), { sign: SECRET })).status, 404);
+  });
+  await withUpload({}, async ({ send, base }) => {
+    assert.equal((await fetch(`${base}/v1/calls`)).status, 405);
+    assert.equal((await send('POST', '/v1/calls', Buffer.from('{}'), { type: 'text/plain' })).status, 415);
+    assert.equal((await send('POST', '/v1/calls', Buffer.alloc(600 * 1024, 32))).status, 413);
+    assert.equal((await send('POST', '/v1/calls', Buffer.from('{bad'))).status, 400);
+    assert.equal((await send('POST', '/v1/calls/other', Buffer.from('{}'))).status, 404);
+    const declined = Buffer.from(JSON.stringify(record({ audio: { status: 'declined' } })));
+    assert.deepEqual(await (await send('POST', '/v1/calls', declined)).json(), { ok: true, audio: 'none' });
+    const put = await send('PUT', '/v1/calls/bona-20261213-182051-ee74ea/audio', MP3);
+    assert.equal(put.status, 409);
+    assert.deepEqual(await put.json(), { error: 'declined' });
+  });
+});
+
+/* ---------------- the pages ---------------- */
+
+async function withPages(fn) {
+  const dir = tmpDir();
+  const db = openDb(':memory:');
+  const team = createTeam(db);
+  const owner = team.ensureOwner({ phone: OWNER_PHONE, name: 'Owner' });
+  team.addUser({ name: 'Sara', phone: STAFF_PHONE, role: 'staff' });
+  const audit = createAudit(db);
+  const calls = createCalls({ db, dataDir: dir });
+  const sent = [];
+  const routes = createDashboardRoutes({
+    db, cfg: { publicApi: 'https://bona-api.azoz.uk', siteUrl: 'https://bona.example', dashCookieDays: 30, maxBodyBytes: 16 * 1024 },
+    team, audit, calls, log: (o) => { if (o.level === 'error') console.error(JSON.stringify(o)); },
+    sendCode: async ({ jid, text }) => { sent.push({ jid, text }); return { ok: true }; },
+  });
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    const p = url.pathname.replace(/\/+$/, '') || '/';
+    routes.handle({ req, res, url, p, ip: '127.0.0.1' });
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const go = (p, init = {}) => fetch(base + p, { redirect: 'manual', ...init });
+  const get = (p, { cookie, headers = {} } = {}) => go(p, { headers: { ...(cookie ? { Cookie: cookie } : {}), ...headers } });
+  const postForm = (p, fields, { cookie } = {}) => go(p, {
+    method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: base, ...(cookie ? { Cookie: cookie } : {}) },
+    body: new URLSearchParams(fields).toString(),
+  });
+  const cookieOf = (res, name) => {
+    for (const c of res.headers.getSetCookie()) {
+      const pair = c.split(';')[0];
+      if (pair.slice(0, pair.indexOf('=')) === name && !c.includes('Max-Age=0')) return pair.slice(pair.indexOf('=') + 1);
+    }
+    return null;
+  };
+  async function login(phone) {
+    const before = sent.length;
+    const asked = await postForm('/dashboard/login/code', { _dash: '1', phone });
+    await routes.auth.flush();
+    assert.equal(sent.length, before + 1);
+    const code = /(\d{6})/.exec(sent.at(-1).text)[1];
+    const verified = await postForm('/dashboard/login/verify', { _dash: '1', code }, { cookie: `bona_dash_try=${cookieOf(asked, 'bona_dash_try')}` });
+    return `bona_dash=${cookieOf(verified, 'bona_dash')}`;
+  }
+  try {
+    await fn({ db, calls, audit, owner, get, postForm, login, dir });
+  } finally {
+    await routes.auth.flush();
+    await new Promise((r) => server.close(r));
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test('the Calls page: every member sees the list and the call; the transcript, the lead and the player are there', async () => {
+  await withPages(async ({ db, calls, get, login }) => {
+    db.insertLead({ lead_id: 'LEAD-X', created: T0, updated: T0, phone_e164: '966500000077', name: 'Lead Name', stage: 'new' });
+    calls.upsertPhone(record());
+    calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+    calls.addWeb({ callId: 'rtc_u0_Test1', startedAt: T0 + 60_000, seconds: 45, locale: 'en', transcript: 'Visitor: <b>hi</b>' });
+    const owner = await login('0500000009');
+    const staff = await login('0500000001');
+    for (const cookie of [owner, staff]) {
+      const list = await get('/dashboard/calls', { cookie });
+      assert.equal(list.status, 200);
+      const html = await list.text();
+      assert.match(html, /href="\/dashboard\/calls"[^>]*aria-current="page"/, 'the rail names the page');
+      assert.match(html, /…0077/, 'the list masks the number');
+      assert.doesNotMatch(html, /500000077/);
+      assert.match(html, /Website/);
+      const detail = await (await get('/dashboard/calls/bona-20261213-182051-ee74ea', { cookie })).text();
+      assert.match(detail, /\+966 50 000 0077/);
+      assert.match(detail, /<audio controls preload="none" src="\/dashboard\/calls\/bona-20261213-182051-ee74ea\/audio"/);
+      assert.match(detail, /أهلاً، معك بونا/);
+      assert.match(detail, /BONA-W003/);
+      const web = await (await get('/dashboard/calls/rtc_u0_Test1', { cookie })).text();
+      assert.match(web, /&lt;b&gt;hi&lt;\/b&gt;/, 'escaped');
+      assert.doesNotMatch(web, /<audio/);
+    }
+    const ownerDetail = await (await get('/dashboard/calls/bona-20261213-182051-ee74ea', { cookie: owner })).text();
+    assert.match(ownerDetail, /Lead Name/, 'the owner sees the lead with the caller\'s number');
+    assert.match(ownerDetail, /Delete every call from this person/);
+    const staffDetail = await (await get('/dashboard/calls/bona-20261213-182051-ee74ea', { cookie: staff })).text();
+    assert.doesNotMatch(staffDetail, /Lead Name/, 'a lead outside the Bona inbox stays hidden from staff');
+    assert.doesNotMatch(staffDetail, /Delete this call/);
+    const missed = await (await get('/dashboard/calls?show=missed', { cookie: owner })).text();
+    assert.match(missed, /No calls yet/);
+    assert.equal((await get('/dashboard/calls/rtc_nope', { cookie: owner })).status, 404);
+    const lead = await (await get('/dashboard/leads/LEAD-X', { cookie: owner })).text();
+    assert.match(lead, /<h2>Calls<\/h2>/);
+  });
+});
+
+test('the recording: signed out 401 with no bytes; signed in, whole or by range, never cached', async () => {
+  await withPages(async ({ calls, get, login }) => {
+    calls.upsertPhone(record());
+    calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+    const p = '/dashboard/calls/bona-20261213-182051-ee74ea/audio';
+    const out = await get(p);
+    assert.equal(out.status, 401);
+    assert.deepEqual(await out.json(), { error: 'unauthorised' });
+    const page = await get('/dashboard/calls');
+    assert.equal(page.status, 302, 'the page itself goes to the login');
+    const cookie = await login('0500000001');
+    const whole = await get(p, { cookie });
+    assert.equal(whole.status, 200);
+    assert.equal(whole.headers.get('content-type'), 'audio/mpeg');
+    assert.equal(whole.headers.get('cache-control'), 'private, no-store');
+    assert.equal(whole.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(whole.headers.get('accept-ranges'), 'bytes');
+    assert.deepEqual(Buffer.from(await whole.arrayBuffer()), MP3);
+    const part = await get(p, { cookie, headers: { Range: 'bytes=0-1' } });
+    assert.equal(part.status, 206);
+    assert.equal(part.headers.get('content-range'), `bytes 0-1/${MP3.length}`);
+    assert.deepEqual(Buffer.from(await part.arrayBuffer()), MP3.subarray(0, 2));
+    const tail = await get(p, { cookie, headers: { Range: 'bytes=-4' } });
+    assert.deepEqual(Buffer.from(await tail.arrayBuffer()), MP3.subarray(-4));
+    const bad = await get(p, { cookie, headers: { Range: `bytes=${MP3.length}-` } });
+    assert.equal(bad.status, 416);
+    assert.equal((await get('/dashboard/calls/bona-20261213-000000-aaaaaa/audio', { cookie })).status, 404);
+  });
+});
+
+test('delete is the owner\'s: staff get 403, the owner\'s delete takes the rows and the file and leaves an audit line without a number', async () => {
+  await withPages(async ({ db, calls, postForm, login, dir }) => {
+    calls.upsertPhone(record());
+    calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+    const staff = await login('0500000001');
+    const refused = await postForm('/v1/admin/calls/bona-20261213-182051-ee74ea/delete', { _dash: '1', scope: 'call' }, { cookie: staff });
+    assert.equal(refused.status, 403);
+    assert.equal(calls.count(), 1);
+    const owner = await login('0500000009');
+    const done = await postForm('/v1/admin/calls/bona-20261213-182051-ee74ea/delete', { _dash: '1', scope: 'caller' }, { cookie: owner });
+    assert.equal(done.status, 303);
+    assert.equal(done.headers.get('location'), '/dashboard/calls?ok=deleted');
+    assert.equal(calls.count(), 0);
+    assert.equal(fs.existsSync(path.join(dir, 'call-audio', 'bona-20261213-182051-ee74ea.mp3')), false);
+    const row = db.db.prepare("SELECT * FROM audit_log WHERE action = 'call_delete'").get();
+    assert.ok(row);
+    assert.doesNotMatch(JSON.stringify(row), /500000077/);
+  });
+});
+
+/* ---------------- the website call's lead, the backfill ---------------- */
+
+test('the store keeps the lead id a call saved', () => {
+  const store = createStore();
+  store.createCall({ callId: 'rtc_u0_Test1', locale: 'en', page: '/' });
+  store.markLead('rtc_u0_Test1', 'LEAD-1');
+  assert.equal(store.getCall('rtc_u0_Test1').leadId, 'LEAD-1');
+  assert.equal(store.getCall('rtc_u0_Test1').leadCaptured, true);
+});
+
+test('backfill: only webcall rows, once; Retell rows are skipped', () => {
+  const dir = tmpDir();
+  try {
+    const lines = [
+      JSON.stringify({ ts: '2026-12-12T10:00:45.000Z', callId: 'rtc_u0_Old1', engine: 'webcall', locale: 'ar', page: '/ar/', seconds: 45, endedBy: 'visitor', leadCaptured: false, usd: 0.1, transcript: 'Visitor: مرحبا' }),
+      JSON.stringify({ event: 'call_ended', call_id: 'call_retell' }),
+      '{broken',
+    ];
+    fs.writeFileSync(path.join(dir, 'calls.jsonl'), `${lines.join('\n')}\n`);
+    assert.equal(webRows(fs.readFileSync(path.join(dir, 'calls.jsonl'), 'utf8')).length, 1);
+    const quiet = () => {};
+    assert.deepEqual(backfill({ dataDir: dir, apply: false, log: quiet }), { added: 1, there: 0, read: 1 });
+    assert.deepEqual(backfill({ dataDir: dir, apply: true, log: quiet }), { added: 1, there: 0, read: 1 });
+    assert.deepEqual(backfill({ dataDir: dir, apply: true, log: quiet }), { added: 0, there: 1, read: 1 });
+    const db = openDb(path.join(dir, 'bona.db'));
+    try {
+      const row = db.db.prepare("SELECT * FROM calls WHERE call_id = 'rtc_u0_Old1'").get();
+      assert.equal(row.started, Date.parse('2026-12-12T10:00:00.000Z'));
+      assert.equal(row.kind, 'web');
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('retention: a recording of a call from 14 Dec 2026 on is kept a year, not 90 days', () => withStore(({ calls }) => {
+  const later = Date.parse('2026-12-20T10:00:00+03:00');
+  calls.upsertPhone(record({ call_id: 'bona-20261220-100000-cccccc', started_at: '2026-12-20T10:00:00+03:00', ended_at: '2026-12-20T10:01:00+03:00' }));
+  calls.storeAudio('bona-20261220-100000-cccccc', MP3);
+  assert.equal(calls.retention(later + OLD_AUDIO_KEEP_MS + 1000).recordings, 0);
+  assert.equal(calls.retention(later + AUDIO_KEEP_MS - 1000).recordings, 0);
+  assert.equal(calls.retention(later + AUDIO_KEEP_MS + 1000).recordings, 1);
+}));
+
+/* ---------------- review r1 fixes (Codex C2-C8) ---------------- */
+
+test('C3: a deleted call is not brought back by a late upload or by the website row again', () => withStore(({ calls }) => {
+  calls.upsertPhone(record());
+  calls.addWeb({ callId: 'rtc_u0_Gone1', startedAt: T0, seconds: 5 });
+  calls.remove('bona-20261213-182051-ee74ea');
+  calls.remove('rtc_u0_Gone1');
+  assert.deepEqual(calls.upsertPhone(record()), { ok: true, audio: 'none', created: false, deleted: true });
+  assert.equal(calls.get('bona-20261213-182051-ee74ea'), null);
+  assert.equal(calls.storeAudio('bona-20261213-182051-ee74ea', MP3).status, 404);
+  assert.equal(calls.addWeb({ callId: 'rtc_u0_Gone1', startedAt: T0, seconds: 5 }), false);
+  assert.equal(calls.count(), 0);
+  calls.retention(T0 + AUDIO_KEEP_MS + 1000);
+  assert.equal(calls.upsertPhone(record()).created, true, 'the mark goes after a year');
+}));
+
+test('C4: deleting a website call also takes its line out of calls.jsonl, and only its line', () => withStore(({ calls, dir }) => {
+  const file = path.join(dir, 'calls.jsonl');
+  const keep = JSON.stringify({ event: 'call_ended', call_id: 'call_retell' });
+  fs.writeFileSync(file, `${JSON.stringify({ callId: 'rtc_u0_Gone1', engine: 'webcall', transcript: 'Visitor: secret' })}\n${keep}\n${JSON.stringify({ callId: 'rtc_u0_Keep1', engine: 'webcall' })}\n`, { mode: 0o600 });
+  calls.addWeb({ callId: 'rtc_u0_Gone1', startedAt: T0, seconds: 5 });
+  calls.remove('rtc_u0_Gone1');
+  const after = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(after, /rtc_u0_Gone1|secret/);
+  assert.match(after, /call_retell/);
+  assert.match(after, /rtc_u0_Keep1/);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+}));
+
+test('C5/C6: a website call keeps the homes it showed and whether it saved a lead', () => withStore(({ calls }) => {
+  calls.addWeb({ callId: 'rtc_u0_Web1', startedAt: T0, seconds: 50, leadCaptured: true, shown: ['BONA-W003', 'junk'] });
+  const row = calls.get('rtc_u0_Web1');
+  assert.deepEqual(row.listings, { found: [], shown: ['BONA-W003'] });
+  assert.equal(row.details.lead_saved, true);
+  assert.match(row.summary, /Details saved as a lead/);
+}));
+
+test('C7: the list preview masks a number in the summary', async () => {
+  const { maskNumbers } = await import('../lib/dashboard/render-calls.mjs');
+  assert.equal(maskNumbers('Caller +966500000077. Budget 2 m'), 'Caller …0077. Budget 2 m');
+  assert.equal(maskNumbers('0 min 57 s'), '0 min 57 s');
+});
+
+test('C8: no fresh, well-formed signature headers: 401 before the body is read', async () => {
+  await withUpload({}, async ({ base }) => {
+    const res = await fetch(`${base}/v1/calls`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' });
+    assert.equal(res.status, 401);
+    const stale = await fetch(`${base}/v1/calls`, {
+      method: 'POST', body: '{}',
+      headers: { 'Content-Type': 'application/json', 'X-Bona-Timestamp': '1000000000', 'X-Bona-Signature': `v1=${'0'.repeat(64)}` },
+    });
+    assert.equal(stale.status, 401);
+  });
+});
+
+test('C9: the backfill dry run never creates or migrates the database; a deleted call is not brought back', () => {
+  const dir = tmpDir();
+  try {
+    fs.writeFileSync(path.join(dir, 'calls.jsonl'), `${JSON.stringify({ ts: '2026-12-12T10:00:45.000Z', callId: 'rtc_u0_Old1', engine: 'webcall', seconds: 45, leadCaptured: true })}\n`);
+    const quiet = () => {};
+    assert.deepEqual(backfill({ dataDir: dir, apply: false, log: quiet }), { added: 1, there: 0, read: 1 });
+    assert.equal(fs.existsSync(path.join(dir, 'bona.db')), false, 'the dry run made no database');
+    backfill({ dataDir: dir, apply: true, log: quiet });
+    const db = openDb(path.join(dir, 'bona.db'));
+    try {
+      const calls = createCalls({ db, dataDir: dir });
+      assert.match(calls.get('rtc_u0_Old1').summary, /Details saved as a lead/, 'leadCaptured kept (C6)');
+      calls.remove('rtc_u0_Old1');
+    } finally {
+      db.close();
+    }
+    fs.writeFileSync(path.join(dir, 'calls.jsonl'), `${JSON.stringify({ ts: '2026-12-12T10:00:45.000Z', callId: 'rtc_u0_Old1', engine: 'webcall', seconds: 45 })}\n`);
+    assert.deepEqual(backfill({ dataDir: dir, apply: false, log: quiet }), { added: 0, there: 0, read: 1 });
+    assert.deepEqual(backfill({ dataDir: dir, apply: true, log: quiet }), { added: 0, there: 0, read: 1 });
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('C9: a decline is for good: an older copy of the record sent again does not ask for audio', () => withStore(({ calls }) => {
+  calls.upsertPhone(record());
+  const d = record();
+  d.audio.status = 'declined';
+  d.details.recording_declined = true;
+  assert.equal(calls.upsertPhone(d).audio, 'none');
+  assert.equal(calls.upsertPhone(record()).audio, 'none');
+  assert.equal(calls.get('bona-20261213-182051-ee74ea').audio_status, 'declined');
+  assert.equal(calls.storeAudio('bona-20261213-182051-ee74ea', MP3).ok, false);
+}));
+
+test('review r2 (Codex C3): calls.jsonl not rewritten -> nothing deleted, the owner can try again', () => withStore(({ calls, dir }) => {
+  calls.addWeb({ callId: 'rtc_u0_Keep2', startedAt: T0, seconds: 5 });
+  fs.mkdirSync(path.join(dir, 'calls.jsonl'));               // a read error that is not "missing"
+  assert.deepEqual(calls.remove('rtc_u0_Keep2'), { ok: false, status: 500, error: 'not_deleted' });
+  assert.ok(calls.get('rtc_u0_Keep2'), 'the row stays');
+  assert.equal(calls.addWeb({ callId: 'rtc_u0_Keep2', startedAt: T0, seconds: 5 }), false, 'not a tombstone: still there');
+  fs.rmdirSync(path.join(dir, 'calls.jsonl'));
+  assert.equal(calls.remove('rtc_u0_Keep2').ok, true);
+  assert.equal(calls.get('rtc_u0_Keep2'), null);
+}));
+
+test('review r2 (Codex C5, Claude C2): the preview masks hyphenated and Arabic-Indic numbers, not prices or dates', async () => {
+  const { maskNumbers } = await import('../lib/dashboard/render-calls.mjs');
+  assert.equal(maskNumbers('Call back on 050-000-0077 please'), 'Call back on …0077 please');
+  assert.equal(maskNumbers('رقمي ٠٥٠٠٠٠٠٠٧٧'), 'رقمي …0077');
+  assert.equal(maskNumbers('Budget 1500000, or 1 500 000; on 2026-12-13; BONA-W003'), 'Budget 1500000, or 1 500 000; on 2026-12-13; BONA-W003');
+});
+
+test('review r2 (Codex C1): the backfill keeps the lead id and the homes shown from calls.jsonl', () => {
+  const dir = tmpDir();
+  try {
+    fs.writeFileSync(path.join(dir, 'calls.jsonl'), `${JSON.stringify({ ts: '2026-12-13T10:00:45.000Z', callId: 'rtc_u0_New1', engine: 'webcall', seconds: 45, leadCaptured: true, leadId: 'LEAD-20261213-abcd0003', shown: ['BONA-W003'] })}\n`);
+    backfill({ dataDir: dir, apply: true, log: () => {} });
+    const db = openDb(path.join(dir, 'bona.db'));
+    try {
+      const row = createCalls({ db, dataDir: dir }).get('rtc_u0_New1');
+      assert.equal(row.lead_id, 'LEAD-20261213-abcd0003');
+      assert.deepEqual(row.listings.shown, ['BONA-W003']);
+    } finally {
+      db.close();
+    }
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

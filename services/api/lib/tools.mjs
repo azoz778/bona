@@ -451,7 +451,7 @@ export function createToolHandlers({
     return {...saved,lead:db.getLead(saved.lead.lead_id)};
     });
     recentLeads.set(key, { at: t, id: record.lead_id });
-    store.markLead(ctx.conversationId);
+    store.markLead(ctx.conversationId, record.lead_id);
     log({ evt: 'lead.saved', id: record.lead_id, created, channel: record.channel, source: record.source, conversationId: ctx.conversationId ?? null });
     if (typeof notes?.leadEvent === 'function') {
       // The owner notes decide (DESIGN §7.2): with the ledger, a merge (created false) is no new client and sends nothing.

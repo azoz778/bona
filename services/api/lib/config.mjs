@@ -186,6 +186,8 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     origins: [...new Set([...parseOrigins(env.BONA_CORS_ORIGINS), siteUrl])],
     legacyHosts: resolveLegacyHosts(env.BONA_LEGACY_HOSTS, siteUrl),
     toolToken: env.BONA_TOOL_TOKEN ?? '',
+    // The phone line's call upload (lib/calls-upload.mjs): HMAC key shared with the PC's call_upload.py; unset = off.
+    callsUploadSecret: env.BONA_CALLS_UPLOAD_SECRET ?? null,
     allowQueryToken: truthy(env.BONA_ALLOW_QUERY_TOKEN, false),
     trustedProxies: parseTrustedProxies(env.BONA_TRUSTED_PROXY),
     retellApiKey: env.RETELL_API_KEY ?? '',
@@ -293,7 +295,7 @@ export function redacted(cfg) {
     dataDir: cfg.dataDir, inventoryFile: cfg.inventoryFile, publishedListings: cfg.publishedListings === true, origins: cfg.origins,
     legacyHosts: cfg.legacyHosts,
     retellMock: cfg.retellMock, hasRetellKey: Boolean(cfg.retellApiKey),
-    hasToolToken: Boolean(cfg.toolToken), allowQueryToken: cfg.allowQueryToken,
+    hasToolToken: Boolean(cfg.toolToken), allowQueryToken: cfg.allowQueryToken, callsUpload: Boolean(cfg.callsUploadSecret),
     trustedProxies: cfg.trustedProxies, chatAgentId: cfg.chatAgentId,
     voiceAgentId: cfg.voiceAgentId, waChatAgentId: cfg.waChatAgentId ?? null, version: cfg.version,
     maxChatsPerDay: cfg.maxChatsPerDay, maxCallsPerDay: cfg.maxCallsPerDay,

@@ -21,7 +21,8 @@
  * holds push subscription endpoints (bearer URLs for a member's device; never logged).
  * Since v8 it holds the owner-notes ledger (codes only, never a note's text) and the
  * viewing bookings (a lead id, a listing, a time and the calendar event's id). Since v11 it holds the team's
- * passkeys (credential ids and public keys: nothing that signs anyone in on its own; never logged).
+ * passkeys (credential ids and public keys: nothing that signs anyone in on its own; never logged). Since v12 it holds
+ * the calls (lib/calls.mjs): caller numbers, transcripts and summaries; the recordings are files beside it.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -29,7 +30,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 11;
+export const SCHEMA_VERSION = 12;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -512,6 +513,45 @@ const MIGRATIONS = [
       CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id);
       ALTER TABLE users ADD COLUMN webauthn_id TEXT;
       CREATE UNIQUE INDEX IF NOT EXISTS users_webauthn ON users(webauthn_id) WHERE webauthn_id IS NOT NULL;
+    `,
+  },
+  {
+    // The Calls page (docs/superpowers/plans/2026-12-13-bona-calls-page.md): one row per call, the phone line's
+    // (uploaded by the PC, schema bona-call-record/1) and the website's (lib/webcall.mjs). Personal data: the
+    // caller's number (digits, as leads.phone_e164; null when hidden or a website call), what was said and saved.
+    // A recording is a file in <BONA_DATA>/call-audio/ (lib/calls.mjs), never in this table. No foreign key on
+    // lead_id: a call outlives a lead purge, and the owner's delete takes its rows by itself. `calls_deleted` holds the
+    // ids (no person in them) of calls the owner deleted, for a year, so a late upload or a backfill never brings one back.
+    // New tables only: the v11 code never names them, so a code rollback still starts.
+    version: 12,
+    sql: `
+      CREATE TABLE IF NOT EXISTS calls (
+        call_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('phone', 'web')),
+        started INTEGER NOT NULL,
+        ended INTEGER,
+        seconds INTEGER NOT NULL DEFAULT 0,
+        caller_e164 TEXT,
+        end_reason TEXT,
+        missed INTEGER NOT NULL DEFAULT 0,
+        language TEXT,
+        lead_id TEXT,
+        summary TEXT,
+        turns TEXT,
+        details TEXT,
+        listings TEXT,
+        page TEXT,
+        audio_status TEXT,
+        audio_file TEXT,
+        audio_bytes INTEGER,
+        audio_sha256 TEXT,
+        audio_at INTEGER,
+        received INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS calls_started ON calls(started);
+      CREATE INDEX IF NOT EXISTS calls_caller ON calls(caller_e164) WHERE caller_e164 IS NOT NULL;
+      CREATE INDEX IF NOT EXISTS calls_lead ON calls(lead_id) WHERE lead_id IS NOT NULL;
+      CREATE TABLE IF NOT EXISTS calls_deleted (call_id TEXT PRIMARY KEY, ts INTEGER NOT NULL);
     `,
   },
 ];

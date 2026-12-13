@@ -931,7 +931,8 @@ test('the AI phone assistant section: who answers, the recording, where the voic
   assert.match(en, /the call is recorded/);
   assert.match(en, /sent to OpenAI/);
   assert.match(en, /outside Saudi Arabia/);
-  assert.match(en, /up to 90 days/);
+  assert.match(en, /up to one year/);
+  assert.match(en, /made before 14 December 2026 is still deleted after 90 days/);
   assert.match(en, /no audio recording is kept/);
   assert.match(en, /never asks for ID numbers, bank or payment details/);
   // Phone calls only: a WhatsApp call to the same number never reaches the AI line.
@@ -943,17 +944,18 @@ test('the AI phone assistant section: who answers, the recording, where the voic
   assert.match(ar, /مسجّلة/);
   assert.match(ar, /OpenAI/);
   assert.match(ar, /خارج المملكة/);
-  assert.match(ar, /تسعون يوماً/);
+  assert.match(ar, /سنة واحدة/);
+  assert.match(ar, /قبل 14 ديسمبر 2026 بعد تسعين يوماً/);
   // Phase 1 makes no enquiry from a call (~/bona-line catalogue.py refuses create_lead; POST /v1/calls
   // does not exist yet): the transcript and details stay with the local call record, and the text
   // says where they are rather than pointing at the enquiry store.
-  assert.ok(en.includes('The transcript and your details are kept with the call record on Bona’s own systems until you ask us to delete them.'), en);
-  assert.ok(ar.includes('أما النص المكتوب وبياناتك فتُحفظ مع سجل المكالمة على أنظمة بونا الخاصة إلى أن تطلب منا حذفها.'), ar);
+  assert.ok(en.includes('The transcript and your details are kept with the call record on Bona’s own systems for up to five years, or until you ask us to delete them sooner.'), en);
+  assert.ok(ar.includes('أما النص المكتوب وبياناتك فتُحفظ مع سجل المكالمة على أنظمة بونا الخاصة مدةً أقصاها خمس سنوات، أو إلى أن تطلب منا حذفها قبل ذلك.'), ar);
   // The call alert (~/bona-line call_alert.py, 2026-11-26): every call's number and details also go to the
   // owner's WhatsApp from the Bona number, and a deletion request for a call covers that note too.
-  assert.ok(en.includes('until you ask us to delete them. After each call, Bona’s WhatsApp number also sends the owner of Bona a short WhatsApp note about it, with the number you called from and the details you gave'), en);
+  assert.ok(en.includes('until you ask us to delete them sooner. After each call, Bona’s WhatsApp number also sends the owner of Bona a short WhatsApp note about it, with the number you called from and the details you gave'), en);
   assert.match(en, /so that a principal can get back to you; a request to delete a call covers that note too\./);
-  assert.ok(ar.includes('إلى أن تطلب منا حذفها. وبعد كل مكالمة، يُرسل رقم واتساب بونا إلى مالك بونا ملاحظة قصيرة عنها عبر واتساب، فيها الرقم الذي اتصلت منه والبيانات التي ذكرتها'), ar);
+  assert.ok(ar.includes('إلى أن تطلب منا حذفها قبل ذلك. وبعد كل مكالمة، يُرسل رقم واتساب بونا إلى مالك بونا ملاحظة قصيرة عنها عبر واتساب، فيها الرقم الذي اتصلت منه والبيانات التي ذكرتها'), ar);
   assert.match(ar, /ليتواصل معك أحد شركاء الدار؛ وطلب حذف مكالمة يشمل حذف هذه الملاحظة أيضاً\./);
   for (const gone of ['kept as an enquiry, like any other', 'the enquiry it produced']) assert.ok(!en.includes(gone), `en still says: ${gone}`);
   for (const gone of ['بوصفها استفساراً كأي استفسار آخر', 'الاستفسار الناتج عنها']) assert.ok(!ar.includes(gone), `ar still says: ${gone}`);
@@ -1141,8 +1143,15 @@ test('Changes: the website voice call is flagged for 30 days, after the 11 Decem
   for (const locale of ['en', 'ar']) {
     const lines = changes.body[locale].filter((p) => p.startsWith(`${writtenDate(WEBCALL_RELEASED, locale)}:`));
     assert.deepEqual(lines, [TEXT[locale]], `${locale}: one 12 December line`);
-    assert.equal(changes.body[locale].at(-1), TEXT[locale], `${locale}: the newest line comes last`);
+    // The 13 Dec 2026 recordings line (the Calls page) came after it; it stays just before that one.
+    assert.equal(changes.body[locale].at(-2), TEXT[locale], `${locale}: the 12 December line comes before the 13 December one`);
   }
   assert.equal(section('ai-concierge').heading.en, 'The AI concierge');
   assert.equal(section('ai-concierge').heading.ar, 'الكونسيرج الذكي');
+});
+
+test('Changes: the 13 December 2026 line says recordings are kept a year (90 days for earlier calls) and comes last', () => {
+  const changes = section('changes');
+  assert.match(changes.body.en.at(-1), /^13 December 2026: recordings of calls to Bona’s phone line are now kept for up to one year instead of 90 days/);
+  assert.match(changes.body.ar.at(-1), /^13 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنة واحدة/);
 });

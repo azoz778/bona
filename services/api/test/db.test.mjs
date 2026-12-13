@@ -673,6 +673,8 @@ const V9_OUTBOX_COLUMNS = ['origin'];
 const V9_TABLES = ['reach_contacts', 'reach_days', 'reach_needs'];
 /** What v11 (passkeys, 2026-12-13 spec §3.1) adds: a table, and a column on users. Earlier steps' tests leave them out. */
 const V11_TABLES = ['passkeys'];
+/** What v12 (the Calls page, 2026-12-13) adds: one table. Earlier steps' tests leave it out. */
+const V12_TABLES = ['calls', 'calls_deleted'];
 const V11_USER_COLUMNS = ['webauthn_id'];
 
 /** Every row of every table, in rowid order: what a migration must leave exactly as it found it. */
@@ -743,7 +745,7 @@ test('v8: a v7 file opens as v8 with the inbox, hold, media and guard columns an
 
     // Nothing that was there moved: every table and row of the v7 file, less the new columns.
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V9_TABLES.includes(name) && !V11_TABLES.includes(name)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V9_TABLES.includes(name) && !V11_TABLES.includes(name) && !V12_TABLES.includes(name)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
     for (const name of Object.keys(before)) {
       const added = name === 'leads' ? V8_LEAD_COLUMNS : name === 'wa_outbox' ? [...V8_OUTBOX_COLUMNS, ...V9_OUTBOX_COLUMNS]
         : name === 'users' ? V11_USER_COLUMNS : [];
@@ -1128,7 +1130,7 @@ test('v9: a v8 file opens as v9 with wa_outbox.origin and the three reach tables
     // wa_outbox: one nullable column at the end; NULL = every send there was before reach (staff, Dana, codes, notes).
     assert.deepEqual(info('wa_outbox').slice(-1).map(shape), [['origin', 'TEXT', 0, null]]);
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V11_TABLES.includes(name)), V9_TABLES, 'three new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V11_TABLES.includes(name) && !V12_TABLES.includes(name)), V9_TABLES, 'three new tables, nothing else');
     for (const name of Object.keys(before)) {
       const added = name === 'wa_outbox' ? V9_OUTBOX_COLUMNS : name === 'users' ? V11_USER_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
@@ -1280,7 +1282,7 @@ test('v10: a v9 file opens as v10 with link_hash, match_n and approved_at on aut
     assert.deepEqual(a.db.prepare('PRAGMA table_info(auth_challenges)').all().slice(-3).map(shape),
       [['link_hash', 'TEXT', 0, null], ['match_n', 'INTEGER', 0, null], ['approved_at', 'INTEGER', 0, null]]);
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !V11_TABLES.includes(name)), Object.keys(before), 'no table added or lost');
+    assert.deepEqual(Object.keys(after).filter((name) => !V11_TABLES.includes(name) && !V12_TABLES.includes(name)), Object.keys(before), 'no table added or lost');
     for (const name of Object.keys(before)) {
       const added = name === 'auth_challenges' ? V10_CHALLENGE_COLUMNS : name === 'users' ? V11_USER_COLUMNS : [];
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v9 row is unchanged`);
@@ -1326,8 +1328,8 @@ test('v11: a v10 file opens as v11 with the passkeys table and users.webauthn_id
   seed.close();
   const a = openDb(file);
   try {
-    assert.equal(SCHEMA_VERSION, 11);
-    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, 11);
+    assert.ok(SCHEMA_VERSION >= 11);
+    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const info = (table) => a.db.prepare(`PRAGMA table_info(${table})`).all();
     const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk];
     // users: one nullable column at the end; NULL until the person's first passkey.
@@ -1343,7 +1345,7 @@ test('v11: a v10 file opens as v11 with the passkeys table and users.webauthn_id
       'a WebAuthn user id is unique when set');
 
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before)), V11_TABLES, 'one new table, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V12_TABLES.includes(name)), V11_TABLES, 'one new table, nothing else');
     for (const name of Object.keys(before)) {
       const added = name === 'users' ? V11_USER_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);

@@ -25,7 +25,7 @@ import { REPLY_MAX_BODY_BYTES, REPLY_DRAIN_MAX_BYTES } from '../lib/dashboard/ro
 const NOW = 1_790_500_000_000;
 const CSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'";
 /** An HTML page's CSP (P3-1): the same, plus our own script, worker, fetches and manifest — nothing inline. */
-const PAGE_CSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; form-action 'self'";
+const PAGE_CSP = "default-src 'none'; base-uri 'none'; frame-ancestors 'none'; script-src 'self'; worker-src 'self'; connect-src 'self'; manifest-src 'self'; style-src 'unsafe-inline'; img-src 'self' data:; media-src 'self'; form-action 'self'";
 const OWN_SCRIPT = '<script src="/dashboard/app.js" defer></script>';
 /** The one script a signed-in page may carry is our own app.js; nothing else, nothing inline. */
 const onlyOurScript = (html) => !/<script/i.test(html.split(OWN_SCRIPT).join(''));

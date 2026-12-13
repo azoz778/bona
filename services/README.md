@@ -138,6 +138,23 @@ code merges inert; with the switch off the chat routes are the Retell path above
 
 ---
 
+### The Calls page (`BONA_CALLS_UPLOAD_SECRET`, 13 Dec 2026)
+
+Every Bona call in one list on the dashboard (`/dashboard/calls`, rail entry **Calls**, every team member): the phone
+line's calls with their recordings, and the website voice calls (text only). Plan:
+`docs/superpowers/plans/2026-12-13-bona-calls-page.md`; code: `lib/calls.mjs` (the store and retention),
+`lib/calls-upload.mjs` (the PC's signed upload), `lib/dashboard/render-calls.mjs` (the pages).
+- **Upload:** the PC's `bona-line/call_upload.py` (user timer `bona-line-call-upload.timer`) POSTs each record to
+  `/v1/calls` and PUTs its MP3 to `/v1/calls/<id>/audio`, HMAC-signed with `BONA_CALLS_UPLOAD_SECRET` (at least 32
+  characters; in `bona-vps.env` on the VPS and `~/.secrets/bona-calls-upload.env` on the PC). Unset = the routes
+  answer 404. A declined recording is never stored.
+- **Recordings:** `$BONA_DATA/call-audio/<call id>.mp3` (0700 folder, 0600 files), played only through the signed-in
+  route `/dashboard/calls/<id>/audio`. Kept a year (90 days for calls before 14 Dec 2026, as the privacy page then
+  said); call rows 5 years. The daily upkeep deletes them (`calls.retention` log line).
+- **Deleting (a deletion request):** the owner's buttons on a call: this call, or every call from that person.
+- **Website calls:** `lib/webcall.mjs` writes the row when a call ends, with the lead its `create_lead` saved. The
+  calls from before 13 Dec: `node services/api/bin/calls-backfill.mjs --apply` once (Retell rows are skipped).
+
 ### The website voice call (`BONA_WEB_CALL=1`, 12 Dec 2026)
 
 A visitor taps "Talk to our AI now" in the chat panel and talks to Bona's AI by voice in the browser. Design:

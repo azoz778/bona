@@ -82,6 +82,8 @@ import { effectiveStops } from './lib/spend-limits.mjs';
 import { createMail } from './lib/mail/index.mjs';
 import { createBrain, defaultKeyFile, readKey } from './lib/brain.mjs';
 import { createWebCalls } from './lib/webcall.mjs';
+import { createCalls } from './lib/calls.mjs';
+import { createCallUpload } from './lib/calls-upload.mjs';
 import { createMinutes } from './lib/webcall-minutes.mjs';
 import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
 import { phonesIn, clipWhole } from './lib/brain/minimise.mjs';
@@ -749,6 +751,13 @@ export function createApp(options = {}) {
     toolAuth: createLimiter({ capacity: cfg.toolAuthFailRatePerMin ?? 10, perMs: perMin }),
   };
 
+  // The Calls page (docs/superpowers/plans/2026-12-13-bona-calls-page.md): the phone line's records and recordings,
+  // uploaded by the PC (signed, off without BONA_CALLS_UPLOAD_SECRET), and the website calls (webcalls below).
+  const calls = options.calls ?? createCalls({ db, dataDir: cfg.dataDir, now: clock, log });
+  const callUpload = createCallUpload({
+    calls, secret: cfg.callsUploadSecret, limiter: createLimiter({ capacity: 120, perMs: perMin }), now: clock, log,
+  });
+
   // The website voice call (12 Dec 2026, lib/webcall.mjs): off unless BONA_WEB_CALL=1. The key is the brain's own file
   // (bona-brain.env), read on use and never logged; the prompt is the brain's route `call`, so a brain that is not
   // configured is no call either. The day's minutes are kept in the data folder so a restart does not reset them.
@@ -766,6 +775,8 @@ export function createApp(options = {}) {
       file: cfg.dataDir ? path.join(cfg.dataDir, 'webcall-minutes.json') : null, perDaySeconds: (cfg.webCallMinPerDay ?? 120) * 60, now: clock, log,
     }),
     instructions: (locale) => brain?.callInstructions?.(locale) ?? null,
+    // The Calls page's row for each ended call (text only: a website call keeps no audio).
+    onRecord: (r) => calls.addWeb(r),
     dataDir: cfg.dataDir, now: clock, log,
   });
 
@@ -777,7 +788,7 @@ export function createApp(options = {}) {
   const app = {
     cfg, inventory, publishedListings, store, db, retell, tools, limiters, fanout, budget, team, audit, sender,
     inboxStore, ingest, backfill, alerts, dana, funds, handoffTelegram,
-    ownerTest, notes, viewing, waLink, pacing, pushPolicy, danaCommit, mail, brain, reach, webcalls,
+    ownerTest, notes, viewing, waLink, pacing, pushPolicy, danaCommit, mail, brain, reach, webcalls, calls,
     poller: options.poller ?? null,
   };
 
@@ -846,6 +857,12 @@ export function createApp(options = {}) {
       const candidates = step('candidates', () => inboxStore.pruneCandidates({ openBefore: t - CANDIDATE_KEEP_MS, dismissedBefore: t - DISMISSED_KEEP_MS }));
       // The pre-update database copies past 29 days (PLAN T14, "Added 27 Nov"); its own line, counts only.
       step('backups', () => pruneBackups(t));
+      // The Calls page (owner, 13 Dec 2026): recordings after a year, calls after five years; its own line, counts only.
+      step('calls', () => {
+        const r = calls.retention(t);
+        if (r.rows || r.recordings || r.orphans) upkeepLog({ evt: 'calls.retention', rows: r.rows, recordings: r.recordings, orphans: r.orphans });
+        return r;
+      });
       const counts = {
         excludedOut,
         purgedChats: retention?.leads ?? null,
@@ -955,7 +972,7 @@ export function createApp(options = {}) {
   // to cancelled and a lead leaving tell the viewing bookings. Unread until then.
   const dashboard = options.dashboard ?? createDashboardRoutes({
     db, cfg, inventory, fanout, app, log, sendWhatsApp, probeRetell, team, audit, sendCode,
-    inbox: inboxStore, sender, backfill, alerts, ownerTest,
+    inbox: inboxStore, sender, backfill, alerts, ownerTest, calls,
     onSettingChanged: (key, value) => { ownerTest.onSettingChanged?.(key, value); flushDeferredBrainAlert(); },
     hooks: {
       onTaskChange: (task, patch) => viewing.onTaskChange?.(task, patch),
@@ -2002,6 +2019,9 @@ export function createApp(options = {}) {
     // The private dashboard and its admin JSON, ahead of the browser routes on purpose:
     // they are authenticated by a cookie rather than by an origin, they answer HTML as
     // well as JSON, and they must never be handed the site's CORS headers.
+    // The phone line's call upload (lib/calls-upload.mjs): signed by the PC, not a browser route (no CORS).
+    if (callUpload.owns(p)) return callUpload.handle({ req, res, p, ip });
+
     if (dashboard.owns(p)) return dashboard.handle({ req, res, url, p, ip });
 
     // The website voice call's availability, asked by the page with a plain GET (no body, so outside the JSON-only

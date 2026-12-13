@@ -564,6 +564,7 @@ details.how>p{margin:6px 0 10px}
 export const NAV = [
   ['/dashboard', 'Desk', '<path d="M2 8h3l1.8-4.4L9.2 12l1.7-4H14"/>', 'Workspace'],
   ['/dashboard/inbox', 'Inbox', '<path d="M2 9.2 3.9 3.3h8.2L14 9.2v3.5H2z"/><path d="M2 9.2h3.3l.9 1.6h3.6l.9-1.6H14"/>', 'Workspace'],
+  ['/dashboard/calls', 'Calls', '<path d="M5.2 2.3 3.3 2.6c-.6.1-1 .6-1 1.2.2 5.4 4.5 9.7 9.9 9.9.6 0 1.1-.4 1.2-1l.3-1.9-2.8-1.3-1.3 1.3c-1.6-.8-2.9-2.1-3.7-3.7l1.3-1.3z"/>', 'Workspace'],
   ['/dashboard/leads', 'Leads', '<circle cx="8" cy="5.4" r="2.5"/><path d="M2.8 13.8c0-2.9 2.3-4.5 5.2-4.5s5.2 1.6 5.2 4.5"/>', 'Workspace'],
   ['/dashboard/listings', 'Listings', '<path d="M2.3 6.8 8 2.2l5.7 4.6v7H2.3z"/><path d="M6.3 13.8V9.3h3.4v4.5"/>', 'Workspace'],
   ['/dashboard/spend', 'Spend', '<path d="M8 1.8v12.4M11.2 4.3H6.5a2 2 0 0 0 0 4h3a2 2 0 0 1 0 4H4.4"/>', 'Marketing'],
@@ -1586,7 +1587,7 @@ function inboxLabel(lead, owner, chatHidden = false) {
  * `chatHidden`: the rollback guard holds this lead's chat out of the inbox (routes.mjs `viaHidden`,
  * DESIGN §13.2), so there is no "Open chat" and the inbox line says why.
  */
-export function leadDetailPage({ lead, journey, tasks = [], notifications = [], saved = null, error = null, now = Date.now(), me = null, chatHidden = false }) {
+export function leadDetailPage({ lead, journey, tasks = [], notifications = [], saved = null, error = null, now = Date.now(), me = null, chatHidden = false, callsHtml = '' }) {
   const field = (k, v) => `<dt>${esc(k)}</dt><dd dir="auto">${esc(v ?? '—')}</dd>`;
   const owner = me?.role === 'owner';
   const state = lead.inbox_state ?? null;
@@ -1650,6 +1651,8 @@ ${banner}
 ${inboxActions ? `<div class="acts" style="flex-wrap:wrap">${inboxActions}</div>` : ''}
 
 ${leadTasksPanel(lead.lead_id, tasks, owner, notifications)}
+
+${callsHtml}
 
 <h2>Notes</h2>
 <div class="card"><p dir="auto" style="white-space:pre-wrap;margin:0">${esc(lead.notes || '—')}</p></div>
