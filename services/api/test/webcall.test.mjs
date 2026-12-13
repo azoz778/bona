@@ -1001,3 +1001,23 @@ test('review r2 (Codex C1/C2): the Calls row is written while a slow hang-up is 
   assert.equal(line.leadId, 'LEAD-20261213-abcd0002');
   assert.deepEqual(line.shown, []);
 });
+
+test('follow-up (review final C1): a call state that cannot be read still hangs up, with an empty lead and no homes', async () => {
+  const rows = [];
+  const h = harness({ onRecord: (r) => rows.push(r) });
+  await startOne(h);
+  h.sockets[0].emit('open');
+  const real = h.store.getCall;
+  h.store.getCall = () => { throw new Error('store gone'); };
+  try {
+    assert.equal(await h.calls.end('rtc_t1', 'visitor'), true);
+  } finally {
+    h.store.getCall = real;
+  }
+  assert.ok(h.requests.some((r) => /\/hangup$/.test(r.url)), 'hung up at OpenAI');
+  assert.ok(h.logs.some((l) => l.evt === 'webcall.record_state_failed'));
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].leadId, null);
+  assert.deepEqual(rows[0].shown, []);
+  assert.equal(h.records().at(-1).callId, 'rtc_t1', 'the calls.jsonl line is written too');
+});

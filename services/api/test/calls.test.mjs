@@ -13,6 +13,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { openDb, migrate, SCHEMA_VERSION } from '../lib/db.mjs';
 import {
   createCalls, parsePhoneRecord, verifyUpload, signUpload, webTurns, looksLikeMp3, AUDIO_KEEP_MS, CALL_KEEP_MS, OLD_AUDIO_KEEP_MS,
+  audioExpired, PHONE_CALL_ID_RE, CALL_ID_RE,
 } from '../lib/calls.mjs';
 import { createCallUpload } from '../lib/calls-upload.mjs';
 import { createDashboardRoutes } from '../lib/dashboard/routes.mjs';
@@ -214,8 +215,8 @@ test('delete: one call, or every call of the person (their number and their lead
   calls.upsertPhone(record({ call_id: 'bona-20261213-190000-aaaaaa' }));
   calls.addWeb({ callId: 'rtc_u0_Test1', startedAt: T0, seconds: 10, leadId: 'LEAD-X' });
   calls.upsertPhone(record({ call_id: 'bona-20261213-200000-bbbbbb', caller: '+966500000055' }));
-  assert.deepEqual(calls.remove('bona-20261213-190000-aaaaaa'), { ok: true, calls: 1, recordings: 0 });
-  assert.deepEqual(calls.remove('bona-20261213-182051-ee74ea', { scope: 'caller' }), { ok: true, calls: 2, recordings: 1 });
+  assert.deepEqual(calls.remove('bona-20261213-190000-aaaaaa'), { ok: true, calls: 1, recordings: 0, left: 0 });
+  assert.deepEqual(calls.remove('bona-20261213-182051-ee74ea', { scope: 'caller' }), { ok: true, calls: 2, recordings: 1, left: 0 });
   assert.equal(fs.existsSync(path.join(dir, 'call-audio', 'bona-20261213-182051-ee74ea.mp3')), false);
   assert.deepEqual(calls.list().map((c) => c.call_id), ['bona-20261213-200000-bbbbbb'], 'another person is untouched');
   assert.equal(calls.remove('nope').status, 404);
@@ -228,11 +229,11 @@ test('retention: a recording goes after a year (the row says expired), a call af
   fs.writeFileSync(stray, 'x');
   const old = new Date(T0 - 2 * 3600_000);
   fs.utimesSync(stray, old, old);
-  assert.deepEqual(calls.retention(T0 + 1000), { rows: 0, recordings: 0, orphans: 1 });
-  assert.deepEqual(calls.retention(T0 + OLD_AUDIO_KEEP_MS + 1000), { rows: 0, recordings: 1, orphans: 0 }, 'a call from before 14 Dec keeps its 90 days');
+  assert.deepEqual(calls.retention(T0 + 1000), { rows: 0, recordings: 0, lines: 0, orphans: 1, stuck: 0 });
+  assert.deepEqual(calls.retention(T0 + OLD_AUDIO_KEEP_MS + 1000), { rows: 0, recordings: 1, lines: 0, orphans: 0, stuck: 0 }, 'a call from before 14 Dec keeps its 90 days');
   assert.equal(calls.get('bona-20261213-182051-ee74ea').audio_status, 'expired');
   assert.equal(fs.existsSync(path.join(dir, 'call-audio', 'bona-20261213-182051-ee74ea.mp3')), false);
-  assert.deepEqual(calls.retention(T0 + CALL_KEEP_MS + 1000), { rows: 1, recordings: 0, orphans: 0 });
+  assert.deepEqual(calls.retention(T0 + CALL_KEEP_MS + 1000), { rows: 1, recordings: 0, lines: 0, orphans: 0, stuck: 0 });
   assert.equal(calls.count(), 0);
 }));
 
@@ -242,7 +243,8 @@ async function withUpload({ secret = SECRET } = {}, fn) {
   const dir = tmpDir();
   const db = openDb(':memory:');
   const logs = [];
-  const calls = createCalls({ db, dataDir: dir });
+  // The store's clock stays at the fixtures' day: their recordings would be past the 90 days later on.
+  const calls = createCalls({ db, dataDir: dir, now: () => T0 });
   const upload = createCallUpload({ calls, secret, log: (o) => logs.push(o) });
   const server = http.createServer((req, res) => {
     const p = new URL(req.url, 'http://x').pathname;
@@ -317,7 +319,7 @@ async function withPages(fn) {
   const owner = team.ensureOwner({ phone: OWNER_PHONE, name: 'Owner' });
   team.addUser({ name: 'Sara', phone: STAFF_PHONE, role: 'staff' });
   const audit = createAudit(db);
-  const calls = createCalls({ db, dataDir: dir });
+  const calls = createCalls({ db, dataDir: dir, now: () => T0 });   // the fixtures' day (see withUpload)
   const sent = [];
   const routes = createDashboardRoutes({
     db, cfg: { publicApi: 'https://bona-api.azoz.uk', siteUrl: 'https://bona.example', dashCookieDays: 30, maxBodyBytes: 16 * 1024 },
@@ -620,6 +622,207 @@ test('review r2 (Codex C1): the backfill keeps the lead id and the homes shown f
       db.close();
     }
   } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+/* ---------------- follow-ups after go-live (13 Dec 2026) ---------------- */
+
+test('follow-up: a missed ring id with 6 or more digits is a call id; it never takes audio', () => withStore(({ calls }) => {
+  assert.ok(PHONE_CALL_ID_RE.test('bona-20261213-182051-m123456'));
+  assert.ok(CALL_ID_RE.test('bona-20261213-182051-m123456789'));
+  assert.ok(!PHONE_CALL_ID_RE.test('bona-20261213-182051-m1234567890'), 'ten digits is not a row id');
+  assert.ok(!PHONE_CALL_ID_RE.test('bona-20261213-182051-m1234'));
+  const missed = record({ call_id: 'bona-20261213-182051-m123456', end_reason: 'missed', duration_s: 0, turns: [], audio: { status: 'none' } });
+  assert.deepEqual(calls.upsertPhone(missed), { ok: true, audio: 'none', created: true });
+  assert.equal(calls.storeAudio('bona-20261213-182051-m123456', MP3).status, 404);
+}));
+
+test('follow-up: past the privacy limit no recording is asked for, taken or played, and a stored copy goes', () => withStore(({ calls, dir, setNow }) => {
+  const id = 'bona-20261213-182051-ee74ea';
+  assert.equal(audioExpired(T0, T0 + OLD_AUDIO_KEEP_MS - 1000), false);
+  assert.equal(audioExpired(T0, T0 + OLD_AUDIO_KEEP_MS + 1000), true, 'a call before 14 Dec: 90 days');
+  const later = Date.parse('2026-12-20T10:00:00+03:00');
+  assert.equal(audioExpired(later, later + OLD_AUDIO_KEEP_MS + 1000), false, 'from 14 Dec on: a year');
+  assert.equal(audioExpired(later, later + AUDIO_KEEP_MS + 1000), true);
+  assert.equal(audioExpired(Number.NaN, T0), false);
+
+  assert.equal(calls.upsertPhone(record()).audio, 'wanted');
+  setNow(T0 + OLD_AUDIO_KEEP_MS + 1000);
+  assert.deepEqual(calls.storeAudio(id, MP3), { ok: false, status: 409, error: 'expired' }, 'a late PUT is refused');
+  assert.equal(calls.upsertPhone(record()).audio, 'none', 'a late resend is told: no audio');
+  assert.equal(calls.get(id).audio_status, 'expired');
+  assert.equal(calls.upsertPhone(record()).audio, 'none', 'and stays so');
+
+  // A copy stored in time, still here when a late resend comes (before the daily upkeep): it goes.
+  setNow(T0);
+  calls.upsertPhone(record({ call_id: 'bona-20261213-182051-aaaaaa' }));
+  calls.storeAudio('bona-20261213-182051-aaaaaa', MP3);
+  setNow(T0 + OLD_AUDIO_KEEP_MS + 1000);
+  assert.equal(calls.audioFile('bona-20261213-182051-aaaaaa'), null, 'not played past the limit');
+  assert.equal(calls.upsertPhone(record({ call_id: 'bona-20261213-182051-aaaaaa' })).audio, 'none');
+  assert.equal(calls.get('bona-20261213-182051-aaaaaa').has_audio, false);
+  assert.equal(fs.existsSync(path.join(dir, 'call-audio', 'bona-20261213-182051-aaaaaa.mp3')), false);
+
+  // A call that never had audio keeps its own status (not "expired").
+  setNow(T0 + OLD_AUDIO_KEEP_MS + 1000);
+  calls.upsertPhone(record({ call_id: 'bona-20261213-182051-bbbbbb', audio: { status: 'missing' } }));
+  assert.equal(calls.get('bona-20261213-182051-bbbbbb').audio_status, 'missing');
+}));
+
+test('follow-up: the desk\'s staff key shows who had the call (name and how), nothing else', async () => {
+  const answered = parsePhoneRecord(record({ staff: { user: 'u1', name: '  Owner   Name ', extra: 'x' } }));
+  assert.deepEqual(JSON.parse(answered.row.details).staff, { name: 'Owner Name', took_over: false });
+  const took = parsePhoneRecord(record({ staff: { user: 'u1', name: 'Owner', spans: [{ from: 12.5, to: 40 }] } }));
+  assert.deepEqual(JSON.parse(took.row.details).staff, { name: 'Owner', took_over: true });
+  assert.equal(JSON.parse(parsePhoneRecord(record()).row.details).staff, undefined);
+  assert.equal(JSON.parse(parsePhoneRecord(record({ staff: ['x'] })).row.details).staff, undefined);
+  const { callDetailPage } = await import('../lib/dashboard/render-calls.mjs');
+  const base = { call_id: 'bona-20261213-182051-ee74ea', kind: 'phone', started: T0, seconds: 50, end_reason: 'owner took over', turns: [], listings: {}, has_audio: false, audio_status: 'none' };
+  assert.match(callDetailPage({ call: { ...base, details: { staff: { name: 'Owner', took_over: true } } } }), /Person on the call<\/dt><dd dir="auto">Owner: took over from the AI/);
+  assert.match(callDetailPage({ call: { ...base, details: { staff: { name: '', took_over: false } } } }), /A team member: answered the call/);
+  assert.doesNotMatch(callDetailPage({ call: { ...base, details: {} } }), /Person on the call/);
+});
+
+test('follow-up: retention drops calls.jsonl lines past five years, keeps the rest and lines it cannot read', () => withStore(({ calls, dir }) => {
+  const file = path.join(dir, 'calls.jsonl');
+  const old = { ts: new Date(T0).toISOString(), callId: 'rtc_u0_Old1', engine: 'webcall', seconds: 60, transcript: 'Visitor: old' };
+  const retell = { ts: new Date(T0 - 1000).toISOString(), event: 'call_ended', callId: 'call_retell_old' };
+  const fresh = { ts: new Date(T0 + 400 * 86_400_000).toISOString(), callId: 'rtc_u0_New1', engine: 'webcall', seconds: 10 };
+  fs.writeFileSync(file, `${JSON.stringify(old)}\n${JSON.stringify(retell)}\nnot json\n${JSON.stringify({ callId: 'no-ts' })}\n${JSON.stringify(fresh)}\n`, { mode: 0o600 });
+  assert.equal(calls.retention(T0 + 1000).lines, 0);
+  const r = calls.retention(T0 + CALL_KEEP_MS + 1000);
+  assert.equal(r.lines, 2);
+  const after = fs.readFileSync(file, 'utf8');
+  assert.doesNotMatch(after, /rtc_u0_Old1|call_retell_old/);
+  assert.match(after, /not json/);
+  assert.match(after, /no-ts/);
+  assert.match(after, /rtc_u0_New1/);
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600);
+  fs.rmSync(file);
+  assert.equal(calls.retention(T0 + CALL_KEEP_MS + 1000).lines, 0, 'no file: nothing to do');
+}));
+
+test('follow-up: a recording file that cannot be deleted is counted, shown to the owner, and tried again', async () => {
+  if (process.getuid?.() === 0) return;   // root deletes from a read-only folder
+  await withPages(async ({ calls, postForm, get, login, dir }) => {
+    calls.upsertPhone(record());
+    calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+    const audioDir = path.join(dir, 'call-audio');
+    fs.chmodSync(audioDir, 0o500);
+    try {
+      const owner = await login('0500000009');
+      const done = await postForm('/v1/admin/calls/bona-20261213-182051-ee74ea/delete', { _dash: '1', scope: 'call' }, { cookie: owner });
+      assert.equal(done.status, 303);
+      assert.equal(done.headers.get('location'), '/dashboard/calls?ok=deleted&left=1');
+      assert.equal(calls.count(), 0);
+      assert.equal(calls.audioFile('bona-20261213-182051-ee74ea'), null, 'nobody can open it');
+      const page = await (await get('/dashboard/calls?ok=deleted&left=1', { cookie: owner })).text();
+      assert.match(page, /1 recording could not be removed from the server yet/);
+      const old = new Date(T0 - 2 * 3600_000);
+      fs.utimesSync(path.join(audioDir, 'bona-20261213-182051-ee74ea.mp3'), old, old);
+      assert.equal(calls.retention(T0 + 86_400_000).stuck, 1, 'the sweep counts what it could not delete');
+    } finally {
+      fs.chmodSync(audioDir, 0o700);
+    }
+    assert.equal(calls.retention(T0 + 86_400_000).orphans, 1, 'and deletes it the next day');
+  });
+});
+
+test('follow-up: the owner\'s delete takes the write lock first (IMMEDIATE), and the page names the hidden-number limit', async () => {
+  await withStore(({ db, calls }) => {
+    const seen = [];
+    const real = db.transaction;
+    db.transaction = (fn, opts) => { seen.push(opts ?? null); return real(fn, opts); };
+    calls.upsertPhone(record());
+    calls.remove('bona-20261213-182051-ee74ea', { scope: 'caller' });
+    db.transaction = real;
+    assert.deepEqual(seen.at(-1), { immediate: true });
+  });
+  const { callDetailPage, callsPage } = await import('../lib/dashboard/render-calls.mjs');
+  const call = { call_id: 'bona-20261213-182051-ee74ea', kind: 'phone', started: T0, seconds: 50, end_reason: 'goodbye', turns: [], details: {}, listings: {}, has_audio: false, audio_status: 'none', caller_e164: null };
+  const html = callDetailPage({ call, me: { role: 'owner' } });
+  assert.match(html, /Calls from a hidden number are never in “every call from this person”/);
+  assert.doesNotMatch(callDetailPage({ call, me: { role: 'staff' } }), /hidden number are never/);
+  assert.match(callsPage({ ok: 'deleted' }), /the calls and their recordings are gone/);
+  assert.match(callsPage({ ok: 'deleted', left: 2 }), /2 recordings could not be removed/);
+});
+
+/* ---------------- follow-ups, review r1 fixes ---------------- */
+
+test('review r1 (Codex C1): a recordings folder that cannot be read counts as left, and the sweep says so', () => {
+  if (process.getuid?.() === 0) return;
+  const dir = tmpDir();
+  const db = openDb(':memory:');
+  const logs = [];
+  const calls = createCalls({ db, dataDir: dir, now: () => T0, log: (o) => logs.push(o) });
+  const audioDir = path.join(dir, 'call-audio');
+  try {
+    calls.upsertPhone(record());
+    calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+    fs.chmodSync(audioDir, 0o000);                 // a restore that left the folder unreadable
+    const out = calls.remove('bona-20261213-182051-ee74ea');
+    assert.equal(out.ok, true);
+    assert.equal(out.left, 1, 'not "gone"');
+    const r = calls.retention(T0 + 86_400_000);
+    assert.equal(r.stuck, 1);
+    assert.ok(logs.some((l) => l.evt === 'calls.sweep_failed' && l.code === 'EACCES'));
+    assert.doesNotMatch(JSON.stringify(logs), /500000077|call-audio/);
+  } finally {
+    fs.chmodSync(audioDir, 0o700);
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('review r1 (Claude C1, Codex C5): past the limit the list and the call page offer no player, before the upkeep too', () => withStore(({ db, calls, setNow }) => {
+  db.insertLead({ lead_id: 'LEAD-X', created: T0, updated: T0, phone_e164: '966500000077', stage: 'new' });
+  calls.upsertPhone(record());
+  calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+  assert.equal(calls.list()[0].has_audio, true);
+  assert.equal(calls.get('bona-20261213-182051-ee74ea').has_audio, true);
+  setNow(T0 + OLD_AUDIO_KEEP_MS + 1000);
+  assert.equal(calls.list()[0].has_audio, false);
+  assert.equal(calls.get('bona-20261213-182051-ee74ea').has_audio, false);
+  assert.equal(calls.forLead({ lead_id: 'LEAD-X', phone_e164: '966500000077' })[0].has_audio, false);
+}));
+
+test('review r1 (Claude C2, Codex line C2): a recording that never came is marked expired at its limit, not "on its way"', () => withStore(({ calls, setNow }) => {
+  calls.upsertPhone(record());                                                     // "wanted", never sent
+  calls.upsertPhone(record({ call_id: 'bona-20261213-182051-aaaaaa', audio: { status: 'pending' } }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-182051-bbbbbb', audio: { status: 'failed' } }));
+  calls.retention(T0 + OLD_AUDIO_KEEP_MS - 1000);
+  assert.equal(calls.get('bona-20261213-182051-ee74ea').audio_status, 'ok', 'inside the limit: untouched');
+  calls.retention(T0 + OLD_AUDIO_KEEP_MS + 1000);
+  assert.equal(calls.get('bona-20261213-182051-ee74ea').audio_status, 'expired');
+  assert.equal(calls.get('bona-20261213-182051-aaaaaa').audio_status, 'expired');
+  assert.equal(calls.get('bona-20261213-182051-bbbbbb').audio_status, 'failed', 'its own status');
+  // A "pending" record the PC sends past its limit (an interrupted call): no audio wanted, marked expired.
+  setNow(T0 + OLD_AUDIO_KEEP_MS + 1000);
+  assert.deepEqual(calls.upsertPhone(record({ call_id: 'bona-20261213-182051-cccccc', audio: { status: 'pending' } })),
+    { ok: true, audio: 'none', created: true });
+  assert.equal(calls.get('bona-20261213-182051-cccccc').audio_status, 'expired');
+}));
+
+test('review r2 (Codex C2, Claude C1): a file the upkeep cannot delete counts once', () => {
+  if (process.getuid?.() === 0) return;
+  const dir = tmpDir();
+  const db = openDb(':memory:');
+  const calls = createCalls({ db, dataDir: dir, now: () => T0 });
+  const audioDir = path.join(dir, 'call-audio');
+  try {
+    calls.upsertPhone(record());
+    calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+    const old = new Date(T0 - 2 * 3600_000);
+    fs.utimesSync(path.join(audioDir, 'bona-20261213-182051-ee74ea.mp3'), old, old);
+    fs.chmodSync(audioDir, 0o500);                 // readable, not writable
+    const r = calls.retention(T0 + OLD_AUDIO_KEEP_MS + 1000);
+    assert.equal(r.recordings, 1);
+    assert.equal(r.stuck, 1);
+    assert.equal(r.orphans, 0);
+  } finally {
+    fs.chmodSync(audioDir, 0o700);
+    db.close();
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });

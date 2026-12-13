@@ -564,10 +564,18 @@ export function createWebCalls({
     const seconds = Math.max(0, Math.round((now() - call.startedAt) / 1000));
     try { store.endCall(callId); } catch { /* the record still goes */ }
     minutes.settle(callId, seconds);
-    const stored = store.getCall(callId);
-    const leadCaptured = stored?.leadCaptured === true;
-    const leadId = typeof stored?.leadId === 'string' ? stored.leadId : null;
-    const shown = (Array.isArray(stored?.cards) ? stored.cards : []).map((c) => String(c?.id ?? '')).filter(Boolean);
+    // Read in a try (review final C1): nothing here may stop end() before the hang-up below (billing).
+    let leadCaptured = false;
+    let leadId = null;
+    let shown = [];
+    try {
+      const stored = store.getCall(callId);
+      leadCaptured = stored?.leadCaptured === true;
+      leadId = typeof stored?.leadId === 'string' ? stored.leadId : null;
+      shown = (Array.isArray(stored?.cards) ? stored.cards : []).map((c) => String(c?.id ?? '')).filter(Boolean);
+    } catch (err) {
+      say({ level: 'warn', evt: 'webcall.record_state_failed', callId, error: short(err?.code ?? err?.name) });
+    }
     const usd = priceTokens(model, call.tokens);
     try {
       // leadId + shown (review r2, Codex C1): the Calls page's backfill reads them from here too.

@@ -23,16 +23,28 @@ export const AUDIO_KEEP_MS = 365 * 86_400_000;
  */
 export const AUDIO_YEAR_FROM = Date.parse('2026-12-14T00:00:00+03:00');
 export const OLD_AUDIO_KEEP_MS = 90 * 86_400_000;
+/**
+ * A recording of a call that started at `started` is past what the privacy page promises at `t`: a year, or 90 days
+ * for a call before AUDIO_YEAR_FROM. Nothing past it is taken, kept or played (follow-up of Codex r3 C1).
+ */
+export function audioExpired(started, t) {
+  const s = Number(started);
+  if (!Number.isFinite(s)) return false;
+  return s < t - AUDIO_KEEP_MS || (s < AUDIO_YEAR_FROM && s < t - OLD_AUDIO_KEEP_MS);
+}
 export const CALL_KEEP_MS = RETENTION_MS;
 export const RECORD_MAX_BYTES = 512 * 1024;
 export const AUDIO_MAX_BYTES = 16 * 1024 * 1024;
 /** How far the PC's clock may be from ours on a signed upload. */
 export const SIGNATURE_WINDOW_S = 300;
-/** A phone call's id (call_record.new_call_id), a missed ring's (bona_missed: `m` + the call log row). */
-export const PHONE_CALL_ID_RE = /^bona-\d{8}-\d{6}-(?:[0-9a-f]{6}|m\d{5})$/;
+/**
+ * A phone call's id (call_record.new_call_id), a missed ring's (bona_missed: `m` + the call log row, 5 digits or more:
+ * the row passes 99999 one day, follow-up of review r1 Claude C2).
+ */
+export const PHONE_CALL_ID_RE = /^bona-\d{8}-\d{6}-(?:[0-9a-f]{6}|m\d{5,9})$/;
 /** A website call's id: OpenAI's Realtime call id (lib/webcall.mjs). */
 export const WEB_CALL_ID_RE = /^rtc_[A-Za-z0-9_-]{1,120}$/;
-export const CALL_ID_RE = /^(?:bona-\d{8}-\d{6}-(?:[0-9a-f]{6}|m\d{5})|rtc_[A-Za-z0-9_-]{1,120})$/;
+export const CALL_ID_RE = /^(?:bona-\d{8}-\d{6}-(?:[0-9a-f]{6}|m\d{5,9})|rtc_[A-Za-z0-9_-]{1,120})$/;
 export const SHOWS = ['all', 'missed', 'phone', 'web'];
 
 const DETAIL_FIELDS = ['name', 'need', 'property_type', 'area', 'budget', 'timing', 'viewing_times', 'callback_number', 'notes'];
@@ -99,6 +111,10 @@ export function parsePhoneRecord(rec) {
   details.listing_ids = ids(raw.listing_ids, 20);
   details.recording_declined = raw.recording_declined === true;
   if (raw.paused === true) details.paused = true;
+  // The Bona desk's key (bona-line call_record.py): a person had the call. No spans = the person answered it; spans =
+  // they took it over from the assistant. Only the name and which of the two are kept.
+  const staff = rec.staff && typeof rec.staff === 'object' && !Array.isArray(rec.staff) ? rec.staff : null;
+  if (staff) details.staff = { name: text(staff.name, 60), took_over: Array.isArray(staff.spans) && staff.spans.length > 0 };
   const listings = { found: ids(rec.listings?.found, 50), shown: ids(rec.listings?.shown, 50) };
   const turns = (Array.isArray(rec.turns) ? rec.turns : []).slice(0, MAX_TURNS).map((t) => ({
     role: t?.role === 'assistant' ? 'assistant' : 'caller',
@@ -151,10 +167,15 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     fs.chmodSync(audioDir, 0o700);
   }
   const fileOf = (name) => (audioDir && AUDIO_FILE_RE.test(name ?? '') ? path.join(audioDir, name) : null);
+  /** -> true (deleted), false (not there), or 'error' (there, or unknown, and not deleted: logged with a code only). */
   function unlinkQuiet(name) {
     const f = fileOf(name);
     if (!f) return false;
-    try { fs.unlinkSync(f); return true; } catch (err) { if (err?.code !== 'ENOENT') log({ level: 'warn', evt: 'calls.unlink_failed', code: err?.code ?? 'error' }); return false; }
+    try { fs.unlinkSync(f); return true; } catch (err) {
+      if (err?.code === 'ENOENT') return false;
+      log({ level: 'warn', evt: 'calls.unlink_failed', code: err?.code ?? 'error' });
+      return 'error';
+    }
   }
 
   const getRow = (callId) => q('SELECT * FROM calls WHERE call_id = ?').get(String(callId ?? '')) ?? null;
@@ -178,9 +199,12 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
       if (old && old.kind !== 'phone') return { ok: false, status: 409, error: 'conflict' };
       // A decline is for good (Codex r1 C9): an older copy of the record sent again never takes it back.
       const declined = parsed.declined || old?.audio_status === 'declined';
-      const stored = Boolean(old?.audio_file) && !declined;
-      if (old?.audio_file && declined) drop = old.audio_file;
-      const audioStatus = declined ? 'declined' : stored ? 'stored' : row.audio_status;
+      // Past the privacy page's limit (Codex r3 C1 follow-up): no audio is wanted, and a copy still here goes.
+      const expired = !declined && audioExpired(row.started, now())
+        && (Boolean(old?.audio_file) || ['ok', 'pending'].includes(row.audio_status) || old?.audio_status === 'expired');
+      const stored = Boolean(old?.audio_file) && !declined && !expired;
+      if (old?.audio_file && (declined || expired)) drop = old.audio_file;
+      const audioStatus = declined ? 'declined' : expired ? 'expired' : stored ? 'stored' : row.audio_status;
       q(`INSERT INTO calls (call_id, kind, started, ended, seconds, caller_e164, end_reason, missed, language, lead_id, summary,
            turns, details, listings, page, audio_status, received)
          VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
@@ -204,13 +228,14 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
    */
   function storeAudio(callId, buf) {
     const id = String(callId ?? '');
-    if (!PHONE_CALL_ID_RE.test(id) || /-m\d{5}$/.test(id)) return { ok: false, status: 404, error: 'not_found' };
+    if (!PHONE_CALL_ID_RE.test(id) || /-m\d+$/.test(id)) return { ok: false, status: 404, error: 'not_found' };
     if (!Buffer.isBuffer(buf) || !buf.length) return { ok: false, status: 400, error: 'empty' };
     if (buf.length > AUDIO_MAX_BYTES) return { ok: false, status: 413, error: 'too_large' };
     if (!looksLikeMp3(buf)) return { ok: false, status: 415, error: 'not_mp3' };
     const row = getRow(id);
     if (!row || row.kind !== 'phone') return { ok: false, status: 404, error: 'not_found' };
     if (row.audio_status === 'declined') return { ok: false, status: 409, error: 'declined' };
+    if (audioExpired(row.started, now())) return { ok: false, status: 409, error: 'expired' };
     if (row.audio_status !== 'ok' && row.audio_status !== 'stored') return { ok: false, status: 409, error: 'not_wanted' };
     const digest = sha256(buf);
     if (row.audio_file && row.audio_sha256 === digest) return { ok: true, sha256: digest, bytes: buf.length };
@@ -271,6 +296,9 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     return res.changes === 1;
   }
 
+  /** A list row: has_audio only while the recording is inside its limit (before the daily upkeep deletes it). */
+  const withAudio = (r) => ({ ...r, has_audio: r.has_audio === 1 && !audioExpired(r.started, now()) });
+
   function where(show) {
     if (show === 'missed') return 'WHERE missed = 1';
     if (show === 'phone') return "WHERE kind = 'phone'";
@@ -284,7 +312,7 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     const skip = Math.trunc(Math.max(0, Number(offset) || 0));
     return q(`SELECT call_id, kind, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
         audio_file IS NOT NULL AS has_audio FROM calls ${where(SHOWS.includes(show) ? show : 'all')} ORDER BY started DESC, call_id DESC LIMIT ? OFFSET ?`)
-      .all(n, skip).map((r) => ({ ...r, has_audio: r.has_audio === 1 }));
+      .all(n, skip).map(withAudio);
   }
 
   const count = (show = 'all') => q(`SELECT COUNT(*) AS n FROM calls ${where(SHOWS.includes(show) ? show : 'all')}`).get().n;
@@ -295,7 +323,7 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     if (!r) return null;
     return {
       ...r, turns: fromJson(r.turns, []), details: fromJson(r.details, {}), listings: fromJson(r.listings, { found: [], shown: [] }),
-      has_audio: Boolean(r.audio_file),
+      has_audio: Boolean(r.audio_file) && !audioExpired(r.started, now()),
     };
   }
 
@@ -304,12 +332,13 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     if (!lead?.lead_id) return [];
     return q(`SELECT call_id, kind, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
         audio_file IS NOT NULL AS has_audio FROM calls WHERE lead_id = ? OR (caller_e164 IS NOT NULL AND caller_e164 = ?)
-        ORDER BY started DESC LIMIT ?`).all(lead.lead_id, lead.phone_e164 ?? null, limit).map((r) => ({ ...r, has_audio: r.has_audio === 1 }));
+        ORDER BY started DESC LIMIT ?`).all(lead.lead_id, lead.phone_e164 ?? null, limit).map(withAudio);
   }
 
-  /** The stored recording of a call: `{ file, bytes }`, or null (none, or its file is gone). */
+  /** The stored recording of a call: `{ file, bytes }`, or null (none, its file is gone, or it is past its limit). */
   function audioFile(callId) {
     const r = getRow(callId);
+    if (r && audioExpired(r.started, now())) return null;
     const f = fileOf(r?.audio_file);
     if (!f) return null;
     try {
@@ -325,21 +354,29 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
    * Throws when the file could not be read (other than missing) or rewritten: the caller deletes nothing then.
    */
   function scrubJsonl(webIds) {
-    if (!dataDir) return;
+    return rewriteJsonl((o) => webIds.has(o?.callId));
+  }
+
+  /**
+   * calls.jsonl without the lines `drop(parsedLine)` says go (a line that does not parse stays) -> how many went.
+   * Atomic (a temp file, then a rename; 0600), sync, so no append interleaves. Throws when the file could not be
+   * read (other than missing) or rewritten.
+   */
+  function rewriteJsonl(drop) {
+    if (!dataDir) return 0;
     const file = path.join(dataDir, 'calls.jsonl');
     let textIn;
     try {
       textIn = fs.readFileSync(file, 'utf8');
     } catch (err) {
-      if (err?.code === 'ENOENT') return;
+      if (err?.code === 'ENOENT') return 0;
       throw err;
     }
-    const lines = textIn.split('\n');
+    const lines = textIn.split('\n').filter((l) => l.trim());
     const kept = lines.filter((line) => {
-      if (!line.trim()) return false;
-      try { return !webIds.has(JSON.parse(line)?.callId); } catch { return true; }
+      try { return !drop(JSON.parse(line)); } catch { return true; }
     });
-    if (kept.length === lines.filter((l) => l.trim()).length) return;
+    if (kept.length === lines.length) return 0;
     const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
     try {
       fs.writeFileSync(tmp, kept.length ? `${kept.join('\n')}\n` : '', { mode: 0o600, flag: 'wx' });
@@ -348,12 +385,14 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
       try { fs.unlinkSync(tmp); } catch { /* gone */ }
       throw err;
     }
+    return lines.length - kept.length;
   }
 
   /**
    * The owner's delete (a deletion request): `scope` "call" takes this call; "caller" every call from its number and
    * the website calls of the lead with that number. Rows first (one transaction), then their files.
-   * -> `{ ok, calls, recordings }` or `{ ok: false, status, error }`.
+   * -> `{ ok, calls, recordings, left }` (left: recordings whose file could not be deleted now; nothing can open them,
+   * and the daily upkeep tries again) or `{ ok: false, status, error }`.
    */
   function remove(callId, { scope = 'call' } = {}) {
     const r = getRow(callId);
@@ -391,20 +430,26 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
           q('INSERT OR REPLACE INTO calls_deleted (call_id, ts) VALUES (?, ?)').run(id, t);
         }
         return seen.size;
-      });
+      }, { immediate: true }); // the write lock before the calls.jsonl rewrite: no writer can fail a DELETE after it (Codex r3 C4)
     } catch (err) {
       log({ level: 'error', evt: 'calls.delete_failed', code: err?.code ?? 'error' });
       return { ok: false, status: 500, error: 'not_deleted' };
     }
     let gone = 0;
-    for (const f of files) if (unlinkQuiet(f)) gone += 1;
-    log({ evt: 'calls.deleted', calls: n, recordings: gone });
-    return { ok: true, calls: n, recordings: gone };
+    let left = 0;
+    for (const f of files) {
+      const r = unlinkQuiet(f);
+      if (r === true) gone += 1;
+      else if (r === 'error') left += 1;          // a folder that cannot be read counts too (review r1: Codex C1)
+    }
+    log({ evt: 'calls.deleted', calls: n, recordings: gone, ...(left ? { left } : {}) });
+    return { ok: true, calls: n, recordings: gone, left };
   }
 
   /**
-   * The daily upkeep: recordings older than AUDIO_KEEP_MS go (the row says "expired"), calls older than CALL_KEEP_MS
-   * go with their files, and files with no row (or a temp file) older than an hour are swept.
+   * The daily upkeep: recordings past their limit go (the row says "expired"), calls older than CALL_KEEP_MS go with
+   * their files and their calls.jsonl lines (review r2 Claude C4), and files with no row (or a temp file) older than
+   * an hour are swept. -> counts; `stuck` = files that could not be deleted (they are tried again the next day).
    */
   function retention(t = now()) {
     const files = [];
@@ -418,27 +463,53 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
         files.push(r.audio_file);
         q("UPDATE calls SET audio_file = NULL, audio_bytes = NULL, audio_sha256 = NULL, audio_at = NULL, audio_status = 'expired' WHERE call_id = ?").run(r.call_id);
       }
+      // A recording that never came is not "on its way" past its limit either (review r1 Claude C2).
+      q(`UPDATE calls SET audio_status = 'expired' WHERE kind = 'phone' AND audio_file IS NULL AND audio_status IN ('ok', 'pending')
+          AND (started < ? OR (started < ? AND started < ?))`).run(t - AUDIO_KEEP_MS, AUDIO_YEAR_FROM, t - OLD_AUDIO_KEEP_MS);
       q('DELETE FROM calls_deleted WHERE ts < ?').run(t - AUDIO_KEEP_MS);
       return { rows, recordings: expired.length };
     });
-    for (const f of files) unlinkQuiet(f);
+    const failed = new Set();                        // counted once: the sweep below does not count them again
+    for (const f of files) if (unlinkQuiet(f) === 'error') failed.add(f);
+    let stuck = failed.size;
+    // A calls.jsonl line's time is when the call ended (`ts`); a website line also has its seconds.
+    let lines = 0;
+    try {
+      lines = rewriteJsonl((o) => {
+        const end = Date.parse(o?.ts);
+        if (!Number.isFinite(end)) return false;
+        const secs = Number(o?.seconds);
+        return end - (Number.isFinite(secs) && secs > 0 ? secs * 1000 : 0) < t - CALL_KEEP_MS;
+      });
+    } catch (err) {
+      log({ level: 'warn', evt: 'calls.jsonl_retention_failed', code: err?.code ?? 'error' });
+    }
     let orphans = 0;
     if (audioDir) {
       let names = [];
-      try { names = fs.readdirSync(audioDir); } catch { names = []; }
+      try {
+        names = fs.readdirSync(audioDir);
+      } catch (err) {
+        if (err?.code !== 'ENOENT') {                // a folder we cannot read is not "nothing to sweep" (review r1: Codex C1)
+          stuck += 1;
+          log({ level: 'warn', evt: 'calls.sweep_failed', code: err?.code ?? 'error' });
+        }
+      }
       const known = new Set(q('SELECT audio_file FROM calls WHERE audio_file IS NOT NULL').all().map((r) => r.audio_file));
       for (const name of names) {
-        if (known.has(name)) continue;
+        if (known.has(name) || failed.has(name)) continue;
         const f = path.join(audioDir, name);
         try {
           const st = fs.lstatSync(f);
           if (!st.isFile() || t - st.mtimeMs < ORPHAN_AFTER_MS) continue;
           fs.unlinkSync(f);
           orphans += 1;
-        } catch { /* gone or not ours to read */ }
+        } catch (err) {
+          if (err?.code !== 'ENOENT') stuck += 1;   // counted (and logged by the upkeep), tried again tomorrow
+        }
       }
     }
-    return { ...out, orphans };
+    return { ...out, lines, orphans, stuck };
   }
 
   return { upsertPhone, storeAudio, addWeb, list, count, get, forLead, audioFile, remove, retention, audioDir };

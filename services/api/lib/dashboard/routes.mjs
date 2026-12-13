@@ -1223,7 +1223,8 @@ export function createDashboardRoutes({
     const pages = Math.max(1, Math.ceil(total / CALLS_PAGE));
     const page = Math.min(pages, Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1));
     const rows = calls.list({ show, limit: CALLS_PAGE, offset: (page - 1) * CALLS_PAGE }).map((call) => ({ call, lead: leadOfCall(me, call) }));
-    return sendHtml(res, 200, callsPage({ rows, show, page, total, me, ok: url.searchParams.get('ok') === 'deleted' ? 'deleted' : null }));
+    const left = Math.min(999, Math.max(0, Number.parseInt(url.searchParams.get('left') ?? '0', 10) || 0));
+    return sendHtml(res, 200, callsPage({ rows, show, page, total, me, ok: url.searchParams.get('ok') === 'deleted' ? 'deleted' : null, left }));
   }
 
   /** The homes a call asked about (else the ones it found), with their public page when the listing is still on the site. */
@@ -1297,8 +1298,9 @@ export function createDashboardRoutes({
     const back = `/dashboard/calls/${encodeURIComponent(callId)}`;
     const out = calls.remove(callId, { scope });
     if (!out.ok) return answer(res, { form, back: `${back}?error=failed`, status: out.status ?? 400, payload: { error: out.error } });
-    audit?.record({ userId: me.user_id, action: 'call_delete', target: callId, meta: { scope, calls: out.calls, recordings: out.recordings } });
-    return answer(res, { form, back: '/dashboard/calls?ok=deleted', status: 200, payload: { ok: true, calls: out.calls, recordings: out.recordings } });
+    audit?.record({ userId: me.user_id, action: 'call_delete', target: callId, meta: { scope, calls: out.calls, recordings: out.recordings, left: out.left ?? 0 } });
+    const back2 = out.left ? `/dashboard/calls?ok=deleted&left=${out.left}` : '/dashboard/calls?ok=deleted';
+    return answer(res, { form, back: back2, status: 200, payload: { ok: true, calls: out.calls, recordings: out.recordings, left: out.left ?? 0 } });
   }
 
   const listings = ({ res, me }) => sendHtml(res, 200, listingsPage({ rows: listingRows(), me }));

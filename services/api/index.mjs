@@ -860,7 +860,9 @@ export function createApp(options = {}) {
       // The Calls page (owner, 13 Dec 2026): recordings after a year, calls after five years; its own line, counts only.
       step('calls', () => {
         const r = calls.retention(t);
-        if (r.rows || r.recordings || r.orphans) upkeepLog({ evt: 'calls.retention', rows: r.rows, recordings: r.recordings, orphans: r.orphans });
+        if (r.rows || r.recordings || r.orphans || r.lines || r.stuck) {
+          upkeepLog({ level: r.stuck ? 'warn' : 'info', evt: 'calls.retention', rows: r.rows, recordings: r.recordings, orphans: r.orphans, lines: r.lines, stuck: r.stuck });
+        }
         return r;
       });
       // Sign-in leftovers (2026-12-13 easy-staff-sign-in design §7, §9): spent alert links, OAuth states, QR rows,

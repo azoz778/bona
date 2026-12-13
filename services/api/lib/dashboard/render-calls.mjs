@@ -36,7 +36,7 @@ export const reasonLabel = (r) => REASON[r] ?? (r ? String(r) : '—');
 const KIND = { phone: 'Phone', web: 'Website' };
 const AUDIO_NOTE = {
   declined: 'The caller declined recording: no recording is kept.',
-  expired: 'The recording was deleted after one year.',
+  expired: 'No recording: its keep time has ended (one year; 90 days for a call before 14 Dec 2026), so none is kept.',
   missing: 'No recording: the line could not record this call.',
   failed: 'No recording: it could not be made.',
   none: '',
@@ -88,12 +88,15 @@ export function callRow(call, lead) {
 }
 
 /** The list: `rows` are `{ call, lead }`, newest first. */
-export function callsPage({ rows = [], show = 'all', page = 1, total = 0, me = null, ok = null }) {
+export function callsPage({ rows = [], show = 'all', page = 1, total = 0, me = null, ok = null, left = 0 }) {
   const seg = SHOW_LABEL.map(([k, label]) => `<a${show === k ? ' class="on"' : ''} href="/dashboard/calls${k === 'all' ? '' : `?show=${k}`}">${esc(label)}</a>`).join('');
   const pages = Math.max(1, Math.ceil(total / CALLS_PAGE));
   const qs = (n) => `/dashboard/calls?${show === 'all' ? '' : `show=${encodeURIComponent(show)}&`}page=${n}`;
   const nav = pages > 1 ? `<p class="sub">${page > 1 ? `<a href="${esc(qs(page - 1))}">Newer</a> · ` : ''}Page ${page} of ${pages}${page < pages ? ` · <a href="${esc(qs(page + 1))}">Older</a>` : ''}</p>` : '';
-  const banner = ok === 'deleted' ? '<div class="ok">Deleted: the calls and their recordings are gone.</div>' : '';
+  const n = Math.max(0, Math.trunc(Number(left) || 0));
+  const banner = ok !== 'deleted' ? ''
+    : n ? `<div class="ok">Deleted: the calls are gone. ${n} recording${n === 1 ? '' : 's'} could not be removed from the server yet: nobody can open ${n === 1 ? 'it' : 'them'}, and the server tries again each day.</div>`
+      : '<div class="ok">Deleted: the calls and their recordings are gone.</div>';
   return layout({
     title: 'Calls',
     subtitle: `${total} call${total === 1 ? '' : 's'} · Jeddah time`,
@@ -101,7 +104,7 @@ export function callsPage({ rows = [], show = 'all', page = 1, total = 0, me = n
     actions: `<div class="seg">${seg}</div>`,
     me,
     body: `${banner}
-<p class="sub">Every call to Bona: the phone line (with its recording, unless the caller declined) and the website's "Talk to our AI" calls (text only). Recordings are kept for one year.</p>
+<p class="sub">Every call to Bona: the phone line (with its recording, unless the caller declined) and the website's "Talk to our AI" calls (text only). Recordings are kept for one year (90 days for a call before 14 Dec 2026).</p>
 ${rows.length ? `<div class="card">${rows.map(({ call, lead }) => callRow(call, lead)).join('')}</div>` : '<p class="muted">No calls yet.</p>'}
 ${nav}`,
   });
@@ -137,7 +140,8 @@ export function callDetailPage({ call, lead = null, homes = [], me = null, error
   const del = owner ? `<h2>Delete</h2>
 <p class="sub">For a deletion request. This cannot be undone.</p>
 <div class="acts" style="flex-wrap:wrap">${postButton(`/v1/admin/calls/${id}/delete`, 'Delete this call', { scope: 'call' })}${
-  call.caller_e164 || call.lead_id ? postButton(`/v1/admin/calls/${id}/delete`, 'Delete every call from this person', { scope: 'caller' }) : ''}</div>` : '';
+  call.caller_e164 || call.lead_id ? postButton(`/v1/admin/calls/${id}/delete`, 'Delete every call from this person', { scope: 'caller' }) : ''}</div>
+<p class="sub">Calls from a hidden number are never in “every call from this person”: open each one and delete it on its own page.</p>` : '';
   return layout({
     title: `Call ${jeddahTime(call.started)}`,
     active: '/dashboard/calls',
@@ -154,6 +158,7 @@ ${error ? '<div class="err">That did not work. Try again.</div>' : ''}
     ${field('Language', plain(call.language))}
     ${call.page ? field('Page', plain(call.page)) : ''}
     ${details.paused ? field('Line', 'Paused at the time') : ''}
+    ${details.staff ? field('Person on the call', plain(`${details.staff.name || 'A team member'}: ${details.staff.took_over ? 'took over from the AI' : 'answered the call'}`)) : ''}
   </dl></div>
   <div class="card"><h3>Saved by the AI</h3>${call.kind === 'web'
     ? (details.lead_saved ? `<p>Saved as a lead${lead ? `: ${leadCell(lead)}` : ' (open it from Leads).'}</p>` : '<p class="muted">Nothing saved.</p>')
