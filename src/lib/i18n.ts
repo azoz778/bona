@@ -407,6 +407,8 @@ export const ui = {
   conciergeTalkMute: s('Mute', 'كتم'),
   conciergeTalkEnd: s('End call', 'إنهاء المكالمة'),
   conciergeTalkEnded: s('Call ended', 'انتهت المكالمة'),
+  // The call dropped while the screen was off or the page hidden (Android Chrome ends it soon after the power button).
+  conciergeTalkEndedHidden: s('The call ended while your screen was off. Tap “Talk to our AI now” to call again.', 'انتهت المكالمة أثناء إطفاء الشاشة. اضغط «تحدّث مع مساعدتنا الآن» للاتصال من جديد.'),
   conciergeTalkMicBlocked: s('Microphone blocked. Allow it, or call us:', 'الميكروفون مقفل. اسمح به أو اتصل بنا:'),
   conciergeTalkFailed: s('Could not connect. Call us:', 'تعذّر الاتصال. اتصل بنا:'),
   conciergeTalkBusy: s('Voice calls are busy right now. Call us:', 'المكالمات الصوتية مشغولة الآن. اتصل بنا:'),

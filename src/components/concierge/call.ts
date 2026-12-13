@@ -26,6 +26,9 @@ export interface CallState {
   maxSeconds: number;
   cards: Card[];
   errorKind: CallErrorKind | null;
+  /** The call ended while the page was hidden, or just after it came back (the power button, another app): the note
+      says so and how to call again. Android Chrome drops a call soon after the screen goes off (phone test 12 Dec). */
+  endedHidden: boolean;
 }
 
 const ICE_WAIT_MS = 3000;          // the offer goes out once ICE gathering is complete, or after this long
@@ -38,6 +41,7 @@ const QUIET_MS = 450;              // "Speaking" holds this long after the last 
 const DEFAULT_MAX_S = 300;
 const GRACE_S = 15;                // no word from the API this long past the cap: end it here too
 const DISCONNECT_GRACE_MS = 5000;  // 'disconnected' often heals by itself; still down after this long, the call is over
+const BACK_GRACE_MS = 10000;       // an end seen this soon after the page came back happened while it was hidden
 
 export function browserSupportsCall(): boolean {
   return Boolean(
@@ -68,7 +72,7 @@ const sameCards = (a: Card[], b: Card[]) => a.length === b.length && a.every((c,
 
 /** One voice call. */
 export class CallSession {
-  state: CallState = { status: 'idle', callId: null, muted: false, startedAt: null, endedAt: null, maxSeconds: DEFAULT_MAX_S, cards: [], errorKind: null };
+  state: CallState = { status: 'idle', callId: null, muted: false, startedAt: null, endedAt: null, maxSeconds: DEFAULT_MAX_S, cards: [], errorKind: null, endedHidden: false };
   onChange: () => void = () => {};
 
   private apiBase = '';
@@ -83,6 +87,9 @@ export class CallSession {
   private connectTimer = 0;
   private dropTimer = 0;
   private screenLock: WakeLockSentinel | null = null;
+  /** When the page was last hidden and last shown again during this call (0: not since the call started). */
+  private hiddenAt = 0;
+  private shownAt = 0;
   private starting = false;
   /** Bumped by end()/dispose(); a start whose id is stale drops whatever it was about to do. */
   private startId = 0;
@@ -107,7 +114,9 @@ export class CallSession {
     const id = ++this.startId;
     this.starting = true;
     this.apiBase = apiBase;
-    this.set({ status: 'permission', errorKind: null, cards: [], startedAt: null, endedAt: null, muted: false, callId: null, maxSeconds: DEFAULT_MAX_S });
+    this.hiddenAt = 0;
+    this.shownAt = 0;
+    this.set({ status: 'permission', errorKind: null, cards: [], startedAt: null, endedAt: null, muted: false, callId: null, maxSeconds: DEFAULT_MAX_S, endedHidden: false });
 
     try {
       if (!browserSupportsCall()) { this.finish('error', 'unsupported'); return; }
@@ -174,7 +183,7 @@ export class CallSession {
   end(): void {
     this.startId++;
     this.starting = false;
-    if (this.active) this.finish('ended');
+    if (this.active) this.finish('ended', null, true, true);
     else this.teardown();
   }
 
@@ -197,6 +206,8 @@ export class CallSession {
       if (this.connectTimer) { window.clearTimeout(this.connectTimer); this.connectTimer = 0; }
       if (this.dropTimer) { window.clearTimeout(this.dropTimer); this.dropTimer = 0; }
       if (this.state.status === 'connecting') this.set({ status: 'live', startedAt: Date.now() });
+      // Locked during setup (Codex 153 r1 C5): the listener below was not there to see it go hidden.
+      if (document.visibilityState === 'hidden' && !this.hiddenAt) this.hiddenAt = Date.now();
       void this.holdScreen();
       document.addEventListener('visibilitychange', this.onVisibility);
     } else if (state === 'disconnected') {
@@ -220,13 +231,15 @@ export class CallSession {
     else this.finish('error', 'failed');
   }
 
-  /** `tellApi` false: the API itself said the call is over, so it needs no /v1/call/end. */
-  private finish(status: 'ended' | 'error', errorKind: CallErrorKind | null = null, tellApi = true) {
+  /** `tellApi` false: the API itself said the call is over, so it needs no /v1/call/end. `byVisitor`: End (or the panel
+      closed), so never "while the screen was off". */
+  private finish(status: 'ended' | 'error', errorKind: CallErrorKind | null = null, tellApi = true, byVisitor = false) {
     const callId = this.state.callId;
+    const hidden = document.visibilityState === 'hidden' || (this.hiddenAt > 0 && Date.now() - this.shownAt < BACK_GRACE_MS);
     this.teardown();
     // At once, so billing stops: OpenAI can take many seconds to notice a closed peer connection.
     if (tellApi && callId) postKeepalive(this.apiBase, '/v1/call/end', { callId });
-    this.set({ status, errorKind, endedAt: Date.now(), muted: false });
+    this.set({ status, errorKind, endedAt: Date.now(), muted: false, endedHidden: status === 'ended' && !byVisitor && hidden });
   }
 
   private teardown() {
@@ -263,6 +276,8 @@ export class CallSession {
    * browser lets go of the lock whenever the page is hidden; onVisibility takes it again when the page is back.
    */
   private async holdScreen() {
+    // A lock the browser let go of on hide, whose 'release' event has not run yet (a very fast hide and show): no lock.
+    if (this.screenLock?.released) this.screenLock = null;
     if (!this.active || this.screenLock || document.visibilityState !== 'visible' || !('wakeLock' in navigator)) return;
     try {
       const lock = await navigator.wakeLock.request('screen');
@@ -280,7 +295,14 @@ export class CallSession {
     if (lock && !lock.released) void lock.release().catch(() => {});
   }
 
-  private readonly onVisibility = () => { if (document.visibilityState === 'visible') void this.holdScreen(); };
+  private readonly onVisibility = () => {
+    if (document.visibilityState === 'visible') {
+      this.shownAt = Date.now();
+      void this.holdScreen();
+    } else {
+      this.hiddenAt = Date.now();
+    }
+  };
 
   /** The assistant's voice. The element is not in the page, so an in-site page swap does not stop it. */
   private play(stream: MediaStream) {
@@ -341,10 +363,11 @@ export class CallSession {
         const ctx = await getJson<CallContextResponse>(this.apiBase, `/v1/call/${encodeURIComponent(id)}/context`, 5000);
         if (id !== this.state.callId || !this.active) return;
         // The API hung up (the 5-minute cap, a tool asked for it, or it saw tampering): the peer connection never knows.
-        if (ctx?.ended === true) { this.finish('ended', null, false); return; }
         const cards = Array.isArray(ctx?.listings)
           ? ctx.listings.filter((c) => !!c && typeof c.id === 'string' && typeof c.slug === 'string')
           : [];
+        // The last poll's cards too (Codex 153 r1 C6): what the AI showed last is what the chat keeps.
+        if (ctx?.ended === true) { if (ctx.listings !== undefined) this.state.cards = cards; this.finish('ended', null, false); return; }
         if (!sameCards(cards, this.state.cards)) this.set({ cards });
       } catch {
         /* the context is a nicety: the call goes on without it */

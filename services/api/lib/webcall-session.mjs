@@ -23,6 +23,14 @@ export function callTools() {
   });
 }
 
+/**
+ * Listening once the greeting has played: server VAD; unlike the phone line, the model answers as soon as the visitor
+ * stops speaking.
+ */
+export const TURN_DETECTION = Object.freeze({
+  type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 500, create_response: true, interrupt_response: true,
+});
+
 /** The session sent with POST /v1/realtime/calls. */
 export function callSession({ cfg, instructions, locale }) {
   return {
@@ -32,8 +40,10 @@ export function callSession({ cfg, instructions, locale }) {
       input: {
         // For the text record only (calls.jsonl); the model hears the audio itself.
         transcription: { model: 'gpt-4o-transcribe', ...(locale === 'ar' ? { language: 'ar' } : {}) },
-        // Unlike the phone line, the model answers as soon as the visitor stops speaking.
-        turn_detection: { type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 500, create_response: true, interrupt_response: true },
+        // Nobody is heard during the greeting (13 Dec 2026: room noise cut it off, and on a WebRTC call even
+        // interrupt_response false still clears the playing audio when speech starts). lib/webcall.mjs turns
+        // TURN_DETECTION on once the greeting has played.
+        turn_detection: null,
       },
       output: { voice: cfg.webCallVoice },
     },

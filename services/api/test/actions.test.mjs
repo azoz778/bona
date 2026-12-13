@@ -47,6 +47,30 @@ test('search_properties results become up to three cards, in result order', () =
   assert.ok(out.actions.every((a) => a.type === 'show_listing'));
 });
 
+test('searchFallback (the website chat): the homes the reply shows with show_property, not the search\'s first rows as well (3 named, 4 cards, 12 Dec)', () => {
+  const rows = inventory.search({ query: 'villa' }).map((l) => inventory.row(l));
+  assert.ok(rows.length >= 4, 'the inventory has 4+ villas');
+  const turn = [
+    { role: 'tool_call_invocation', tool_call_id: 't1', name: 'search_properties', arguments: '{"query":"villa"}' },
+    { role: 'tool_call_result', tool_call_id: 't1', content: JSON.stringify({ count: rows.length, results: rows }) },
+    // The reply names the 1st, 2nd and 4th home and shows each of them.
+    ...[0, 1, 3].flatMap((i) => [
+      { role: 'tool_call_invocation', tool_call_id: `s${i}`, name: 'show_property', arguments: JSON.stringify({ id: rows[i].id }) },
+      { role: 'tool_call_result', tool_call_id: `s${i}`, content: '{"shown":true}' },
+    ]),
+    { role: 'agent', content: 'Here are three options.' },
+  ];
+  const ids = (out) => out.actions.filter((a) => a.type === 'show_listing').map((a) => a.listing.id);
+  assert.deepEqual(ids(extractActions(turn, { inventory, searchFallback: true })), [rows[0].id, rows[1].id, rows[3].id]);
+  assert.equal(ids(extractActions(turn, { inventory })).length, 4, 'without it (other callers): as before');
+  // The reply shows nothing itself (or only a home not in inventory): the search's first three, as before.
+  const bare = turn.slice(0, 2).concat(
+    { role: 'tool_call_invocation', tool_call_id: 'x', name: 'show_property', arguments: '{"id":"BONA-NOPE"}' },
+    { role: 'agent', content: 'Some villas.' },
+  );
+  assert.deepEqual(ids(extractActions(bare, { inventory, searchFallback: true })), rows.slice(0, 3).map((r) => r.id));
+});
+
 test('a search whose result carried no ids still surfaces cards (voice path)', () => {
   const out = extractActions([
     { role: 'tool_call_invocation', tool_call_id: 't1', name: 'search_properties', arguments: '{"query":"villa in Al Khalidiyah"}' },

@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { createWebCalls, costUsd, OPENAI_CALLS_URL, SIDEBAND_URL, TOOL_TIMEOUT_MS, HANGUP_RETRY_MS, ABANDON_AFTER_MS, maskDigitRuns } from '../lib/webcall.mjs';
+import { createWebCalls, costUsd, OPENAI_CALLS_URL, SIDEBAND_URL, TOOL_TIMEOUT_MS, HANGUP_RETRY_MS, ABANDON_AFTER_MS, GREETING_MAX_MS, SIDEBAND_OPEN_MS, maskDigitRuns, maskNumberWords } from '../lib/webcall.mjs';
 import { createMinutes } from '../lib/webcall-minutes.mjs';
-import { callSession, callTools, GREETING, LANGUAGE_LINE, WRAP_UP } from '../lib/webcall-session.mjs';
+import { callSession, callTools, GREETING, LANGUAGE_LINE, TURN_DETECTION, WRAP_UP } from '../lib/webcall-session.mjs';
 
 /** What the session's instructions are for the harness prompt: the route prompt, then the call's language line. */
 const SENT = (l) => `PROMPT-${l}\n\n${LANGUAGE_LINE[l]}`;
@@ -202,7 +202,7 @@ test('on 201 + Location: minutes reserved, the call in the store, the sideband o
   assert.equal(h.sockets[0].url, 'wss://api.openai.com/v1/realtime?call_id=rtc_t1');
   assert.equal(SIDEBAND_URL('rtc_t1'), h.sockets[0].url);
   assert.deepEqual(h.sockets[0].opts, { headers: { Authorization: `Bearer ${KEY}` } });
-  assert.deepEqual(h.timers.map((x) => x.ms).sort((a, b) => a - b), [ABANDON_AFTER_MS, 270_000, 300_000]);
+  assert.deepEqual(h.timers.map((x) => x.ms).sort((a, b) => a - b), [SIDEBAND_OPEN_MS, ABANDON_AFTER_MS, 270_000, 300_000]);
   assert.equal(h.calls.live(), 1);
   assert.equal(JSON.stringify(h.logs).includes(KEY), false, 'the key is in no log line');
   assert.ok(h.logs.some((e) => e.evt === 'webcall.start' && e.callId === 'rtc_t1'));
@@ -266,12 +266,12 @@ test('the sideband opens: one response.create with the greeting in the page\'s l
 /** A function_call output item, as response.done carries it. */
 const fcItem = (name, callId, args = '{}', status = 'completed') => ({ type: 'function_call', id: `item_${callId}`, name, call_id: callId, arguments: args, status });
 /** One model response on the sideband: response.created, then response.done with these output items. */
-const respond = (ws, output = [], status = 'completed') => {
-  ws.emit('response.created', { response: { id: 'resp_x', status: 'in_progress' } });
-  ws.emit('response.done', { response: { id: 'resp_x', status, output } });
+const respond = (ws, output = [], status = 'completed', id = 'resp_x') => {
+  ws.emit('response.created', { response: { id, status: 'in_progress' } });
+  ws.emit('response.done', { response: { id, status, output } });
 };
-/** Opens the sideband and lets the greeting's response run to its end, so the call is idle. */
-const openIdle = (ws) => { ws.emit('open'); respond(ws, []); ws.sent.length = 0; };
+/** Opens the sideband and lets the greeting's response run and play to its end (listening on), so the call is idle. */
+const openIdle = (ws) => { ws.emit('open'); respond(ws, [], 'completed', 'resp_greet'); ws.emit('output_audio_buffer.stopped', { response_id: 'resp_greet' }); ws.sent.length = 0; };
 
 test('tools run from a completed response.done (review r1 #4, #9): in-process with the bona-webcall envelope, then the output and one response.create', async () => {
   const h = harness();
@@ -518,7 +518,9 @@ test('a wrap-up due while tools run waits for the response the tool outputs star
   g.fire(270_000);
   assert.deepEqual(gw.sent, [], 'the greeting\'s response is still pending');
   gw.emit('error', { error: { type: 'invalid_request_error', code: 'conversation_already_has_active_response' } });
-  assert.deepEqual(gw.sent, [{ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: WRAP_UP }] } }, { type: 'response.create' }]);
+  // The greeting never started, so listening goes on at once too (listen), then the wrap-up.
+  assert.deepEqual(gw.sent.map((m) => m.type), ['input_audio_buffer.clear', 'session.update', 'conversation.item.create', 'response.create']);
+  assert.deepEqual(gw.sent.slice(-2), [{ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: WRAP_UP }] } }, { type: 'response.create' }]);
 });
 
 /* 9 */
@@ -668,7 +670,8 @@ test('a number said in pieces is not stored: every run of 3 or more digits in a 
   await h.calls.end('rtc_t1');
   assert.deepEqual(h.records()[0].transcript.split('\n'), [
     'Visitor: My number is [number]', 'Visitor: [number]', 'Visitor: [number]', 'Visitor: [number]', 'Visitor: [number]',
-    'Visitor: zero [number]', 'Visitor: [number]', 'Visitor: it ends [number]', 'Visitor: a 2 bedroom flat, 3 million, 1.5 km from the sea',
+    // "zero [number]": the word and the digits are one number (maskNumberWords, 13 Dec 2026).
+    'Visitor: [number]', 'Visitor: [number]', 'Visitor: it ends [number]', 'Visitor: a 2 bedroom flat, 3 million, 1.5 km from the sea',
     'AI: It has [number] square metres.',
   ]);
   assert.equal(maskDigitRuns('050 123 4567'), '[number]');
@@ -770,4 +773,182 @@ test('endAll (shutdown, review r1 #1): no new call; a start whose OpenAI answer 
   assert.equal(h.minutes.today().reservedS, 0);
   assert.equal(h.sockets.length, 1, 'no sideband for the late call');
   assert.deepEqual(h.records().map((r) => [r.callId, r.endedBy]), [['rtc_live', 'shutdown']]);
+});
+
+/* 13 Dec 2026: the open items of the live web call. */
+
+test('a phone number said in words is masked too, English and Arabic, alone or mixed with digits; prices and room counts stay', async () => {
+  const h = harness();
+  await startOne(h);
+  const ws = h.sockets[0];
+  ws.emit('open');
+  const said = [
+    'My number is zero five five, one two three, four five six seven.',
+    'oh five five double one',
+    'رقمي صفر خمسة خمسة واحد اثنين ثلاثة',
+    'رقمي ٠٥٥ خمسة وخمسين تلاتة',
+    'Call me on fifty-five twelve thirty-four',
+    '050 123 four five',
+    'رقمي: صفر، خمسة، خمسة. شكراً',
+    'We have three bedrooms and two bathrooms.',
+    'Five million two hundred thousand riyals',
+    'Oh, one more thing',
+    'ثلاثة غرف ودورين',
+  ];
+  for (const transcript of said) ws.emit('conversation.item.input_audio_transcription.completed', { transcript });
+  ws.emit('response.output_audio_transcript.done', { transcript: 'So that is zero five five, one two three, four five six seven?' });
+  await h.calls.end('rtc_t1');
+  assert.deepEqual(h.records()[0].transcript.split('\n'), [
+    'Visitor: My number is [number].',
+    'Visitor: [number]',
+    'Visitor: رقمي [number]',
+    'Visitor: رقمي [number]',
+    'Visitor: Call me on [number]',
+    'Visitor: [number]',
+    'Visitor: رقمي: [number]. شكراً',
+    'Visitor: We have three bedrooms and two bathrooms.',
+    'Visitor: Five million two hundred thousand riyals',
+    'Visitor: Oh, one more thing',
+    'Visitor: ثلاثة غرف ودورين',
+    'AI: So that is [number]?',
+  ]);
+  // Arabic spellings fold (أ/إ, ة/ه, tashkeel), and two pieces are not a number yet.
+  assert.equal(maskNumberWords('صِفْر خمسه أربعة'), '[number]');
+  assert.equal(maskNumberWords('zero five'), 'zero five');
+  assert.equal(maskNumberWords('my number is'), 'my number is');
+  assert.equal(maskNumberWords(''), '');
+});
+
+/** The call opened and its greeting created: what the tests below start from. */
+function greeting(h) {
+  const ws = h.sockets[0];
+  ws.emit('open');
+  ws.emit('response.created', { response: { id: 'resp_greet', status: 'in_progress' } });
+  ws.emit('output_audio_buffer.started', { response_id: 'resp_greet' });
+  return ws;
+}
+const LISTEN = [
+  { type: 'input_audio_buffer.clear' },
+  { type: 'session.update', session: { type: 'realtime', audio: { input: { turn_detection: { ...TURN_DETECTION } } } } },
+];
+const listenSent = (ws) => ws.sent.filter((m) => m.type === 'input_audio_buffer.clear' || m.type === 'session.update');
+
+test('nobody is heard during the greeting: listening goes on when its audio has played, once, with what the mic caught dropped', async () => {
+  const h = harness();
+  await startOne(h);
+  const ws = greeting(h);
+  assert.deepEqual(listenSent(ws), [], 'not while the greeting plays');
+  ws.emit('response.done', { response: { id: 'resp_greet', status: 'completed', output: [], usage: { output_token_details: { audio_tokens: 120 } } } });
+  assert.deepEqual(listenSent(ws), [], 'its audio still plays after response.done');
+  ws.emit('output_audio_buffer.stopped', { response_id: 'resp_other' });
+  assert.deepEqual(listenSent(ws), [], 'another response\'s audio is not the greeting\'s');
+  ws.emit('output_audio_buffer.stopped', { response_id: 'resp_greet' });
+  assert.deepEqual(listenSent(ws), LISTEN);
+  assert.deepEqual(h.logs.filter((e) => e.evt === 'webcall.listen').map((e) => e.why), ['greeting_played']);
+  // Once: the timers and later events change nothing.
+  h.fire(6500);
+  h.fire(GREETING_MAX_MS);
+  ws.emit('output_audio_buffer.cleared', { response_id: 'resp_greet' });
+  assert.equal(listenSent(ws).length, 2);
+  // Our own session.update comes back as an echo: no tamper hang-up.
+  ws.emit('session.updated', { session: { instructions: SENT('en'), tools: callTools() } });
+  assert.equal(h.calls.live(), 1);
+});
+
+test('listening goes on without the stopped event: at the greeting\'s length, at once if it did not complete or was refused, and after 15 s at the latest', async () => {
+  // Its length: 120 audio tokens = 6 s, plus the margin, from when its audio started.
+  const a = harness();
+  await startOne(a);
+  const aw = greeting(a);
+  a.clock.t += 1000;
+  aw.emit('response.done', { response: { id: 'resp_greet', status: 'completed', output: [], usage: { output_token_details: { audio_tokens: 120 } } } });
+  a.fire(5500);
+  assert.deepEqual(listenSent(aw), LISTEN);
+  assert.equal(a.logs.find((e) => e.evt === 'webcall.listen').why, 'greeting_length');
+
+  // Cancelled (or failed): at once.
+  const b = harness();
+  await startOne(b);
+  const bw = greeting(b);
+  bw.emit('response.done', { response: { id: 'resp_greet', status: 'cancelled', output: [] } });
+  assert.deepEqual(listenSent(bw), LISTEN);
+
+  // Refused before it started (an error, no response.created): at once.
+  const c = harness();
+  await startOne(c);
+  const cw = c.sockets[0];
+  cw.emit('open');
+  cw.emit('error', { error: { type: 'invalid_request_error', code: 'x' } });
+  assert.deepEqual(listenSent(cw), LISTEN);
+  assert.equal(c.logs.find((e) => e.evt === 'webcall.listen').why, 'greeting_refused');
+
+  // Nothing at all from OpenAI: the call is never left deaf.
+  const d = harness();
+  await startOne(d);
+  const dw = d.sockets[0];
+  dw.emit('open');
+  d.fire(GREETING_MAX_MS);
+  assert.deepEqual(listenSent(dw), LISTEN);
+  assert.equal(d.logs.find((e) => e.evt === 'webcall.listen').why, 'greeting_timeout');
+
+  // The greeting timers die with the call.
+  const e = harness();
+  await startOne(e);
+  greeting(e);
+  await e.calls.end('rtc_t1');
+  assert.equal(e.timers.length, 0);
+});
+
+test('the call\'s cards follow the homes the AI shows: a search\'s cards go once it shows a home itself (3 named, 4 cards, 12 Dec)', () => {
+  const store = createStore();
+  const card = (id) => ({ id, slug: id.toLowerCase() });
+  store.createCall({ callId: 'rtc_c' });
+  for (const id of ['A', 'B', 'C']) store.addCard('rtc_c', card(id), { from: 'search' });
+  assert.deepEqual(store.getCall('rtc_c').cards.map((c) => c.id), ['C', 'B', 'A'], 'on screen at once');
+  store.addCard('rtc_c', card('A'), { from: 'show' });
+  store.addCard('rtc_c', card('D'), { from: 'show' });
+  store.addCard('rtc_c', card('B'), { from: 'show' });
+  assert.deepEqual(store.getCall('rtc_c').cards.map((c) => c.id), ['B', 'D', 'A'], 'the three it named, not C');
+  // A second search: its cards join, and a shown home is never taken off again.
+  for (const id of ['E', 'A', 'F']) store.addCard('rtc_c', card(id), { from: 'search' });
+  store.addCard('rtc_c', card('E'), { from: 'show' });
+  assert.deepEqual(store.getCall('rtc_c').cards.map((c) => c.id), ['E', 'A', 'B', 'D']);
+  // The AI shows nothing itself: the search's cards stay (as before).
+  store.createCall({ callId: 'rtc_d' });
+  for (const id of ['A', 'B', 'C']) store.addCard('rtc_d', card(id), { from: 'search' });
+  assert.equal(store.getCall('rtc_d').cards.length, 3);
+  // Without `from` (every other caller): unchanged.
+  store.createCall({ callId: 'rtc_e' });
+  for (const id of ['A', 'B', 'C']) store.addCard('rtc_e', card(id));
+  store.addCard('rtc_e', card('D'));
+  assert.equal(store.getCall('rtc_e').cards.length, 4);
+});
+
+test('fix round (Codex 153 r1 C2, C3; Claude r1 C1, C5): standard and Najdi number words, dashes, a long line; a sideband that never opens ends the call', async () => {
+  assert.equal(maskNumberWords('صفر خمسة وخمسون واحد أربعة وثلاثون'), '[number]');
+  assert.equal(maskNumberWords('رقمي صفر خمسة ثنتين ثنتين ستة'), 'رقمي [number]');
+  assert.equal(maskNumberWords('zero – five — five… one'), '[number]');
+  assert.equal(maskNumberWords('O five five'), '[number]');
+  const long = 'zero five five, one two three. And a three bedroom villa. '.repeat(3000);
+  const t0 = Date.now();
+  const masked = maskNumberWords(long);
+  assert.ok(Date.now() - t0 < 1000, 'linear: a 177,000-character line in well under a second');
+  assert.equal(masked, '[number]. And a three bedroom villa. '.repeat(3000));
+
+  // The WebSocket upgrade stalls: no open, no error, no close (undici waits 300 s).
+  const h = harness();
+  await startOne(h);
+  assert.equal(h.calls.live(), 1);
+  h.fire(SIDEBAND_OPEN_MS);
+  await flush();
+  assert.equal(h.calls.live(), 0);
+  assert.equal(h.records()[0].endedBy, 'sideband_failed');
+  assert.ok(h.logs.some((e) => e.evt === 'webcall.sideband_failed'));
+  assert.ok(h.requests.some((r) => /\/hangup$/.test(r.url)), 'hung up at OpenAI');
+  // Opened in time: the deadline does nothing.
+  const ok = harness();
+  await startOne(ok);
+  ok.sockets[0].emit('open');
+  ok.fire(SIDEBAND_OPEN_MS);
+  assert.equal(ok.calls.live(), 1);
 });

@@ -16,7 +16,7 @@ import { appendJsonl } from './leads.mjs';
 import { minimise } from './brain/minimise.mjs';
 import { routeToolNames } from './brain/tool-schemas.mjs';
 import { WEBCALL_SOURCE } from './tools.mjs';
-import { callSession, GREETING, LANGUAGE_LINE, WRAP_UP } from './webcall-session.mjs';
+import { callSession, GREETING, LANGUAGE_LINE, TURN_DETECTION, WRAP_UP } from './webcall-session.mjs';
 
 export const OPENAI_CALLS_URL = 'https://api.openai.com/v1/realtime/calls';
 export const SIDEBAND_URL = (callId) => `wss://api.openai.com/v1/realtime?call_id=${encodeURIComponent(callId)}`;
@@ -34,6 +34,21 @@ export const TOOL_TIMEOUT_MS = 8_000;
  * money and holding a slot (live test 12 Dec). The 5-minute cap stays either way.
  */
 export const ABANDON_AFTER_MS = 60_000;
+/**
+ * The greeting plays with nobody heard (lib/webcall-session.mjs turn_detection null); listening starts when OpenAI says
+ * its audio has played (output_audio_buffer.stopped), else when its length says it has, and at the latest this long
+ * after the sideband opened, so a call is never left deaf.
+ */
+export const GREETING_MAX_MS = 15_000;
+/**
+ * A sideband that has not opened by then ends the call (Codex 153 r1 C3): the greeting, the tools and the 15 s greeting
+ * guard all start at its open, and a stalled WebSocket upgrade only fails after undici's 300 s, so the call would sit
+ * silent with listening off.
+ */
+export const SIDEBAND_OPEN_MS = 10_000;
+/** Output audio is about 20 tokens a second (measured 13 Dec 2026: 120 tokens played in 6.0 s). */
+const AUDIO_TOKEN_MS = 50;
+const PLAYOUT_MARGIN_MS = 500;
 export const MAX_OFFER_CHARS = 20_000;
 export const TRANSCRIPT_MAX_CHARS = 8_000;
 /** The wrap-up instruction goes this long before the hang-up. */
@@ -66,6 +81,74 @@ const DIGIT_RUN = new RegExp(`${DIGIT}(?:[\\s.,\\u060C-]*${DIGIT}){2,}`, 'g');
  * masked as well.
  */
 export const maskDigitRuns = (text) => String(text ?? '').replace(DIGIT_RUN, '[number]');
+
+/**
+ * Number words, English and Arabic (Hijazi and standard spellings, after arNorm), each one "piece" of a number said
+ * aloud. Not hundred, thousand or million: a price said in words ("five million two hundred thousand") never makes a
+ * run of three, and is no one's private data.
+ */
+const EN_NUMBER_WORDS = new Set([
+  'zero', 'oh', 'o', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten', 'eleven', 'twelve',
+  'thirteen', 'fourteen', 'fifteen', 'sixteen', 'seventeen', 'eighteen', 'nineteen', 'twenty', 'thirty', 'forty',
+  'fourty', 'fifty', 'sixty', 'seventy', 'eighty', 'ninety', 'double', 'triple',
+]);
+const AR_NUMBER_WORDS = new Set([
+  'صفر', 'زيرو', 'واحد', 'واحده', 'اثنين', 'اتنين', 'اثنان', 'ثنين', 'اثنا', 'ثلاث', 'ثلاثه', 'تلات', 'تلاته', 'اربع',
+  'اربعه', 'خمس', 'خمسه', 'ست', 'سته', 'سبع', 'سبعه', 'ثمان', 'ثماني', 'ثمانيه', 'تمان', 'تماني', 'تمانيه', 'ثمنيه',
+  'تمنيه', 'تسع', 'تسعه', 'عشر', 'عشره', 'حداشر', 'احدعش', 'اطناشر', 'اتناشر', 'تلطاشر', 'ثلطاشر', 'اربعطاشر',
+  'خمسطاشر', 'ستاشر', 'سطاشر', 'سبعطاشر', 'تمنطاشر', 'ثمنطاشر', 'تسعطاشر', 'عشرين', 'عشرون', 'ثلاثين', 'تلاتين',
+  'اربعين', 'خمسين', 'ستين', 'سبعين', 'ثمانين', 'تمانين', 'تسعين', 'دبل',
+  // Standard -ون tens, and Najdi / Gulf forms (Codex 153 r1 C2, Claude r1 C1).
+  'ثلاثون', 'تلاتون', 'اربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تمانون', 'تسعون', 'ثنتين', 'اثنتين', 'ثنتان',
+  'اثنتان', 'احدعش', 'اثنعش', 'ثلطعش', 'ثلاثطعش', 'اربعطعش', 'خمسطعش', 'ستطعش', 'سطعش', 'سبعطعش', 'ثمنطعش', 'تسعطعش',
+]);
+/** Arabic spelling folded: no tashkeel or tatweel; أ إ آ -> ا, ة -> ه, ى -> ي. */
+const arNorm = (w) => w.replace(/[\u064B-\u0652\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+const ALL_DIGITS = new RegExp(`^${DIGIT}+$`);
+/**
+ * How many pieces of a number one word is: its digits, 1 for a number word (Arabic: also with و, "and"), 3 for a
+ * [number] maskDigitRuns left (so "055 123 four five" goes whole), else 0.
+ */
+function numberPieces(word, before, after) {
+  if (word === 'number' && before === '[' && after === ']') return 3;
+  if (ALL_DIGITS.test(word)) return word.length;
+  if (EN_NUMBER_WORDS.has(word.toLowerCase())) return 1;
+  const ar = arNorm(word);
+  return AR_NUMBER_WORDS.has(ar) || (ar.length > 2 && ar.startsWith('و') && AR_NUMBER_WORDS.has(ar.slice(1))) ? 1 : 0;
+}
+const WORD = /[\p{L}\p{M}\p{N}]+/gu;
+/** What may stand between the pieces of one number: spaces and light punctuation, no other word. */
+const NUMBER_GAP = /^[\s.,:;\/()\u060C\u061B\u2013\u2014\u2026-]*$/;
+/**
+ * A phone number said in words (review 148 r1 LOW, 13 Dec 2026): "zero five five one two three", "صفر خمسة خمسة",
+ * "double five" or digits and words mixed. Three or more pieces in a row, with nothing but spaces or light
+ * punctuation between them, become [number], as maskDigitRuns does for digits.
+ */
+export function maskNumberWords(text) {
+  const src = String(text ?? '');
+  const spans = [];
+  let run = null;
+  for (const m of src.matchAll(WORD)) {
+    const pieces = numberPieces(m[0], src[m.index - 1], src[m.index + m[0].length]);
+    // A [number] counts with its brackets.
+    const marker = pieces === 3 && m[0] === 'number';
+    const start = marker ? m.index - 1 : m.index;
+    const end = m.index + m[0].length + (marker ? 1 : 0);
+    if (pieces && run && NUMBER_GAP.test(src.slice(run.end, start))) {
+      run.end = end;
+      run.pieces += pieces;
+      continue;
+    }
+    if (run && run.pieces >= 3) spans.push(run);
+    run = pieces ? { start, end, pieces } : null;
+  }
+  if (run && run.pieces >= 3) spans.push(run);
+  const parts = [];
+  let at = 0;
+  for (const r of spans) { parts.push(src.slice(at, r.start), '[number]'); at = r.end; }
+  parts.push(src.slice(at));
+  return parts.join('');
+}
 
 /** One `response.done` usage as token counts by kind; cached input is priced apart from the rest. */
 function tokensOf(usage) {
@@ -183,7 +266,7 @@ export function createWebCalls({
   function addLine(call, who, text) {
     if (typeof text !== 'string' || call.chars > TRANSCRIPT_MAX_CHARS) return;
     // Both speakers (review 148 r1): the AI reads the visitor's number back, in pieces minimise() does not see.
-    const masked = maskDigitRuns(minimise(text));
+    const masked = maskNumberWords(maskDigitRuns(minimise(text)));
     const line = `${who}: ${masked.replace(/\s+/g, ' ').trim()}`;
     call.transcript.push(line);
     call.chars += line.length + 1;
@@ -260,13 +343,48 @@ export function createWebCalls({
     else flushWrap(call);
   }
 
+  /**
+   * The greeting is over: drop what the microphone caught meanwhile (room noise, or words said over the greeting, which
+   * the greeting's own question asks again) and turn listening on. Once per call.
+   */
+  function listen(call, why) {
+    if (call.listening || call.ended) return;
+    call.listening = true;
+    send(call, { type: 'input_audio_buffer.clear' });
+    send(call, { type: 'session.update', session: { type: 'realtime', audio: { input: { turn_detection: { ...TURN_DETECTION } } } } });
+    say({ evt: 'webcall.listen', callId: call.callId, why });
+  }
+
+  /** The greeting's response is done: listening starts once its audio has played, or at once if it did not complete. */
+  function greetingDone(call, response) {
+    if (response?.status !== 'completed') { listen(call, 'greeting_not_completed'); return; }
+    const ms = count(response?.usage?.output_token_details?.audio_tokens) * AUDIO_TOKEN_MS + PLAYOUT_MARGIN_MS;
+    const at = (call.greetAudioAt ?? now()) + ms;
+    call.timers.push(timer(() => listen(call, 'greeting_length'), Math.max(0, at - now())));
+  }
+
   function onEvent(call, data) {
     if (call.ended) return;
     let msg;
     try { msg = JSON.parse(typeof data === 'string' ? data : String(data)); } catch { return; }
     switch (msg?.type) {
-      case 'response.created': call.requested = false; call.responding = true; break;
-      case 'response.done': responseDone(call, msg.response); break;
+      case 'response.created':
+        call.requested = false;
+        call.responding = true;
+        // Nothing else can start a response before listening is on: this one is the greeting.
+        if (!call.listening && call.greetId === null) call.greetId = typeof msg.response?.id === 'string' ? msg.response.id : '';
+        break;
+      case 'response.done':
+        if (!call.listening && call.greetId !== null && msg.response?.id === call.greetId) greetingDone(call, msg.response);
+        responseDone(call, msg.response);
+        break;
+      case 'output_audio_buffer.started':
+        if (msg.response_id === call.greetId) call.greetAudioAt = now();
+        break;
+      case 'output_audio_buffer.stopped':
+      case 'output_audio_buffer.cleared':
+        if (msg.response_id === call.greetId) listen(call, 'greeting_played');
+        break;
       case 'session.updated': sessionUpdated(call, msg.session); break;
       // The visitor speaking is proof of life too (Codex r1): OpenAI hears them over WebRTC, so a dropped poll path (the
       // tunnel) does not hang up a call while they talk. A closed tab sends no audio, so this never keeps one alive.
@@ -277,6 +395,8 @@ export function createWebCalls({
         say({ level: 'warn', evt: 'webcall.openai_error', callId: call.callId, type: short(msg.error?.type), code: short(msg.error?.code) });
         // Most often a response.create that was refused: it will not start, so it no longer keeps the call busy.
         call.requested = false;
+        // The greeting never started: nothing to wait for.
+        if (call.greetId === null) listen(call, 'greeting_refused');
         flushWrap(call);
         break;
       default: break;
@@ -284,8 +404,9 @@ export function createWebCalls({
   }
 
   /**
-   * The API sends no session.update, and the page cannot (it has no data channel). A session.updated that only echoes
-   * what the API sent (the same instructions, the same tool names) is logged once and the call goes on (review r1 #3);
+   * The API sends one session.update (listen(): turn detection on after the greeting), and the page cannot send any (it
+   * has no data channel). A session.updated that only echoes what the API sent (the same instructions, the same tool
+   * names) is logged once and the call goes on (review r1 #3);
    * anything else is tampering: the log names the fields that differ (never their content) and the call is hung up.
    */
   function sessionUpdated(call, session) {
@@ -311,9 +432,11 @@ export function createWebCalls({
   function openSideband(call) {
     const ws = new WebSocketImpl(SIDEBAND_URL(call.callId), { headers: { Authorization: `Bearer ${call.key}` } });
     call.ws = ws;
+    call.timers.push(timer(() => { if (!call.opened) sidebandDown(call); }, SIDEBAND_OPEN_MS));
     ws.onopen = () => {
       call.opened = true;
       requestResponse(call, { instructions: GREETING[call.locale] ?? GREETING.en });
+      call.timers.push(timer(() => listen(call, 'greeting_timeout'), GREETING_MAX_MS));
     };
     ws.onmessage = (ev) => onEvent(call, ev?.data);
     ws.onerror = () => sidebandDown(call);
@@ -391,6 +514,8 @@ export function createWebCalls({
       // What the API sent, for the tamper guard: the instructions and the sorted tool names (never logged).
       sent: { instructions: prompt, tools: session.tools.map((t) => t.name).sort() }, echoLogged: false,
       responding: false, requested: false, toolsRunning: 0, wrapPending: false,
+      // The greeting (listen): its response id once created, when its audio started playing, and listening on yet.
+      greetId: null, greetAudioAt: null, listening: false,
       transcript: [], chars: 0, tokens: zeroTokens(),
     };
     calls.set(callId, call);

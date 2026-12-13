@@ -125,6 +125,16 @@ test('GET /v1/call/<id>/context tells the web calls the page is still there (the
   });
 });
 
+test('a context poll the per-IP limiter refuses (429) still tells the web calls the page is there (review 151 r1 L1)', async () => {
+  const webcalls = fakeWebcalls();
+  await withCalls({ config: { webCall: true }, options: { webcalls } }, async ({ call }) => {
+    let last = null;
+    for (let i = 0; i < 121; i++) last = await call('/v1/call/rtc_fake/context');
+    assert.equal(last.status, 429, 'the 121st poll in a minute is refused');
+    assert.equal(webcalls.seen.polled.length, 121, 'and still counted as a sign of life');
+  });
+});
+
 test('every route is origin-checked, fail-closed', async () => {
   const webcalls = fakeWebcalls();
   await withCalls({ options: { webcalls } }, async ({ call }) => {

@@ -182,13 +182,19 @@ function idsFromResult(payload) {
  * @param {{ find(ref):any, search(q):any[], all():any[] }} opts.inventory
  * @param {string} [opts.siteUrl]
  * @param {number} [opts.maxCards]   how many cards a bare search may surface (default 3)
+ * @param {boolean} [opts.searchFallback]  the website chat: a search's own cards only when the turn shows no home
+ *   with show_property. Its prompt has the model call show_property for every home it names, so a search that also
+ *   put its first rows on screen showed homes the reply never named (3 named, 4 cards: 12 Dec 2026).
  */
-export function extractActions(messages, { inventory, siteUrl = 'https://bona.azoz.uk', maxCards = 3 } = {}) {
+export function extractActions(messages, { inventory, siteUrl = 'https://bona.azoz.uk', maxCards = 3, searchFallback = false } = {}) {
   const out = { messages: [], actions: [] };
   let leadCaptured = false;
   const seen = new Set();
   const pendingSearch = [];
   const invocations = new Map();
+  /** searchFallback: the searches' card ids, held until the end of the turn; and whether show_property showed a home. */
+  const searchIds = [];
+  let shownByModel = false;
   // A search that came back `count: 0` is Dana telling the visitor nothing matches.
   // Guessing cards underneath that sentence would contradict her.
   let reportedEmpty = false;
@@ -213,7 +219,9 @@ export function extractActions(messages, { inventory, siteUrl = 'https://bona.az
       const args = parseArgs(msg.arguments);
       invocations.set(msg.tool_call_id, { name, args });
       if (name === 'show_property') {
-        pushCard(inventory?.find?.(args.id ?? args.slug ?? args.property ?? args.listing_id));
+        const listing = inventory?.find?.(args.id ?? args.slug ?? args.property ?? args.listing_id);
+        if (listing) shownByModel = true;
+        pushCard(listing);
       } else if (name === 'create_lead') {
         leadCaptured = true;
       } else if (name === 'search_properties') {
@@ -227,12 +235,15 @@ export function extractActions(messages, { inventory, siteUrl = 'https://bona.az
         const ids = idsFromResult(payload);
         if (ids.length) {
           inv.resolved = true;
-          for (const id of ids.slice(0, maxCards)) pushCard(inventory?.find?.(id));
+          if (searchFallback) searchIds.push(...ids.slice(0, maxCards));
+          else for (const id of ids.slice(0, maxCards)) pushCard(inventory?.find?.(id));
         }
       }
       if (inv?.name === 'create_lead') leadCaptured = true;
     }
   }
+
+  if (searchFallback && !shownByModel) for (const id of searchIds.slice(0, maxCards)) pushCard(inventory?.find?.(id));
 
   // A search that produced no usable ids (e.g. voice-side result trimmed): resolve locally
   // so the visitor still sees what Dana is describing.

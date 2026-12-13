@@ -568,7 +568,7 @@ class Concierge {
   private afterCall() {
     const s = this.call.state;
     if (s.status === 'ended' && s.startedAt) {
-      const ended = this.q('[data-cg-call-status]')?.dataset.ended;
+      const ended = this.q('[data-cg-call-status]')?.dataset[s.endedHidden ? 'endedHidden' : 'ended'];
       if (ended) this.push({ t: 'note', text: ended });
       for (const card of s.cards) this.push({ t: 'card', card });
     }
@@ -616,7 +616,8 @@ class Concierge {
     view.setAttribute('data-state', s.status);
 
     // permission reads as connecting until the browser's microphone question has been open PERMISSION_HINT_MS.
-    const key = s.status === 'permission' ? (this.permissionHint ? 'permission' : 'connecting') : s.status;
+    const key = s.status === 'permission' ? (this.permissionHint ? 'permission' : 'connecting')
+      : s.status === 'ended' && s.endedHidden ? 'endedHidden' : s.status;
     const status = this.q('[data-cg-call-status]');
     if (status) {
       status.textContent = status.dataset[key] ?? '';

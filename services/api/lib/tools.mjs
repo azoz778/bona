@@ -47,6 +47,8 @@ export const WEB_SOURCE = 'bona-web';
 export const WEBCALL_SOURCE = 'bona-webcall';
 /** The website chat or the website voice call, on the in-process route (never the HTTP /v1/tools route). */
 const websiteSource = (ctx) => ctx.inProcess === true && [WEB_SOURCE, WEBCALL_SOURCE].includes(ctx.attr?.source ?? null);
+/** How a card got on a website voice call's screen (store.addCard `from`): its cards follow the homes the AI names. */
+const cardFrom = (ctx, from) => (ctx.inProcess === true && (ctx.attr?.source ?? null) === WEBCALL_SOURCE ? { from } : undefined);
 /**
  * The tools keyed on the chat's lead (ctx.attr.lead_id) and refused outside a WhatsApp chat in auto mode
  * (DESIGN §2's same-release rule, §4.3). They run only in-process (`run(name, body, { inProcess: true })`,
@@ -270,7 +272,7 @@ export function createToolHandlers({
     const assistant = ctx.inProcess === true && !websiteSource(ctx);
     const results = listings.map((l) => inventory.row(l, { assistant }))
       .map((r) => (assistant && r.has_brochure && blocked.has(r.id) ? { ...r, has_brochure: false } : r));
-    for (const l of listings.slice(0, 3)) store.addCard(ctx.conversationId, inventory.card(l));
+    for (const l of listings.slice(0, 3)) store.addCard(ctx.conversationId, inventory.card(l), cardFrom(ctx, 'search'));
     // Only the brain's in-process WhatsApp route gets the new note: the legacy Retell WhatsApp agent's sessions say
     // source bona-whatsapp too (dana-wa.mjs), and every HTTP caller keeps main's note byte for byte (strict inert).
     const onWhatsApp = ctx.inProcess === true && (ctx.attr?.source ?? null) === WA_SOURCE;
@@ -297,7 +299,7 @@ export function createToolHandlers({
     const listing = inventory.find(args.id ?? args.slug ?? args.property ?? args.listing_id ?? args.ref);
     if (!listing) return { shown: false, reason: 'not_found', note: 'That property is not in Bona inventory — do not describe it.' };
     const card = inventory.card(listing);
-    store.addCard(ctx.conversationId, card);
+    store.addCard(ctx.conversationId, card, cardFrom(ctx, 'show'));
     return { shown: true, id: card.id, title: card.title, url: card.url[ctx.locale] ?? card.url.en };
   }
 
@@ -330,7 +332,7 @@ export function createToolHandlers({
     if (!live) return { count: 0, summary: null, note: UNITS_NOT_PUBLISHED_NOTE };
 
     // Put the project card on screen so the visitor sees what is being discussed.
-    store.addCard(ctx.conversationId, inventory.card(listing));
+    store.addCard(ctx.conversationId, inventory.card(listing), cardFrom(ctx, 'show'));
     return { count: live.count, summary: publishedUnitsCut(live), note: UNITS_NOTE };
   }
 

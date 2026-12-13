@@ -1723,6 +1723,24 @@ test('web call: WEBCALL_SOURCE is bona-webcall; its search widens general words 
   } finally { h.cleanup(); }
 });
 
+test('web call: the search\'s cards give way to the homes the AI shows (store `from`); the website chat and HTTP callers pass none', async () => {
+  const h = harness();
+  try {
+    h.store.createCall({ callId: 'rtc_1' });
+    const found = JSON.parse(await h.tools.run('search_properties', callBody({ district: 'Jeddah' }), { inProcess: true }));
+    const onScreen = h.store.getCall('rtc_1').cards.map((c) => c.id);
+    assert.equal(onScreen.length, Math.min(3, found.count));
+    const other = found.results.map((r) => r.id).find((id) => !onScreen.includes(id)) ?? onScreen[0];
+    await h.tools.run('show_property', callBody({ id: other }), { inProcess: true });
+    assert.deepEqual(h.store.getCall('rtc_1').cards.map((c) => c.id), [other], 'only the home it showed');
+    const seen = [];
+    h.store.addCard = (id, card, how) => { seen.push(how); };
+    await h.tools.run('search_properties', callBody({ district: 'Jeddah' }, 'rtc_http'));
+    await h.tools.run('show_property', callBody({ id: other }, 'rtc_http'));
+    assert.ok(seen.length >= 2 && seen.every((how) => how === undefined), 'not in-process: no `from`');
+  } finally { h.cleanup(); }
+});
+
 test('web call: show_property puts the card on the call\'s screen', async () => {
   const h = harness();
   try {

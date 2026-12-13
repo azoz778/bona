@@ -1642,7 +1642,8 @@ export function createApp(options = {}) {
         store.addHistory(sid, 'assistant', line);
         return { messages: [{ role: 'agent', text: line }], actions: [{ type: 'whatsapp', message: '' }] };
       }
-      const result = extractActions(turn.messages ?? [], { inventory, siteUrl: cfg.siteUrl });
+      // The homes the reply names (show_property), not the search's first rows as well (searchFallback).
+      const result = extractActions(turn.messages ?? [], { inventory, siteUrl: cfg.siteUrl, searchFallback: true });
       for (const action of result.actions) {
         if (action.type === 'show_listing') store.addCard(sid, action.listing);
       }
@@ -1984,9 +1985,10 @@ export function createApp(options = {}) {
     const callContextMatch = /^\/v1\/call\/([A-Za-z0-9_-]{1,128})\/context$/.exec(p);
     if (callContextMatch) {
       if (req.method !== 'GET') return sendJson(res, 405, { error: 'method_not_allowed' }, cors);
-      if (!limiters.misc.take(`ctx:${ip}`).ok) return sendJson(res, 429, { error: 'rate_limited' }, cors);
-      // A website voice call's page is still there: its abandoned-page timer starts again (lib/webcall.mjs).
+      // A website voice call's page is still there: its abandoned-page timer starts again (lib/webcall.mjs). Before
+      // the per-IP limiter, so a refused poll (429) still counts as a sign of life (review 151 r1 L1).
       try { webcalls.polled?.(callContextMatch[1]); } catch { /* the context still answers */ }
+      if (!limiters.misc.take(`ctx:${ip}`).ok) return sendJson(res, 429, { error: 'rate_limited' }, cors);
       return sendJson(res, 200, callContext(callContextMatch[1]), cors);
     }
 

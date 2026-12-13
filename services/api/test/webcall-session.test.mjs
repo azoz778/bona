@@ -9,7 +9,7 @@ import { TOOL_SCHEMAS, ROUTE_TOOLS, routeToolNames } from '../lib/brain/tool-sch
 import { loadPrompts, systemPrompt, CHANNEL_SECTIONS, CHANNEL_NAMES } from '../lib/brain/prompt.mjs';
 import { identity } from '../lib/persona.mjs';
 import { loadConfig } from '../lib/config.mjs';
-import { callTools, callSession, GREETING, WRAP_UP } from '../lib/webcall-session.mjs';
+import { callTools, callSession, GREETING, TURN_DETECTION, WRAP_UP } from '../lib/webcall-session.mjs';
 
 const FIVE = ['search_properties', 'show_property', 'listing_details', 'search_units', 'create_lead'];
 const { assistant } = loadPrompts();
@@ -71,7 +71,7 @@ test('callTools(): five flat Realtime functions; create_lead gains a spoken phon
   assert.deepEqual(lead.parameters.required, TOOL_SCHEMAS.create_lead.parameters.required);
 });
 
-test('callSession(): model, voice and effort from the config; server VAD answers at once; transcription for the record', () => {
+test('callSession(): model, voice and effort from the config; nobody heard during the greeting, then server VAD answers at once; transcription for the record', () => {
   const cfg = loadConfig({ env: { BONA_WEB_CALL: '1' }, ids: {} });
   const s = callSession({ cfg, instructions: 'PROMPT', locale: 'en' });
   assert.equal(s.type, 'realtime');
@@ -81,7 +81,9 @@ test('callSession(): model, voice and effort from the config; server VAD answers
   assert.deepEqual(s.reasoning, { effort: 'none' });
   assert.deepEqual(s.audio.output, { voice: 'marin' });
   assert.deepEqual(s.audio.input.transcription, { model: 'gpt-4o-transcribe' });
-  assert.deepEqual(s.audio.input.turn_detection, {
+  // Off while the greeting plays (13 Dec 2026: room noise cut it off); lib/webcall.mjs turns TURN_DETECTION on after it.
+  assert.equal(s.audio.input.turn_detection, null);
+  assert.deepEqual(TURN_DETECTION, {
     type: 'server_vad', threshold: 0.5, prefix_padding_ms: 300, silence_duration_ms: 500, create_response: true, interrupt_response: true,
   });
   assert.deepEqual(s.tools, callTools());

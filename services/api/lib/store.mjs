@@ -142,8 +142,15 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
     return entry;
   }
 
-  /** Record a Card against a chat or call, newest first, de-duplicated by id. */
-  function addCard(externalId, card) {
+  /**
+   * Record a Card against a chat or call, newest first, de-duplicated by id.
+   *
+   * `from` (the website voice call only, lib/tools.mjs): the cards follow the homes the AI names (12 Dec 2026: it
+   * named 3 homes, the page showed 4). 'search': a search's first rows, on screen at once but only until the AI shows
+   * a home itself. 'show': show_property (its prompt has the AI call it for every home it names) or search_units; the
+   * first one after a search takes off that search's cards the AI has not shown. A card the AI showed stays.
+   */
+  function addCard(externalId, card, { from = null } = {}) {
     if (!externalId || !card) return null;
     const t = now();
     let target = calls.get(externalId);
@@ -153,6 +160,14 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
     }
     if (!target) {
       target = createCall({ callId: externalId });
+    }
+    if (from === 'search') {
+      if (!target.shown?.has(card.id)) (target.fromSearch ??= new Set()).add(card.id);
+    } else if (from === 'show') {
+      (target.shown ??= new Set()).add(card.id);
+      const drop = target.fromSearch;
+      target.fromSearch = null;
+      if (drop) target.cards = target.cards.filter((c) => !drop.has(c.id) || target.shown.has(c.id));
     }
     target.cards = [card, ...target.cards.filter((c) => c.id !== card.id)].slice(0, MAX_CARDS);
     target.touchedAt = t;

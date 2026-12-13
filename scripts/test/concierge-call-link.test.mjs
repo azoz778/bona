@@ -208,7 +208,27 @@ test('call.ts (phone test 12 Dec): the screen stays on while the call runs, take
   const down = method(src, 'teardown');
   assert.match(down, /removeEventListener\('visibilitychange', this\.onVisibility\)/);
   assert.match(down, /this\.releaseScreen\(\);/);
-  assert.match(src, /private readonly onVisibility = \(\) => \{ if \(document\.visibilityState === 'visible'\) void this\.holdScreen\(\); \};/);
+  assert.match(src, /private readonly onVisibility = \(\) => \{\n    if \(document\.visibilityState === 'visible'\) \{\n      this\.shownAt = Date\.now\(\);\n      void this\.holdScreen\(\);/);
+  // A very fast hide and show (review 151 r2 L1): the lock the browser let go of counts as none.
+  assert.match(hold, /if \(this\.screenLock\?\.released\) this\.screenLock = null;\n    if \(!this\.active \|\| this\.screenLock/);
+});
+
+test('call.ts + client.ts (13 Dec): a call that ended while the screen was off says so and how to call again; End never does', () => {
+  const call = read(`${CONCIERGE_DIR}call.ts`);
+  assert.match(call, /const BACK_GRACE_MS = 10000;/);
+  const fin = method(call, 'finish');
+  assert.match(fin, /const hidden = document\.visibilityState === 'hidden' \|\| \(this\.hiddenAt > 0 && Date\.now\(\) - this\.shownAt < BACK_GRACE_MS\);\n    this\.teardown\(\);/, 'read before teardown drops the listener');
+  assert.match(fin, /endedHidden: status === 'ended' && !byVisitor && hidden/);
+  assert.match(method(call, 'end'), /this\.finish\('ended', null, true, true\)/, 'End (or the panel closing) is the visitor\'s own');
+  assert.match(method(call, 'start'), /this\.hiddenAt = 0;\n    this\.shownAt = 0;[\s\S]*endedHidden: false/);
+  assert.match(call, /\} else \{\n      this\.hiddenAt = Date\.now\(\);/);
+  // Locked during setup (Codex 153 r1 C5), and the last poll's cards kept (C6).
+  assert.match(method(call, 'onConnection'), /if \(document\.visibilityState === 'hidden' && !this\.hiddenAt\) this\.hiddenAt = Date\.now\(\);/);
+  assert.match(method(call, 'startPolling'), /if \(ctx\?\.ended === true\) \{ if \(ctx\.listings !== undefined\) this\.state\.cards = cards; this\.finish\('ended', null, false\); return; \}/);
+  const client = read(`${CONCIERGE_DIR}client.ts`);
+  assert.match(method(client, 'afterCall'), /dataset\[s\.endedHidden \? 'endedHidden' : 'ended'\]/);
+  assert.match(method(client, 'paintCall'), /s\.status === 'ended' && s\.endedHidden \? 'endedHidden' : s\.status/);
+  assert.match(read(`${CONCIERGE_DIR}Concierge.astro`), /data-ended-hidden=\{t\(ui\.conciergeTalkEndedHidden, locale\)\}/);
 });
 
 test('site.json: the talk button is on (concierge.webCall), the API decides when it shows', () => {
@@ -242,6 +262,7 @@ test('i18n: the call bar and the talk strings in both languages, no old voice-ca
     conciergeTalkMute: ['Mute', 'كتم'],
     conciergeTalkEnd: ['End call', 'إنهاء المكالمة'],
     conciergeTalkEnded: ['Call ended', 'انتهت المكالمة'],
+    conciergeTalkEndedHidden: ['The call ended while your screen was off. Tap “Talk to our AI now” to call again.', 'انتهت المكالمة أثناء إطفاء الشاشة. اضغط «تحدّث مع مساعدتنا الآن» للاتصال من جديد.'],
     conciergeTalkMicBlocked: ['Microphone blocked. Allow it, or call us:', 'الميكروفون مقفل. اسمح به أو اتصل بنا:'],
     conciergeTalkFailed: ['Could not connect. Call us:', 'تعذّر الاتصال. اتصل بنا:'],
     conciergeTalkBusy: ['Voice calls are busy right now. Call us:', 'المكالمات الصوتية مشغولة الآن. اتصل بنا:'],
