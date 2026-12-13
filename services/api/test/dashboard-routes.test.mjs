@@ -15,7 +15,7 @@ import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
 import { leadsPage, spendPage } from '../lib/dashboard/render.mjs';
 import http from 'node:http';
-import { createDashboardRoutes } from '../lib/dashboard/routes.mjs';
+import { createDashboardRoutes, linkBaseFor } from '../lib/dashboard/routes.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { createAudit } from '../lib/audit.mjs';
 import { createInboxStore } from '../lib/inbox/store.mjs';
@@ -193,7 +193,8 @@ test('the login round trip: ask, receive on WhatsApp, type it back', async () =>
     assertLocked(page);
     const html = await page.text();
     assert.match(html, /Send me a code/);
-    assert.ok(!/<script/i.test(html), 'the login page ships no script at all: app.js rides only on a signed-in page');
+    assert.equal((html.match(/<script\b[^>]*>/g) ?? []).join('|'), '<script src="/dashboard/login.js" defer>',
+      'the login page ships only login.js (the Face ID button): app.js rides only on a signed-in page');
 
     const { cookie, res } = await login();
     assert.equal(res.status, 303);
@@ -206,7 +207,8 @@ test('the login round trip: ask, receive on WhatsApp, type it back', async () =>
     assert.ok(all.some((c) => c.startsWith('bona_dash_try=') && c.includes('Max-Age=0')),
       'the spent try nonce is cleared with the same response that opens the session');
     assert.equal(sent.length, 1);
-    assert.match(sent[0], /^Bona dashboard code: \d{6} \(valid 10 min\)$/);
+    // The code and, on a second line, the tap-to-sign-in link on this API's public address (2026-12-13 spec §2.1).
+    assert.match(sent[0], /^Bona dashboard code: \d{6} \(valid 10 min\)\nOr tap to sign in: https:\/\/bona-api\.azoz\.uk\/dashboard\/login\/link\/[A-Za-z0-9_-]{43}$/);
 
     const overview = await get('/dashboard', { cookie });
     assert.equal(overview.status, 200);
@@ -215,6 +217,12 @@ test('the login round trip: ask, receive on WhatsApp, type it back', async () =>
     assert.match(body, /<svg/, 'the daily strip is inline SVG, not a CDN chart library');
     assert.ok(!body.includes('cdn'), 'nothing is loaded from a CDN');
   });
+});
+
+test('the sign-in link lives on the public API address, and only an https one: anything else sends no link', () => {
+  assert.equal(linkBaseFor('https://api.bona-real-estate.com'), 'https://api.bona-real-estate.com/dashboard/login/link/');
+  assert.equal(linkBaseFor('https://api.bona-real-estate.com/'), 'https://api.bona-real-estate.com/dashboard/login/link/');
+  for (const bad of ['http://api.bona-real-estate.com', 'not a url', '', null, undefined, 42, 'javascript:alert(1)']) assert.equal(linkBaseFor(bad), null, String(bad));
 });
 
 test('five wrong codes from the browser that asked burn the real one', async () => {
@@ -383,11 +391,12 @@ function rawRequest(base, { path: target, method = 'GET' }) {
   });
 }
 
-test('the app files are served signed out, with their types, never cached; a POST is refused; nothing but the six literal paths', async () => {
+test('the app files are served signed out, with their types, never cached; a POST is refused; nothing but the seven literal paths', async () => {
   await withDash({}, async (h) => {
     const files = [
       ['/dashboard/sw.js', 'text/javascript; charset=utf-8'],
       ['/dashboard/app.js', 'text/javascript; charset=utf-8'],
+      ['/dashboard/login.js', 'text/javascript; charset=utf-8'],
       ['/dashboard/manifest.webmanifest', 'application/manifest+json; charset=utf-8'],
       ['/dashboard/icon-192.png', 'image/png'],
       ['/dashboard/icon-512.png', 'image/png'],
@@ -815,6 +824,22 @@ test('a poller from another branch is read defensively, whatever shape it has', 
   }
 });
 
+test('the Setup page opens when the passkeys cannot be read: no Face ID listed, the failure logged, the rest drawn', async () => {
+  let asked = 0;
+  const broken = { list: () => { asked += 1; throw new Error('database disk image is malformed'); } };
+  await withTeamRoutes(async ({ login, get, logs }) => {
+    const cookie = await login(STAFF_PHONE);
+    const res = await get('/dashboard/integrations', { cookie });
+    assert.equal(res.status, 200);
+    const html = await res.text();
+    assert.ok(asked > 0, 'the store was asked');
+    assert.match(html, /Face ID and fingerprint/);
+    assert.match(html, /No Face ID yet\./);
+    assert.match(html, /Meta — Conversions API token/, 'the rest of the page is drawn');
+    assert.ok(logs.some((l) => l.evt === 'dash.section_failed' && l.section === 'passkeys'), 'the failure is logged');
+  }, { passkeys: broken });
+});
+
 test('the browser routes and the tool routes are untouched by the mount', async () => {
   await withDash({}, async ({ base }) => {
     const health = await fetch(`${base}/health`);
@@ -1001,7 +1026,7 @@ test('a staff member sees their own name, no Team link, and cannot open Team', a
     assert.doesNotMatch(await team.text(), /966500000001|0500000001/);
 
     const owner = await login('0593296933');
-    const page = await get('/dashboard/team', { cookie: owner });
+    const page = await get('/dashboard/team/people', { cookie: owner });
     assert.equal(page.status, 200);
     const html = await page.text();
     assert.match(html, /<b><bdi>Abdulaziz<\/bdi><\/b><s>Owner<\/s>/);
@@ -1062,30 +1087,30 @@ test('the owner adds, demotes, deactivates and reactivates; each write is audite
 
     const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000002', role: 'staff' }, { cookie: ownerCookie });
     assert.equal(add.status, 303);
-    assert.equal(add.headers.get('location'), '/dashboard/team?ok=added');
+    assert.equal(add.headers.get('location'), '/dashboard/team/people?ok=added');
     const omar = team.getUserByPhone('0500000002');
     assert.equal(omar.role, 'staff');
     const dup = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar again', phone: '0500000002' }, { cookie: ownerCookie });
-    assert.equal(dup.headers.get('location'), '/dashboard/team?error=duplicate_phone');
-    const flash = await (await get('/dashboard/team?error=duplicate_phone', { cookie: ownerCookie })).text();
+    assert.equal(dup.headers.get('location'), '/dashboard/team/people?error=duplicate_phone');
+    const flash = await (await get('/dashboard/team/people?error=duplicate_phone', { cookie: ownerCookie })).text();
     assert.match(flash, /already on the team/);
 
     const promote = await postForm(`/v1/admin/team/${omar.user_id}/role`, { _dash: '1', role: 'owner' }, { cookie: ownerCookie });
-    assert.equal(promote.headers.get('location'), '/dashboard/team?ok=role');
+    assert.equal(promote.headers.get('location'), '/dashboard/team/people?ok=role');
     assert.equal(team.getUser(omar.user_id).role, 'owner');
     const badRole = await postForm(`/v1/admin/team/${omar.user_id}/role`, { _dash: '1', role: 'admin' }, { cookie: ownerCookie });
-    assert.equal(badRole.headers.get('location'), '/dashboard/team?error=bad_role');
+    assert.equal(badRole.headers.get('location'), '/dashboard/team/people?error=bad_role');
 
     const off = await postForm(`/v1/admin/team/${staffUser.user_id}/deactivate`, { _dash: '1' }, { cookie: ownerCookie });
-    assert.equal(off.headers.get('location'), '/dashboard/team?ok=deactivated');
+    assert.equal(off.headers.get('location'), '/dashboard/team/people?ok=deactivated');
     const out = await get('/dashboard', { cookie: staffCookie });
     assert.equal(out.status, 302, 'a deactivated person is out on their very next request');
     const back = await postForm(`/v1/admin/team/${staffUser.user_id}/reactivate`, { _dash: '1' }, { cookie: ownerCookie });
-    assert.equal(back.headers.get('location'), '/dashboard/team?ok=reactivated');
+    assert.equal(back.headers.get('location'), '/dashboard/team/people?ok=reactivated');
     assert.equal(team.getUser(staffUser.user_id).active, 1);
 
     const ghost = await postForm('/v1/admin/team/USR-nobody/deactivate', { _dash: '1' }, { cookie: ownerCookie });
-    assert.equal(ghost.headers.get('location'), '/dashboard/team?error=not_found');
+    assert.equal(ghost.headers.get('location'), '/dashboard/team/people?error=not_found');
 
     const actions = audit.recent(50).map((r) => r.action);
     for (const a of ['team_add', 'team_role', 'team_deactivate', 'team_reactivate']) assert.ok(actions.includes(a), a);
@@ -1100,9 +1125,9 @@ test('an owner cannot deactivate or demote themselves: a message, not a 500 (for
     const ownerCookie = await login('0593296933');
     const self = await postForm(`/v1/admin/team/${owner.user_id}/deactivate`, { _dash: '1' }, { cookie: ownerCookie });
     assert.equal(self.status, 303);
-    assert.equal(self.headers.get('location'), '/dashboard/team?error=self_change');
+    assert.equal(self.headers.get('location'), '/dashboard/team/people?error=self_change');
     const demote = await postForm(`/v1/admin/team/${owner.user_id}/role`, { _dash: '1', role: 'staff' }, { cookie: ownerCookie });
-    assert.equal(demote.headers.get('location'), '/dashboard/team?error=self_change');
+    assert.equal(demote.headers.get('location'), '/dashboard/team/people?error=self_change');
     const json = await fetch(`${'http://127.0.0.1:'}${(new URL(self.url)).port}/v1/admin/team/${owner.user_id}/deactivate`, {
       method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: ownerCookie }, body: '{}',
     });
@@ -1126,14 +1151,14 @@ test('the self-change guard holds even with a second active owner in the room', 
     const second = team.addUser({ name: 'Omar', phone: '0500000002', role: 'owner' });
     const ownerCookie = await login('0593296933');
     const self = await postForm(`/v1/admin/team/${owner.user_id}/deactivate`, { _dash: '1' }, { cookie: ownerCookie });
-    assert.equal(self.headers.get('location'), '/dashboard/team?error=self_change');
+    assert.equal(self.headers.get('location'), '/dashboard/team/people?error=self_change');
     const demote = await postForm(`/v1/admin/team/${owner.user_id}/role`, { _dash: '1', role: 'staff' }, { cookie: ownerCookie });
-    assert.equal(demote.headers.get('location'), '/dashboard/team?error=self_change');
+    assert.equal(demote.headers.get('location'), '/dashboard/team/people?error=self_change');
     assert.equal(team.getUser(owner.user_id).active, 1);
     assert.equal(team.getUser(owner.user_id).role, 'owner');
     // The other owner is untouched, and an owner acting on someone ELSE is still fine.
     const off = await postForm(`/v1/admin/team/${second.user_id}/deactivate`, { _dash: '1' }, { cookie: ownerCookie });
-    assert.equal(off.headers.get('location'), '/dashboard/team?ok=deactivated');
+    assert.equal(off.headers.get('location'), '/dashboard/team/people?ok=deactivated');
     assert.equal(team.getUser(second.user_id).active, 0);
   });
 });
@@ -1142,18 +1167,18 @@ test('the never list and the sending switch take effect, and the audit keeps no 
   await withTeamRoutes(async ({ team, audit, postForm, login }) => {
     const ownerCookie = await login('0593296933');
     const add = await postForm('/v1/admin/never', { _dash: '1', phone: '0511111111', note: 'cousin' }, { cookie: ownerCookie });
-    assert.equal(add.headers.get('location'), '/dashboard/team?ok=never_added');
+    assert.equal(add.headers.get('location'), '/dashboard/team/people?ok=never_added');
     assert.equal(team.isExcludedPhone('966511111111'), true);
     const rm = await postForm('/v1/admin/never/remove', { _dash: '1', phone: '966511111111' }, { cookie: ownerCookie });
-    assert.equal(rm.headers.get('location'), '/dashboard/team?ok=never_removed');
+    assert.equal(rm.headers.get('location'), '/dashboard/team/people?ok=never_removed');
     assert.equal(team.isExcludedPhone('966511111111'), false);
     await postForm('/v1/admin/settings', { _dash: '1', sending_enabled: '0' }, { cookie: ownerCookie });
     assert.equal(team.sendingEnabled(), false);
     const on = await postForm('/v1/admin/settings', { _dash: '1', sending_enabled: '1' }, { cookie: ownerCookie });
-    assert.equal(on.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(on.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(team.sendingEnabled(), true);
     const none = await postForm('/v1/admin/settings', { _dash: '1' }, { cookie: ownerCookie });
-    assert.equal(none.headers.get('location'), '/dashboard/team?error=bad_setting');
+    assert.equal(none.headers.get('location'), '/dashboard/team/switches?error=bad_setting');
     const text = JSON.stringify(audit.recent(50));
     assert.doesNotMatch(text, /511111111|cousin/);
   });
@@ -1177,11 +1202,11 @@ test('the sending switch fails closed: only an explicit "0" or "1" is accepted, 
     // The form path shares the same guard: a value that is not literally "0" no
     // longer falls through to "1" the way `=== '0' ? '0' : '1'` used to coerce it.
     const formBad = await postForm('/v1/admin/settings', { _dash: '1', sending_enabled: 'off' }, { cookie: ownerCookie });
-    assert.equal(formBad.headers.get('location'), '/dashboard/team?error=bad_setting_value');
+    assert.equal(formBad.headers.get('location'), '/dashboard/team/switches?error=bad_setting_value');
     assert.equal(team.getSetting('sending_enabled'), before);
     // The two real values still work.
     const off = await postForm('/v1/admin/settings', { _dash: '1', sending_enabled: '0' }, { cookie: ownerCookie });
-    assert.equal(off.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(off.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(team.getSetting('sending_enabled'), '0');
   });
 });
@@ -1193,7 +1218,7 @@ test('removing a number that was never on the never list is reported, not silent
 
     const form = await postForm('/v1/admin/never/remove', { _dash: '1', phone: '0522222222' }, { cookie: ownerCookie });
     assert.equal(form.status, 303);
-    assert.equal(form.headers.get('location'), '/dashboard/team?error=never_not_found');
+    assert.equal(form.headers.get('location'), '/dashboard/team/people?error=never_not_found');
 
     const json = await fetch(`${base}/v1/admin/never/remove`, {
       method: 'POST', redirect: 'manual',
@@ -1336,7 +1361,7 @@ test('the owner adds a person, who logs in with a code sent to their own WhatsAp
     assertLocked(team);
     const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Sara', phone: '0500000001', role: 'staff' }, { cookie: owner.cookie });
     assert.equal(add.status, 303);
-    assert.equal(add.headers.get('location'), '/dashboard/team?ok=added');
+    assert.equal(add.headers.get('location'), '/dashboard/team/people?ok=added');
 
     const staff = await login({ phone: '0500000001' });
     assert.equal(sentTo.at(-1), '966500000001@s.whatsapp.net');
@@ -1358,13 +1383,13 @@ test('deactivating a person logs them out everywhere at once', async () => {
     assert.equal((await get('/dashboard', { cookie: staff.cookie })).status, 200);
     const id = app.team.getUserByPhone('0500000001').user_id;
     const off = await postForm(`/v1/admin/team/${id}/deactivate`, { _dash: '1' }, { cookie: owner.cookie });
-    assert.equal(off.headers.get('location'), '/dashboard/team?ok=deactivated');
+    assert.equal(off.headers.get('location'), '/dashboard/team/people?ok=deactivated');
     const after = await get('/dashboard', { cookie: staff.cookie });
     assert.equal(after.status, 302);
     assert.equal(after.headers.get('location'), '/dashboard/login');
     const me = app.team.getUserByPhone('0593296933').user_id;
     const self = await postForm(`/v1/admin/team/${me}/deactivate`, { _dash: '1' }, { cookie: owner.cookie });
-    assert.equal(self.headers.get('location'), '/dashboard/team?error=self_change');
+    assert.equal(self.headers.get('location'), '/dashboard/team/people?error=self_change');
   });
 });
 
@@ -1485,6 +1510,21 @@ test('task dates reject calendar rollover and queue pages show total and next li
  });
 });
 
+test('Desk hand-offs (2026-12-13 spec §1.6): the lead\'s name and ••last 4, never the lead id or the whole number; Telegram only while its switch is on',async()=>{
+ await withDash({},async({db,app,login,get})=>{
+  const id=seedLead(db,{name:'Sara Ahmed',phone:'966500004907',inboxState:'in'});const {cookie}=await login();
+  const {ensureHandoff}=await import('../lib/lead-tasks.mjs');ensureHandoff(db,{leadId:id});
+  db.db.prepare("UPDATE lead_tasks SET telegram_status='uncertain'").run();
+  const desk=async()=>{const html=await(await get('/dashboard',{cookie})).text();return /<div class="card" id="task-queue"[\s\S]*?<\/div>/.exec(html)[0];};
+  app.team.setSetting('telegram_handoff','0');
+  const off=await desk();
+  assert.match(off,new RegExp(`<a href="/dashboard/leads/${id}"><bdi dir="auto">Sara Ahmed</bdi> ••4907</a> · Handoff`));
+  assert.doesNotMatch(off,new RegExp(`${id}</a>`));assert.doesNotMatch(off,/966500004907|Telegram|Not scheduled|· open/);
+  app.team.setSetting('telegram_handoff','1');
+  assert.match(await desk(),/· Telegram: not confirmed; check Telegram before resending/);
+ });
+});
+
 /* ---------------- the go-live switches and the seams for later tasks (PLAN T04) ---------------- */
 
 const GO_LIVE_SWITCHES = ['own_inbox', 'owner_as_client', 'calendar_booking', 'owner_notes', 'email_replies', 'owner_mail_copy', 'dana_brain'];
@@ -1513,7 +1553,7 @@ test('the owner flips every go-live switch from the Team page; each write is aud
       const want = team.getSetting(key) === '1' ? '0' : '1';
       const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: want }, { cookie });
       assert.equal(res.status, 303, key);
-      assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting', key);
+      assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting', key);
       assert.equal(team.getSetting(key), want, key);
       const row = audit.recent(1)[0];
       assert.deepEqual([row.user_id, row.action, row.target, row.meta], [owner.user_id, 'setting', key, { value: want }], key);
@@ -1525,13 +1565,13 @@ test('the owner flips every go-live switch from the Team page; each write is aud
     }
     // Two switches in one post, or a value outside '0'/'1', is refused as before.
     const two = await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '1', dana_brain: '1' }, { cookie });
-    assert.equal(two.headers.get('location'), '/dashboard/team?error=bad_setting');
+    assert.equal(two.headers.get('location'), '/dashboard/team/switches?error=bad_setting');
     const bad = await postForm('/v1/admin/settings', { _dash: '1', own_inbox: 'on' }, { cookie });
-    assert.equal(bad.headers.get('location'), '/dashboard/team?error=bad_setting_value');
+    assert.equal(bad.headers.get('location'), '/dashboard/team/switches?error=bad_setting_value');
     // A marker is not a switch: the Team page's form cannot post one.
     for (const marker of ['brain_out', 'brain_usd_day', 'mail_from_ok', 'owner_summary_day']) {
       const res = await postForm('/v1/admin/settings', { _dash: '1', [marker]: '' }, { cookie });
-      assert.equal(res.headers.get('location'), '/dashboard/team?error=bad_setting', marker);
+      assert.equal(res.headers.get('location'), '/dashboard/team/switches?error=bad_setting', marker);
     }
   });
 });
@@ -1551,15 +1591,19 @@ test('the Bona controls: owner-only, flipped and audited from the Team page', as
     for (const key of CONTROL_SWITCHES) {
       const want = team.getSetting(key) === '1' ? '0' : '1';
       const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: want }, { cookie });
-      assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting', key);
+      assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting', key);
       assert.equal(team.getSetting(key), want, key);
       const row = audit.recent(1)[0];
       assert.deepEqual([row.user_id, row.action, row.target, row.meta], [owner.user_id, 'setting', key, { value: want }], key);
     }
     const html = await (await get('/dashboard/team', { cookie })).text();
-    assert.match(html, /<h2[^>]*>Website and back office<\/h2>/);
+    assert.match(html, /<h2 class="swg">Website and ads<\/h2>/);
+    assert.match(html, /<h2 class="swg">Back office<\/h2>/);
     for (const key of CONTROL_SWITCHES) {
-      assert.match(html, new RegExp(`name="${key}" value="${team.getSetting(key) === '1' ? '0' : '1'}"`), key);
+      const to = team.getSetting(key) === '1' ? '0' : '1';
+      // Website AI chat is a big switch: its toggle opens the confirm page (2026-12-13 spec §1.3).
+      if (key === 'web_chat_enabled') assert.match(html, new RegExp(`href="/dashboard/team/confirm\\?key=${key}&amp;to=${to}"`), key);
+      else assert.match(html, new RegExp(`name="${key}" value="${to}"`), key);
     }
   });
 });
@@ -1622,8 +1666,18 @@ test('the Telegram hand-off reads as set up only when the running hand-off is bo
 test('the Bona Reach switch: owner-only, flipped and audited from the Team page, a stale page changes nothing, a system pause shown', async () => {
   const calls = [];
   await withTeamRoutes(async ({ db, team, audit, owner, postForm, login, get }) => {
-    const seenOn = (html) => /name="reach_enabled" value="[01]"><input type="hidden" name="reach_seen" value="(\d*)">/.exec(html)?.[1];
+    // Bona Reach is a big switch (2026-12-13 spec §1.3): the Switches tab's toggle opens its confirm page, which holds the
+    // form and the stamp as it is drawn.
     const page = async (cookie) => (await get('/dashboard/team', { cookie })).text();
+    const seenOn = (html) => /name="reach_enabled" value="[01]"><input type="hidden" name="reach_seen" value="(\d*)">/.exec(html)?.[1];
+    // The Switches tab, and the stamp its toggle's confirm page carries as it is drawn now.
+    const drawn = async (cookie) => {
+      const html = await page(cookie);
+      const to = /href="\/dashboard\/team\/confirm\?key=reach_enabled&amp;to=([01])"/.exec(html)[1];
+      const confirm = await (await get(`/dashboard/team/confirm?key=reach_enabled&to=${to}`, { cookie })).text();
+      return { html, seen: seenOn(confirm) };
+    };
+    const toggle = (to) => new RegExp(`href="/dashboard/team/confirm\\?key=reach_enabled&amp;to=${to}"`);
     const row = () => db.db.prepare("SELECT value, updated, updated_by FROM settings WHERE key = 'reach_enabled'").get();
     const staff = await login('0500000001');
     const refused = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: '0' }, { cookie: staff });
@@ -1631,64 +1685,64 @@ test('the Bona Reach switch: owner-only, flipped and audited from the Team page,
     assert.equal(team.getSetting('reach_enabled'), '0', 'ships off, and a staff member cannot turn it on');
 
     const cookie = await login(OWNER_PHONE);
-    const first = await page(cookie);
-    assert.match(first, /name="reach_enabled" value="1"/);
-    assert.equal(seenOn(first), '0', 'never written: the stamp is 0');
-    const on = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: seenOn(first) }, { cookie });
-    assert.equal(on.headers.get('location'), '/dashboard/team?ok=setting');
+    const first = await drawn(cookie);
+    assert.match(first.html, toggle(1));
+    assert.equal(first.seen, '0', 'never written: the stamp is 0');
+    const on = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: first.seen }, { cookie });
+    assert.equal(on.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(team.reachEnabled(), true);
     const audited = audit.recent(1)[0];
     assert.deepEqual([audited.user_id, audited.action, audited.target, audited.meta], [owner.user_id, 'setting', 'reach_enabled', { value: '1' }]);
-    const second = await page(cookie);
-    assert.match(second, /name="reach_enabled" value="0"/);
-    assert.equal(seenOn(second), team.reachStamp());
+    const second = await drawn(cookie);
+    assert.match(second.html, toggle(0));
+    assert.equal(second.seen, team.reachStamp());
 
     // The same form sent again (a double tap, a retried post): the switch already holds it, so it is answered as saved
     // and writes nothing, not even the resume time.
     const stampAfterOn = row().updated;
-    const again = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: seenOn(first) }, { cookie });
-    assert.equal(again.headers.get('location'), '/dashboard/team?ok=setting');
+    const again = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: first.seen }, { cookie });
+    assert.equal(again.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.deepEqual([row().value, row().updated], ['1', stampAfterOn]);
     // A repeat with the current stamp (only a hand-made post) is the same, and audited like any repeat.
     db.db.prepare("UPDATE settings SET updated = 1000 WHERE key = 'reach_enabled'").run();
     const audits = audit.recent(500).length;
     const repeat = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: '1000' }, { cookie });
-    assert.equal(repeat.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(repeat.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(row().updated, 1000, 'the resume time stays');
     assert.equal(audit.recent(500).length, audits + 1);
 
     // An old page that would change it is refused and changes nothing; the page then says why.
-    const stale = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: seenOn(second) }, { cookie });
-    assert.equal(stale.headers.get('location'), '/dashboard/team?error=reach_changed');
+    const stale = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: second.seen }, { cookie });
+    assert.equal(stale.headers.get('location'), '/dashboard/team/switches?error=reach_changed');
     assert.deepEqual([row().value, row().updated], ['1', 1000]);
-    assert.match(await (await get('/dashboard/team?error=reach_changed', { cookie })).text(), /Bona Reach changed since this page was opened/);
+    assert.match(await (await get('/dashboard/team/switches?error=reach_changed', { cookie })).text(), /Bona Reach changed since this page was opened/);
 
     // The system's pause (lib/reach/send.mjs) is shown as one; a form drawn before it cannot undo it, a fresh one can.
-    const before = await page(cookie);
+    const before = await drawn(cookie);
     team.setSetting('reach_enabled', '0', { by: 'system' });
     db.db.prepare("UPDATE settings SET updated = updated + 1 WHERE key = 'reach_enabled'").run(); // a later instant, whatever the clock
-    const pausedHtml = await page(cookie);
-    assert.match(pausedHtml, /Paused by the system for safety/);
-    assert.match(pausedHtml, /name="reach_enabled" value="1"/);
-    const replay = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: seenOn(first) }, { cookie });
-    assert.equal(replay.headers.get('location'), '/dashboard/team?error=reach_changed', 'the original "on" sent again does not resume');
+    const paused = await drawn(cookie);
+    assert.match(paused.html, /Paused by the system for safety/);
+    assert.match(paused.html, toggle(1));
+    const replay = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: first.seen }, { cookie });
+    assert.equal(replay.headers.get('location'), '/dashboard/team/switches?error=reach_changed', 'the original "on" sent again does not resume');
     assert.equal(team.reachPausedBySystem(), true);
-    const offFromOld = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: seenOn(before) }, { cookie });
-    assert.equal(offFromOld.headers.get('location'), '/dashboard/team?ok=setting', 'already off: saved, nothing written');
+    const offFromOld = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: before.seen }, { cookie });
+    assert.equal(offFromOld.headers.get('location'), '/dashboard/team/switches?ok=setting', 'already off: saved, nothing written');
     assert.equal(team.reachPausedBySystem(), true);
-    const resume = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: seenOn(pausedHtml) }, { cookie });
-    assert.equal(resume.headers.get('location'), '/dashboard/team?ok=setting');
+    const resume = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1', reach_seen: paused.seen }, { cookie });
+    assert.equal(resume.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(team.reachEnabled(), true);
     assert.equal(row().updated_by, owner.user_id);
-    const off = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: seenOn(await page(cookie)) }, { cookie });
-    assert.equal(off.headers.get('location'), '/dashboard/team?ok=setting');
+    const off = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '0', reach_seen: (await drawn(cookie)).seen }, { cookie });
+    assert.equal(off.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(team.reachEnabled(), false);
     assert.equal(team.reachPausedBySystem(), false, 'an owner off is not a pause');
-    assert.match(await page(cookie), /Off\. No daily list is planned/);
+    assert.match(await page(cookie), /No daily list is planned/);
     const bad = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: 'on', reach_seen: team.reachStamp() }, { cookie });
-    assert.equal(bad.headers.get('location'), '/dashboard/team?error=bad_setting_value');
+    assert.equal(bad.headers.get('location'), '/dashboard/team/switches?error=bad_setting_value');
     const none = await postForm('/v1/admin/settings', { _dash: '1', reach_enabled: '1' }, { cookie });
-    assert.equal(none.headers.get('location'), '/dashboard/team?error=reach_changed', 'no stamp, no change');
+    assert.equal(none.headers.get('location'), '/dashboard/team/switches?error=reach_changed', 'no stamp, no change');
     assert.equal(team.reachEnabled(), false);
     // Nothing here ever wrote the WhatsApp commands' order marker: only a real change orders the owner's words.
     assert.equal(team.getSetting('owner_command_ts'), '');
@@ -1710,16 +1764,16 @@ test('Stop everything: owner-only confirm page, one post turns the automatic swi
     assert.match(page, /The AI assistant on WhatsApp/);
     assert.match(page, /name="confirm" value="stop"/);
     const noConfirm = await postForm('/v1/admin/stop-all', { _dash: '1' }, { cookie });
-    assert.equal(noConfirm.headers.get('location'), '/dashboard/team?error=stop_not_confirmed');
+    assert.equal(noConfirm.headers.get('location'), '/dashboard/team/switches?error=stop_not_confirmed');
     assert.equal(team.getSetting('dana_enabled'), '1');
     const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
-    assert.equal(res.headers.get('location'), '/dashboard/team?ok=stopped');
+    assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=stopped');
     for (const k of ['dana_enabled', 'reach_enabled', 'web_chat_enabled']) assert.equal(team.getSetting(k), '0', k);
     const row = audit.recent(1)[0];
     assert.equal(row.action, 'stop_all');
     // Lead data to ad platforms ships on ('1'), so it is on the list too.
     assert.deepEqual(row.meta.off.slice().sort(), ['ad_data_enabled', 'dana_enabled', 'reach_enabled', 'web_chat_enabled']);
-    assert.match(await (await get('/dashboard/team?ok=stopped', { cookie })).text(), /Every switch on the Stop everything list is off/);
+    assert.match(await (await get('/dashboard/team/switches?ok=stopped', { cookie })).text(), /Every switch on the Stop everything list is off/);
   });
 });
 
@@ -1743,15 +1797,15 @@ test('Stop everything: the confirm page writes nothing, the post needs the marke
     assert.equal(foreign.status, 403);
     for (const confirm of ['STOP', 'yes', '1', '']) {
       const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm }, { cookie });
-      assert.equal(res.headers.get('location'), '/dashboard/team?error=stop_not_confirmed', confirm);
+      assert.equal(res.headers.get('location'), '/dashboard/team/switches?error=stop_not_confirmed', confirm);
     }
     assert.equal(states(), '1111');
     assert.equal(audit.recent(500).length, audits, 'a refused post writes no audit row');
     assert.equal(calls.length, 0);
-    assert.match(await (await get('/dashboard/team?error=stop_not_confirmed', { cookie })).text(), /Nothing was stopped/);
+    assert.match(await (await get('/dashboard/team/switches?error=stop_not_confirmed', { cookie })).text(), /Nothing was stopped/);
 
     const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
-    assert.equal(res.headers.get('location'), '/dashboard/team?ok=stopped');
+    assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=stopped');
     assert.equal(states(), '0000', 'a hook that throws undoes nothing');
     await settle();
     assert.deepEqual(calls, [['dana_enabled', '0'], ['reach_enabled', '0'], ['web_chat_enabled', '0'], ['ad_data_enabled', '0']], 'every key is told, the one after the throw too');
@@ -1764,11 +1818,226 @@ test('Stop everything: the confirm page writes nothing, the post needs the marke
     assert.doesNotMatch(teamHtml, /Paused by the system for safety/);
     // A second press changes nothing and tells nobody.
     const again = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
-    assert.equal(again.headers.get('location'), '/dashboard/team?ok=stopped');
+    assert.equal(again.headers.get('location'), '/dashboard/team/switches?ok=stopped');
     await settle();
     assert.equal(calls.length, 4);
     assert.deepEqual(audit.recent(1)[0].meta, { off: [] });
   }, { onSettingChanged: (key, value) => { calls.push([key, value]); if (key === 'reach_enabled') throw new Error('hook down'); } });
+});
+
+/* ---------------- Team page v2: four tabs, writes return to their tab (2026-12-13 spec §1.1) ---------------- */
+
+const TEAM_TABS = ['people', 'switches', 'money', 'stats'];
+/** The tab strip's links, or '' when the page has none. */
+const tabStrip = (html) => /<nav class="tabs" aria-label="Team">([\s\S]*?)<\/nav>/.exec(html)?.[1] ?? '';
+
+test('Team tabs: /dashboard/team and /switches draw the Switches tab; each tab has the strip, its own content and Stop everything', async () => {
+  await withTeamRoutes(async ({ login, get }) => {
+    const cookie = await login(OWNER_PHONE);
+    const page = async (p) => {
+      const res = await get(p, { cookie });
+      assert.equal(res.status, 200, p);
+      assertLocked(res);
+      return res.text();
+    };
+    for (const p of ['/dashboard/team', '/dashboard/team/switches']) {
+      const html = await page(p);
+      const strip = tabStrip(html);
+      for (const t of TEAM_TABS) assert.match(strip, new RegExp(`<a href="/dashboard/team/${t}"`), `${p}: ${t} link`);
+      assert.match(strip, /<a href="\/dashboard\/team\/switches" aria-current="page">Switches/, p);
+      assert.equal((strip.match(/aria-current/g) ?? []).length, 1, 'one current tab');
+      assert.match(html, /Website AI chat/, `${p}: the switches`);
+      assert.doesNotMatch(html, /Add a person|Never a client|AI spend limits|<h2[^>]*>Ops<\/h2>/, `${p}: only the switches`);
+    }
+    const people = await page('/dashboard/team/people');
+    assert.match(tabStrip(people), /<a href="\/dashboard\/team\/people" aria-current="page">People/);
+    assert.match(people, /<b>Add a person<\/b>/);
+    assert.match(people, /<h2[^>]*>Never a client<\/h2>/);
+    assert.match(people, /<bdi>Sara<\/bdi>/, 'the members table');
+    assert.doesNotMatch(people, /action="\/v1\/admin\/settings"|Website AI chat|AI spend limits/);
+    const money = await page('/dashboard/team/money');
+    assert.match(tabStrip(money), /<a href="\/dashboard\/team\/money" aria-current="page">Money/);
+    assert.match(money, /<h2[^>]*>AI spend limits<\/h2>/);
+    assert.match(money, /action="\/v1\/admin\/limits"/);
+    assert.doesNotMatch(money, /action="\/v1\/admin\/settings"|Add a person/);
+    const stats = await page('/dashboard/team/stats');
+    assert.match(tabStrip(stats), /<a href="\/dashboard\/team\/stats" aria-current="page">Stats/);
+    assert.match(stats, /<h2[^>]*>Ops<\/h2>/);
+    assert.doesNotMatch(stats, /action="\/v1\/admin\/settings"|Add a person|AI spend limits/);
+    for (const html of [people, money, stats, await page('/dashboard/team')]) {
+      assert.match(html, /<a href="\/dashboard\/team\/stop-all"[^>]*>Stop everything<\/a>/);
+      assert.ok(html.indexOf('Stop everything</a>') < html.indexOf('<nav class="tabs"'), 'Stop everything above the tab content');
+    }
+    for (const p of ['/dashboard/team/nope', '/dashboard/team/people/x', '/dashboard/team/People', '/dashboard/teams']) {
+      assert.equal((await get(p, { cookie })).status, 404, p);
+    }
+  });
+});
+
+test('Team tabs: staff get 403 on every tab, signed out goes to the login', async () => {
+  await withTeamRoutes(async ({ login, get }) => {
+    const staff = await login('0500000001');
+    for (const t of ['', ...TEAM_TABS.map((x) => `/${x}`)]) {
+      const p = `/dashboard/team${t}`;
+      const res = await get(p, { cookie: staff });
+      assert.equal(res.status, 403, p);
+      assertLocked(res);
+      const html = await res.text();
+      assert.doesNotMatch(html, /Add a person|AI spend limits|action="\/v1\/admin\/settings"|<nav class="tabs"/, p);
+      const out = await get(p);
+      assert.equal(out.status, 302, p);
+      assert.equal(out.headers.get('location'), '/dashboard/login', p);
+    }
+  });
+});
+
+test('Team tabs: the "Check these" count is on the Switches tab link of every tab; the box itself only on the Switches tab', async () => {
+  await withTeamRoutes(async ({ team, login, get }) => {
+    const cookie = await login(OWNER_PHONE);
+    team.setSetting('reach_enabled', '1');
+    team.setSetting('owner_notes', '0');
+    for (const t of TEAM_TABS) {
+      const html = await (await get(`/dashboard/team/${t}`, { cookie })).text();
+      assert.match(tabStrip(html), /href="\/dashboard\/team\/switches"[^>]*>Switches <span class="c">3<\/span><\/a>/, t);
+      if (t === 'switches') assert.match(html, /<b>Check these<\/b>/);
+      else assert.doesNotMatch(html, /Check these/, t);
+    }
+    team.setSetting('owner_notes', '1');
+    team.setSetting('dana_enabled', '1');
+    team.setSetting('own_inbox', '1');
+    assert.match(tabStrip(await (await get('/dashboard/team/people', { cookie })).text()), /href="\/dashboard\/team\/switches">Switches<\/a>/, 'no lines: no count');
+  });
+});
+
+test('Team writes return to their tab, chosen on the server from the action; JSON answers are unchanged', async () => {
+  await withTeamRoutes(async ({ team, staffUser, postForm, login, get, base }) => {
+    const cookie = await login(OWNER_PHONE);
+    const to = async (p, fields) => (await postForm(p, { _dash: '1', ...fields }, { cookie })).headers.get('location');
+    assert.equal(await to('/v1/admin/settings', { daily_summary: '0' }), '/dashboard/team/switches?ok=setting');
+    assert.equal(await to('/v1/admin/settings', { daily_summary: 'x' }), '/dashboard/team/switches?error=bad_setting_value');
+    // A form field cannot pick where it goes back to.
+    assert.equal(await to('/v1/admin/settings', { daily_summary: '1', tab: 'people', back: '/evil' }), '/dashboard/team/switches?ok=setting');
+    assert.equal(await to('/v1/admin/team', { name: 'Omar', phone: '0500000002', role: 'staff' }), '/dashboard/team/people?ok=added');
+    assert.equal(await to('/v1/admin/team', { name: 'Omar', phone: '0500000002', role: 'staff' }), '/dashboard/team/people?error=duplicate_phone');
+    assert.equal(await to(`/v1/admin/team/${staffUser.user_id}/deactivate`, {}), '/dashboard/team/people?ok=deactivated');
+    assert.equal(await to(`/v1/admin/team/${staffUser.user_id}/reactivate`, {}), '/dashboard/team/people?ok=reactivated');
+    assert.equal(await to('/v1/admin/never', { phone: '0511111111' }), '/dashboard/team/people?ok=never_added');
+    assert.equal(await to('/v1/admin/never/remove', { phone: '0511111111' }), '/dashboard/team/people?ok=never_removed');
+    assert.equal(await to('/v1/admin/limits', { brain_day_stop_usd: '5' }), '/dashboard/team/money?ok=limit');
+    assert.equal(await to('/v1/admin/limits', { brain_day_stop_usd: '-1' }), '/dashboard/team/money?error=bad_limit');
+    assert.equal(await to('/v1/admin/stop-all', { confirm: 'no' }), '/dashboard/team/switches?error=stop_not_confirmed');
+    assert.equal(await to('/v1/admin/stop-all', { confirm: 'stop' }), '/dashboard/team/switches?ok=stopped');
+    // The flash shows on the tab the write returned to.
+    assert.match(await (await get('/dashboard/team/money?ok=limit', { cookie })).text(), /<div class="ok">Limit saved\./);
+    assert.match(await (await get('/dashboard/team/people?error=duplicate_phone', { cookie })).text(), /already on the team/);
+    // JSON: the same answers as before.
+    const json = await fetch(`${base}/v1/admin/settings`, {
+      method: 'POST', redirect: 'manual', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: cookie }, body: JSON.stringify({ daily_summary: '1' }),
+    });
+    assert.equal(json.status, 200);
+    assert.deepEqual(await json.json(), { ok: true });
+    assert.equal(team.getSetting('daily_summary'), '1');
+  });
+});
+
+/* ---------------- Team page v2: the confirm page for the four big switches (2026-12-13 spec §1.3) ---------------- */
+
+test('confirm page: owner only, reads only, says what will happen and holds the real form; posting it flips the switch and returns to Switches', async () => {
+  await withTeamRoutes(async ({ team, audit, owner, postForm, login, get }) => {
+    const p = '/dashboard/team/confirm?key=web_chat_enabled&to=0';
+    const staff = await login('0500000001');
+    const denied = await get(p, { cookie: staff });
+    assert.equal(denied.status, 403);
+    assertLocked(denied);
+    assert.doesNotMatch(await denied.text(), /Yes, turn it|action="\/v1\/admin\/settings"/);
+    const out = await get(p);
+    assert.equal(out.status, 302);
+    assert.equal(out.headers.get('location'), '/dashboard/login');
+
+    const cookie = await login(OWNER_PHONE);
+    assert.equal(team.getSetting('web_chat_enabled'), '1', 'ships on');
+    const audits = audit.recent(500).length;
+    const res = await get(p, { cookie });
+    assert.equal(res.status, 200);
+    assertLocked(res);
+    const html = await res.text();
+    assert.match(html, /<div class="bar"><div><h1>Turn off Website AI chat\?<\/h1>/);
+    assert.equal((html.match(/<h1>/g) ?? []).length, 1, 'one title, the bar\'s');
+    assert.match(html, /The website chat answers nobody: a visitor who opens it is asked to write on WhatsApp\. No AI cost\./);
+    assert.match(html, /<form method="post" action="\/v1\/admin\/settings"[^>]*><input type="hidden" name="_dash" value="1"><input type="hidden" name="web_chat_enabled" value="0"><button type="submit">Yes, turn it off<\/button><\/form>/);
+    assert.match(html, /<a href="\/dashboard\/team\/switches">Cancel<\/a>/);
+    assert.ok(onlyOurScript(html), 'no inline script');
+    assert.equal(team.getSetting('web_chat_enabled'), '1', 'opening it changes nothing');
+    assert.equal(audit.recent(500).length, audits, 'and audits nothing');
+
+    const post = await postForm('/v1/admin/settings', { _dash: '1', web_chat_enabled: '0' }, { cookie });
+    assert.equal(post.status, 303);
+    assert.equal(post.headers.get('location'), '/dashboard/team/switches?ok=setting');
+    assert.equal(team.getSetting('web_chat_enabled'), '0');
+    const row = audit.recent(1)[0];
+    assert.deepEqual([row.user_id, row.action, row.target, row.meta], [owner.user_id, 'setting', 'web_chat_enabled', { value: '0' }]);
+    // Now it is off: the same link says so, with only the Back link.
+    const already = await (await get(p, { cookie })).text();
+    assert.match(already, /Website AI chat is already off\./);
+    assert.doesNotMatch(already, /action="\/v1\/admin\/settings"/);
+    assert.match(already, /<a href="\/dashboard\/team\/switches">Back<\/a>/);
+    // And the other way.
+    assert.match(await (await get('/dashboard/team/confirm?key=web_chat_enabled&to=1', { cookie })).text(), /<h1>Turn on Website AI chat\?<\/h1>/);
+  });
+});
+
+test('confirm page: the four big switches both ways; Reach carries the stamp drawn now; anything else is a 400', async () => {
+  await withTeamRoutes(async ({ team, login, get, base }) => {
+    const cookie = await login(OWNER_PHONE);
+    for (const [key, title] of [['dana_enabled', 'the AI assistant'], ['sending_enabled', 'Sending'], ['reach_enabled', 'Bona Reach'], ['web_chat_enabled', 'Website AI chat']]) {
+      const on = team.getSetting(key) === '1';
+      const html = await (await get(`/dashboard/team/confirm?key=${key}&to=${on ? '0' : '1'}`, { cookie })).text();
+      assert.match(html, new RegExp(`<h1>Turn ${on ? 'off' : 'on'} ${title}\\?</h1>`), key);
+      assert.match(html, new RegExp(`name="${key}" value="${on ? '0' : '1'}"`), key);
+      assert.match(await (await get(`/dashboard/team/confirm?key=${key}&to=${on ? '1' : '0'}`, { cookie })).text(), /is already (?:on|off)\./, key);
+    }
+    team.setSetting('reach_enabled', '0', { by: 'system' });
+    const reach = await (await get('/dashboard/team/confirm?key=reach_enabled&to=1', { cookie })).text();
+    assert.match(reach, new RegExp(`name="reach_enabled" value="1"><input type="hidden" name="reach_seen" value="${team.reachStamp()}">`));
+    for (const q of ['key=own_inbox&to=1', 'key=inbox_replies&to=0', 'key=nope&to=1', 'key=web_chat_enabled&to=2', 'key=web_chat_enabled&to=', 'key=web_chat_enabled',
+      'to=1', '', 'key=__proto__&to=1', 'key=web_chat_enabled&to=on', 'key=WEB_CHAT_ENABLED&to=0', 'key=brain_out&to=1']) {
+      const res = await get(`/dashboard/team/confirm?${q}`, { cookie });
+      assert.equal(res.status, 400, q);
+      assertLocked(res);
+      assert.doesNotMatch(await res.text(), /action="\/v1\/admin\/settings"/, q);
+    }
+    // Only GET and HEAD reach a page; the write stays on /v1/admin/settings.
+    const head = await fetch(`${base}/dashboard/team/confirm?key=reach_enabled&to=1`, { method: 'HEAD', headers: { Cookie: cookie } });
+    assert.equal(head.status, 200);
+  });
+});
+
+test('confirm page: turning the AI assistant off names the chats under test it keeps answering; Reach paused by the system says so', async () => {
+  await withTeamRoutes(async ({ db, team, owner, login, get }) => {
+    const cookie = await login(OWNER_PHONE);
+    team.setSetting('dana_enabled', '1', { by: owner.user_id });
+    const off = () => get('/dashboard/team/confirm?key=dana_enabled&to=0', { cookie }).then((r) => r.text());
+    const tail = ' To try it on one chat first, open that chat and use its “test on this chat” button.';
+    assert.ok((await off()).includes(`<p class="sub">The AI assistant answers nobody on WhatsApp.${tail}</p>`), 'no chat under test: as before');
+    chatLead(db, { id: 'LEAD-20261213-test0001', name: 'Test One', phone: '966500000091', dana_test: 1 });
+    assert.ok((await off()).includes(`<p class="sub">The AI assistant answers nobody on WhatsApp, except 1 chat under test.${tail}</p>`), 'one');
+    chatLead(db, { id: 'LEAD-20261213-test0002', name: 'Test Two', phone: '966500000092', dana_test: 1 });
+    const two = await off();
+    assert.ok(two.includes(`<p class="sub">The AI assistant answers nobody on WhatsApp, except 2 chats under test.${tail}</p>`), 'two');
+    assert.match(two, /name="dana_enabled" value="0"><button type="submit">Yes, turn it off<\/button>/);
+    // The Switches tab says the same once it is off by hand.
+    team.setSetting('dana_enabled', '0', { by: owner.user_id });
+    assert.match(await (await get('/dashboard/team/switches', { cookie })).text(), /The AI assistant answers nobody on WhatsApp, except 2 chats under test\./);
+
+    // Bona Reach: paused by the system, the way back on says so; off by a person, it does not.
+    const reachOn = () => get('/dashboard/team/confirm?key=reach_enabled&to=1', { cookie }).then((r) => r.text());
+    team.setSetting('reach_enabled', '0', { by: 'system' });
+    const paused = await reachOn();
+    assert.match(paused, /<p class="sub">Paused by the system for safety; a WhatsApp alert says why\.<\/p>/);
+    assert.match(paused, new RegExp(`name="reach_seen" value="${team.reachStamp()}"><button type="submit">Yes, turn it on</button>`));
+    team.setSetting('reach_enabled', '0', { by: owner.user_id });
+    assert.doesNotMatch(await reachOn(), /Paused by the system/);
+  }, ({ db }) => ({ inbox: createInboxStore(db) }));
 });
 
 test('AI spend limits: owner-only, whole dollars up to the ceiling, empty = ceiling, audited', async () => {
@@ -1777,19 +2046,19 @@ test('AI spend limits: owner-only, whole dollars up to the ceiling, empty = ceil
     assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '5' }, { cookie: staff })).status, 403);
     const cookie = await login(OWNER_PHONE);
     const ok = await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '5' }, { cookie });
-    assert.equal(ok.headers.get('location'), '/dashboard/team?ok=limit');
+    assert.equal(ok.headers.get('location'), '/dashboard/team/money?ok=limit');
     assert.equal(team.getSetting('brain_day_stop_usd'), '5');
     assert.deepEqual([audit.recent(1)[0].action, audit.recent(1)[0].target, audit.recent(1)[0].meta], ['limit', 'brain_day_stop_usd', { value: '5' }]);
     for (const bad of ['21', '-1', '1.5', 'abc']) {
       const r = await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: bad }, { cookie });
-      assert.equal(r.headers.get('location'), '/dashboard/team?error=bad_limit', bad);
+      assert.equal(r.headers.get('location'), '/dashboard/team/money?error=bad_limit', bad);
     }
     assert.equal(team.getSetting('brain_day_stop_usd'), '5');
     const two = await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '1', brain_month_stop_usd: '1' }, { cookie });
-    assert.equal(two.headers.get('location'), '/dashboard/team?error=bad_limit');
+    assert.equal(two.headers.get('location'), '/dashboard/team/money?error=bad_limit');
     await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '' }, { cookie });
     assert.equal(team.getSetting('brain_day_stop_usd'), '');
-    const html = await (await get('/dashboard/team', { cookie })).text();
+    const html = await (await get('/dashboard/team/money', { cookie })).text();
     assert.match(html, /<h2[^>]*>AI spend limits<\/h2>/);
     assert.match(html, /name="brain_day_stop_usd"/);
   });
@@ -1804,9 +2073,9 @@ test('AI spend limits: refused posts write nothing and audit nothing; never thro
     // Above the $300 month ceiling, the ceiling's own form with junk, no key, and every malformed shape.
     for (const bad of ['301', '999999', '1000000', '07', '1e3', '0x10', '+5', '5 5', '٥']) {
       const r = await postForm('/v1/admin/limits', { _dash: '1', brain_month_stop_usd: bad }, { cookie });
-      assert.equal(r.headers.get('location'), '/dashboard/team?error=bad_limit', bad);
+      assert.equal(r.headers.get('location'), '/dashboard/team/money?error=bad_limit', bad);
     }
-    assert.equal((await postForm('/v1/admin/limits', { _dash: '1' }, { cookie })).headers.get('location'), '/dashboard/team?error=bad_limit');
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1' }, { cookie })).headers.get('location'), '/dashboard/team/money?error=bad_limit');
     // A JSON number, null or a list is no text: refused, never read as '' (which would clear the limit).
     for (const value of [5, null, ['5'], { v: '5' }]) {
       const r = await fetch(`${base}/v1/admin/limits`, {
@@ -1827,16 +2096,16 @@ test('AI spend limits: refused posts write nothing and audit nothing; never thro
     assert.equal(foreign.status, 403);
     // The switches route never takes a limit.
     const viaSettings = await postForm('/v1/admin/settings', { _dash: '1', brain_month_stop_usd: '1' }, { cookie });
-    assert.equal(viaSettings.headers.get('location'), '/dashboard/team?error=bad_setting');
+    assert.equal(viaSettings.headers.get('location'), '/dashboard/team/switches?error=bad_setting');
     assert.equal(team.getSetting('brain_month_stop_usd'), '50', 'nothing written');
     assert.equal(audit.recent(500).length, audits, 'a refused post audits nothing');
     // 0 (stop now), the ceiling itself, and a value with spaces around it are saved as whole dollars.
     for (const [sent, kept] of [['0', '0'], ['300', '300'], [' 7 ', '7']]) {
       const r = await postForm('/v1/admin/limits', { _dash: '1', brain_month_stop_usd: sent }, { cookie });
-      assert.equal(r.headers.get('location'), '/dashboard/team?ok=limit', sent);
+      assert.equal(r.headers.get('location'), '/dashboard/team/money?ok=limit', sent);
       assert.equal(team.getSetting('brain_month_stop_usd'), kept);
     }
-    const html = await (await get('/dashboard/team?ok=limit', { cookie })).text();
+    const html = await (await get('/dashboard/team/money?ok=limit', { cookie })).text();
     assert.match(html, /Limit saved\. It applies from the next AI answer\./);
     assert.match(html, /Per day: stops at \$20 \(the server’s ceiling\)/);
     assert.match(html, /Per month: stops at \$7; the server’s ceiling is \$300/);
@@ -1846,23 +2115,23 @@ test('AI spend limits: refused posts write nothing and audit nothing; never thro
     assert.match(html, /The website chat runs on Retell now; this limit does not cover it\./);
     // The meter cannot be read (ops() gives null, fix round 1 F5): "not known", never $0.00.
     brain.ops = () => ({ usdToday: null, usdMonth: null });
-    const unknown = await (await get('/dashboard/team', { cookie })).text();
+    const unknown = await (await get('/dashboard/team/money', { cookie })).text();
     assert.match(unknown, /Spent today: not known\./);
     assert.match(unknown, /Spent this month: not known\./);
     assert.doesNotMatch(unknown, /Spent today: \$0\.00/);
     assert.match(html, /name="brain_month_stop_usd"[^>]*value="7"/);
-    assert.match(await (await get('/dashboard/team?error=bad_limit', { cookie })).text(), /whole number of dollars from 0 up to the server’s ceiling/);
+    assert.match(await (await get('/dashboard/team/money?error=bad_limit', { cookie })).text(), /whole number of dollars from 0 up to the server’s ceiling/);
   }, { app: { brain } });
 });
 
 test('AI spend limits (fix round 1, Codex HIGH): only an exactly empty box clears a limit; spaces alone, or the field twice, are refused', async () => {
   await withTeamRoutes(async ({ team, audit, postForm, login, base }) => {
     const cookie = await login(OWNER_PHONE);
-    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '0' }, { cookie })).headers.get('location'), '/dashboard/team?ok=limit');
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '0' }, { cookie })).headers.get('location'), '/dashboard/team/money?ok=limit');
     const audits = audit.recent(500).length;
     for (const blank of [' ', '   ', '\t', '\n', '\u00a0']) {
       const r = await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: blank }, { cookie });
-      assert.equal(r.headers.get('location'), '/dashboard/team?error=bad_limit', JSON.stringify(blank));
+      assert.equal(r.headers.get('location'), '/dashboard/team/money?error=bad_limit', JSON.stringify(blank));
     }
     // The same limit twice (a 0 then an empty one, or the other way round, or the same value): refused, whatever comes last.
     const raw = (body) => fetch(`${base}/v1/admin/limits`, {
@@ -1872,13 +2141,13 @@ test('AI spend limits (fix round 1, Codex HIGH): only an exactly empty box clear
     });
     for (const body of ['_dash=1&brain_day_stop_usd=0&brain_day_stop_usd=', '_dash=1&brain_day_stop_usd=&brain_day_stop_usd=0', '_dash=1&brain_day_stop_usd=5&brain_day_stop_usd=5', '_dash=1&brain_month_stop_usd=1&brain_day_stop_usd=&brain_day_stop_usd=']) {
       const r = await raw(body);
-      assert.equal(r.headers.get('location'), '/dashboard/team?error=bad_limit', body);
+      assert.equal(r.headers.get('location'), '/dashboard/team/money?error=bad_limit', body);
     }
     assert.equal(team.getSetting('brain_day_stop_usd'), '0', 'the 0 holds');
     assert.equal(team.getSetting('brain_month_stop_usd'), '');
     assert.equal(audit.recent(500).length, audits, 'nothing audited');
     // Exactly empty clears it.
-    assert.equal((await raw('_dash=1&brain_day_stop_usd=')).headers.get('location'), '/dashboard/team?ok=limit');
+    assert.equal((await raw('_dash=1&brain_day_stop_usd=')).headers.get('location'), '/dashboard/team/money?ok=limit');
     assert.equal(team.getSetting('brain_day_stop_usd'), '');
   });
 });
@@ -1886,7 +2155,7 @@ test('AI spend limits (fix round 1, Codex HIGH): only an exactly empty box clear
 test('AI spend limits (fix round 2, Codex HIGH): a JSON body is refused (bad_limit), so a key JSON repeats can never clear a $0 stop', async () => {
   await withTeamRoutes(async ({ team, audit, postForm, login, base }) => {
     const cookie = await login(OWNER_PHONE);
-    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '0' }, { cookie })).headers.get('location'), '/dashboard/team?ok=limit');
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '0' }, { cookie })).headers.get('location'), '/dashboard/team/money?ok=limit');
     const audits = audit.recent(500).length;
     // JSON.parse keeps the last of a repeated key: the empty one would have cleared the 0. Any JSON body is refused.
     for (const body of ['{"brain_day_stop_usd":"0","brain_day_stop_usd":""}', '{"brain_day_stop_usd":""}', '{"brain_day_stop_usd":"5"}', '{"_dash":"1","brain_day_stop_usd":""}']) {
@@ -1906,8 +2175,8 @@ test('AI spend limits (fix round 2, Codex HIGH): a JSON body is refused (bad_lim
 test('AI spend limits: the ceiling is the server env (BONA_BRAIN_*_STOP_USD), so a lower env refuses a higher limit', async () => {
   await withTeamRoutes(async ({ team, postForm, login }) => {
     const cookie = await login(OWNER_PHONE);
-    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '3' }, { cookie })).headers.get('location'), '/dashboard/team?error=bad_limit');
-    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '2' }, { cookie })).headers.get('location'), '/dashboard/team?ok=limit');
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '3' }, { cookie })).headers.get('location'), '/dashboard/team/money?error=bad_limit');
+    assert.equal((await postForm('/v1/admin/limits', { _dash: '1', brain_day_stop_usd: '2' }, { cookie })).headers.get('location'), '/dashboard/team/money?ok=limit');
     assert.equal(team.getSetting('brain_day_stop_usd'), '2');
   }, ({ team }) => ({ team, cfg: { publicApi: 'https://bona-api.azoz.uk', dashCookieDays: 30, maxBodyBytes: 16 * 1024, brainDayStopUsd: 2.5 } }));
 });
@@ -1923,7 +2192,7 @@ test('Stop everything with the assistant off by hand: the confirm page lists the
     assert.match(page, /<li>The AI assistant on the 1 chat under test<\/li>/);
     assert.doesNotMatch(page, /keeps answering|Stop the Dana test here/);
     const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
-    assert.equal(res.headers.get('location'), '/dashboard/team?ok=stopped');
+    assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=stopped');
     assert.deepEqual([team.getSetting('dana_enabled'), team.changedBy('dana_enabled').by], ['0', 'stop-all']);
     assert.ok(audit.recent(1)[0].meta.off.includes('dana_enabled'));
     assert.equal(db.getLead(id).dana_test, 1, 'the test flag is kept');
@@ -1956,7 +2225,7 @@ test('onSettingChanged runs only after the row and its audit are written, and ne
   await withTeamRoutes(async ({ team, postForm, login, owner }) => {
     const cookie = await login(OWNER_PHONE);
     const res = await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: '1' }, { cookie });
-    assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(seen.length, 1);
     assert.equal(seen[0].stored, '1', 'the setting was already saved when the hook ran');
     assert.deepEqual(seen[0].audited, [owner.user_id, 'setting', 'owner_as_client', { value: '1' }], 'and its audit row was already written');
@@ -1986,10 +2255,10 @@ test('a failing onSettingChanged is logged, never a 500: the setting is saved an
     const cookie = await login(OWNER_PHONE);
     const res = await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '1' }, { cookie });
     assert.equal(res.status, 303);
-    assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(team.getSetting('own_inbox'), '1');
     const res2 = await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '0' }, { cookie });
-    assert.equal(res2.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(res2.headers.get('location'), '/dashboard/team/switches?ok=setting');
     await settle();
     const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
     assert.deepEqual(failed.map((l) => [l.hook, l.target]), [['onSettingChanged', 'own_inbox'], ['onSettingChanged', 'own_inbox']], 'a thrown error and a rejected promise alike');
@@ -2020,7 +2289,7 @@ test('dash.hook_failed names the error by a known class or a system code only: a
     const cookie = await login(OWNER_PHONE);
     for (let k = 0; k < thrown.length; k += 1) {
       const res = await postForm('/v1/admin/settings', { _dash: '1', owner_as_client: k % 2 ? '0' : '1' }, { cookie });
-      assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting');
+      assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting');
     }
     const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
     assert.deepEqual(failed.map((l) => l.error), [
@@ -2052,7 +2321,7 @@ test('the Team page shows the AI-service banner while brain_out is set, and rend
   const at = Date.UTC(2026, 9, 3, 9, 30);
   await withTeamRoutes(async ({ team, get, login }) => {
     const cookie = await login(OWNER_PHONE);
-    let html = await (await get('/dashboard/team', { cookie })).text();
+    let html = await (await get('/dashboard/team/stats', { cookie })).text();
     assert.doesNotMatch(html, /AI service has not answered/);
     assert.match(html, /<td>answers_24h<\/td><td>7<\/td>/);
     team.setSetting('brain_out', String(at));
@@ -2060,7 +2329,7 @@ test('the Team page shows the AI-service banner while brain_out is set, and rend
     assert.match(html, /The AI service has not answered since 2026-10-03 12:30 Riyadh time\./);
     // Junk that fits the 16-digit write pattern is no outage: no banner "since —".
     team.setSetting('brain_out', '9999999999999999');
-    html = await (await get('/dashboard/team', { cookie })).text();
+    html = await (await get('/dashboard/team/stats', { cookie })).text();
     assert.doesNotMatch(html, /AI service has not answered/);
   }, { ops: () => ({ answers_24h: 7 }) });
 });
@@ -2070,7 +2339,7 @@ test('an ops() result that cannot be shown (a cycle) still opens the Team page',
   loop.self = loop;
   await withTeamRoutes(async ({ get, login }) => {
     const cookie = await login(OWNER_PHONE);
-    const res = await get('/dashboard/team', { cookie });
+    const res = await get('/dashboard/team/stats', { cookie });
     assert.equal(res.status, 200);
     assert.match(await res.text(), /<td>loop<\/td><td>—<\/td>/);
   }, { ops: () => ({ loop }) });
@@ -2079,7 +2348,7 @@ test('an ops() result that cannot be shown (a cycle) still opens the Team page',
 test('an ops() result whose value throws when read still opens the Team page: that row is a dash, the rest are shown', async () => {
   await withTeamRoutes(async ({ get, login }) => {
     const cookie = await login(OWNER_PHONE);
-    const res = await get('/dashboard/team', { cookie });
+    const res = await get('/dashboard/team/stats', { cookie });
     assert.equal(res.status, 200);
     const html = await res.text();
     assert.match(html, /<td>count<\/td><td>—<\/td>/);
@@ -2092,7 +2361,7 @@ test('an ops() that returns a promise is not waited for: the placeholder, and a 
   await withTeamRoutes(async ({ get, login, logs }) => {
     const cookie = await login(OWNER_PHONE);
     for (let k = 0; k < 2; k += 1) {
-      const res = await get('/dashboard/team', { cookie });
+      const res = await get('/dashboard/team/stats', { cookie });
       assert.equal(res.status, 200);
       const html = await res.text();
       assert.match(html, /No counts yet\./);
@@ -2110,13 +2379,13 @@ test('an ops() that returns a promise is not waited for: the placeholder, and a 
 test('without an ops() the Team page shows the placeholder; a throwing ops() is logged and the page still opens', async () => {
   await withTeamRoutes(async ({ get, login }) => {
     const cookie = await login(OWNER_PHONE);
-    const res = await get('/dashboard/team', { cookie });
+    const res = await get('/dashboard/team/stats', { cookie });
     assert.equal(res.status, 200);
     assert.match(await res.text(), /No counts yet\./);
   });
   await withTeamRoutes(async ({ get, login, logs }) => {
     const cookie = await login(OWNER_PHONE);
-    const res = await get('/dashboard/team', { cookie });
+    const res = await get('/dashboard/team/stats', { cookie });
     assert.equal(res.status, 200);
     assert.match(await res.text(), /No counts yet\./);
     assert.ok(logs.some((l) => l.evt === 'dash.hook_failed' && l.hook === 'ops'));
@@ -2288,13 +2557,13 @@ test('a failing onLeadLeaving on "Add a person" or the never list takes the whol
     // Once the hook works, the very same posts go through: no duplicate_phone, nothing left behind.
     failing = false;
     const again = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000082', role: 'staff' }, { cookie });
-    assert.equal(again.headers.get('location'), '/dashboard/team?ok=added');
+    assert.equal(again.headers.get('location'), '/dashboard/team/people?ok=added');
     assert.ok(team.getUserByPhone('966500000082'));
     assert.equal(inbox.getCandidate(cand), null);
     assert.equal(db.getLead(colleague).inbox_state, 'out');
     assert.equal(inbox.countMessages(colleague), 0);
     const neverAgain = await postForm('/v1/admin/never', { _dash: '1', phone: '0500000083', note: 'cousin' }, { cookie });
-    assert.equal(neverAgain.headers.get('location'), '/dashboard/team?ok=never_added');
+    assert.equal(neverAgain.headers.get('location'), '/dashboard/team/people?ok=never_added');
     assert.equal(db.getLead(cousin).inbox_state, 'out');
     assert.deepEqual(audit.recent(4).map((r) => [r.action, r.target]).reverse(), [
       ['team_add', team.getUserByPhone('966500000082').user_id], ['inbox_out', colleague], ['never_add', null], ['inbox_out', cousin],
@@ -2441,7 +2710,7 @@ test('dash.hook_failed reads an error\'s code and name once each, and an error t
     const cookie = await login(OWNER_PHONE);
     for (let k = 0; k < made.length; k += 1) {
       const res = await postForm('/v1/admin/settings', { _dash: '1', email_replies: k % 2 ? '0' : '1' }, { cookie });
-      assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting', `error ${k}`);
+      assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting', `error ${k}`);
     }
     await settle();
     const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
@@ -2469,7 +2738,7 @@ test('a hook\'s thenable is watched without trusting its `then`: an async `then`
       const cookie = await login(OWNER_PHONE);
       for (let k = 0; k < made.length; k += 1) {
         const res = await postForm('/v1/admin/settings', { _dash: '1', email_replies: k % 2 ? '0' : '1' }, { cookie });
-        assert.equal(res.headers.get('location'), '/dashboard/team?ok=setting', `thenable ${k}`);
+        assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting', `thenable ${k}`);
       }
       await settle();
       const failed = logs.filter((l) => l.evt === 'dash.hook_failed');
@@ -2596,7 +2865,7 @@ test('an ops() result is checked for a promise once, inside the guard: a value t
   });
   await withTeamRoutes(async ({ get, login, logs }) => {
     const cookie = await login(OWNER_PHONE);
-    const res = await get('/dashboard/team', { cookie });
+    const res = await get('/dashboard/team/stats', { cookie });
     assert.equal(res.status, 200);
     assert.match(await res.text(), /<td>answers_24h<\/td><td>5<\/td>/);
     assert.doesNotMatch(JSON.stringify(logs), /ops-secret/);
@@ -2622,12 +2891,12 @@ test('the audit rows of Not a client, Add a person and the never list are writte
     assert.equal(db.getLead(leadId).inbox_state, 'out');
     assert.equal(inbox.countMessages(leadId), 0);
     const add = await postForm('/v1/admin/team', { _dash: '1', name: 'Omar', phone: '0500000091', role: 'staff' }, { cookie });
-    assert.equal(add.headers.get('location'), '/dashboard/team?ok=added');
+    assert.equal(add.headers.get('location'), '/dashboard/team/people?ok=added');
     assert.ok(team.getUserByPhone('966500000091'), 'the account is kept');
     assert.equal(db.getLead(colleague).inbox_state, 'out');
     assert.equal(inbox.countMessages(colleague), 0);
     const never = await postForm('/v1/admin/never', { _dash: '1', phone: '0500000092' }, { cookie });
-    assert.equal(never.headers.get('location'), '/dashboard/team?ok=never_added');
+    assert.equal(never.headers.get('location'), '/dashboard/team/people?ok=never_added');
     assert.equal(team.isExcludedPhone('966500000092'), true);
     assert.equal(db.getLead(cousin).inbox_state, 'out');
     assert.equal(inbox.countMessages(cousin), 0);
@@ -2652,7 +2921,7 @@ test('without hooks the routes behave exactly as before: the defaults are no-ops
     const leadId = seedLead(db, { phone: '966500000078', inboxState: 'in' });
     const cookie = await login(OWNER_PHONE);
     assert.equal((await postForm(`/v1/admin/inbox/${leadId}/out`, { _dash: '1' }, { cookie })).status, 303);
-    assert.equal((await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '1' }, { cookie })).headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal((await postForm('/v1/admin/settings', { _dash: '1', own_inbox: '1' }, { cookie })).headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(logs.filter((l) => l.evt === 'dash.hook_failed').length, 0);
   }, ({ db }) => ({ inbox: createInboxStore(db) }));
 });
@@ -3297,5 +3566,433 @@ test('T08-7 an enquiry whose note was skipped (a merge into an existing contact)
     assert.equal(html.match(/Accepted by WhatsApp; not proof of delivery/g)?.length, 1);
     assert.equal(html.match(/Awaiting acknowledgement/g)?.length, 1);
     assert.equal(html.match(/Not confirmed — check WhatsApp before resending/g)?.length, 1, 'skipped, dropped and over are no longer read as "not confirmed"');
+  });
+});
+
+/* ---------------- Part B (2026-12-13 spec §2): the tap-to-sign-in link, through the real server ---------------- */
+
+const LINK_RE = /\/dashboard\/login\/link\/([A-Za-z0-9_-]{43})$/;
+const MATCH_RE = /<b class="match" id="match">(\d{2})<\/b>/;
+const GONE_TEXT = 'This link no longer works. Ask for a new code.';
+const linkOfSent = (sent) => LINK_RE.exec(sent.at(-1) ?? '')?.[1] ?? null;
+const challengeRows = (db) => db.db.prepare('SELECT used, approved_at, attempts, link_hash, match_n, expires FROM auth_challenges ORDER BY created, rowid').all().map((r) => ({ ...r }));
+const sessionCount = (db) => db.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n;
+
+/** A link page: locked like every page, but with no referrer path ever leaving it (its address holds the token). */
+function assertLinkHeaders(res) {
+  assert.equal(res.headers.get('cache-control'), 'no-store');
+  assert.equal(res.headers.get('referrer-policy'), 'strict-origin');
+  assert.equal(res.headers.get('x-frame-options'), 'DENY');
+  assert.equal(res.headers.get('x-content-type-options'), 'nosniff');
+  if (String(res.headers.get('content-type') ?? '').startsWith('text/html')) assert.equal(res.headers.get('content-security-policy'), PAGE_CSP);
+}
+
+/** Ask for a code and keep, besides the asker's cookies, the link the "phone" received. */
+async function askWithLink(h, opts = {}) {
+  const asked = await h.askForCode(opts);
+  return { ...asked, token: linkOfSent(h.sent) };
+}
+
+/** The match number the asking browser's code page shows. */
+async function matchOf(h, tryCookie) {
+  const html = await (await h.get('/dashboard/login?step=code', { cookie: tryCookie })).text();
+  return Number(MATCH_RE.exec(html)?.[1] ?? NaN);
+}
+
+test('B4 a link GET (a preview, a scanner, the tap) only offers a Sign in button; HEAD too; nothing changes, signed in or not', async () => {
+  await withDash({}, async (h) => {
+    const { db, get, base } = h;
+    const signedIn = await h.login();
+    const asked = await askWithLink(h);
+    assert.ok(asked.token, 'the code message carries the link');
+    const before = challengeRows(db);
+    const res = await get(`/dashboard/login/link/${asked.token}`);
+    assert.equal(res.status, 200);
+    assertLinkHeaders(res);
+    const html = await res.text();
+    assert.match(html, new RegExp(`<form method="post" action="/dashboard/login/link/${asked.token}">\\s*<input type="hidden" name="_dash" value="1">\\s*<button type="submit">Sign in</button>\\s*</form>`));
+    assert.ok(!/<script/i.test(html), 'no script on a link page');
+    assert.equal(html.split(asked.token).length, 2, 'the token is on the page once: the form posting back to the address the browser already has');
+    const head = await fetch(`${base}/dashboard/login/link/${asked.token}`, { method: 'HEAD', redirect: 'manual' });
+    assert.equal(head.status, 200);
+    assertLinkHeaders(head);
+    // A signed-in browser gets the same page, never a redirect: a phone that is signed in may still approve a PC.
+    const mine = await get(`/dashboard/login/link/${asked.token}`, { cookie: signedIn.cookie });
+    assert.equal(mine.status, 200);
+    assert.equal(await mine.text(), html);
+    assert.deepEqual(challengeRows(db), before, 'a GET or HEAD changes nothing');
+    assert.equal(sessionCount(db), 1, 'only the session signed in before');
+    for (const p of [`/dashboard/login/link/${asked.token}`, `/dashboard/login/link/${asked.token}/approve`]) {
+      assert.equal((await fetch(base + p, { method: 'PUT', redirect: 'manual' })).status, 405, p);
+    }
+    assert.equal((await get(`/dashboard/login/link/${asked.token}/approve`)).status, 405, 'approving is a POST only');
+    assert.deepEqual(challengeRows(db), before);
+    // And the code still works where it was asked for.
+    const verified = await h.postForm('/dashboard/login/verify', { _dash: '1', code: asked.code }, { cookie: asked.tryCookie });
+    assert.equal(verified.headers.get('location'), '/dashboard');
+  });
+});
+
+test('B4 an unknown, malformed, used, expired or voided link: one "no longer works" page for all, never a 404 or a redirect', async () => {
+  await withDash({}, async (h) => {
+    const { db, get, postForm } = h;
+    const unknown = await get(`/dashboard/login/link/${'A'.repeat(43)}`);
+    assert.equal(unknown.status, 200);
+    assertLinkHeaders(unknown);
+    const goneHtml = await unknown.text();
+    assert.ok(goneHtml.includes(GONE_TEXT));
+    assert.doesNotMatch(goneHtml, /<form/, 'nothing to post');
+    for (const bad of ['x', `${'A'.repeat(42)}!`, 'A'.repeat(44), 'a'.repeat(300), '%3Cscript%3Ealert(1)%3C%2Fscript%3E', '..%2F..%2Fv1']) {
+      const res = await get(`/dashboard/login/link/${bad}`);
+      assert.equal(res.status, 200, bad);
+      assert.equal(await res.text(), goneHtml, `${bad}: the same page`);
+    }
+    // Used by the code.
+    const used = await askWithLink(h);
+    const verified = await postForm('/dashboard/login/verify', { _dash: '1', code: used.code }, { cookie: used.tryCookie });
+    assert.equal(verified.headers.get('location'), '/dashboard');
+    assert.equal(await (await get(`/dashboard/login/link/${used.token}`)).text(), goneHtml, 'used');
+    // Voided by a newer code for the same number, then the newer one expired.
+    const older = await askWithLink(h);
+    const newer = await askWithLink(h);
+    assert.equal(await (await get(`/dashboard/login/link/${older.token}`)).text(), goneHtml, 'voided');
+    assert.match(await (await get(`/dashboard/login/link/${newer.token}`)).text(), />Sign in<\/button>/);
+    db.db.prepare('UPDATE auth_challenges SET expires = 1').run();
+    assert.equal(await (await get(`/dashboard/login/link/${newer.token}`)).text(), goneHtml, 'expired');
+    // Posting to a gone link, or approving one, is the same page and changes nothing.
+    const rows = challengeRows(db);
+    for (const p of [`/dashboard/login/link/${newer.token}`, `/dashboard/login/link/${newer.token}/approve`, `/dashboard/login/link/${'A'.repeat(43)}/approve`]) {
+      const res = await postForm(p, { _dash: '1', pick: '42' }, { cookie: newer.tryCookie });
+      assert.equal(res.status, 200, p);
+      assertLinkHeaders(res);
+      assert.equal(await res.text(), goneHtml, p);
+    }
+    assert.deepEqual(challengeRows(db), rows);
+  });
+});
+
+test('B4 the browser that asked taps the link: signed in at once, to its return-to, the code spent, no token in the redirect', async () => {
+  await withDash({}, async (h) => {
+    const { db, get, postForm, cookieValue, cookiesOf } = h;
+    const id = seedLead(db, { phone: '966500000071', inboxState: 'in' });
+    const deep = `/dashboard/leads/${id}`;
+    const before = h.sent.length;
+    const askedRes = await postForm('/dashboard/login/code', { _dash: '1', phone: '0593296933', next: deep });
+    await h.app.dashboard.auth.flush();
+    assert.equal(h.sent.length, before + 1);
+    const token = linkOfSent(h.sent);
+    const code = /(\d{6})/.exec(h.sent.at(-1))[1];
+    const browser = `bona_dash_try=${cookieValue(askedRes, 'bona_dash_try')}; bona_dash_next=${cookieValue(askedRes, 'bona_dash_next')}`;
+    const res = await postForm(`/dashboard/login/link/${token}`, { _dash: '1' }, { cookie: browser });
+    assert.equal(res.status, 303);
+    assertLinkHeaders(res);
+    assert.equal(res.headers.get('location'), deep, 'lands on the return-to');
+    const session = cookieValue(res, 'bona_dash');
+    assert.match(session ?? '', /^[0-9a-f]{32}$/);
+    assert.equal(cookieValue(res, 'bona_dash_try'), null, 'the try nonce is cleared');
+    assert.ok(cookiesOf(res).some((c) => c.startsWith('bona_dash_next=') && c.includes('Max-Age=0')), 'and the return-to');
+    for (const c of cookiesOf(res)) assert.ok(!c.includes(token), 'no cookie names the token');
+    assert.equal((await get(deep, { cookie: `bona_dash=${session}` })).status, 200, 'the session works');
+    // One challenge: the code is spent, the link is gone.
+    const again = await postForm('/dashboard/login/verify', { _dash: '1', code }, { cookie: browser });
+    assert.equal(again.headers.get('location'), `/dashboard/login?step=code&error=used&${withNextQuery(deep)}`);
+    assert.match(await (await get(`/dashboard/login/link/${token}`)).text(), new RegExp(GONE_TEXT));
+    const owner = db.db.prepare("SELECT user_id FROM users WHERE role = 'owner'").get().user_id;
+    const audit = db.db.prepare("SELECT action, user_id, meta FROM audit_log WHERE action IN ('link_signin', 'login') ORDER BY ts, rowid").all().map((r) => [r.action, r.user_id, r.meta]);
+    assert.deepEqual(audit, [['link_signin', owner, null], ['login', owner, '{"via":"link"}']]);
+    // Without a return-to the link lands on /dashboard.
+    const plain = await askWithLink(h);
+    const out = await postForm(`/dashboard/login/link/${plain.token}`, { _dash: '1' }, { cookie: plain.tryCookie });
+    assert.equal(out.headers.get('location'), '/dashboard');
+  });
+});
+
+test('B4 another device taps the link: the approve page; the right number lets the asking browser in, the approving one gets nothing', async () => {
+  await withDash({}, async (h) => {
+    const { db, get, postForm, postJson, cookieValue, cookiesOf } = h;
+    const asked = await askWithLink(h);
+    const n = await matchOf(h, asked.tryCookie);
+    assert.ok(n >= 10 && n <= 99, String(n));
+    // The phone: no try cookie (another browser), or a stale one of its own.
+    const shown = [];
+    for (const cookie of [undefined, `bona_dash_try=${'f'.repeat(32)}`]) {
+      const res = await postForm(`/dashboard/login/link/${asked.token}`, { _dash: '1' }, { cookie });
+      assert.equal(res.status, 200);
+      assertLinkHeaders(res);
+      assert.equal(cookiesOf(res).length, 0, 'no cookie of any kind for the approving browser');
+      const html = await res.text();
+      assert.match(html, /Approve the sign-in waiting on your other screen\?/);
+      assert.match(html, /If you did not just try to sign in on another screen, close this page\./);
+      const picks = [...html.matchAll(new RegExp(`<form method="post" action="/dashboard/login/link/${asked.token}/approve">\\s*<input type="hidden" name="_dash" value="1">\\s*<input type="hidden" name="pick" value="(\\d{2})">\\s*<button type="submit"[^>]*>(\\d{2})</button>\\s*</form>`, 'g'))];
+      assert.equal(picks.length, 3, 'three number buttons');
+      assert.ok(picks.every((m) => m[1] === m[2]), 'each button says the number it posts');
+      assert.equal(new Set(picks.map((m) => m[1])).size, 3);
+      assert.ok(picks.some((m) => Number(m[1]) === n), 'the right one is among them');
+      assert.ok(!/<script/i.test(html));
+      shown.push(picks.map((m) => m[1]).join(','));
+    }
+    assert.equal(shown[1], shown[0], 'a reload shows the same three: the right one is not the number that never changes');
+    assert.equal(sessionCount(db), 0);
+    // Not yet approved: the asking browser waits.
+    const waiting = await postJson('/dashboard/login/wait', {}, { cookie: asked.tryCookie, headers: { 'X-Bona-Dash': '1' } });
+    assert.equal(waiting.status, 200);
+    assert.deepEqual(await waiting.json(), { state: 'waiting' });
+    assert.equal(cookiesOf(waiting).length, 0);
+
+    const ok = await postForm(`/dashboard/login/link/${asked.token}/approve`, { _dash: '1', pick: String(n) });
+    assert.equal(ok.status, 200);
+    assertLinkHeaders(ok);
+    assert.equal(cookiesOf(ok).length, 0, 'approving gives this browser no session');
+    assert.match(await ok.text(), /Done\. Your other screen is signing in\./);
+    assert.equal(sessionCount(db), 0, 'no session yet for anyone');
+    assert.ok(challengeRows(db)[0].approved_at > 0);
+
+    const inside = await postJson('/dashboard/login/wait', {}, { cookie: asked.tryCookie, headers: { 'X-Bona-Dash': '1' } });
+    assert.equal(inside.status, 200);
+    assert.deepEqual(await inside.json(), { state: 'in', next: '/dashboard' });
+    const session = cookieValue(inside, 'bona_dash');
+    assert.match(session ?? '', /^[0-9a-f]{32}$/);
+    assert.equal(cookieValue(inside, 'bona_dash_try'), null, 'the try nonce is cleared');
+    assert.equal((await get('/dashboard', { cookie: `bona_dash=${session}` })).status, 200);
+    const once = await postJson('/dashboard/login/wait', {}, { cookie: asked.tryCookie, headers: { 'X-Bona-Dash': '1' } });
+    assert.deepEqual(await once.json(), { state: 'expired' }, 'collected once');
+    assert.equal(sessionCount(db), 1);
+    const audit = db.db.prepare("SELECT action, meta FROM audit_log WHERE action IN ('link_approve', 'login') ORDER BY ts, rowid").all().map((r) => [r.action, r.meta]);
+    assert.deepEqual(audit, [['link_approve', null], ['login', '{"via":"link"}']]);
+  });
+});
+
+test('B4 a wrong number burns the challenge: nothing approved, the asking browser\'s wait and code both end', async () => {
+  await withDash({}, async (h) => {
+    const { db, postForm, postJson } = h;
+    const asked = await askWithLink(h);
+    const n = await matchOf(h, asked.tryCookie);
+    const res = await postForm(`/dashboard/login/link/${asked.token}/approve`, { _dash: '1', pick: String(n === 99 ? 98 : n + 1) });
+    assert.equal(res.status, 200);
+    assertLinkHeaders(res);
+    assert.match(await res.text(), /That number did not match\. Nothing was approved\./);
+    assert.deepEqual(challengeRows(db).map((r) => [r.used, r.approved_at]), [[1, null]]);
+    assert.deepEqual(await (await postJson('/dashboard/login/wait', {}, { cookie: asked.tryCookie, headers: { 'X-Bona-Dash': '1' } })).json(), { state: 'expired' });
+    const code = await postForm('/dashboard/login/verify', { _dash: '1', code: asked.code }, { cookie: asked.tryCookie });
+    assert.equal(code.headers.get('location'), '/dashboard/login?step=code&error=used');
+    // A second try with the right number is too late.
+    const late = await postForm(`/dashboard/login/link/${asked.token}/approve`, { _dash: '1', pick: String(n) });
+    assert.match(await late.text(), new RegExp(GONE_TEXT));
+    assert.equal(sessionCount(db), 0);
+  });
+});
+
+test('B4 every link and wait POST needs our origin and the write marker; refused ones change nothing', async () => {
+  await withDash({}, async (h) => {
+    const { db, postForm, postJson, sent } = h;
+    const asked = await askWithLink(h);
+    const n = await matchOf(h, asked.tryCookie);
+    const rows = challengeRows(db);
+    const link = `/dashboard/login/link/${asked.token}`;
+    for (const [p, fields] of [[link, {}], [`${link}/approve`, { pick: String(n) }]]) {
+      for (const origin of ['https://evil.example', 'null']) {
+        const res = await postForm(p, { _dash: '1', ...fields }, { cookie: asked.tryCookie, headers: { Origin: origin } });
+        assert.equal(res.status, 303, `${p} ${origin}`);
+        assert.equal(res.headers.get('location'), '/dashboard/login?error=forbidden');
+      }
+      const noMarker = await postForm(p, fields, { cookie: asked.tryCookie });
+      assert.equal(noMarker.status, 303, `${p}: no marker`);
+      assert.equal(noMarker.headers.get('location'), '/dashboard/login?error=forbidden');
+      const json = await postJson(p, fields, { cookie: asked.tryCookie });
+      assert.equal(json.headers.get('location'), '/dashboard/login?error=forbidden', `${p}: JSON without the header`);
+    }
+    // The wait: JSON gets JSON, a form gets the code step.
+    const foreignJson = await postJson('/dashboard/login/wait', {}, { cookie: asked.tryCookie, headers: { 'X-Bona-Dash': '1', Origin: 'https://evil.example' } });
+    assert.equal(foreignJson.status, 403);
+    assert.deepEqual(await foreignJson.json(), { error: 'forbidden' });
+    const bareJson = await postJson('/dashboard/login/wait', {}, { cookie: asked.tryCookie });
+    assert.equal(bareJson.status, 403);
+    const foreignForm = await postForm('/dashboard/login/wait', { _dash: '1' }, { cookie: asked.tryCookie, headers: { Origin: 'https://evil.example' } });
+    assert.equal(foreignForm.headers.get('location'), '/dashboard/login?step=code&error=forbidden');
+    const bareForm = await postForm('/dashboard/login/wait', {}, { cookie: asked.tryCookie });
+    assert.equal(bareForm.headers.get('location'), '/dashboard/login?step=code&error=forbidden');
+    assert.deepEqual(challengeRows(db), rows, 'nothing changed');
+    assert.equal(sessionCount(db), 0);
+    assert.equal(sent.length, 1);
+    assert.equal((await h.get('/dashboard/login/wait')).status, 405);
+  });
+});
+
+test('B4 the code step shows the match number, the wait script and a no-JS continue button only while its challenge is live; a stranger\'s looks the same', async () => {
+  const pages = {};
+  for (const [who, phone] of [['member', '0593296933'], ['stranger', '0511111111']]) {
+    await withDash({}, async (h) => {
+      const asked = await h.askForCode({ phone });
+      const res = await h.get('/dashboard/login?step=code&sent=1', { cookie: asked.tryCookie });
+      assertLocked(res);
+      const html = await res.text();
+      const n = Number(MATCH_RE.exec(html)?.[1] ?? NaN);
+      assert.ok(n >= 10 && n <= 99, `${who}: a 2-digit number`);
+      assert.match(html, /Or tap the link we sent on WhatsApp, then pick this number\./);
+      assert.match(html, /<script src="\/dashboard\/login\.js" defer><\/script>/);
+      assert.equal((html.match(/<script\b[^>]*>/g) ?? []).join('|'), '<script src="/dashboard/login.js" defer>', 'one script, ours, no inline code');
+      assert.match(html, /data-wait="\/dashboard\/login\/wait"/);
+      assert.match(html, /<form method="post" action="\/dashboard\/login\/wait">\s*<input type="hidden" name="_dash" value="1">\s*<button type="submit"[^>]*>I approved it — continue<\/button>\s*<\/form>/);
+      assert.match(html, /<form method="post" action="\/dashboard\/login\/verify">/, 'the code box is still there');
+      pages[who] = html.replace(MATCH_RE, '<b class="match" id="match">NN</b>');
+      // No live challenge: no number, no wait form; login.js is still the one script (the Face ID button, C5).
+      const onlyLoginJs = (html) => (html.match(/<script\b[^>]*>/g) ?? []).join('|') === '<script src="/dashboard/login.js" defer>';
+      for (const cookie of [undefined, `bona_dash_try=${'f'.repeat(32)}`]) {
+        const none = await (await h.get('/dashboard/login?step=code', { cookie })).text();
+        assert.doesNotMatch(none, /class="match"|data-wait|\/dashboard\/login\/wait/, String(cookie));
+        assert.ok(onlyLoginJs(none), String(cookie));
+      }
+      h.db.db.prepare('UPDATE auth_challenges SET expires = 1').run();
+      const expired = await (await h.get('/dashboard/login?step=code', { cookie: asked.tryCookie })).text();
+      assert.doesNotMatch(expired, /class="match"|data-wait/, 'expired');
+      assert.ok(onlyLoginJs(expired), 'expired');
+      assert.ok(onlyLoginJs(await (await h.get('/dashboard/login')).text()), 'the first step has only login.js');
+    });
+  }
+  assert.equal(pages.stranger, pages.member, 'a number not on the team gets the very same page');
+});
+
+test('B4 the wait: waiting (a stranger\'s too) until approved, then in once; a form gets the code step back; expired at the end', async () => {
+  await withDash({}, async (h) => {
+    const { db, get, postForm, postJson, cookieValue } = h;
+    const id = seedLead(db, { phone: '966500000072', inboxState: 'in' });
+    const deep = `/dashboard/leads/${id}`;
+    const askedRes = await postForm('/dashboard/login/code', { _dash: '1', phone: '0593296933', next: deep });
+    await h.app.dashboard.auth.flush();
+    const token = linkOfSent(h.sent);
+    const browser = `bona_dash_try=${cookieValue(askedRes, 'bona_dash_try')}; bona_dash_next=${cookieValue(askedRes, 'bona_dash_next')}`;
+    const stranger = await h.askForCode({ phone: '0511111111' });
+    const wait = (cookie) => postJson('/dashboard/login/wait', {}, { cookie, headers: { 'X-Bona-Dash': '1' } });
+    for (const cookie of [browser, stranger.tryCookie]) {
+      const res = await wait(cookie);
+      assertLocked(res);
+      assert.deepEqual(await res.json(), { state: 'waiting' });
+    }
+    assert.deepEqual(await (await wait(undefined)).json(), { state: 'expired' }, 'no try cookie: nothing to wait for');
+    // Without JS: one check as a form, back to the code step with a plain message.
+    const notYet = await postForm('/dashboard/login/wait', { _dash: '1' }, { cookie: browser });
+    assert.equal(notYet.status, 303);
+    assert.equal(notYet.headers.get('location'), `/dashboard/login?step=code&error=not_yet&${withNextQuery(deep)}`);
+    assert.match(await (await get(notYet.headers.get('location'), { cookie: browser })).text(), /Not approved yet\. Tap the link on your phone and pick the number\./);
+    // Approved: a form lands on the return-to with a session.
+    const n = await matchOf(h, browser);
+    assert.match(await (await postForm(`/dashboard/login/link/${token}/approve`, { _dash: '1', pick: String(n) })).text(), /Done\./);
+    const inside = await postForm('/dashboard/login/wait', { _dash: '1' }, { cookie: browser });
+    assert.equal(inside.status, 303);
+    assert.equal(inside.headers.get('location'), deep);
+    const session = cookieValue(inside, 'bona_dash');
+    assert.match(session ?? '', /^[0-9a-f]{32}$/);
+    assert.equal(cookieValue(inside, 'bona_dash_try'), null);
+    assert.equal(cookieValue(inside, 'bona_dash_next'), null);
+    assert.equal((await get(deep, { cookie: `bona_dash=${session}` })).status, 200);
+    // The stranger's decoy still waits until it expires, then says so; a form then gets "expired".
+    assert.deepEqual(await (await wait(stranger.tryCookie)).json(), { state: 'waiting' });
+    db.db.prepare('UPDATE auth_challenges SET expires = 1').run();
+    assert.deepEqual(await (await wait(stranger.tryCookie)).json(), { state: 'expired' });
+    const late = await postForm('/dashboard/login/wait', { _dash: '1' }, { cookie: stranger.tryCookie });
+    assert.equal(late.headers.get('location'), '/dashboard/login?step=code&error=expired');
+  });
+});
+
+test('B4 an old code tab whose browser is already signed in (the link tapped in another tab) is told "in", not "expired": no new session, the challenge untouched', async () => {
+  await withDash({}, async (h) => {
+    const { db, get, postForm, postJson, cookieValue, cookiesOf } = h;
+    const wait = (cookie) => postJson('/dashboard/login/wait', {}, { cookie, headers: { 'X-Bona-Dash': '1' } });
+    // Tab A asks for a code and waits; the link, tapped in tab B of the same browser, signs that browser in.
+    const asked = await askWithLink(h);
+    assert.deepEqual(await (await wait(asked.tryCookie)).json(), { state: 'waiting' });
+    const tapped = await postForm(`/dashboard/login/link/${asked.token}`, { _dash: '1' }, { cookie: asked.tryCookie });
+    assert.equal(tapped.headers.get('location'), '/dashboard');
+    const browser = `bona_dash=${cookieValue(tapped, 'bona_dash')}`;
+    const sessions = sessionCount(db);
+    const rows = challengeRows(db);
+    // Tab A's next ask carries the browser's cookies now: the session, no try nonce.
+    const json = await wait(browser);
+    assert.equal(json.status, 200);
+    assert.deepEqual(await json.json(), { state: 'in', next: '/dashboard' });
+    assert.equal(cookiesOf(json).length, 0, 'no cookie set or cleared');
+    const form = await postForm('/dashboard/login/wait', { _dash: '1' }, { cookie: browser });
+    assert.deepEqual([form.status, form.headers.get('location')], [303, '/dashboard']);
+    assert.equal(cookiesOf(form).length, 0);
+    assert.equal(sessionCount(db), sessions, 'no new session');
+    assert.deepEqual(challengeRows(db), rows, 'the challenge is not touched');
+    assert.equal((await get('/dashboard', { cookie: browser })).status, 200, 'the session is the one it had');
+
+    // Signed in and holding a live challenge of its own (a code asked for since): still "in", and the challenge waits on.
+    const again = await askWithLink(h);
+    const both = `${browser}; ${again.tryCookie}`;
+    const live = challengeRows(db);
+    assert.deepEqual(await (await wait(both)).json(), { state: 'in', next: '/dashboard' });
+    assert.deepEqual(challengeRows(db), live, 'not collected, not burnt');
+    assert.equal(sessionCount(db), sessions);
+    assert.deepEqual(await (await wait(again.tryCookie)).json(), { state: 'waiting' }, 'the challenge itself still waits');
+    // A cookie that is not a session changes nothing: no try nonce is "expired", as before.
+    assert.deepEqual(await (await wait(`bona_dash=${'f'.repeat(32)}`)).json(), { state: 'expired' });
+    // And the gates stand in front of it: another origin, or no marker, is refused even signed in.
+    assert.equal((await postJson('/dashboard/login/wait', {}, { cookie: browser, headers: { 'X-Bona-Dash': '1', Origin: 'https://evil.example' } })).status, 403);
+    assert.equal((await postJson('/dashboard/login/wait', {}, { cookie: browser })).status, 403);
+  });
+});
+
+test('B4 limits: the 21st link request from one address in ten minutes is refused; so is the 401st wait', async () => {
+  await withDash({}, async (h) => {
+    const asked = await askWithLink(h);
+    for (let i = 0; i < 20; i += 1) assert.equal((await h.get(`/dashboard/login/link/${asked.token}`)).status, 200, `request ${i + 1}`);
+    for (const res of [await h.get(`/dashboard/login/link/${asked.token}`), await h.postForm(`/dashboard/login/link/${asked.token}`, { _dash: '1' }, { cookie: asked.tryCookie }),
+      await h.postForm(`/dashboard/login/link/${asked.token}/approve`, { _dash: '1', pick: '42' })]) {
+      assert.equal(res.status, 429);
+      assertLinkHeaders(res);
+      assert.match(await res.text(), /Too many tries/);
+    }
+    assert.deepEqual(challengeRows(h.db).map((r) => [r.used, r.approved_at]), [[0, null]], 'a refused request changes nothing');
+  });
+  // The wait's own cap, apart from the page cap in front of every dashboard route: one IPv6 /64 is one address to
+  // the wait limiter, while each of its addresses has its own page bucket.
+  const db = openDb(':memory:');
+  const team = createTeam(db);
+  team.ensureOwner({ phone: OWNER_PHONE, name: 'Abdulaziz' });
+  const routes = createDashboardRoutes({ db, cfg: { publicApi: 'https://bona-api.azoz.uk' }, inventory, team, sendCode: async () => ({ ok: true }) });
+  const server = http.createServer((req, res) => {
+    const url = new URL(req.url, `http://${req.headers.host}`);
+    routes.handle({ req, res, url, p: url.pathname, ip: String(req.headers['x-test-ip']) });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const wait = (i) => fetch(`${base}/dashboard/login/wait`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', 'X-Test-IP': `2001:db8:0:1::${i.toString(16)}` }, body: '{}' });
+    for (let i = 1; i <= 400; i += 1) {
+      const res = await wait(i);
+      assert.equal(res.status, 200, `wait ${i}`);
+      await res.arrayBuffer();
+    }
+    const over = await wait(401);
+    assert.equal(over.status, 429);
+    assert.deepEqual(await over.json(), { error: 'rate_limited' });
+    const elsewhere = await fetch(`${base}/dashboard/login/wait`, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', 'X-Test-IP': '2001:db8:0:2::1' }, body: '{}' });
+    assert.equal(elsewhere.status, 200, 'another /64 has its own');
+  } finally {
+    await new Promise((resolve) => server.close(resolve));
+    db.close();
+  }
+});
+
+test('B4 the link token never reaches a log line, even when a link request fails inside', async () => {
+  const logs = [];
+  await withDash({ log: (o) => logs.push(o) }, async (h) => {
+    const asked = await askWithLink(h);
+    await h.get(`/dashboard/login/link/${asked.token}`);
+    await h.postForm(`/dashboard/login/link/${asked.token}`, { _dash: '1' }, { headers: { Origin: 'https://evil.example' } });
+    await h.postForm(`/dashboard/login/link/${asked.token}`, {});
+    await h.postForm(`/dashboard/login/link/${asked.token}/approve`, { _dash: '1', pick: '1' });
+    // A failure inside the route (the store throws) is logged by its fixed path, never the address.
+    const orig = h.app.dashboard.auth.linkState;
+    h.app.dashboard.auth.linkState = () => { throw new Error('boom'); };
+    const failed = await h.get(`/dashboard/login/link/${asked.token}`);
+    assert.equal(failed.status, 500);
+    h.app.dashboard.auth.linkState = orig;
+    const text = JSON.stringify(logs);
+    assert.ok(!text.includes(asked.token), 'the token leaked into the log');
+    assert.ok(logs.some((l) => l.evt === 'dash.failed' && l.path === '/dashboard/login/link/:token'));
+    assert.ok(logs.some((l) => l.evt === 'dash.origin_rejected' && l.path === '/dashboard/login/link/:token'));
   });
 });

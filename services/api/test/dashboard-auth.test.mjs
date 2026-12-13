@@ -21,7 +21,7 @@ const NOW = 1_790_500_000_000;
 const sha256 = (v) => crypto.createHash('sha256').update(String(v), 'utf8').digest('hex');
 const codeOf = (text) => /(\d{6})/.exec(text ?? '')?.[1] ?? null;
 
-function harness({ send = async () => ({ ok: true }), random = null, db = openDb(':memory:'), clockAt = NOW } = {}) {
+function harness({ send = async () => ({ ok: true }), random = null, db = openDb(':memory:'), clockAt = NOW, linkBase = null } = {}) {
   let clock = clockAt;
   const team = createTeam(db, { now: () => clock });
   const owner = team.ensureOwner({ phone: '966593296933', name: 'Abdulaziz' });
@@ -30,7 +30,7 @@ function harness({ send = async () => ({ ok: true }), random = null, db = openDb
   const sent = [];
   const logs = [];
   const auth = createAuth({
-    db, team, audit, cfg: { dashCookieDays: 30 },
+    db, team, audit, cfg: { dashCookieDays: 30, ...(linkBase ? { linkBase } : {}) },
     sendCode: async (o) => { sent.push(o); return send(o); },
     now: () => clock, log: (o) => logs.push(o),
     ...(random ? { random } : {}),
@@ -438,4 +438,319 @@ test('T08-1 next= is honoured only for a lead page or an inbox chat by id; every
     ' /dashboard/leads/a', '/dashboard/leads/a ', '/dashboard/leads/a\n', '\\dashboard\\leads\\a', '/Dashboard/leads/a',
     '/v1/admin/leads/a', 'javascript:alert(1)', '/dashboard/leads/ا', '', null, undefined, 42, ['/dashboard/leads/a'], { toString: () => '/dashboard/leads/a' },
   ]) assert.equal(loginNext(bad), null, JSON.stringify(String(bad)));
+});
+
+/* ---------------- Part B (2026-12-13 spec §2): the tap-to-sign-in link ---------------- */
+
+const LINK_BASE = 'https://api.example.test/dashboard/login/link/';
+const linkOf = (text) => /\/dashboard\/login\/link\/([A-Za-z0-9_-]{43})$/.exec(text ?? '')?.[1] ?? null;
+const rowOf = (h, nonce) => ({ ...h.db.db.prepare('SELECT * FROM auth_challenges WHERE nonce_hash = ?').get(sha256(nonce)) });
+const sessions = (h) => h.db.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n;
+const wrongPick = (n) => (n === 99 ? 98 : n + 1);
+/** Everything a secret could leak into: every row of the login tables, the audit log and every log line. */
+const leakDump = (h) => JSON.stringify([
+  h.db.db.prepare('SELECT * FROM auth_challenges').all(),
+  h.db.db.prepare('SELECT * FROM auth_sessions').all(),
+  h.db.db.prepare('SELECT * FROM audit_log').all(),
+  h.logs,
+]);
+
+test('B2-1 a member\'s code message carries the link; isCodeMessage knows the old text and the new', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const token = linkOf(s.msg.text);
+  assert.match(token ?? '', /^[A-Za-z0-9_-]{43}$/, '32 random bytes, base64url');
+  assert.equal(s.msg.text, codeMessage(s.code, `${LINK_BASE}${token}`));
+  assert.equal(s.msg.text, `Bona dashboard code: ${s.code} (valid 10 min)\nOr tap to sign in: ${LINK_BASE}${token}`);
+  assert.equal(isCodeMessage(s.msg.text), true);
+  assert.equal(isCodeMessage(`  ${s.msg.text}\n`), true, 'spaces around it aside');
+  assert.equal(isCodeMessage(codeMessage('123456')), true, 'the old one-line text still');
+  for (const other of [
+    'hello', `${s.msg.text} thanks`, `${s.msg.text}x`,
+    codeMessage('123456', 'https://x.test/dashboard/login/link/short'),
+    codeMessage('123456', `http://x.test/dashboard/login/link/${token}`),
+    'Bona dashboard code: 123456 (valid 10 min)\nOr tap to sign in: ',
+    `Bona dashboard code: 12345 (valid 10 min)\nOr tap to sign in: ${LINK_BASE}${token}`,
+  ]) assert.equal(isCodeMessage(other), false, JSON.stringify(other));
+  // Without a link base (tools, older wiring) the message is the old one line and no link is stored.
+  const plain = harness();
+  const p = await asked(plain, '0500000001');
+  assert.equal(p.msg.text, codeMessage(p.code));
+  assert.equal(rowOf(plain, p.nonce).link_hash, null);
+  h.db.close(); plain.db.close();
+});
+
+test('B2-1 a link base that would not make a recognisable code message is refused when the auth is built', () => {
+  const db = openDb(':memory:');
+  const team = createTeam(db);
+  for (const linkBase of ['http://api.example.test/dashboard/login/link/', 'https://api.example.test/dashboard/login/', 'https://api.example.test/dashboard/login/link',
+    'https://a b/dashboard/login/link/', 'https:///dashboard/login/link/', 42, {}]) {
+    assert.throws(() => createAuth({ db, team, sendCode: async () => ({ ok: true }), cfg: { linkBase } }), { name: 'TypeError', message: /linkBase/ }, String(linkBase));
+  }
+  assert.doesNotThrow(() => createAuth({ db, team, sendCode: async () => ({ ok: true }), cfg: { linkBase: LINK_BASE } }));
+  db.close();
+});
+
+test('B2-2 only the link\'s hash is stored, a decoy has none, and every challenge, decoys too, has a 2-digit match number', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const token = linkOf(s.msg.text);
+  const real = rowOf(h, s.nonce);
+  assert.equal(real.link_hash, sha256(token));
+  assert.ok(Number.isInteger(real.match_n) && real.match_n >= 10 && real.match_n <= 99, String(real.match_n));
+  assert.equal(real.approved_at, null);
+  const d = await asked(h, '0511111111', '1.1.1.2');
+  assert.equal(d.msg, null);
+  const decoy = rowOf(h, d.nonce);
+  assert.equal(decoy.link_hash, null);
+  assert.ok(Number.isInteger(decoy.match_n) && decoy.match_n >= 10 && decoy.match_n <= 99, String(decoy.match_n));
+  assert.equal(decoy.approved_at, null);
+  assert.ok(!leakDump(h).includes(token), 'the token is never stored, audited or logged');
+  // Match numbers are drawn, not fixed: over many challenges more than one value turns up.
+  const seen = new Set();
+  for (let i = 0; i < 40; i += 1) { h.tick(60_000); seen.add(rowOf(h, (await asked(h, `05333333${10 + i}`, `1.2.${i}.1`)).nonce).match_n); }
+  assert.ok(seen.size > 5, `${seen.size} distinct numbers`);
+  h.db.close();
+});
+
+test('B2-3 matchNumber: the number while the challenge is live, a member\'s and a stranger\'s alike; null otherwise', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const d = await asked(h, '0511111111', '1.1.1.2');
+  assert.equal(h.auth.matchNumber(s.nonce), rowOf(h, s.nonce).match_n);
+  assert.equal(h.auth.matchNumber(d.nonce), rowOf(h, d.nonce).match_n);
+  for (const bad of [null, undefined, '', 'x', 'f'.repeat(32), 'F'.repeat(32), 42, {}]) assert.equal(h.auth.matchNumber(bad), null, String(bad));
+  assert.equal(h.auth.verify(s.code, null, { nonce: s.nonce }).ok, true);
+  assert.equal(h.auth.matchNumber(s.nonce), null, 'used');
+  h.tick(CODE_TTL_MS + 1);
+  assert.equal(h.auth.matchNumber(d.nonce), null, 'expired');
+  h.db.close();
+});
+
+test('B2-4 linkState: live for a fresh real link; gone for an unknown, used, voided, expired or deactivated member\'s one', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const token = linkOf(s.msg.text);
+  assert.equal(h.auth.linkState(token), 'live');
+  for (const bad of ['A'.repeat(43), token.slice(1), `${token}A`, `${token.slice(0, 42)}!`, '', null, undefined, 42, [token]]) {
+    assert.equal(h.auth.linkState(bad), 'gone', String(bad));
+  }
+  assert.equal(h.auth.verify(s.code, null, { nonce: s.nonce }).ok, true);
+  assert.equal(h.auth.linkState(token), 'gone', 'used by the code');
+  const older = await asked(h, '0500000001', '1.1.1.2');
+  const newer = await asked(h, '0500000001', '1.1.1.3');
+  assert.equal(h.auth.linkState(linkOf(older.msg.text)), 'gone', 'voided by a newer code for the same number');
+  assert.equal(h.auth.linkState(linkOf(newer.msg.text)), 'live');
+  h.tick(CODE_TTL_MS + 1);
+  assert.equal(h.auth.linkState(linkOf(newer.msg.text)), 'gone', 'expired');
+  const owner = await asked(h, '0593296933', '1.1.1.4');
+  h.team.addUser({ name: 'Omar', phone: '0500000002', role: 'owner' });
+  assert.equal(h.auth.linkState(linkOf(owner.msg.text)), 'live');
+  h.team.deactivateUser(h.owner.user_id);
+  assert.equal(h.auth.linkState(linkOf(owner.msg.text)), 'gone', 'deactivated');
+  h.db.close();
+});
+
+test('B2-5 linkSignIn from the browser that asked: a session, the row used, the code spent; a second tap is gone', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const token = linkOf(s.msg.text);
+  const out = h.auth.linkSignIn(token, { nonce: s.nonce, ua: 'UA' });
+  assert.equal(out.ok, true);
+  assert.match(out.token, /^[0-9a-f]{32}$/);
+  assert.equal(out.expires, NOW + 30 * DAY_MS);
+  assert.equal(out.user.user_id, h.staff.user_id);
+  assert.equal(h.auth.check(out.token).user_id, h.staff.user_id);
+  assert.equal(rowOf(h, s.nonce).used, 1);
+  assert.equal(h.team.getUser(h.staff.user_id).last_login, NOW);
+  assert.deepEqual(h.auth.verify(s.code, null, { nonce: s.nonce }), { ok: false, error: 'used' }, 'one challenge: the link spent the code');
+  assert.deepEqual(h.auth.linkSignIn(token, { nonce: s.nonce }), { ok: false, error: 'gone' });
+  assert.deepEqual(h.auth.collect(s.nonce), { state: 'expired' });
+  const rows = h.audit.recent(10).map((r) => [r.action, r.user_id, r.target, r.meta]);
+  assert.deepEqual(rows.slice(0, 2), [['login', h.staff.user_id, null, { via: 'link' }], ['link_signin', h.staff.user_id, null, null]]);
+  assert.ok(h.logs.some((l) => l.evt === 'dash.login' && l.via === 'link'));
+  for (const secret of [token, s.nonce, out.token, s.code]) assert.ok(!leakDump(h).includes(secret), 'secret leaked');
+  h.db.close();
+});
+
+test('B2-6 linkSignIn from any other browser: three distinct 2-digit choices with the right one, no session, nothing changed', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const other = await asked(h, '0511111111', '1.1.1.2');
+  const token = linkOf(s.msg.text);
+  const before = rowOf(h, s.nonce);
+  let first = null;
+  for (const nonce of [undefined, null, '', 'f'.repeat(32), other.nonce, ...Array(10).fill(null)]) {
+    const out = h.auth.linkSignIn(token, { nonce, ua: 'UA' });
+    assert.deepEqual(Object.keys(out).sort(), ['choices', 'error', 'ok']);
+    assert.equal(out.ok, false);
+    assert.equal(out.error, 'other_browser');
+    assert.equal(out.choices.length, 3);
+    assert.equal(new Set(out.choices).size, 3, 'three distinct numbers');
+    for (const n of out.choices) assert.ok(Number.isInteger(n) && n >= 10 && n <= 99, String(n));
+    assert.ok(out.choices.includes(before.match_n), 'the right one is there');
+    // The same three, in the same order, every time: were the other two drawn afresh, reloading
+    // the page would show the right one as the number that never changes.
+    first ??= out.choices;
+    assert.deepEqual(out.choices, first, 'stable for the challenge');
+  }
+  assert.deepEqual(rowOf(h, s.nonce), before, 'the row is unchanged');
+  assert.equal(sessions(h), 0, 'no session for anyone');
+  assert.equal(h.auth.verify(s.code, null, { nonce: s.nonce }).ok, true, 'the code still works where it was asked for');
+  // Across challenges the other two numbers and the right one's place vary.
+  const places = new Set();
+  const others = new Set();
+  for (let i = 0; i < 12; i += 1) {
+    h.tick(60_000);
+    h.team.addUser({ name: `Member ${i}`, phone: `05400000${10 + i}`, role: 'staff' });
+    const t = await asked(h, `05400000${10 + i}`, `1.4.0.${i}`);
+    const { choices } = h.auth.linkSignIn(linkOf(t.msg.text), {});
+    const n = rowOf(h, t.nonce).match_n;
+    places.add(choices.indexOf(n));
+    for (const c of choices) if (c !== n) others.add(c);
+  }
+  assert.ok(places.size > 1, 'the right number does not always sit in the same place');
+  assert.ok(others.size > 4, 'the other numbers are not fixed');
+  h.db.close();
+});
+
+test('B2-7 linkApprove: the right pick approves without a session; a wrong one burns the challenge; a gone link is gone', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const token = linkOf(s.msg.text);
+  const n = rowOf(h, s.nonce).match_n;
+  h.tick(1000);
+  const ok = h.auth.linkApprove(token, String(n));
+  assert.deepEqual(ok, { ok: true }, 'nothing for the approving browser: no token, no session');
+  const row = rowOf(h, s.nonce);
+  assert.equal(row.approved_at, NOW + 1000);
+  assert.equal(row.used, 0, 'approved is not used: the asking browser still has to collect it');
+  assert.equal(sessions(h), 0);
+  assert.deepEqual(h.audit.recent(1).map((r) => [r.action, r.user_id, r.meta]), [['link_approve', h.staff.user_id, null]]);
+  assert.deepEqual(h.auth.linkApprove(token, n), { ok: true }, 'a number from JSON is the same pick');
+
+  // A wrong pick, or anything that is not exactly the number, burns it.
+  const badPicks = [
+    (m) => wrongPick(m), (m) => String(wrongPick(m)), (m) => `${m}x`, (m) => ` ${m}`, (m) => `0${m}`, (m) => m + 0.5,
+    () => '', () => null, () => undefined, (m) => [m], (m) => ({ m }),
+  ];
+  for (const [i, bad] of badPicks.entries()) {
+    h.tick(60_000);
+    h.team.addUser({ name: `Member ${i}`, phone: `05400000${10 + i}`, role: 'staff' });
+    const t = await asked(h, `05400000${10 + i}`, `1.3.0.${i}`);
+    const tok = linkOf(t.msg.text);
+    const pick = bad(rowOf(h, t.nonce).match_n);
+    assert.deepEqual(h.auth.linkApprove(tok, pick), { ok: false, error: 'mismatch' }, JSON.stringify(pick));
+    assert.equal(rowOf(h, t.nonce).used, 1, `${JSON.stringify(pick)}: burned`);
+    assert.equal(rowOf(h, t.nonce).approved_at, null);
+    assert.equal(h.auth.linkState(tok), 'gone');
+    assert.deepEqual(h.auth.collect(t.nonce), { state: 'expired' });
+    assert.deepEqual(h.auth.verify(t.code, null, { nonce: t.nonce }), { ok: false, error: 'used' }, 'nor does the code work any more');
+  }
+  assert.ok(h.logs.some((l) => l.evt === 'dash.link_mismatch'));
+  assert.deepEqual(h.auth.linkApprove('A'.repeat(43), n), { ok: false, error: 'gone' });
+  h.tick(CODE_TTL_MS + 1);
+  assert.deepEqual(h.auth.linkApprove(token, n), { ok: false, error: 'gone' }, 'expired');
+  for (const secret of [token]) assert.ok(!leakDump(h).includes(secret), 'secret leaked');
+  h.db.close();
+});
+
+test('B2-8 collect: waiting until approved, then one session for the browser that asked; a decoy waits exactly like an unapproved real one', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const d = await asked(h, '0511111111', '1.1.1.2');
+  const token = linkOf(s.msg.text);
+  assert.deepEqual(h.auth.collect(s.nonce, 'UA'), { state: 'waiting' });
+  assert.deepEqual(h.auth.collect(d.nonce, 'UA'), { state: 'waiting' });
+  for (const bad of [null, undefined, '', 'x', 'f'.repeat(32), 42]) assert.deepEqual(h.auth.collect(bad), { state: 'expired' }, String(bad));
+  h.tick(2000);
+  assert.deepEqual(h.auth.linkApprove(token, rowOf(h, s.nonce).match_n), { ok: true });
+  assert.equal(sessions(h), 0);
+  h.tick(2000);
+  const inside = h.auth.collect(s.nonce, 'UA');
+  assert.equal(inside.state, 'in');
+  assert.match(inside.token, /^[0-9a-f]{32}$/);
+  assert.equal(inside.expires, NOW + 4000 + 30 * DAY_MS);
+  assert.equal(inside.user.user_id, h.staff.user_id);
+  assert.equal(h.auth.check(inside.token).user_id, h.staff.user_id);
+  assert.equal(rowOf(h, s.nonce).used, 1);
+  assert.deepEqual(h.audit.recent(1).map((r) => [r.action, r.user_id, r.meta]), [['login', h.staff.user_id, { via: 'link' }]]);
+  assert.deepEqual(h.auth.collect(s.nonce, 'UA'), { state: 'expired' }, 'once');
+  assert.deepEqual(h.auth.verify(s.code, null, { nonce: s.nonce }), { ok: false, error: 'used' });
+  // The decoy still waits, then expires when a real one would.
+  assert.deepEqual(h.auth.collect(d.nonce), { state: 'waiting' });
+  const r = await asked(h, '0500000001', '1.1.1.3');
+  h.tick(CODE_TTL_MS - 4000);
+  assert.deepEqual([h.auth.collect(d.nonce), h.auth.collect(r.nonce)], [{ state: 'waiting' }, { state: 'waiting' }], 'both at the decoy\'s last moment');
+  h.tick(1);
+  assert.deepEqual([h.auth.collect(d.nonce), h.auth.collect(r.nonce)], [{ state: 'expired' }, { state: 'waiting' }]);
+  h.tick(4000);
+  assert.deepEqual(h.auth.collect(r.nonce), { state: 'expired' }, 'and the real one at its own expiry');
+  assert.equal(sessions(h), 1);
+  for (const secret of [token, s.nonce, inside.token]) assert.ok(!leakDump(h).includes(secret), 'secret leaked');
+  h.db.close();
+});
+
+test('B2-9 one challenge, whoever finishes first: a code typed after the approval wins, and the collect then finds it used', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  const token = linkOf(s.msg.text);
+  assert.deepEqual(h.auth.linkApprove(token, rowOf(h, s.nonce).match_n), { ok: true });
+  assert.equal(h.auth.verify(s.code, 'UA', { nonce: s.nonce }).ok, true, 'the code still works after an approval');
+  assert.deepEqual(h.auth.collect(s.nonce), { state: 'expired' });
+  assert.deepEqual(h.auth.linkSignIn(token, { nonce: s.nonce }), { ok: false, error: 'gone' });
+  assert.deepEqual(h.auth.linkApprove(token, rowOf(h, s.nonce).match_n), { ok: false, error: 'gone' });
+  assert.equal(sessions(h), 1);
+  // And the other way round: a link sign-in first, the code after it is used.
+  const t = await asked(h, '0500000001', '1.1.1.2');
+  assert.equal(h.auth.linkSignIn(linkOf(t.msg.text), { nonce: t.nonce }).ok, true);
+  assert.deepEqual(h.auth.verify(t.code, null, { nonce: t.nonce }), { ok: false, error: 'used' });
+  h.db.close();
+});
+
+test('B2-10 a member deactivated after the approval gets no session: the challenge waits like a decoy, then expires', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  assert.deepEqual(h.auth.linkApprove(linkOf(s.msg.text), rowOf(h, s.nonce).match_n), { ok: true });
+  h.team.deactivateUser(h.staff.user_id);
+  assert.deepEqual(h.auth.collect(s.nonce), { state: 'waiting' });
+  h.tick(CODE_TTL_MS + 1);
+  assert.deepEqual(h.auth.collect(s.nonce), { state: 'expired' });
+  assert.equal(sessions(h), 0);
+  h.db.close();
+});
+
+test('B2 the code verify still opens its session through the one session helper: audit login via code', async () => {
+  const h = harness({ linkBase: LINK_BASE });
+  const s = await asked(h, '0500000001');
+  assert.equal(h.auth.verify(s.code, 'UA', { nonce: s.nonce }).ok, true);
+  assert.deepEqual(h.audit.recent(1).map((r) => [r.action, r.user_id, r.meta]), [['login', h.staff.user_id, { via: 'code' }]]);
+  assert.ok(h.logs.some((l) => l.evt === 'dash.login' && l.via === 'code'));
+  h.db.close();
+});
+
+test('C4 sessionFor: a passkey sign-in opens its session through the one session helper, for an active member only', () => {
+  const h = harness();
+  const out = h.auth.sessionFor(h.staff.user_id, 'UA-pk', 'passkey');
+  assert.equal(out.ok, true);
+  assert.match(out.token, /^[0-9a-f]{32}$/);
+  assert.equal(out.expires, NOW + 30 * DAY_MS, 'thirty days, as a code login');
+  assert.equal(out.user.user_id, h.staff.user_id);
+  assert.equal(h.auth.check(out.token).user_id, h.staff.user_id);
+  assert.equal(h.team.getUser(h.staff.user_id).last_login, NOW, 'touchLogin');
+  const row = h.db.db.prepare('SELECT ua, user_id FROM auth_sessions WHERE token_hash = ?').get(sha256(out.token));
+  assert.deepEqual({ ...row }, { ua: 'UA-pk', user_id: h.staff.user_id });
+  const login = h.audit.recent(5).find((r) => r.action === 'login');
+  assert.deepEqual([login.user_id, login.meta], [h.staff.user_id, { via: 'passkey' }]);
+  assert.deepEqual(h.logs.find((l) => l.evt === 'dash.login'), { evt: 'dash.login', days: 30, role: 'staff', via: 'passkey' });
+
+  const sessions = () => h.db.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions').get().n;
+  const before = sessions();
+  h.team.deactivateUser(h.staff.user_id);
+  assert.deepEqual(h.auth.sessionFor(h.staff.user_id, null, 'passkey'), { ok: false, error: 'no_user' }, 'a deactivated member gets none');
+  assert.deepEqual(h.auth.sessionFor('USR-nobody', null, 'passkey'), { ok: false, error: 'no_user' });
+  assert.equal(sessions(), before - 1, 'only the deactivation removed one');
+  assert.throws(() => h.auth.sessionFor(h.owner.user_id, null, 'magic'), TypeError, 'only a known way in');
+  assert.throws(() => h.auth.sessionFor(h.owner.user_id, null), TypeError);
+  h.db.close();
 });

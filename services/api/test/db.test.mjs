@@ -671,6 +671,9 @@ const OWNER_JID = '966500000009@s.whatsapp.net';
 /** What v9 (Bona Reach, after v8) adds: openDb runs the whole chain, so the v8 tests see these too and set them aside. */
 const V9_OUTBOX_COLUMNS = ['origin'];
 const V9_TABLES = ['reach_contacts', 'reach_days', 'reach_needs'];
+/** What v11 (passkeys, 2026-12-13 spec §3.1) adds: a table, and a column on users. Earlier steps' tests leave them out. */
+const V11_TABLES = ['passkeys'];
+const V11_USER_COLUMNS = ['webauthn_id'];
 
 /** Every row of every table, in rowid order: what a migration must leave exactly as it found it. */
 function dumpTables(db) {
@@ -740,9 +743,10 @@ test('v8: a v7 file opens as v8 with the inbox, hold, media and guard columns an
 
     // Nothing that was there moved: every table and row of the v7 file, less the new columns.
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V9_TABLES.includes(name)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V9_TABLES.includes(name) && !V11_TABLES.includes(name)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'leads' ? V8_LEAD_COLUMNS : name === 'wa_outbox' ? [...V8_OUTBOX_COLUMNS, ...V9_OUTBOX_COLUMNS] : [];
+      const added = name === 'leads' ? V8_LEAD_COLUMNS : name === 'wa_outbox' ? [...V8_OUTBOX_COLUMNS, ...V9_OUTBOX_COLUMNS]
+        : name === 'users' ? V11_USER_COLUMNS : [];
       assert.ok(before[name].length === after[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v7 row is unchanged`);
     }
@@ -1117,16 +1121,16 @@ test('v9: a v8 file opens as v9 with wa_outbox.origin and the three reach tables
   const { file, before } = v8File(t);
   const a = openDb(file);
   try {
-    assert.equal(SCHEMA_VERSION, 9);
-    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, 9);
+    assert.ok(SCHEMA_VERSION >= 9, 'v10 (the sign-in link) follows; this test pins what v9 itself adds');
+    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const info = (table) => a.db.prepare(`PRAGMA table_info(${table})`).all();
     const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value];
     // wa_outbox: one nullable column at the end; NULL = every send there was before reach (staff, Dana, codes, notes).
     assert.deepEqual(info('wa_outbox').slice(-1).map(shape), [['origin', 'TEXT', 0, null]]);
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before)), V9_TABLES, 'three new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V11_TABLES.includes(name)), V9_TABLES, 'three new tables, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'wa_outbox' ? V9_OUTBOX_COLUMNS : [];
+      const added = name === 'wa_outbox' ? V9_OUTBOX_COLUMNS : name === 'users' ? V11_USER_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v8 row is unchanged`);
     }
@@ -1232,7 +1236,7 @@ test('v9 rolled back for real: the v8 release itself (99c7def) starts on a v9 fi
   assert.equal(v8.db.SCHEMA_VERSION, 8, 'this is the v8 code, not this branch');
   const old = v8.db.openDb(file);
   try {
-    assert.equal(old.db.prepare('PRAGMA user_version').get().user_version, 9, 'the v8 start skips every step and never lowers the version');
+    assert.equal(old.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION, 'the v8 start skips every step and never lowers the version');
     assert.deepEqual(dumpTables(old.db), before, 'nothing in the file changed');
     const inbox = v8.inbox.createInboxStore(old, { now: () => 5 });
     assert.equal(inbox.insertOutbox({ send_id: 'S-legacy', lead_id: 'L1', jid: CLIENT_JID, text: 'Hello again', sender_kind: 'staff' }).inserted, true);
@@ -1245,9 +1249,134 @@ test('v9 rolled back for real: the v8 release itself (99c7def) starts on a v9 fi
   }
   const again = openDb(file);
   try {
-    assert.equal(again.db.prepare('PRAGMA user_version').get().user_version, 9);
+    assert.equal(again.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     for (const name of V9_TABLES) assert.deepEqual(dumpTables(again.db)[name], before[name], `${name} waits, untouched, for the roll forward`);
   } finally {
     again.close();
+  }
+});
+
+/* ---------------- v10: the tap-to-sign-in link (2026-12-13 spec §2.1, §2.4) ---------------- */
+
+const V10_CHALLENGE_COLUMNS = ['link_hash', 'match_n', 'approved_at'];
+
+test('v10: a v9 file opens as v10 with link_hash, match_n and approved_at on auth_challenges, and every v9 row is unchanged', (t) => {
+  const { file, cleanup } = tmp();
+  t.after(cleanup);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const seed = new DatabaseSync(file);
+  migrate(seed, { upTo: 9 });
+  assert.equal(seed.prepare('PRAGMA user_version').get().user_version, 9, 'a genuine v9 file');
+  seed.exec(`INSERT INTO auth_challenges (challenge_id, user_id, code_hash, nonce_hash, created, expires, attempts, used, phone_key)
+    VALUES ('CH-1', 'USR-1', 'c1', 'n1', 1, 2, 1, 0, 'k1'), ('CH-2', NULL, 'c2', 'n2', 3, 4, 0, 1, 'k1')`);
+  const before = dumpTables(seed);
+  seed.close();
+  const a = openDb(file);
+  try {
+    assert.ok(SCHEMA_VERSION >= 10);
+    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
+    const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value];
+    // Three nullable columns at the end: NULL is every challenge there was before the link (and every decoy's link).
+    assert.deepEqual(a.db.prepare('PRAGMA table_info(auth_challenges)').all().slice(-3).map(shape),
+      [['link_hash', 'TEXT', 0, null], ['match_n', 'INTEGER', 0, null], ['approved_at', 'INTEGER', 0, null]]);
+    const after = dumpTables(a.db);
+    assert.deepEqual(Object.keys(after).filter((name) => !V11_TABLES.includes(name)), Object.keys(before), 'no table added or lost');
+    for (const name of Object.keys(before)) {
+      const added = name === 'auth_challenges' ? V10_CHALLENGE_COLUMNS : name === 'users' ? V11_USER_COLUMNS : [];
+      assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v9 row is unchanged`);
+    }
+    assert.deepEqual(after.auth_challenges.map((r) => V10_CHALLENGE_COLUMNS.map((c) => r[c])), [[null, null, null], [null, null, null]]);
+    // The v9 code's own insert (dashboard/auth.mjs requestCode) names no v10 column and still works: a rollback starts.
+    a.db.prepare('INSERT INTO auth_challenges (challenge_id, user_id, code_hash, nonce_hash, created, expires, attempts, used, phone_key) VALUES (?,?,?,?,?,?,0,0,?)')
+      .run('CH-3', null, 'c3', 'n3', 5, 6, 'k2');
+    assert.equal(a.db.prepare("SELECT link_hash FROM auth_challenges WHERE challenge_id = 'CH-3'").get().link_hash, null);
+  } finally {
+    a.close();
+  }
+});
+
+test('v10: a link hash is unique when set; any number of challenges (decoys, old rows) have none', () => {
+  const s = openDb(':memory:');
+  try {
+    const add = s.db.prepare('INSERT INTO auth_challenges (challenge_id, user_id, code_hash, nonce_hash, created, expires, link_hash, match_n) VALUES (?, NULL, ?, ?, 1, 2, ?, 42)');
+    add.run('CH-1', 'c1', 'n1', null);
+    add.run('CH-2', 'c2', 'n2', null);
+    add.run('CH-3', 'c3', 'n3', 'h');
+    assert.throws(() => add.run('CH-4', 'c4', 'n4', 'h'), /UNIQUE/);
+    assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM auth_challenges').get().n, 3);
+  } finally {
+    s.close();
+  }
+});
+
+/* ---------------- v11: passkeys (2026-12-13 spec §3.1) ---------------- */
+
+test('v11: a v10 file opens as v11 with the passkeys table and users.webauthn_id, and every v10 row is unchanged', (t) => {
+  const { file, cleanup } = tmp();
+  t.after(cleanup);
+  fs.mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 });
+  const seed = new DatabaseSync(file);
+  migrate(seed, { upTo: 10 });
+  assert.equal(seed.prepare('PRAGMA user_version').get().user_version, 10, 'a genuine v10 file');
+  seed.exec(`INSERT INTO users (user_id, name, phone_e164, wa_jid, role, active, created) VALUES
+      ('USR-1', 'Owner', '966500000009', '966500000009@s.whatsapp.net', 'owner', 1, 1),
+      ('USR-2', 'Sara', '966500000001', '966500000001@s.whatsapp.net', 'staff', 0, 2);
+    INSERT INTO auth_sessions (token_hash, created, expires, ua, user_id) VALUES ('th1', 1, 2, 'UA', 'USR-1')`);
+  const before = dumpTables(seed);
+  seed.close();
+  const a = openDb(file);
+  try {
+    assert.equal(SCHEMA_VERSION, 11);
+    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, 11);
+    const info = (table) => a.db.prepare(`PRAGMA table_info(${table})`).all();
+    const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value, c.pk];
+    // users: one nullable column at the end; NULL until the person's first passkey.
+    assert.deepEqual(info('users').slice(-1).map(shape), [['webauthn_id', 'TEXT', 0, null, 0]]);
+    assert.deepEqual(info('passkeys').map(shape), [
+      ['cred_id', 'TEXT', 0, null, 1], ['user_id', 'TEXT', 1, null, 0], ['public_key', 'TEXT', 1, null, 0], ['alg', 'INTEGER', 1, null, 0],
+      ['sign_count', 'INTEGER', 1, '0', 0], ['created', 'INTEGER', 1, null, 0], ['last_used', 'INTEGER', 0, null, 0], ['label', 'TEXT', 0, null, 0],
+    ]);
+    const indexes = (table) => a.db.prepare(`PRAGMA index_list(${table})`).all()
+      .map((i) => [i.origin, i.unique, i.partial, a.db.prepare(`PRAGMA index_info(${i.name})`).all().map((c) => c.name)]).sort();
+    assert.deepEqual(indexes('passkeys'), [['c', 0, 0, ['user_id']], ['pk', 1, 0, ['cred_id']]]);
+    assert.ok(indexes('users').some(([origin, unique, partial, cols]) => origin === 'c' && unique === 1 && partial === 1 && cols.join() === 'webauthn_id'),
+      'a WebAuthn user id is unique when set');
+
+    const after = dumpTables(a.db);
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before)), V11_TABLES, 'one new table, nothing else');
+    for (const name of Object.keys(before)) {
+      const added = name === 'users' ? V11_USER_COLUMNS : [];
+      assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
+      assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v10 row is unchanged`);
+    }
+    assert.deepEqual(after.users.map((r) => r.webauthn_id), [null, null]);
+    assert.deepEqual(after.passkeys, []);
+    // The v10 code's own insert (lib/team.mjs insertUser) names no v11 column and still works: a rollback starts.
+    a.db.prepare('INSERT INTO users (user_id, name, phone_e164, wa_jid, role, active, created) VALUES (?,?,?,?,?,1,?)')
+      .run('USR-3', 'Omar', '966500000002', '966500000002@s.whatsapp.net', 'staff', 3);
+    assert.equal(a.db.prepare("SELECT webauthn_id FROM users WHERE user_id = 'USR-3'").get().webauthn_id, null);
+  } finally {
+    a.close();
+  }
+});
+
+test('v11 CHECKs: a passkey is ES256 or RS256 with a count of 0 or more, its id is unique, and a WebAuthn user id is unique when set', () => {
+  const s = openDb(':memory:');
+  try {
+    const add = s.db.prepare('INSERT INTO passkeys (cred_id, user_id, public_key, alg, sign_count, created) VALUES (?, ?, ?, ?, ?, 1)');
+    add.run('c1', 'USR-1', 'k', -7, 0);
+    add.run('c2', 'USR-1', 'k', -257, 5);
+    for (const alg of [-8, -35, 0, 1]) assert.throws(() => add.run(`c-${alg}`, 'USR-1', 'k', alg, 0), /CHECK/, `alg ${alg}`);
+    assert.throws(() => add.run('c3', 'USR-1', 'k', -7, -1), /CHECK/, 'a count is never negative');
+    assert.throws(() => add.run('c1', 'USR-2', 'k', -7, 0), /UNIQUE|PRIMARY KEY/, 'one row per credential, whoever holds it');
+    assert.throws(() => add.run('c4', null, 'k', -7, 0), /NOT NULL/);
+    assert.throws(() => add.run('c5', 'USR-1', null, -7, 0), /NOT NULL/);
+    const user = s.db.prepare("INSERT INTO users (user_id, name, phone_e164, wa_jid, role, active, created, webauthn_id) VALUES (?, 'X', ?, 'j', 'staff', 1, 1, ?)");
+    user.run('USR-1', '966500000001', null);
+    user.run('USR-2', '966500000002', null);
+    user.run('USR-3', '966500000003', 'w1');
+    assert.throws(() => user.run('USR-4', '966500000004', 'w1'), /UNIQUE/);
+  } finally {
+    s.close();
   }
 });

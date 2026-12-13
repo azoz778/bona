@@ -11,12 +11,13 @@ import { ASSETS } from '../lib/dashboard/assets.mjs';
 import { PAGE_CSP, PAGE_SECURITY_HEADERS, SECURITY_HEADERS } from '../lib/dashboard/routes.mjs';
 import { layout } from '../lib/dashboard/render.mjs';
 
-const PATHS = ['/dashboard/sw.js', '/dashboard/app.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/apple-touch-icon.png'];
+const PATHS = ['/dashboard/sw.js', '/dashboard/app.js', '/dashboard/login.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/apple-touch-icon.png'];
 
-test('the asset map is exactly the six files, each with its type', () => {
+test('the asset map is exactly the seven files, each with its type', () => {
   assert.deepEqual([...ASSETS.keys()].sort(), [...PATHS].sort());
   assert.equal(ASSETS.get('/dashboard/sw.js').type, 'text/javascript; charset=utf-8');
   assert.equal(ASSETS.get('/dashboard/app.js').type, 'text/javascript; charset=utf-8');
+  assert.equal(ASSETS.get('/dashboard/login.js').type, 'text/javascript; charset=utf-8');
   assert.equal(ASSETS.get('/dashboard/manifest.webmanifest').type, 'application/manifest+json; charset=utf-8');
   for (const p of PATHS.filter((x) => x.endsWith('.png'))) {
     assert.equal(ASSETS.get(p).type, 'image/png');
@@ -594,4 +595,324 @@ test('app.js turn off is honest: "off" only when the browser lets the subscripti
   await none.listeners.offBtn.click();
   assert.equal(none.offBtn.hidden, true);
   assert.deepEqual(none.posts, [], 'nothing to tell the server');
+});
+
+/* ---------------- login.js (2026-12-13 spec §2.4): the code step waits for the phone's approval ---------------- */
+
+const LOGIN_SRC = () => ASSETS.get('/dashboard/login.js').body.toString('utf8');
+
+/**
+ * Run login.js against a stub page. `box`: whether the code step drew its wait box. Each fetch takes the next of
+ * `answers`: `{ ok, body }`, or an Error to throw. Timers are queued, never run by themselves: `next()` runs the
+ * oldest and waits for it; `tick(ms)` moves the clock.
+ */
+function runLogin({ box = true, answers = [] } = {}) {
+  const calls = { fetch: [], assign: [], timers: [] };
+  let clock = 1_790_000_000_000;
+  const note = { textContent: 'Or tap the link we sent on WhatsApp, then pick this number.' };
+  const el = box ? { getAttribute: (k) => (k === 'data-wait' ? '/dashboard/login/wait' : null), querySelector: (q) => (q === 'p' ? note : null) } : null;
+  const queue = [...answers];
+  vm.runInNewContext(LOGIN_SRC(), {
+    document: { querySelector: (q) => (q === '[data-wait]' ? el : null) },
+    Date: { now: () => clock },
+    setTimeout: (fn, ms) => { calls.timers.push({ fn, ms }); return calls.timers.length; },
+    fetch: async (url, init) => {
+      calls.fetch.push({ url, init: JSON.parse(JSON.stringify(init)) });
+      const a = queue.shift();
+      if (a instanceof Error) throw a;
+      return { ok: a?.ok ?? true, json: async () => a?.body };
+    },
+    location: { assign: (u) => calls.assign.push(u) },
+  }, { filename: 'login.js' });
+  return {
+    calls, note,
+    tick: (ms) => { clock += ms; },
+    async next() { const t = calls.timers.shift(); assert.ok(t, 'a timer was due'); await t.fn(); },
+  };
+}
+
+test('login.js is one classic script that compiles and writes no markup: no eval, no innerHTML, nothing but textContent', () => {
+  const src = LOGIN_SRC();
+  new vm.Script(src, { filename: 'login.js' });
+  assert.doesNotMatch(src, /\beval\b|innerHTML|outerHTML|insertAdjacentHTML|document\.write|new Function|\bFunction\(|import\(/);
+  assert.equal(src.split('fetch(').length, 2, 'exactly one fetch( call');
+});
+
+test('login.js: no wait box, no requests; with one, it asks every 2 s with the write marker until the phone approves, then goes', async () => {
+  const none = runLogin({ box: false });
+  assert.deepEqual([none.calls.fetch, none.calls.timers], [[], []]);
+
+  const r = runLogin({ answers: [
+    { body: { state: 'waiting' } }, new Error('offline'), { ok: false }, { ok: true, body: null },
+    { body: { state: 'in', next: '/dashboard/leads/LEAD-20261213-aaaa0001' } },
+  ] });
+  assert.equal(r.calls.fetch.length, 0, 'nothing at once');
+  assert.deepEqual(r.calls.timers.map((t) => t.ms), [2000]);
+  for (let i = 0; i < 4; i += 1) {
+    await r.next();
+    assert.deepEqual(r.calls.timers.map((t) => t.ms), [2000], `ask ${i + 1}: asked again in 2 s (a wait, an error, a refusal, nonsense)`);
+  }
+  await r.next();
+  assert.deepEqual(r.calls.assign, ['/dashboard/leads/LEAD-20261213-aaaa0001']);
+  assert.equal(r.calls.timers.length, 0, 'no more asking once in');
+  assert.equal(r.calls.fetch.length, 5);
+  for (const f of r.calls.fetch) {
+    assert.equal(f.url, '/dashboard/login/wait');
+    assert.deepEqual(f.init, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'X-Bona-Dash': '1', 'Content-Type': 'application/json' }, body: '{}' });
+  }
+});
+
+test('login.js follows only a dashboard path; expired stops and says so; after ten minutes it stops asking', async () => {
+  for (const next of ['https://evil.example/dashboard', '//evil.example', '/dashboardx', 'javascript:alert(1)', 42, null, '/dashboard/../v1/admin']) {
+    const r = runLogin({ answers: [{ body: { state: 'in', next } }] });
+    await r.next();
+    assert.deepEqual(r.calls.assign, ['/dashboard'], JSON.stringify(next));
+  }
+  const ok = runLogin({ answers: [{ body: { state: 'in', next: '/dashboard' } }] });
+  await ok.next();
+  assert.deepEqual(ok.calls.assign, ['/dashboard']);
+
+  const ended = runLogin({ answers: [{ body: { state: 'expired' } }] });
+  await ended.next();
+  assert.equal(ended.calls.timers.length, 0, 'no more asking');
+  assert.deepEqual(ended.calls.assign, []);
+  assert.equal(ended.note.textContent, 'This sign-in has expired. Ask for a new code.');
+
+  const slow = runLogin({ answers: [{ body: { state: 'waiting' } }] });
+  await slow.next();
+  slow.tick(10 * 60_000 + 1);
+  await slow.next();
+  assert.equal(slow.calls.fetch.length, 1, 'past the code\'s ten minutes nothing more is asked');
+  assert.equal(slow.calls.timers.length, 0);
+});
+
+/* ---------------- passkeys (2026-12-13 spec §3.2, §3.3): login.js signs in, app.js adds ---------------- */
+
+const b64u = (bytes) => Buffer.from(bytes).toString('base64url');
+const ab = (bytes) => Uint8Array.from(bytes).buffer;
+const listOf = (u8) => Array.from(u8);
+
+/**
+ * login.js on a login page with the Face ID button. `can`: the browser has PublicKeyCredential. `answers`: the fetches'
+ * answers in order (`{ ok, body }` or an Error); `got`: what navigator.credentials.get resolves to (or an Error).
+ * `next`: the value of the page's hidden return-to field (`input[name="next"]`), or undefined for a page without one.
+ */
+function runPasskeyLogin({ can = true, answers = [], got = null, next } = {}) {
+  const calls = { fetch: [], assign: [], get: [] };
+  const btn = { hidden: true, disabled: false, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; } };
+  const msg = { hidden: true, textContent: '' };
+  const field = next === undefined ? null : { value: next };
+  const queue = [...answers];
+  vm.runInNewContext(LOGIN_SRC(), {
+    document: { querySelector: (q) => ({ '#pk-signin': btn, '#pk-msg': msg, 'input[name="next"]': field })[q] ?? null },
+    window: can ? { PublicKeyCredential: function PublicKeyCredential() {} } : {},
+    navigator: { credentials: { get: async (o) => { calls.get.push(o); if (got instanceof Error) throw got; return got; } } },
+    atob, btoa, Date, setTimeout: () => 0,
+    fetch: async (url, init) => {
+      calls.fetch.push({ url, init: JSON.parse(JSON.stringify(init)) });
+      const a = queue.shift();
+      if (a instanceof Error) throw a;
+      return { ok: a?.ok ?? true, json: async () => a?.body };
+    },
+    location: { assign: (u) => calls.assign.push(u) },
+  }, { filename: 'login.js' });
+  return { calls, btn, msg, click: () => btn.listeners.click() };
+}
+
+const ASSERTION = { rawId: ab([1, 2, 3]), response: { clientDataJSON: ab([4, 5]), authenticatorData: ab([6]), signature: ab([7, 8, 9]), userHandle: ab([10, 11]) } };
+
+test('login.js: the Face ID button shows only where the browser can use a passkey', () => {
+  const no = runPasskeyLogin({ can: false });
+  assert.equal(no.btn.hidden, true);
+  assert.equal(no.btn.listeners.click, undefined);
+  const yes = runPasskeyLogin();
+  assert.equal(yes.btn.hidden, false);
+  assert.equal(typeof yes.btn.listeners.click, 'function');
+  assert.deepEqual(yes.calls.fetch, [], 'nothing is asked before the tap');
+});
+
+test('login.js: a tap asks for options, lets the device sign, posts the assertion with the marker and goes where the server says', async () => {
+  const challenge = Buffer.from('a challenge of thirty-two bytes!');
+  const r = runPasskeyLogin({
+    answers: [
+      { body: { publicKey: { challenge: b64u(challenge), rpId: 'api.example.test', userVerification: 'required', allowCredentials: [], timeout: 120000 } } },
+      { body: { ok: true, next: '/dashboard/leads/LEAD-20261213-aaaa0001' } },
+    ],
+    got: ASSERTION,
+  });
+  await r.click();
+  assert.deepEqual(r.calls.fetch.map((f) => f.url), ['/dashboard/login/passkey/options', '/dashboard/login/passkey/verify']);
+  for (const f of r.calls.fetch) {
+    assert.deepEqual({ ...f.init, body: 'B' }, { method: 'POST', credentials: 'same-origin', cache: 'no-store', headers: { 'X-Bona-Dash': '1', 'Content-Type': 'application/json' }, body: 'B' });
+  }
+  assert.equal(r.calls.get.length, 1);
+  const pk = r.calls.get[0].publicKey;
+  assert.deepEqual(listOf(pk.challenge), listOf(challenge));
+  assert.deepEqual([pk.rpId, pk.userVerification, pk.allowCredentials.length, pk.timeout], ['api.example.test', 'required', 0, 120000]);
+  assert.deepEqual(JSON.parse(r.calls.fetch[1].init.body), {
+    credId: b64u([1, 2, 3]), clientDataJSON: b64u([4, 5]), authenticatorData: b64u([6]), signature: b64u([7, 8, 9]), userHandle: b64u([10, 11]),
+  });
+  assert.deepEqual(r.calls.assign, ['/dashboard/leads/LEAD-20261213-aaaa0001']);
+  assert.equal(r.msg.hidden, true);
+});
+
+test('login.js: Face ID sends the page\'s hidden return-to with the assertion, so a deep link keeps where it was going', async () => {
+  const opts = { body: { publicKey: { challenge: b64u(Buffer.alloc(32, 1)), rpId: 'api.example.test', timeout: 120000 } } };
+  const deep = '/dashboard/leads/LEAD-20261213-aaaa0001';
+  const r = runPasskeyLogin({ answers: [opts, { body: { ok: true, next: deep } }], got: ASSERTION, next: deep });
+  await r.click();
+  assert.deepEqual(JSON.parse(r.calls.fetch[1].init.body), {
+    credId: b64u([1, 2, 3]), clientDataJSON: b64u([4, 5]), authenticatorData: b64u([6]), signature: b64u([7, 8, 9]), userHandle: b64u([10, 11]), next: deep,
+  });
+  assert.deepEqual(r.calls.assign, [deep]);
+  // The options request carries nothing; an empty field, or a page without one, sends no `next` at all.
+  assert.equal(r.calls.fetch[0].init.body, '{}');
+  for (const next of ['', undefined]) {
+    const plain = runPasskeyLogin({ answers: [opts, { body: { ok: true, next: '/dashboard' } }], got: ASSERTION, next });
+    await plain.click();
+    assert.equal(Object.hasOwn(JSON.parse(plain.calls.fetch[1].init.body), 'next'), false, JSON.stringify(next));
+  }
+});
+
+test('login.js: Face ID follows only a dashboard path, and any failure says to use the WhatsApp code and lets the person try again', async () => {
+  const opts = { body: { publicKey: { challenge: b64u(Buffer.alloc(32, 1)), rpId: 'api.example.test', timeout: 120000 } } };
+  for (const next of ['https://evil.example/dashboard', '//evil.example', 'javascript:alert(1)', null]) {
+    const r = runPasskeyLogin({ answers: [opts, { body: { ok: true, next } }], got: ASSERTION });
+    await r.click();
+    assert.deepEqual(r.calls.assign, ['/dashboard'], JSON.stringify(next));
+  }
+  const cases = {
+    optionsRefused: { answers: [{ ok: false, body: { error: 'rate_limited' } }], got: ASSERTION },
+    optionsNonsense: { answers: [{ body: { publicKey: null } }], got: ASSERTION },
+    cancelled: { answers: [opts], got: new Error('NotAllowedError') },
+    nothing: { answers: [opts], got: null },
+    verifyRefused: { answers: [opts, { ok: false, body: { error: 'passkey_failed' } }], got: ASSERTION },
+    offline: { answers: [opts, new Error('offline')], got: ASSERTION },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    const r = runPasskeyLogin(c);
+    await r.click();
+    assert.deepEqual(r.calls.assign, [], name);
+    assert.equal(r.msg.hidden, false, name);
+    assert.equal(r.msg.textContent, 'That did not work. Use the WhatsApp code.', name);
+    assert.equal(r.btn.disabled, false, `${name}: the button works again`);
+  }
+});
+
+/**
+ * app.js on a page with the Face ID offer (`data-pk-add`, `data-pk-offer`, `data-pk-msg`). `can`: the browser has
+ * PublicKeyCredential. `answers`: the fetches' answers; `made`: what navigator.credentials.create resolves to.
+ */
+function runPasskeyApp({ can = true, answers = [], made = null } = {}) {
+  const calls = { fetch: [], assign: [], create: [] };
+  const btn = { hidden: true, disabled: false, listeners: {}, addEventListener(t, fn) { this.listeners[t] = fn; } };
+  const offer = { hidden: true };
+  const msg = { hidden: true, textContent: '' };
+  const queue = [...answers];
+  vm.runInNewContext(ASSETS.get('/dashboard/app.js').body.toString('utf8'), {
+    document: {
+      querySelector: (q) => ({ '[data-pk-offer]': offer, '[data-pk-msg]': msg })[q] ?? null,
+      querySelectorAll: (q) => (q === '[data-pk-add]' ? [btn] : []),
+      addEventListener() {},
+    },
+    window: { addEventListener() {}, ...(can ? { PublicKeyCredential: function PublicKeyCredential() {} } : {}) },
+    navigator: { userAgent: 'test', credentials: { create: async (o) => { calls.create.push(o); if (made instanceof Error) throw made; return made; } } },
+    atob, btoa, setInterval: () => 0, console,
+    fetch: async (url, init) => {
+      calls.fetch.push({ url, init: JSON.parse(JSON.stringify(init)) });
+      const a = queue.shift();
+      if (a instanceof Error) throw a;
+      return { ok: a?.ok ?? true, status: a?.ok === false ? 400 : 200, json: async () => a?.body };
+    },
+    location: { origin: 'https://api.example.test', assign: (u) => calls.assign.push(u) },
+  }, { filename: 'app.js' });
+  return { calls, btn, offer, msg, click: () => btn.listeners.click({ currentTarget: btn }) };
+}
+
+test('app.js: the Face ID offer and its button show only where the browser can make a passkey', () => {
+  const no = runPasskeyApp({ can: false });
+  assert.deepEqual([no.offer.hidden, no.btn.hidden, no.btn.listeners.click], [true, true, undefined]);
+  const yes = runPasskeyApp();
+  assert.deepEqual([yes.offer.hidden, yes.btn.hidden, typeof yes.btn.listeners.click], [false, false, 'function']);
+  assert.deepEqual(yes.calls.fetch, [], 'nothing is asked before the tap');
+});
+
+test('app.js: a tap asks for creation options, lets the device make the passkey, posts it with the marker, then opens Setup', async () => {
+  const challenge = Buffer.alloc(32, 5);
+  const handle = Buffer.alloc(16, 6);
+  const r = runPasskeyApp({
+    answers: [
+      { body: { publicKey: {
+        challenge: b64u(challenge), rp: { id: 'api.example.test', name: 'Bona' }, user: { id: b64u(handle), name: 'Sara', displayName: 'Sara' },
+        pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
+        authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
+        attestation: 'none', excludeCredentials: [{ type: 'public-key', id: b64u([9, 9]) }], timeout: 120000,
+      } } },
+      { body: { ok: true } },
+    ],
+    made: { rawId: ab([1]), response: { clientDataJSON: ab([2, 3]), attestationObject: ab([4, 5, 6]) } },
+  });
+  await r.click();
+  assert.deepEqual(r.calls.fetch.map((f) => f.url), ['/v1/admin/passkeys/options', '/v1/admin/passkeys']);
+  for (const f of r.calls.fetch) {
+    assert.equal(f.init.method, 'POST');
+    assert.equal(f.init.credentials, 'same-origin');
+    assert.equal(f.init.headers['X-Bona-Dash'], '1');
+    assert.equal(f.init.headers['Content-Type'], 'application/json');
+  }
+  const pk = r.calls.create[0].publicKey;
+  assert.deepEqual(listOf(pk.challenge), listOf(challenge));
+  assert.deepEqual(listOf(pk.user.id), listOf(handle));
+  assert.deepEqual([pk.user.name, pk.user.displayName, pk.rp.id, pk.attestation, pk.timeout], ['Sara', 'Sara', 'api.example.test', 'none', 120000]);
+  assert.deepEqual(pk.excludeCredentials.map((c) => [c.type, listOf(c.id)]), [['public-key', [9, 9]]]);
+  assert.deepEqual(pk.pubKeyCredParams.map((p) => p.alg), [-7, -257]);
+  assert.deepEqual({ ...pk.authenticatorSelection }, { residentKey: 'required', requireResidentKey: true, userVerification: 'required' });
+  assert.deepEqual(JSON.parse(r.calls.fetch[1].init.body), { clientDataJSON: b64u([2, 3]), attestationObject: b64u([4, 5, 6]) });
+  assert.deepEqual(r.calls.assign, ['/dashboard/integrations?ok=passkey_added']);
+});
+
+test('app.js: a failed set-up says so and lets the person try again; it never navigates', async () => {
+  const opts = { body: { publicKey: { challenge: b64u(Buffer.alloc(32, 1)), rp: { id: 'x', name: 'Bona' }, user: { id: b64u([1]), name: 'S', displayName: 'S' }, pubKeyCredParams: [], excludeCredentials: [] } } };
+  const made = { rawId: ab([1]), response: { clientDataJSON: ab([2]), attestationObject: ab([3]) } };
+  const cases = {
+    optionsRefused: { answers: [{ ok: false, body: { error: 'passkey_failed' } }], made },
+    cancelled: { answers: [opts], made: new Error('NotAllowedError') },
+    refused: { answers: [opts, { ok: false, body: { error: 'passkey_failed' } }], made },
+    offline: { answers: [new Error('offline')], made },
+  };
+  for (const [name, c] of Object.entries(cases)) {
+    const r = runPasskeyApp(c);
+    await r.click();
+    assert.deepEqual(r.calls.assign, [], name);
+    assert.equal(r.msg.hidden, false, name);
+    assert.equal(r.msg.textContent, 'Face ID was not set up. Try again.', name);
+    assert.equal(r.btn.disabled, false, name);
+  }
+});
+
+/* ---------------- P1: the phone menu keeps the current page in view ---------------- */
+
+/** app.js on a page whose menu is `nav` (null: no menu); the menu's current link records its scrollIntoView calls. */
+function runRail(nav) {
+  const scrolls = [];
+  const on = { scrollIntoView: (o) => scrolls.push(JSON.parse(JSON.stringify(o))) };
+  vm.runInNewContext(ASSETS.get('/dashboard/app.js').body.toString('utf8'), {
+    document: {
+      querySelector: (q) => ({ '.railnav': nav, '.railnav a.on': nav ? on : null })[q] ?? null,
+      querySelectorAll: () => [],
+      addEventListener() {},
+    },
+    window: { addEventListener() {} },
+    navigator: { userAgent: 'test' },
+    location: { origin: 'https://api.example.test' },
+    fetch: async () => ({ ok: true, json: async () => ({}) }),
+    setInterval: () => 0, console,
+  }, { filename: 'app.js' });
+  return scrolls;
+}
+
+test('app.js: when the phone menu scrolls sideways, the current page\'s item is brought into view; otherwise nothing moves', () => {
+  assert.deepEqual(runRail({ scrollWidth: 900, clientWidth: 360 }), [{ block: 'nearest', inline: 'center' }]);
+  assert.deepEqual(runRail({ scrollWidth: 360, clientWidth: 360 }), [], 'a desktop rail (no sideways scroll) is left alone');
+  assert.deepEqual(runRail(null), [], 'no menu, nothing');
 });

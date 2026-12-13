@@ -15,8 +15,12 @@ export function cleanNeeds(input = {}) {
 export function tasksForLead(db, leadId) {
   return db.db.prepare('SELECT * FROM lead_tasks WHERE lead_id=? ORDER BY created DESC,task_id DESC').all(leadId).map(decode);
 }
+/**
+ * The Desk's open tasks, with the lead's name and number for its row (2026-12-13 spec §1.6): a LEFT JOIN, so a task
+ * still lists when the lead has neither (or no row). The renderer shows the number's last 4 digits only.
+ */
 export function openTasks(db, { limit=100, offset=0 }={}) {
-  return db.db.prepare("SELECT * FROM lead_tasks WHERE status IN ('open','requested','confirmed') ORDER BY CASE WHEN kind='handoff' THEN 0 ELSE 1 END,due_ts IS NULL,due_ts,created,task_id LIMIT ? OFFSET ?").all(Math.max(1,Math.min(500,limit)),Math.max(0,Math.floor(offset))).map(decode);
+  return db.db.prepare("SELECT t.*, l.name AS lead_name, l.phone_e164 AS lead_phone FROM lead_tasks t LEFT JOIN leads l ON l.lead_id = t.lead_id WHERE t.status IN ('open','requested','confirmed') ORDER BY CASE WHEN t.kind='handoff' THEN 0 ELSE 1 END,t.due_ts IS NULL,t.due_ts,t.created,t.task_id LIMIT ? OFFSET ?").all(Math.max(1,Math.min(500,limit)),Math.max(0,Math.floor(offset))).map(decode);
 }
 export function taskCounts(db, now=Date.now()) {
   const rows=db.db.prepare("SELECT kind,COUNT(*) count FROM lead_tasks WHERE status IN ('open','requested','confirmed') GROUP BY kind").all();

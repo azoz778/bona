@@ -24,10 +24,27 @@ const notifyLabel = s => typeof s==='string'&&Object.hasOwn(NOTIFY_LABELS,s)?NOT
 const dueField = t => t.details?.booking_id
  ? `<p class="muted">Booked on the calendar${t.due_ts ? ` for ${esc(date(t.due_ts))}` : ''}. To change the time, move it in Google Calendar; Bona follows the calendar.</p>`
  : '<label>Date and time (Riyadh, UTC+3; leave blank to keep) <input type="datetime-local" name="due_at"></label>';
-export function taskQueue(tasks=[],{page=0,total=tasks.length,limit=100}={}) {
+/** A kind's normal open state, not worth a word on the Desk; a viewing always shows its own (requested / confirmed). */
+const NORMAL_STATUS = {handoff:'open',followup:'open'};
+/** The dashboard masks numbers everywhere but a lead's own page: the last 4 digits only, or nothing. */
+const last4 = p => { const d=String(p ?? '').replace(/\D/g,''); return d.length>=4?`••${d.slice(-4)}`:''; };
+/**
+ * The Desk's "Handoffs & next actions" (2026-12-13 spec §1.6): each row is the lead's name (or "No name") and the last
+ * 4 digits of its number, linked to the lead page; then the kind; the status only when it is not the kind's normal
+ * open state; the time only when set; "External sourcing needed"; and the Telegram state only while the
+ * `telegram_handoff` switch is on (`telegramOn`, a real true).
+ */
+export function taskQueue(tasks=[],{page=0,total=tasks.length,limit=100,telegramOn=false}={}) {
  if(!total)return '<p class="muted">No open handoffs, follow-ups or viewing requests.</p>';
  const pager=`<p>${esc(total)} open tasks · page ${page+1}${page>0?` · <a href="/dashboard?tasks_page=${page-1}#task-queue">Previous</a>`:''}${(page+1)*limit<total?` · <a href="/dashboard?tasks_page=${page+1}#task-queue">Next</a>`:''}</p>`;
- return `<div class="card" id="task-queue" style="padding:20px">${pager}<ul>${tasks.map(t=>`<li><a href="/dashboard/leads/${encodeURIComponent(t.lead_id)}">${esc(t.lead_id)}</a> · ${esc(kindLabel(t.kind))} · ${esc(t.status)} · ${esc(date(t.due_ts))}${t.details.no_match?' · External sourcing needed':''} · Telegram: ${esc(telegramLabel(t.telegram_status))}</li>`).join('')}</ul></div>`;
+ const row=t=>{
+  const phone=last4(t.lead_phone);
+  const status=NORMAL_STATUS[t.kind]===t.status?'':` · ${esc(t.status)}`;
+  const due=t.due_ts?` · ${esc(date(t.due_ts))}`:'';
+  const telegram=telegramOn===true?` · Telegram: ${esc(telegramLabel(t.telegram_status))}`:'';
+  return `<li><a href="/dashboard/leads/${encodeURIComponent(t.lead_id)}"><bdi dir="auto">${esc(t.lead_name ?? 'No name')}</bdi>${phone?` ${esc(phone)}`:''}</a> · ${esc(kindLabel(t.kind))}${status}${due}${t.details?.no_match?' · External sourcing needed':''}${telegram}</li>`;
+ };
+ return `<div class="card" id="task-queue" style="padding:20px">${pager}<ul>${tasks.map(row).join('')}</ul></div>`;
 }
 export function leadTasksPanel(leadId,tasks=[],owner=false,notifications=[]) {
  const action='/v1/admin/leads/'+encodeURIComponent(leadId)+'/task';

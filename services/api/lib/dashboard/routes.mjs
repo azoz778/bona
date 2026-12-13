@@ -37,10 +37,12 @@ import { STAGES, tokenHash } from '../db.mjs';
 import { createLimiter } from '../ratelimit.mjs';
 import { enqueueStage } from '../fanout.mjs';
 import { createStats, dayKey } from './stats.mjs';
-import { createAuth, parseCookies, CODE_TTL_MS } from './auth.mjs';
+import { createAuth, parseCookies, ipBucket, CODE_TTL_MS } from './auth.mjs';
+import { createPasskeys, labelFromUa, pkCookieValue, clearedPkCookie, PK_COOKIE_NAME, CHALLENGE_TTL_MS } from './passkeys.mjs';
+import { verifyRegistration, verifyAssertion, WebAuthnError, ALG_ES256, ALG_RS256 } from './webauthn.mjs';
 import { createTiktokAccounts, AccountsError } from '../tiktok-accounts.mjs';
 import { tiktokAccountsPage, tiktokContinuePage, validateTiktokDraft } from './render-tiktok.mjs';
-import { teamPage, controlWarnings, stopAllPage } from './render-team.mjs';
+import { teamPage, controlWarnings, stopAllPage, confirmSwitchPage, SWITCH_ROWS, BIG_SWITCHES } from './render-team.mjs';
 import { inboxPage, unsurePage, threadPage, INBOX_OK } from './render-inbox.mjs';
 import { ASSETS } from './assets.mjs';
 import { TeamError, isExcludedLead, STOP_ALL_KEYS } from '../team.mjs';
@@ -54,7 +56,7 @@ import { fundsOutSince, fundsAlertedAt } from '../dana-funds.mjs';
 import {
   knownError,
   loginPage, logoutPage, overviewPage, leadsPage, leadDetailPage, listingsPage, spendPage, integrationsPage, messagePage,
-  maskPhone,
+  maskPhone, linkPage, linkApprovePage, linkDonePage, linkMismatchPage, linkGonePage, linkLimitedPage,
 } from './render.mjs';
 
 /** Set on every dashboard and admin response, HTML or JSON, success or failure. */
@@ -206,6 +208,38 @@ export const loginNext = (value) => (typeof value === 'string' && LOGIN_NEXT_RE.
  */
 export const NEXT_COOKIE_NAME = 'bona_dash_next';
 
+/**
+ * Where the WhatsApp code message's sign-in link points (2026-12-13 spec §2.1): this API's public
+ * address, https only — a link on anything else is not sent at all (auth.mjs then writes the old
+ * one-line message). Under /dashboard/login/ so the try nonce and return-to cookies ride along.
+ */
+export function linkBaseFor(publicApi) {
+  if (typeof publicApi !== 'string' || !publicApi) return null;
+  try {
+    const u = new URL(publicApi);
+    return u.protocol === 'https:' && u.hostname ? `${u.origin}/dashboard/login/link/` : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The sign-in link's address (2026-12-13 spec §2): its token, and `/approve` for the number pick.
+ * Any token shape is taken here and checked by auth.mjs, so a bad one gets the same "no longer
+ * works" page as an expired one, never a 404 that would tell them apart.
+ */
+const LINK_PATH = /^\/dashboard\/login\/link\/([^/]+)(\/approve)?$/;
+/** What a log line says for any address under the link: the token is never written to a log. */
+const LINK_LOG_PATH = '/dashboard/login/link/:token';
+const loggedPath = (p) => (typeof p === 'string' && p.startsWith('/dashboard/login/link/') ? LINK_LOG_PATH : p);
+/**
+ * The link pages' own referrer rule. Their address holds the token, so no request they make may
+ * carry it: `strict-origin` sends our origin and never a path. Not `no-referrer`: that makes
+ * Chrome send `Origin: null` on the page's own form POST, which `sameOrigin` refuses (see
+ * SECURITY_HEADERS). Responses stay `no-store` like every dashboard answer.
+ */
+const LINK_HEADERS = { 'Referrer-Policy': 'strict-origin' };
+
 /** Does this request belong to the dashboard? Used by the server before anything else runs. */
 const ownsDashboardPath = (p) => p === '/dashboard' || p.startsWith('/dashboard/') || p === '/v1/admin' || p.startsWith('/v1/admin/');
 
@@ -321,7 +355,7 @@ export function createDashboardRoutes({
   team = null, audit = null, sendCode = null,
   inbox = null, sender = null, backfill = null, alerts = null, ownerTest = null,
   onSettingChanged = () => {}, hooks = {}, ops = () => ({}),
-  auth = null, stats = null, tiktokAccounts = null, log = () => {}, now = () => Date.now(),
+  auth = null, stats = null, tiktokAccounts = null, passkeys = null, log = () => {}, now = () => Date.now(),
 } = {}) {
   const statistics = stats ?? createStats({ db, now });
   const accounts = tiktokAccounts ?? createTiktokAccounts({ cfg, now });
@@ -329,13 +363,34 @@ export function createDashboardRoutes({
   // seeds the owner) before this runs, so a missing one is a wiring bug: say so at start-up
   // rather than serve a dashboard that can only ever refuse.
   if (!team) throw new TypeError('createDashboardRoutes needs the team store');
-  const authenticator = auth ?? createAuth({ db, team, audit, cfg, sendCode, now, log });
+  const authenticator = auth ?? createAuth({ db, team, audit, cfg: { ...cfg, linkBase: cfg.linkBase ?? linkBaseFor(cfg.publicApi) }, sendCode, now, log });
+  // Made on first use, once (it holds the live WebAuthn challenges): a bare test build without a database never needs it.
+  let madePasskeys = passkeys ?? null;
+  const passkeyStore = () => (madePasskeys ??= createPasskeys({ db, team, now }));
+  /**
+   * The WebAuthn relying party (2026-12-13 spec §3): this API's public address. Its origin is what every clientDataJSON
+   * must name, its host the rpId. Without one (a bare test build) every passkey answer is the generic refusal.
+   */
+  const webauthnSite = (() => {
+    try {
+      const u = new URL(cfg.publicApi);
+      return u.hostname ? { origin: u.origin, rpId: u.hostname } : null;
+    } catch {
+      return null;
+    }
+  })();
   const maxBodyBytes = Number(cfg.maxBodyBytes ?? 16 * 1024);
   const limiters = {
     // The login is the one surface a stranger reaches, so guessing is capped separately
     // from the code sender (which `createAuth` limits by itself).
     verify: createLimiter({ capacity: 20, perMs: 60_000, now }),
     page: createLimiter({ capacity: 240, perMs: 60_000, now }),
+    // The sign-in link (2026-12-13 spec §2.5): its page, its form and the number pick share one
+    // bucket per address; the wait is polled every 2 s by one tab for the code's ten minutes (300).
+    link: createLimiter({ capacity: 20, perMs: 10 * 60_000, now }),
+    wait: createLimiter({ capacity: 400, perMs: 10 * 60_000, now }),
+    // Passkey sign-in (spec §3.3): its options and its verify, 20 each per address in 10 minutes.
+    passkey: createLimiter({ capacity: 20, perMs: 10 * 60_000, now }),
   };
 
   /* -------------------- seams for the modules other tasks build -------------------- */
@@ -608,11 +663,16 @@ export function createDashboardRoutes({
 
   /* -------------------- login -------------------- */
 
+  const uaOf = (req) => String(req.headers['user-agent'] ?? '').slice(0, 300) || null;
+
   function loginView(req, url) {
     const step = url.searchParams.get('step') === 'code' ? 'code' : 'request';
     const error = url.searchParams.get('error');
     const sent = url.searchParams.get('sent') === '1';
-    return loginPage({ step, error: knownError(error), sent, next: loginNext(url.searchParams.get('next')) });
+    // The number a phone approving by the link must pick, while this browser's challenge is live
+    // (a decoy has one too: the page reads the same for anyone).
+    const match = step === 'code' ? authenticator.matchNumber(authenticator.readTryCookie(req)) : null;
+    return loginPage({ step, error: knownError(error), sent, next: loginNext(url.searchParams.get('next')), match });
   }
 
   async function loginCode({ req, res, ip }) {
@@ -662,8 +722,7 @@ export function createDashboardRoutes({
     const dropNext = () => { if (!dropped) { dropped = true; clearNextCookie(req, res); } };
     if (given && !next) dropNext();
 
-    const ua = String(req.headers['user-agent'] ?? '').slice(0, 300) || null;
-    const out = authenticator.verify(parsed.fields.code, ua, { nonce: authenticator.readTryCookie(req) });
+    const out = authenticator.verify(parsed.fields.code, uaOf(req), { nonce: authenticator.readTryCookie(req) });
     if (!out.ok) {
       // A burnt or spent code is finished; take its nonce with it rather than leaving a
       // cookie that can only ever produce the same refusal.
@@ -677,6 +736,176 @@ export function createDashboardRoutes({
     dropNext();
     authenticator.setCookie(res, out.token);
     return redirect(res, next ?? '/dashboard');
+  }
+
+  /* -------------------- the tap-to-sign-in link (2026-12-13 spec §2) -------------------- */
+
+  /**
+   * `/dashboard/login/link/<token>` and its `/approve`. A GET or HEAD only reads: the live link's
+   * page is one "Sign in" button posting back here, so a link preview or a scanner changes
+   * nothing. A POST, behind our origin and the write marker like every write, either signs in the
+   * browser that asked for the code (its try nonce) or, anywhere else, offers the number pick; the
+   * pick approves the waiting browser or burns the challenge. The token goes only to auth.mjs:
+   * never into a log line (LINK_LOG_PATH), a redirect, a cookie or a page other than the form
+   * posting back to this same address.
+   */
+  async function linkRoute({ req, res, ip, token, approve }) {
+    const read = req.method === 'GET' || req.method === 'HEAD';
+    if (req.method !== 'POST' && (approve || !read)) return sendJson(res, 405, { error: 'method_not_allowed' }, LINK_HEADERS);
+    const logPath = approve ? `${LINK_LOG_PATH}/approve` : LINK_LOG_PATH;
+    const forbidden = () => redirect(res, '/dashboard/login?error=forbidden', 303, LINK_HEADERS);
+    if (!read && !sameOrigin(req)) {
+      log({ level: 'warn', evt: 'dash.origin_rejected', path: logPath, ip });
+      return forbidden();
+    }
+    if (!limiters.link.take(`dashlink:${ipBucket(ip)}`).ok) {
+      return sendHtml(res, 429, linkLimitedPage(), { ...LINK_HEADERS, 'Retry-After': '60' });
+    }
+    // Only a live link's token is ever written back, and only as the form's own address.
+    const self = `/dashboard/login/link/${token}`;
+    if (read) return sendHtml(res, 200, authenticator.linkState(token) === 'live' ? linkPage({ action: self }) : linkGonePage(), LINK_HEADERS);
+
+    const parsed = await fieldsOf(req);
+    if (!parsed.ok) return refuseBody(req, res, parsed);
+    if (!hasMarker(req, parsed.fields)) {
+      log({ level: 'warn', evt: 'dash.marker_missing', path: logPath, ip });
+      return forbidden();
+    }
+    if (approve) {
+      const out = authenticator.linkApprove(token, parsed.fields.pick);
+      const page = out.ok ? linkDonePage() : out.error === 'mismatch' ? linkMismatchPage() : linkGonePage();
+      return sendHtml(res, 200, page, LINK_HEADERS);
+    }
+    const out = authenticator.linkSignIn(token, { nonce: authenticator.readTryCookie(req), ua: uaOf(req) });
+    if (out.ok) {
+      // The browser that asked: in at once, to where its login was going (the return-to cookie the
+      // code step set; this form carries no field), its try nonce and return-to spent with the code.
+      const next = nextCookie(req);
+      authenticator.clearTryCookie(res);
+      clearNextCookie(req, res);
+      authenticator.setCookie(res, out.token);
+      return redirect(res, next ?? '/dashboard', 303, LINK_HEADERS);
+    }
+    if (out.error === 'other_browser') {
+      return sendHtml(res, 200, linkApprovePage({ action: `${self}/approve`, choices: out.choices }), LINK_HEADERS);
+    }
+    return sendHtml(res, 200, linkGonePage(), LINK_HEADERS);
+  }
+
+  /**
+   * `POST /dashboard/login/wait`: the asking browser's question "has my phone approved?", by its
+   * try nonce and nothing else. login.js asks it as JSON every 2 s; the code page's "I approved it"
+   * button asks it once as a form. A decoy is 'waiting' until it expires, like a real one nobody
+   * approved. Approved → the session cookie here, the try nonce and return-to cleared.
+   */
+  async function loginWait({ req, res, ip }) {
+    const form = isForm(req.headers['content-type']);
+    const carried = nextCookie(req);
+    const toCode = (error) => toLogin(res, withNext(`?step=code&error=${error}`, carried), 303);
+    if (!sameOrigin(req)) {
+      log({ level: 'warn', evt: 'dash.origin_rejected', path: '/dashboard/login/wait', ip });
+      return form ? toCode('forbidden') : sendJson(res, 403, { error: 'forbidden' });
+    }
+    if (!limiters.wait.take(`dashwait:${ipBucket(ip)}`).ok) {
+      return form ? toCode('rate_limited') : sendJson(res, 429, { error: 'rate_limited' }, { 'Retry-After': '30' });
+    }
+    const parsed = await fieldsOf(req);
+    if (!parsed.ok) return refuseBody(req, res, parsed);
+    if (!hasMarker(req, parsed.fields)) return parsed.form ? toCode('forbidden') : sendJson(res, 403, { error: 'forbidden' });
+    // Already signed in (the link tapped in another tab of this browser, say): the old code tab goes to the Desk. No new
+    // session, and the challenge is neither collected nor burnt.
+    if (currentUser(req)) return parsed.form ? redirect(res, '/dashboard') : sendJson(res, 200, { state: 'in', next: '/dashboard' });
+    const out = authenticator.collect(authenticator.readTryCookie(req), uaOf(req));
+    if (out.state === 'in') {
+      authenticator.clearTryCookie(res);
+      clearNextCookie(req, res);
+      authenticator.setCookie(res, out.token);
+      const next = carried ?? '/dashboard';
+      return parsed.form ? redirect(res, next) : sendJson(res, 200, { state: 'in', next });
+    }
+    if (parsed.form) return toCode(out.state === 'waiting' ? 'not_yet' : 'expired');
+    return sendJson(res, 200, { state: out.state === 'waiting' ? 'waiting' : 'expired' });
+  }
+
+  /* -------------------- passkeys (2026-12-13 spec §3) -------------------- */
+
+  /** Every passkey refusal, whatever went wrong: one answer, so no failure tells one case from another. */
+  const PASSKEY_FAILED = { error: 'passkey_failed' };
+  const readPkCookie = (req) => cookiesOf(req)[PK_COOKIE_NAME] ?? null;
+  /** A refusal, logged by its step and a fixed reason (a WebAuthnError code or the route's own word), never an input. */
+  const passkeyFailed = (res, step, reason) => {
+    log({ level: 'warn', evt: 'dash.passkey_failed', step, reason });
+    return sendJson(res, 400, PASSKEY_FAILED);
+  };
+
+  /**
+   * `POST /dashboard/login/passkey/options` and `/verify` (spec §3.3), signed out. Our origin, the `X-Bona-Dash`
+   * header (no form can set it: a field is not enough here) and a JSON body, 20 a 10 minutes per address for each.
+   *
+   * Options: a `get` challenge bound to a fresh `bona_dash_pk` cookie, `userVerification: 'required'` and an empty
+   * `allowCredentials` (the device offers its own passkeys for this site: no list of anyone's credentials is ever sent).
+   *
+   * Verify: the challenge behind the cookie is spent first, whatever follows (and the cookie cleared). Then the
+   * credential by its id, its member (active), and webauthn.mjs `verifyAssertion` with the user handle required (an
+   * empty allowCredentials is the discoverable flow, where WebAuthn §7.2 step 6 says the handle MUST be present). The
+   * new counter and the session (auth.mjs `sessionFor`: thirty days, touchLogin, audit `login` via passkey) are one
+   * transaction. A counter that went back is a possible clone: refused and logged as `dash.passkey_counter`. Every
+   * failure is the same 400; the log line names the step and a fixed reason only.
+   */
+  async function passkeyLogin({ req, res, ip, step }) {
+    const path = `/dashboard/login/passkey/${step}`;
+    if (!sameOrigin(req)) {
+      log({ level: 'warn', evt: 'dash.origin_rejected', path, ip });
+      return sendJson(res, 403, { error: 'forbidden' });
+    }
+    if (!hasMarker(req, null)) {
+      log({ level: 'warn', evt: 'dash.marker_missing', path, ip });
+      return sendJson(res, 403, { error: 'forbidden' });
+    }
+    if (!limiters.passkey.take(`dashpk:${step}:${ipBucket(ip)}`).ok) return sendJson(res, 429, { error: 'rate_limited' }, { 'Retry-After': '60' });
+    if (!isJson(req.headers['content-type'])) return sendJson(res, 415, { error: 'unsupported_media_type' });
+    const parsed = await fieldsOf(req);
+    if (!parsed.ok) return refuseBody(req, res, parsed);
+
+    if (step === 'options') {
+      if (!webauthnSite) return passkeyFailed(res, 'signin', 'no_site');
+      const { nonce, challenge } = passkeyStore().newChallenge('get');
+      addSetCookie(res, pkCookieValue(nonce));
+      return sendJson(res, 200, { publicKey: { challenge, rpId: webauthnSite.rpId, userVerification: 'required', allowCredentials: [], timeout: CHALLENGE_TTL_MS } });
+    }
+
+    const f = parsed.fields;
+    const ch = passkeyStore().takeChallenge(readPkCookie(req), 'get');
+    addSetCookie(res, clearedPkCookie());
+    if (!ch || !webauthnSite) return passkeyFailed(res, 'signin', 'challenge');
+    const key = passkeyStore().find(f.credId);
+    if (!key) return passkeyFailed(res, 'signin', 'unknown');
+    const user = team.getUser(key.user_id);
+    if (!user || !user.active || !user.webauthn_id) return passkeyFailed(res, 'signin', 'user');
+    let signCount;
+    try {
+      ({ signCount } = verifyAssertion({
+        clientDataJSON: f.clientDataJSON, authenticatorData: f.authenticatorData, signature: f.signature, userHandle: f.userHandle ?? null,
+        expectedChallenge: ch.challenge, origin: webauthnSite.origin, rpId: webauthnSite.rpId,
+        publicKey: key.public_key, alg: key.alg, storedCount: key.sign_count, expectedUserHandle: user.webauthn_id, requireUserHandle: true,
+      }));
+    } catch (err) {
+      const reason = err instanceof WebAuthnError ? err.code : 'error';
+      if (reason === 'counter') log({ level: 'warn', evt: 'dash.passkey_counter', role: user.role });
+      return passkeyFailed(res, 'signin', reason);
+    }
+    const out = db.transaction(() => {
+      if (!passkeyStore().touch(key.cred_id, signCount, { from: key.sign_count })) return { ok: false, error: 'moved' };
+      return authenticator.sessionFor(user.user_id, uaOf(req), 'passkey');
+    });
+    if (!out.ok) return passkeyFailed(res, 'signin', out.error);
+    // In, to where the login was going: the login page's hidden return-to (login.js sends it; a signed-out deep link sets
+    // no cookie), else the cookie the code step set; only a return-to path counts. Any code step of this browser spent.
+    const next = loginNext(f.next) ?? nextCookie(req) ?? '/dashboard';
+    authenticator.clearTryCookie(res);
+    clearNextCookie(req, res);
+    authenticator.setCookie(res, out.token);
+    return sendJson(res, 200, { ok: true, next });
   }
 
   /**
@@ -821,7 +1050,11 @@ export function createDashboardRoutes({
 
   /* -------------------- HTML pages -------------------- */
 
-  function overview({ res, url, me }) {
+  /** The Desk's "Use Face ID next time" card (spec §3.2): no passkey yet, and no "Not now" from this browser in 30 days. */
+  const PK_LATER_COOKIE = 'bona_pk_later';
+  const pkOfferFor = (req, me) => Boolean(webauthnSite) && cookiesOf(req)[PK_LATER_COOKIE] !== '1' && passkeyStore().count(me.user_id) === 0;
+
+  function overview({ req, res, url, me }) {
     const days = Math.max(1, Math.min(90, Number(url.searchParams.get('days')) || 14));
     // Every section is fetched defensively: one failing aggregate must not take the
     // whole desk page down, and the queue at the top is the part the owner actually
@@ -842,6 +1075,8 @@ export function createDashboardRoutes({
       days,
       tasks: ownerSees(me) ? safe('tasks', () => openTasks(db,{offset:tasksPage*100}), []) : [],
       tasksPage, tasksTotal: ownerSees(me) ? safe('tasksTotal', () => countOpenTasks(db), 0) : 0,
+      // A task's Telegram state shows only while the Telegram hand-off is on (2026-12-13 spec §1.6).
+      telegramOn: safe('telegramOn', () => team.isOn('telegram_handoff') === true, false),
       daily: safe('daily', () => statistics.overviewDaily(days), []),
       sources: safe('sources', () => statistics.sources(), []),
       matchQuality: safe('matchQuality', () => statistics.matchQuality(), []),
@@ -851,7 +1086,25 @@ export function createDashboardRoutes({
       waitingTotal: ownerSees(me) ? safe('waitingTotal', () => db.countWaitingLeads(), null) : (staffWaiting?.length ?? null),
       now: now(),
       me,
+      pkOffer: safe('pkOffer', () => pkOfferFor(req, me), false),
     }));
+  }
+
+  /**
+   * "Not now" on the Desk's Face ID card: a cookie for this browser, 30 days, read only by the Desk (Path=/dashboard).
+   * A write like any other: signed in, our origin, the marker.
+   */
+  async function pkLater({ req, res, ip, me }) {
+    const refuse = () => sendHtml(res, 403, messagePage({ title: 'Not done', message: 'That request did not come from this page. Go back to the dashboard and try again.', me }));
+    if (!sameOrigin(req)) {
+      log({ level: 'warn', evt: 'dash.origin_rejected', path: '/dashboard/pk-later', ip });
+      return refuse();
+    }
+    const parsed = await fieldsOf(req);
+    if (!parsed.ok) return refuseBody(req, res, parsed);
+    if (!hasMarker(req, parsed.fields)) return refuse();
+    addSetCookie(res, `${PK_LATER_COOKIE}=1; HttpOnly; Secure; SameSite=Lax; Path=/dashboard; Max-Age=${30 * 86_400}`);
+    return redirect(res, '/dashboard');
   }
 
   /** Cards per column. The counts beside them are a COUNT(*), never this slice. */
@@ -923,11 +1176,18 @@ export function createDashboardRoutes({
     }));
   }
 
-  async function integrations({ res, me }) {
+  async function integrations({ res, url, me }) {
     let retell = 'unknown';
     try { retell = probeRetell ? await probeRetell() : (cfg.retellApiKey ? 'unknown' : 'error'); } catch { retell = 'error'; }
     let dbOk = false;
     try { dbOk = db.ping(); } catch { dbOk = false; }
+    // Read like the Desk's sections: a failing read is logged and the page opens without the list.
+    let passkeys = [];
+    try {
+      passkeys = passkeyStore().list(me.user_id);
+    } catch (err) {
+      log({ level: 'warn', evt: 'dash.section_failed', section: 'passkeys', error: String(err?.message ?? err).slice(0, 200) });
+    }
     return sendHtml(res, 200, integrationsPage({
       keys: keyPresence(),
       fanout: fanoutView(),
@@ -936,6 +1196,10 @@ export function createDashboardRoutes({
       lastAccepted: lastAccepted(),
       db: { ok: dbOk, file: db.file ?? null },
       me,
+      // The member's own passkeys, never anyone else's (spec §3.4): staff manage theirs here.
+      passkeys,
+      ok: url.searchParams.get('ok'),
+      error: url.searchParams.get('error'),
     }));
   }
 
@@ -948,16 +1212,24 @@ export function createDashboardRoutes({
     return out !== null && typeof out === 'object' ? out : {};
   }
 
-  function teamView({ res, url, me }) {
+  /**
+   * The Team page (owner only), one of its four tabs (2026-12-13 spec §1.1): /dashboard/team draws Switches, so old links
+   * and the funds-alert redirect keep working. Every tab gets the same data: the warnings count rides on the strip.
+   */
+  function teamView({ res, url, me, tab = 'switches' }) {
     if (me.role !== 'owner') return sendHtml(res, 403, messagePage({ title: 'Owners only', message: 'Only an owner can open the Team page.', me }));
     // The Telegram hand-off is set up only when the running one (index.mjs `handoffTelegram`, lib/telegram-handoff.mjs)
     // is both enabled (its env flag) and configured (the chat id and a well-formed token): a set flag with a bad token
     // sends nothing, so it reads as not set up.
     const telegramReady = Boolean(app?.handoffTelegram?.enabled && app?.handoffTelegram?.configured);
+    const users = team.listUsers();
     return sendHtml(res, 200, teamPage({
       me,
-      users: team.listUsers(),
+      tab,
+      users,
       never: team.listNever(),
+      // Each member's passkeys, for the People tab only (spec §3.4).
+      passkeys: tab === 'people' ? Object.fromEntries(users.map((u) => [u.user_id, passkeyStore().list(u.user_id)])) : {},
       sendingEnabled: team.sendingEnabled(),
       repliesEnabled: team.repliesEnabled(),
       danaEnabled: team.danaEnabled(),
@@ -967,10 +1239,9 @@ export function createDashboardRoutes({
       // Bona Reach (old TK leads, lib/reach/): its switch, and whether the system paused it.
       reachEnabled: team.reachEnabled(),
       reachPaused: team.reachPausedBySystem(),
-      // The stamp the Reach form carries back ('' when unreadable: the post is then refused as stale).
-      reachSeen: (() => { try { return team.reachStamp(); } catch { return ''; } })(),
-      // Since when Retell has refused Dana for lack of credit (2026-10-05 R2): the red banner.
-      fundsOut: fundsOutSince(team),
+      // Since when Retell has refused Dana for lack of credit (2026-10-05 R2): the red banner, drawn only while some chat
+      // still goes to the Retell agent (2026-12-13 spec §1.5); /health keeps saying fundsOut either way.
+      fundsOut: retellInUse() ? fundsOutSince(team) : null,
       // Since when the AI service has not answered (the `brain_out` marker): its own banner.
       brainOut: team.brainOutSince(),
       // The go-live switches (DESIGN §5.1), each read fail-closed: only an exact '1' is on.
@@ -995,6 +1266,24 @@ export function createDashboardRoutes({
       ok: url.searchParams.get('ok'),
       error: url.searchParams.get('error'),
     }));
+  }
+
+  /**
+   * Does any chat still go to the Retell agent (2026-12-13 spec §1.5)? WhatsApp: chats outside auto mode use it while
+   * `dana_brain` is not '1' and the assistant answers someone (on, or a chat under test; lib/dana-wa.mjs useBrain).
+   * Website: the chat runs on Retell while it is on and BONA_WEB_CHAT_BRAIN is not set. The Retell funds box is drawn
+   * only then (Team page, owners' inbox list). Fails open (true) on a read error, so a real outage is never hidden.
+   */
+  function retellInUse() {
+    try {
+      // A chat under test is answered only while Stop everything has not turned the assistant off (dana-wa.mjs).
+      const whatsapp = team.getSetting('dana_brain') !== '1'
+        && (team.danaEnabled() === true || (!danaStoppedByStopAll() && (inbox ? inbox.countDanaTests() : 0) > 0));
+      const website = team.isOn('web_chat_enabled') === true && cfg.webChatBrain !== true;
+      return whatsapp || website;
+    } catch {
+      return true;
+    }
   }
 
   /** What the AI has spent (the brain's restart-safe counters, USD), or null for a part that cannot be read. */
@@ -1196,15 +1485,20 @@ export function createDashboardRoutes({
 
   // The audit log records WHO acted and on WHICH id — never a phone number, a name or a
   // note: those live in `users` / `never_list`, and the log is not a second copy of them.
-  const teamBack = (query) => `/dashboard/team?${query}`;
-  function teamWrite({ res, form }, fn, okKey) {
+  //
+  // A form write goes back to its own tab of the Team page (2026-12-13 spec §1.1): the tab is fixed here by the action
+  // (people for members and the never list, switches for a switch and Stop everything, money for a limit), never read
+  // from the form.
+  const TEAM_BACK_TABS = new Set(['people', 'switches', 'money']);
+  const teamBack = (tab, query) => `/dashboard/team/${TEAM_BACK_TABS.has(tab) ? tab : 'switches'}?${query}`;
+  function teamWrite({ res, form }, fn, okKey, tab = 'people') {
     try {
       fn();
-      return answer(res, { form, back: teamBack(`ok=${okKey}`), status: 200, payload: { ok: true } });
+      return answer(res, { form, back: teamBack(tab, `ok=${okKey}`), status: 200, payload: { ok: true } });
     } catch (err) {
       if (!(err instanceof TeamError)) throw err;
       return answer(res, {
-        form, back: teamBack(`error=${encodeURIComponent(err.code)}`),
+        form, back: teamBack(tab, `error=${encodeURIComponent(err.code)}`),
         status: err.code === 'not_found' || err.code === 'never_not_found' ? 404 : 400, payload: { error: err.code },
       });
     }
@@ -1349,7 +1643,7 @@ export function createDashboardRoutes({
       }
       audit?.record({ userId: me.user_id, action: 'setting', target: key, meta: { value } });
       if (after !== before) changed = [key, after];
-    }, 'setting');
+    }, 'setting', 'switches');
     // Once per real change, after the row is saved and its audit recorded: a repeat of the
     // same value, or a refused one, tells nobody. (The audit is best-effort here as for every
     // audited action: lib/audit.mjs logs a failed insert as `audit.failed` and never undoes
@@ -1385,7 +1679,32 @@ export function createDashboardRoutes({
       if (fields[key] !== '' && (!/^(?:0|[1-9]\d{0,5})$/.test(value) || Number(value) > ceiling)) throw new TeamError('bad_limit');
       team.setSetting(key, value, { by: me.user_id });
       audit?.record({ userId: me.user_id, action: 'limit', target: key, meta: { value } });
-    }, 'limit');
+    }, 'limit', 'money');
+  }
+
+  /**
+   * The confirm page of a big switch (2026-12-13 spec §1.3): owner only, like the Team page, and it only reads. `key` must
+   * be one of BIG_SWITCHES and `to` exactly '0' or '1'; anything else is a 400. Each switch is read the way the Team
+   * page reads it; Bona Reach's form carries the stamp drawn now ('' when unreadable: the post is then refused as stale).
+   * As on the Switches tab: the AI assistant's page counts the chats under test (they keep their answers while it is off
+   * by hand), and Bona Reach's says whether the system paused it.
+   */
+  const BIG_STATE = {
+    sending_enabled: () => team.sendingEnabled(), dana_enabled: () => team.danaEnabled(),
+    reach_enabled: () => team.reachEnabled(), web_chat_enabled: () => team.isOn('web_chat_enabled'),
+  };
+  function confirmView({ res, url, me }) {
+    if (me.role !== 'owner') return sendHtml(res, 403, messagePage({ title: 'Owners only', message: 'Only an owner can change a switch.', me }));
+    const key = url.searchParams.get('key');
+    const to = url.searchParams.get('to');
+    if (!BIG_SWITCHES.includes(key) || !Object.hasOwn(BIG_STATE, key) || (to !== '0' && to !== '1')) {
+      return sendHtml(res, 400, messagePage({ title: 'Not a switch', message: 'That switch cannot be changed from here. Go back to the Team page.', me }));
+    }
+    const def = SWITCH_ROWS.find((r) => r.key === key);
+    const reachSeen = key === 'reach_enabled' ? (() => { try { return team.reachStamp(); } catch { return ''; } })() : '';
+    const tests = key === 'dana_enabled' && inbox ? inbox.countDanaTests() : 0;
+    const reachPaused = key === 'reach_enabled' && team.reachPausedBySystem() === true;
+    return sendHtml(res, 200, confirmSwitchPage({ me, def, to, isOn: BIG_STATE[key]() === true, reachSeen, tests, reachPaused }));
   }
 
   /** Stop everything turned the assistant off (lib/dana-wa.mjs then answers no chat, a test chat included). */
@@ -1417,7 +1736,7 @@ export function createDashboardRoutes({
       if (asText(fields.confirm) !== 'stop') throw new TeamError('stop_not_confirmed');
       off = team.stopAll({ by: me.user_id });
       audit?.record({ userId: me.user_id, action: 'stop_all', target: 'switches', meta: { off } });
-    }, 'stopped');
+    }, 'stopped', 'switches');
     for (const key of off) callHook('onSettingChanged', key, onSettingChanged, undefined, [key, '0']);
     return answered;
   }
@@ -1766,7 +2085,8 @@ export function createDashboardRoutes({
       error,
       now: now(),
       pulseToken: listToken(rows),
-      fundsOut: owner ? fundsOutSince(team) : null,
+      // The Retell funds box, owners only, and only while some chat still goes to Retell (2026-12-13 spec §1.5).
+      fundsOut: owner && retellInUse() ? fundsOutSince(team) : null,
     }));
   }
 
@@ -2058,10 +2378,78 @@ export function createDashboardRoutes({
     return sendJson(res, 200, { ok: true });
   }
 
+  /**
+   * A member's own passkeys (spec §3.2, §3.4), behind handleAdmin's gates (signed in, our origin, the marker, the member
+   * read again after the body):
+   * - `/v1/admin/passkeys/options`: creation options for the signed-in member (their WebAuthn user handle, never the
+   *   phone or the user id; ES256 or RS256; a discoverable credential with user verification; no attestation; their
+   *   own passkeys excluded) and a `create` challenge bound to them and to a fresh `bona_dash_pk` cookie.
+   * - `/v1/admin/passkeys` (JSON): the browser's credential. The challenge is spent first (the cookie cleared) and must
+   *   be this member's; webauthn.mjs `verifyRegistration` with our origin and rpId; then the store (one row per
+   *   credential, ten a person). Audited `passkey_add` with the device label only. Any failure: the one 400.
+   * - `/v1/admin/passkeys/remove` (form or JSON, `cred`): an owner removes anyone's, anyone else only their own (any
+   *   other is refused like one that is not there: 403). The credential id rides in the body, not the address, so no
+   *   log line that names a path ever holds one. A form goes back to the People tab only for an owner who came from
+   *   it (`from=people`), else to Setup. Audited `passkey_remove` with whose it was.
+   */
+  function passkeyWrite({ req, res, fields, form, me }, p) {
+    if (p === '/v1/admin/passkeys/remove') {
+      const owner = me.role === 'owner';
+      const back = owner && fields.from === 'people' ? '/dashboard/team/people' : '/dashboard/integrations';
+      const removed = passkeyStore().remove(asText(fields.cred), { userId: owner ? null : me.user_id });
+      if (!removed) {
+        return answer(res, {
+          form, back: `${back}?error=passkey_not_found`,
+          status: owner ? 404 : 403, payload: { error: owner ? 'passkey_not_found' : 'forbidden' },
+        });
+      }
+      audit?.record({ userId: me.user_id, action: 'passkey_remove', target: removed.user_id });
+      return answer(res, { form, back: `${back}?ok=passkey_removed`, status: 200, payload: { ok: true } });
+    }
+    if (p === '/v1/admin/passkeys/options') {
+      const handle = webauthnSite ? passkeyStore().webauthnId(me.user_id) : null;
+      if (!handle) return passkeyFailed(res, 'add', 'no_site');
+      const { nonce, challenge } = passkeyStore().newChallenge('create', { userId: me.user_id });
+      addSetCookie(res, pkCookieValue(nonce));
+      const name = typeof me.name === 'string' && me.name ? me.name : 'Bona';
+      return sendJson(res, 200, { publicKey: {
+        challenge,
+        rp: { id: webauthnSite.rpId, name: 'Bona' },
+        user: { id: handle, name, displayName: name },
+        pubKeyCredParams: [{ type: 'public-key', alg: ALG_ES256 }, { type: 'public-key', alg: ALG_RS256 }],
+        authenticatorSelection: { residentKey: 'required', requireResidentKey: true, userVerification: 'required' },
+        attestation: 'none',
+        excludeCredentials: passkeyStore().list(me.user_id).map((k) => ({ type: 'public-key', id: k.cred_id })),
+        timeout: CHALLENGE_TTL_MS,
+      } });
+    }
+    const ch = passkeyStore().takeChallenge(readPkCookie(req), 'create');
+    addSetCookie(res, clearedPkCookie());
+    if (form) return passkeyFailed(res, 'add', 'form');
+    if (!ch || ch.userId !== me.user_id || !webauthnSite) return passkeyFailed(res, 'add', 'challenge');
+    let reg;
+    try {
+      reg = verifyRegistration({
+        clientDataJSON: fields.clientDataJSON, attestationObject: fields.attestationObject,
+        expectedChallenge: ch.challenge, origin: webauthnSite.origin, rpId: webauthnSite.rpId,
+      });
+    } catch (err) {
+      return passkeyFailed(res, 'add', err instanceof WebAuthnError ? err.code : 'error');
+    }
+    const label = labelFromUa(req.headers['user-agent']);
+    const out = passkeyStore().add({ userId: me.user_id, credId: reg.credId, publicKey: reg.publicKey, alg: reg.alg, signCount: reg.signCount, label });
+    if (!out.ok) return passkeyFailed(res, 'add', out.error);
+    audit?.record({ userId: me.user_id, action: 'passkey_add', target: me.user_id, meta: { label } });
+    log({ evt: 'dash.passkey_added', role: me.role });
+    return sendJson(res, 200, { ok: true });
+  }
+
   /* -------------------- dispatch -------------------- */
 
   const LEAD_PATH = /^\/dashboard\/leads\/([A-Za-z0-9_-]{1,64})$/;
   const INBOX_PATH = /^\/dashboard\/inbox\/([A-Za-z0-9_-]{1,64})$/;
+  /** The Team page and its four tabs (2026-12-13 spec §1.1); /dashboard/team alone is the Switches tab. */
+  const TEAM_TAB_PATH = /^\/dashboard\/team(?:\/(people|switches|money|stats))?$/;
   const ADMIN_LEAD = /^\/v1\/admin\/leads\/([A-Za-z0-9_-]{1,64})(?:\/(stage|note|task))?$/;
   const ADMIN_TEAM = /^\/v1\/admin\/team\/([A-Za-z0-9_-]{1,64})\/(deactivate|reactivate|role)$/;
   const ADMIN_INBOX = /^\/v1\/admin\/inbox\/([A-Za-z0-9_-]{1,64})\/(reply|handler|move|out|dana|answer_again)$/;
@@ -2072,6 +2460,8 @@ export function createDashboardRoutes({
   const OWNER_WRITES = new Set(['/v1/admin/team', '/v1/admin/never', '/v1/admin/never/remove', '/v1/admin/settings', '/v1/admin/stop-all', '/v1/admin/limits', '/v1/admin/inbox/add']);
   /** A member's own device's alerts (P3-5): anyone on the team, their own subscriptions only. */
   const PUSH_WRITES = new Set(['/v1/admin/push/subscribe', '/v1/admin/push/unsubscribe']);
+  /** Passkeys (spec §3.2, §3.4): anyone on the team adds their own; removing another's is the owner's (passkeyWrite). */
+  const PASSKEY_WRITES = new Set(['/v1/admin/passkeys/options', '/v1/admin/passkeys', '/v1/admin/passkeys/remove']);
 
   const owns = ownsDashboardPath;
 
@@ -2098,6 +2488,16 @@ export function createDashboardRoutes({
       if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
       return loginVerify({ req, res, ip });
     }
+    if (p === '/dashboard/login/wait') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      return loginWait({ req, res, ip });
+    }
+    if (p === '/dashboard/login/passkey/options' || p === '/dashboard/login/passkey/verify') {
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      return passkeyLogin({ req, res, ip, step: p.endsWith('/options') ? 'options' : 'verify' });
+    }
+    const linkMatch = LINK_PATH.exec(p);
+    if (linkMatch) return linkRoute({ req, res, ip, token: linkMatch[1], approve: Boolean(linkMatch[2]) });
     if (p === '/dashboard/logout') {
       if (req.method === 'POST') return logout({ req, res, ip });
       if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' });
@@ -2107,6 +2507,11 @@ export function createDashboardRoutes({
 
     /* --- everything else needs a signed-in, active member --- */
     const user = currentUser(req);
+    if (p === '/dashboard/pk-later') {
+      if (!user) return toLogin(res);
+      if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+      return pkLater({ req, res, ip, me: user });
+    }
     // The worker's question (U3): JSON both ways — its caller is the service worker, which
     // cannot follow a login page, so signed out is a plain 401 and it shows the generic alert.
     if (p === '/dashboard/push/latest') {
@@ -2125,19 +2530,21 @@ export function createDashboardRoutes({
 
     // A tapped alert (P3-4): a redirect, so the notification itself carries nothing.
     if (p === '/dashboard/push/open') return pushOpen({ res, me });
-    if (p === '/dashboard') return overview({ res, url, me });
+    if (p === '/dashboard') return overview({ req, res, url, me });
     if (p === '/dashboard/leads') return leads({ res, url, me });
     const leadMatch = LEAD_PATH.exec(p);
     if (leadMatch) return leadDetail({ res, url, me }, leadMatch[1]);
     if (p === '/dashboard/listings') return listings({ res, me });
     if (p === '/dashboard/spend') return spend({ res, url, me });
-    if (p === '/dashboard/integrations') return integrations({ res, me });
+    if (p === '/dashboard/integrations') return integrations({ res, url, me });
     if (p === '/dashboard/tiktok') {
       if (me.role !== 'owner') return sendHtml(res, 403, messagePage({ title: 'Owners only', message: 'Only an owner can manage TikTok authorization.', me }));
       return sendHtml(res, 200, tiktokAccountsPage({ me, state: accounts.status(), error: url.searchParams.get('error'), ok: url.searchParams.get('ok') }));
     }
-    if (p === '/dashboard/team') return teamView({ res, url, me });
     if (p === '/dashboard/team/stop-all') return stopAllView({ res, me });
+    if (p === '/dashboard/team/confirm') return confirmView({ res, url, me });
+    const teamTab = TEAM_TAB_PATH.exec(p);
+    if (teamTab) return teamView({ res, url, me, tab: teamTab[1] ?? 'switches' });
     if (p === '/dashboard/inbox') return inboxList({ res, url, me });
     return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'There is no such page.', me }));
   }
@@ -2178,7 +2585,7 @@ export function createDashboardRoutes({
     const ownerWrite = Boolean((leadMatch && leadMatch[2] === 'task') || teamMatch || tiktokMatch || candMatch || OWNER_WRITES.has(p) || (inboxMatch && OWNER_INBOX_WRITES.has(inboxMatch[2])));
     const writes = (leadMatch && leadMatch[2]) || (p === '/v1/admin/spend' ? 'spend' : null)
       || ((inboxMatch || candMatch || p === '/v1/admin/inbox/add') ? 'inbox' : null) || (PUSH_WRITES.has(p) ? 'push' : null)
-      || (ownerWrite ? 'team' : null);
+      || (PASSKEY_WRITES.has(p) ? 'passkey' : null) || (ownerWrite ? 'team' : null);
     if (!writes) return sendJson(res, 404, { error: 'not_found' });
 
     const replyWrite = Boolean(inboxMatch && inboxMatch[2] === 'reply');
@@ -2210,6 +2617,7 @@ export function createDashboardRoutes({
     const ctx = { res, fields: parsed.fields, form: parsed.form, repeated: parsed.repeated ?? null, me };
     if (tiktokMatch) return tiktokWrite({ ...ctx, req, me: withUnread(me) }, tiktokMatch[1]);
     if (writes === 'push') return pushWrite({ ...ctx, req }, p);
+    if (writes === 'passkey') return passkeyWrite({ ...ctx, req }, p);
     if (writes === 'inbox') {
       // index.mjs always wires the inbox; routes built without it (older tests, tools) have none.
       if (!inbox) return sendJson(res, 404, { error: 'not_found' });
@@ -2247,7 +2655,7 @@ export function createDashboardRoutes({
       if (p === '/v1/admin' || p.startsWith('/v1/admin/')) return await handleAdmin({ req, res, url, p, ip });
       return await handleHtml({ req, res, url, p, ip });
     } catch (err) {
-      log({ level: 'error', evt: 'dash.failed', path: p, error: String(err?.message ?? err) });
+      log({ level: 'error', evt: 'dash.failed', path: loggedPath(p), error: String(err?.message ?? err) });
       if (res.headersSent) return res.end();
       return sendJson(res, 500, { error: 'internal_error' });
     }

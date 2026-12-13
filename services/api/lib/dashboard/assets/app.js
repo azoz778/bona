@@ -20,6 +20,9 @@
  *      leaves it be — then `bona:go`, and only on that does the page navigate (checking
  *      again first). A draft is never navigated over, and only our own /dashboard/push/open
  *      is ever followed.
+ *   4. Face ID / fingerprint. Where the browser can make a passkey, it shows the Desk's offer
+ *      and the Setup page's add button; a tap registers a passkey for the signed-in person
+ *      (/v1/admin/passkeys/options, then /v1/admin/passkeys) and opens Setup.
  *
  * No inline code anywhere (the CSP allows only this file), no HTML built from strings,
  * nothing stored in the browser. Every write carries X-Bona-Dash: 1, like every dashboard write.
@@ -31,6 +34,16 @@
   var headers = { 'Content-Type': 'application/json', 'X-Bona-Dash': '1' };
   function post(path, body) {
     return fetch(path, { method: 'POST', headers: headers, body: JSON.stringify(body), credentials: 'same-origin' });
+  }
+
+  /* ---------------- the phone menu ---------------- */
+
+  // On a phone the menu is one line that scrolls sideways: bring the current page's item into
+  // view, so the person sees where they are. A desktop rail does not scroll and is left alone.
+  var railnav = document.querySelector('.railnav');
+  if (railnav && railnav.scrollWidth > railnav.clientWidth) {
+    var current = document.querySelector('.railnav a.on');
+    if (current && typeof current.scrollIntoView === 'function') current.scrollIntoView({ block: 'nearest', inline: 'center' });
   }
 
   /* ---------------- live refresh ---------------- */
@@ -277,5 +290,80 @@
         .then(sync, function () { show('unsupported'); })
         .catch(function () { show('off'); });
     }
+  }
+
+  /* ---------------- Face ID / fingerprint (2026-12-13 spec §3.2, §3.4) ---------------- */
+
+  // The Desk's offer and the Setup page's "Add Face ID on this device" stay hidden unless this
+  // browser can make a passkey. A tap asks the server for creation options, lets the device make
+  // the passkey (navigator.credentials.create, straight from the tap: Safari needs it), and posts
+  // the result; the Setup page then lists it. Nothing is navigated to on a failure.
+  var pkSupported = typeof window !== 'undefined' && typeof window.PublicKeyCredential === 'function'
+    && typeof navigator !== 'undefined' && Boolean(navigator.credentials) && typeof navigator.credentials.create === 'function';
+  if (pkSupported) {
+    var pkButtons = Array.prototype.filter.call(document.querySelectorAll('[data-pk-add]') || [], function (b) {
+      return b && typeof b.addEventListener === 'function';
+    });
+    var pkOffer = document.querySelector('[data-pk-offer]');
+    var pkMsg = document.querySelector('[data-pk-msg]');
+    var pkBusy = false;
+    /** bytes (an ArrayBuffer or a view) → base64url text. */
+    var pkText = function (buf) {
+      var u = new Uint8Array(buf);
+      var s = '';
+      for (var i = 0; i < u.length; i += 1) s += String.fromCharCode(u[i]);
+      return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    };
+    var pkFailed = function () {
+      if (pkMsg) {
+        pkMsg.textContent = 'Face ID was not set up. Try again.';
+        pkMsg.hidden = false;
+      }
+    };
+    var addPasskey = async function (e) {
+      var btn = e && e.currentTarget;
+      if (pkBusy) return;
+      pkBusy = true;
+      if (btn) btn.disabled = true;
+      if (pkMsg) pkMsg.hidden = true;
+      try {
+        var r = await post('/v1/admin/passkeys/options', {});
+        var o = r.ok ? await r.json() : null;
+        var pk = o && o.publicKey;
+        if (!pk || typeof pk.challenge !== 'string' || !pk.user || typeof pk.user.id !== 'string' || !pk.rp) throw new Error('options');
+        var exclude = Array.isArray(pk.excludeCredentials) ? pk.excludeCredentials : [];
+        var cred = await navigator.credentials.create({ publicKey: {
+          challenge: keyBytes(pk.challenge),
+          rp: { id: pk.rp.id, name: pk.rp.name },
+          user: { id: keyBytes(pk.user.id), name: pk.user.name, displayName: pk.user.displayName },
+          pubKeyCredParams: Array.isArray(pk.pubKeyCredParams) ? pk.pubKeyCredParams : [],
+          authenticatorSelection: pk.authenticatorSelection,
+          attestation: 'none',
+          excludeCredentials: exclude.map(function (c) { return { type: 'public-key', id: keyBytes(c.id) }; }),
+          timeout: typeof pk.timeout === 'number' ? pk.timeout : 120000,
+        } });
+        var res = cred && cred.response;
+        if (!res) throw new Error('none');
+        var saved = await post('/v1/admin/passkeys', {
+          clientDataJSON: pkText(res.clientDataJSON), attestationObject: pkText(res.attestationObject),
+        });
+        var j = saved.ok ? await saved.json() : null;
+        if (j && j.ok === true) {
+          location.assign('/dashboard/integrations?ok=passkey_added');
+          return;
+        }
+        throw new Error('refused');
+      } catch (err) {
+        // Cancelled, already on this device, refused or offline: one message, try again.
+        pkFailed();
+      }
+      pkBusy = false;
+      if (btn) btn.disabled = false;
+    };
+    if (pkOffer) pkOffer.hidden = false;
+    pkButtons.forEach(function (b) {
+      b.hidden = false;
+      b.addEventListener('click', addPasskey);
+    });
   }
 }());

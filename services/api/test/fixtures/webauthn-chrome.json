@@ -1,0 +1,62 @@
+{
+  "rpId": "localhost",
+  "origin": "http://localhost:8799",
+  "capturedWith": "Chrome/158.0.8127.108 virtual authenticator (ctap2, internal, UV)",
+  "capturedAt": "2026-12-13",
+  "es256": {
+    "alg": -7,
+    "userId": "cVFrJR6yfBYeObv5mn05hA",
+    "challenges": {
+      "create": "iexH4L89Bo8QLPg9TXsJfxM6NTlnJWTBazHz10ZTOVY",
+      "get": "-aUc5y0r1jDYUTjMaLJX84QGfVFEuip2j5dpxsjAtos"
+    },
+    "create": {
+      "id": "HOZitBSZ-OdgLrYjJJqgYGarBo0hsZ872eiIRuH9gUw",
+      "rawId": "HOZitBSZ-OdgLrYjJJqgYGarBo0hsZ872eiIRuH9gUw",
+      "type": "public-key",
+      "authenticatorAttachment": "platform",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiaWV4SDRMODlCbzhRTFBnOVRYc0pmeE02TlRsbkpXVEJhekh6MTBaVE9WWSIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODc5OSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVikSZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2NFAAAAAQECAwQFBgcIAQIDBAUGBwgAIBzmYrQUmfjnYC62IySaoGBmqwaNIbGfO9noiEbh_YFMpQECAyYgASFYIKpLrNCYOl93TaKFzdrxdOy1AoQnN9LPMcGp8NvRSt4AIlggBuZKUDaYr1pCsapDao4JEZOy_snI82WiOeAMnToWWCY",
+      "transports": [
+        "internal"
+      ]
+    },
+    "get": {
+      "id": "HOZitBSZ-OdgLrYjJJqgYGarBo0hsZ872eiIRuH9gUw",
+      "rawId": "HOZitBSZ-OdgLrYjJJqgYGarBo0hsZ872eiIRuH9gUw",
+      "type": "public-key",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiLWFVYzV5MHIxakRZVVRqTWFMSlg4NFFHZlZGRXVpcDJqNWRweHNqQXRvcyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODc5OSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+      "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAg",
+      "signature": "MEQCIEpgqv7HCmde844koactD5wF6cYhPkovWhyW8UarSSRLAiBDodpwK0FWg5J3hMuCqpqCvW3lfarTvMfYSa4umG05xw",
+      "userHandle": "cVFrJR6yfBYeObv5mn05hA"
+    }
+  },
+  "rs256": {
+    "alg": -257,
+    "userId": "YxXMeJNzftnaUtdcAoBJ4Q",
+    "challenges": {
+      "create": "Vmu8Z7fVSl7cfYd16F9dqHQK73um13AmxLMpU90hElc",
+      "get": "uy7zX-CUr-7FAIbmts_N6d9abNYpCQfV8zW7If8vb9o"
+    },
+    "create": {
+      "id": "ZxIz1qqJvFXd2efzVO5d5Pr-xFqRd2RIllUcZ68Kf24",
+      "rawId": "ZxIz1qqJvFXd2efzVO5d5Pr-xFqRd2RIllUcZ68Kf24",
+      "type": "public-key",
+      "authenticatorAttachment": "platform",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uY3JlYXRlIiwiY2hhbGxlbmdlIjoiVm11OFo3ZlZTbDdjZllkMTZGOWRxSFFLNzN1bTEzQW14TE1wVTkwaEVsYyIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODc5OSIsImNyb3NzT3JpZ2luIjpmYWxzZSwib3RoZXJfa2V5c19jYW5fYmVfYWRkZWRfaGVyZSI6ImRvIG5vdCBjb21wYXJlIGNsaWVudERhdGFKU09OIGFnYWluc3QgYSB0ZW1wbGF0ZS4gU2VlIGh0dHBzOi8vZ29vLmdsL3lhYlBleCJ9",
+      "attestationObject": "o2NmbXRkbm9uZWdhdHRTdG10oGhhdXRoRGF0YVkBZ0mWDeWIDoxodDQXD2R2YFuP5K65ooYyx5lc87qDHZdjRQAAAAEBAgMEBQYHCAECAwQFBgcIACBnEjPWqom8Vd3Z5_NU7l3k-v7EWpF3ZEiWVRxnrwp_bqQBAwM5AQAgWQEA4Qb0KT5iovczM9z2A2bFzTUl7zj_8kN15Lfpz1OZ0EGVPIYeEH_JaHvLxRjXwAsPv0aHU1Yn4sz63akzRQP8ahy6S-KKVdaaFlh3Skt8MCfftwl5hyRzH6i8yFhdy5TeuR7ZcuweeL0HnEXbbROSOxYSgj6VCpdnyf1nDXn6gYlOF5N957OFRKUhwwVFI31YKaeJNHGkiu0rO3QObHDx6tXT07CRaNOL4T6uDtchB7oCgWsAFnuHhXeIH8gnMERTpvJLTUB5jIzj8FMXnwXAQ_TYW7sY5kxlfxeRND7oLqLMa7H2VKyEY01GcLkkSxoIXp2k53RP8NudJ0ajc7oL4SFDAQAB",
+      "transports": [
+        "internal"
+      ]
+    },
+    "get": {
+      "id": "ZxIz1qqJvFXd2efzVO5d5Pr-xFqRd2RIllUcZ68Kf24",
+      "rawId": "ZxIz1qqJvFXd2efzVO5d5Pr-xFqRd2RIllUcZ68Kf24",
+      "type": "public-key",
+      "clientDataJSON": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidXk3elgtQ1VyLTdGQUlibXRzX042ZDlhYk5ZcENRZlY4elc3SWY4dmI5byIsIm9yaWdpbiI6Imh0dHA6Ly9sb2NhbGhvc3Q6ODc5OSIsImNyb3NzT3JpZ2luIjpmYWxzZX0",
+      "authenticatorData": "SZYN5YgOjGh0NBcPZHZgW4_krrmihjLHmVzzuoMdl2MFAAAAAg",
+      "signature": "NjHAMXmW3_yxJcaSUxbmUUH9qddHtXob-pqwMzP6XaZOnVsvJrDMJpWeHQsxZLEB08eEsC0x1twLz-SFXQe4A0ZxrWVwGZppGe7uGIhruKgYcdQl9MBJ4iwbbTQdxg5dpuGP3Ar6dmXl1gANBBz7P_tzBjcdBGvk3ktlmbeCCSuFKgpDwwizNrn7l0iS4FpH3hoRpWY0ThmRXl4T0MRyj0gi4Tbw7G8X1f4xnnUGKo-YDjjE09uXl2payjskWSY46oJyM6If780Cez-K1y7uTJSus0GI60kMO2yy_htM7vl86WlbIlnKOUPxdCjsmL39HljzTVcPyS5BRLN39x95uA",
+      "userHandle": "YxXMeJNzftnaUtdcAoBJ4Q"
+    }
+  }
+}

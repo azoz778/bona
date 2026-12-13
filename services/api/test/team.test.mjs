@@ -9,6 +9,7 @@ import { openDb, SCHEMA_VERSION } from '../lib/db.mjs';
 import { createTeam, SETTINGS_DEFAULTS, SETTINGS_ALLOWED, SWITCH_KEYS, STOP_ALL_KEYS, TeamError, isTeamLid, learnTeamLid, isExcludedLead } from '../lib/team.mjs';
 import { createAudit, AUDIT_ACTIONS } from '../lib/audit.mjs';
 import { jidsOf } from '../lib/wa-poller.mjs';
+import { createPasskeys } from '../lib/dashboard/passkeys.mjs';
 
 const NOW = 1_790_500_000_000;
 
@@ -82,6 +83,24 @@ test('deactivating kills that person\'s sessions and codes at once; the last own
   team.setRole(sara.user_id, 'owner');
   assert.equal(team.deactivateUser(owner.user_id).active, 0, 'with a second owner the first can go');
   assert.equal(codeOf(() => team.deactivateUser('USR-nope')), 'not_found');
+  s.close();
+});
+
+test('deactivating clears the sign-in link and any approval on that person\'s challenges, and still turns them into decoys (2026-12-13 spec §2.5)', () => {
+  const { s, team } = teamHarness();
+  team.ensureOwner({ phone: '966593296933', name: 'Abdulaziz' });
+  const sara = team.addUser({ name: 'Sara', phone: '0500000001' });
+  const omar = team.addUser({ name: 'Omar', phone: '0500000002' });
+  const add = s.db.prepare('INSERT INTO auth_challenges (challenge_id, user_id, code_hash, nonce_hash, created, expires, link_hash, match_n, approved_at) VALUES (?,?,?,?,?,?,?,?,?)');
+  add.run('CH-1', sara.user_id, 'h1', 'n1', NOW, NOW + 1000, 'link1', 42, NOW + 10);
+  add.run('CH-2', sara.user_id, 'h2', 'n2', NOW, NOW + 1000, 'link2', 17, null);
+  add.run('CH-3', omar.user_id, 'h3', 'n3', NOW, NOW + 1000, 'link3', 64, NOW + 20);
+  team.deactivateUser(sara.user_id);
+  const row = (id) => ({ ...s.db.prepare('SELECT user_id, link_hash, match_n, approved_at, used FROM auth_challenges WHERE challenge_id = ?').get(id) });
+  // A decoy has no link and nothing approved; its match number stays, as every decoy has one.
+  assert.deepEqual(row('CH-1'), { user_id: null, link_hash: null, match_n: 42, approved_at: null, used: 0 });
+  assert.deepEqual(row('CH-2'), { user_id: null, link_hash: null, match_n: 17, approved_at: null, used: 0 });
+  assert.deepEqual(row('CH-3'), { user_id: omar.user_id, link_hash: 'link3', match_n: 64, approved_at: NOW + 20, used: 0 }, 'nobody else\'s');
   s.close();
 });
 
@@ -425,6 +444,68 @@ test('deactivating a member deletes their push subscriptions in the same transac
   team.reactivateUser(sara.user_id);
   assert.deepEqual(s.db.prepare('SELECT id FROM push_subscriptions ORDER BY id').all().map((r) => r.id), ['P3'], 'reactivating brings no device back');
   s.close();
+});
+
+test('deactivating a member deletes their passkeys in the same transaction as their sessions; reactivating brings none back', () => {
+  const db = openDb(':memory:');
+  const team = createTeam(db, { now: () => NOW });
+  const owner = team.ensureOwner({ phone: '966593296933' });
+  const sara = team.addUser({ name: 'Sara', phone: '966500000001' });
+  const pk = createPasskeys({ db, team, now: () => NOW });
+  const key = (over = {}) => ({ userId: sara.user_id, credId: crypto.randomBytes(16).toString('base64url'), publicKey: 'MFkw', alg: -7, signCount: 0, label: 'iPhone', ...over });
+  pk.add(key());
+  pk.add(key());
+  pk.add(key({ userId: owner.user_id }));
+  db.createAuthSession('a'.repeat(32), { now: NOW, ttlMs: 1000, ua: 'UA', userId: sara.user_id });
+  team.deactivateUser(sara.user_id);
+  assert.deepEqual([pk.count(sara.user_id), pk.count(owner.user_id)], [0, 1]);
+  assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM auth_sessions WHERE user_id = ?').get(sara.user_id).n, 0);
+  team.reactivateUser(sara.user_id);
+  assert.equal(pk.count(sara.user_id), 0, 'reactivating brings no passkey back');
+
+  // One transaction: when a later step fails, the passkeys stay with everything else.
+  pk.add(key());
+  db.db.exec("CREATE TRIGGER fail_deactivate BEFORE UPDATE OF user_id ON auth_challenges BEGIN SELECT RAISE(ABORT, 'boom'); END");
+  db.db.prepare('INSERT INTO auth_challenges (challenge_id, user_id, code_hash, nonce_hash, created, expires) VALUES (?, ?, ?, ?, 1, 2)')
+    .run('CH-1', sara.user_id, 'c', 'n');
+  assert.throws(() => team.deactivateUser(sara.user_id), /boom/);
+  assert.equal(pk.count(sara.user_id), 1, 'rolled back with the rest');
+  assert.equal(team.getUser(sara.user_id).active, 1);
+});
+
+test('reactivating a member deletes any passkeys left from while they were inactive (a deactivation under the old code), in its transaction', () => {
+  const db = openDb(':memory:');
+  const team = createTeam(db, { now: () => NOW });
+  const owner = team.ensureOwner({ phone: '966593296933' });
+  const sara = team.addUser({ name: 'Sara', phone: '966500000001' });
+  const pk = createPasskeys({ db, team, now: () => NOW });
+  pk.add({ userId: owner.user_id, credId: crypto.randomBytes(16).toString('base64url'), publicKey: 'MFkw', alg: -7, signCount: 0, label: 'iPhone' });
+  // The old code deactivated her without touching her passkeys: the rows are still there while she is inactive.
+  const leftOver = () => {
+    for (let i = 0; i < 2; i += 1) {
+      db.db.prepare('INSERT INTO passkeys (cred_id, user_id, public_key, alg, sign_count, created, label) VALUES (?, ?, ?, ?, ?, ?, ?)')
+        .run(crypto.randomBytes(16).toString('base64url'), sara.user_id, 'MFkw', -7, 0, NOW, 'Phone');
+    }
+  };
+  team.deactivateUser(sara.user_id);
+  leftOver();
+  assert.equal(pk.count(sara.user_id), 2);
+  assert.equal(team.reactivateUser(sara.user_id).active, 1);
+  assert.equal(pk.count(sara.user_id), 0, 'her old Face ID does not sign her in again: she adds a new one');
+  assert.equal(pk.count(owner.user_id), 1, 'nobody else\'s');
+  // Already active (a second tap on Reactivate, an old tab): the passkeys she added since stay.
+  pk.add({ userId: sara.user_id, credId: crypto.randomBytes(16).toString('base64url'), publicKey: 'MFkw', alg: -7, signCount: 0, label: 'New phone' });
+  assert.equal(team.reactivateUser(sara.user_id).active, 1);
+  assert.equal(pk.count(sara.user_id), 1, 'an active member keeps hers');
+
+  // One transaction: when the delete fails, she stays inactive with the rest.
+  team.deactivateUser(sara.user_id);
+  leftOver();
+  db.db.exec("CREATE TRIGGER fail_reactivate BEFORE DELETE ON passkeys BEGIN SELECT RAISE(ABORT, 'boom'); END");
+  assert.throws(() => team.reactivateUser(sara.user_id), /boom/);
+  assert.equal(team.getUser(sara.user_id).active, 0, 'rolled back');
+  assert.equal(pk.count(sara.user_id), 2);
+  db.close();
 });
 
 test('dana_enabled: ships off, fails closed, and is a switch like the other two', () => {

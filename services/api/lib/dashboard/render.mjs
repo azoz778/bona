@@ -18,6 +18,7 @@
  */
 import { leadTasksPanel, taskQueue } from './render-tasks.mjs';
 import { STAGES } from '../db.mjs';
+import { TZ_OFFSET_MS } from './stats.mjs';
 
 /** Everything that reaches HTML goes through here. No exceptions, no "this one is a number". */
 export function esc(value) {
@@ -185,6 +186,8 @@ stroke-linecap:round;stroke-linejoin:round;opacity:.7}
 .rail a.it.on{background:var(--l2);color:var(--t1)}
 .rail a.it.on .i{opacity:1;color:var(--gold)}
 .rail a.it.on .c{color:var(--gold)}
+/* The menu's own box: on a desktop it is no box at all (its items sit in the rail as before); a phone lays it out. */
+.railnav{display:contents}
 .railend{margin-top:auto;padding:12px 10px 0}
 .me{display:flex;align-items:center;gap:9px;padding:7px 8px;border-radius:7px;
 background:var(--l1);border:1px solid var(--bd)}
@@ -441,6 +444,20 @@ button:hover{background:var(--gold2)}
 .login h1{text-align:center;margin-bottom:18px;font-size:15px}
 .login form{display:grid;gap:12px}
 .login .code{font-size:22px;letter-spacing:.35em;text-align:center;font-variant-numeric:tabular-nums}
+.login .waitbox{margin-top:1.25rem;padding-top:1rem;border-top:1px solid var(--bd);display:grid;gap:10px;text-align:center}
+.login .match{display:block;font-size:34px;font-weight:700;letter-spacing:.08em;font-variant-numeric:tabular-nums;color:var(--t1)}
+button.alt{background:var(--l3);border-color:var(--bd);color:var(--t1);font-weight:500}
+button.alt:hover{background:var(--l2)}
+.login .pk{margin-top:1rem;display:grid;gap:10px}
+.login .pk button{width:100%}
+.login .pkmsg{color:var(--red);font-size:13px}
+.pkoffer{margin-bottom:16px}
+.pkoffer p{margin:0 0 10px}
+.pkl{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:8px}
+.pkl li{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.pkrow td{padding-top:0;color:var(--t3);font-size:12.5px}
+.login .picks{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:14px 0}
+.login .picks button{width:100%;min-height:56px;font-size:22px;font-variant-numeric:tabular-nums}
 footer{color:var(--t4);font-size:11.5px;padding:22px 0 6px;text-align:center}
 code{font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11.5px;color:var(--t2);
 background:var(--l2);padding:1px 5px;border-radius:4px}
@@ -466,19 +483,56 @@ background:var(--l2);border:1px solid var(--bd);overflow-wrap:anywhere}
 .wgap{align-self:center;font-size:11.5px;color:var(--t4);padding:4px 11px;border:1px dashed var(--bd2);border-radius:99px}
 form.reply{display:grid;gap:8px;max-width:760px;margin-top:14px}
 
+/* ---- the Team page's tabs (2026-12-13): plain links, the current one underlined ---- */
+.tabs{display:flex;gap:4px;margin:6px 0 18px;border-bottom:1px solid var(--bd);overflow-x:auto;scrollbar-width:none}
+.tabs::-webkit-scrollbar{display:none}
+.tabs a{display:inline-flex;align-items:center;gap:6px;padding:10px 14px;min-height:var(--tap);color:var(--t3);
+font-size:13px;font-weight:500;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap}
+.tabs a:hover{color:var(--t1)}
+.tabs a[aria-current="page"]{color:var(--t1);border-bottom-color:var(--gold);font-weight:600}
+.tabs .c{background:var(--red);color:#fff;border-radius:99px;padding:0 6px;font-size:11px;font-weight:600;
+font-variant-numeric:tabular-nums;line-height:17px}
+/* ---- the Team page's switches (2026-12-13): one row each, a toggle (green on, grey off), "more" under it.
+   button.tgl / a.tgl outrank the gold button look; .kn is the toggle knob (.knb is the theme toggle knob). */
+.swg{margin:26px 0 2px}
+.sw{display:flex;align-items:center;gap:12px;padding:10px 0 2px;min-height:var(--tap)}
+form.swf{margin:0;flex:none;display:flex}
+.swt{display:flex;flex-direction:column;gap:2px;min-width:0}
+.swt b{font-size:13px;font-weight:600;color:var(--t1)}
+.swt .sub{color:var(--t3);font-size:12.5px}
+.swt .tag{align-self:flex-start;margin:2px 0}
+button.tgl,a.tgl{flex:none;box-sizing:border-box;width:52px;height:30px;min-height:30px;border-radius:99px;border:0;
+padding:3px;background:#5f6368;display:inline-flex;align-items:center;justify-content:flex-start;cursor:pointer}
+button.tgl:hover,a.tgl:hover{background:#6e7276}
+button.tgl[aria-checked="true"],a.tgl[aria-checked="true"]{background:#1e8e3e;justify-content:flex-end}
+button.tgl[aria-checked="true"]:hover,a.tgl[aria-checked="true"]:hover{background:#23a047}
+.tgl .kn{display:block;width:24px;height:24px;border-radius:50%;background:#fff}
+details.swm{margin:0 0 6px;margin-inline-start:64px}
+details.swm>summary{cursor:pointer;color:var(--t3);font-size:12px;width:max-content}
+details.swm>p{margin:4px 0 10px}
+/* The Money tab's "How the limits work…" (P1 2026-12-13): the long text, folded. */
+details.how{margin:14px 0 0}
+details.how>summary{cursor:pointer;color:var(--t3);font-size:12.5px;width:max-content}
+details.how>p{margin:6px 0 10px}
+
 /* ---- narrow: the rail becomes a top strip, content stacks ---------- */
 @media (max-width:1100px){
   .row2,.row3{grid-template-columns:minmax(0,1fr)}
 }
 @media (max-width:860px){
-  .app{grid-template-columns:minmax(0,1fr)}
-  .rail{flex-direction:row;flex-wrap:wrap;align-items:center;gap:2px;padding:10px 12px;
-  border-inline-end:0;border-bottom:1px solid var(--bd)}
-  .brandrow{padding:0 10px 0 0}
+  /* One column; its rows start at the top, so a page shorter than the screen does not stretch the menu bar. */
+  .app{grid-template-columns:minmax(0,1fr);align-content:start}
+  /* Two rows (2026-12-13): the B mark, Dark and Log out on top; the menu on one line under them, scrolling sideways. */
+  .rail{display:grid;grid-template-columns:auto 1fr auto;grid-template-areas:"brand . end" "nav nav nav";row-gap:6px;
+  align-items:center;padding:10px 12px;border-inline-end:0;border-bottom:1px solid var(--bd)}
+  .brandrow{grid-area:brand;padding:0}
+  .brandrow>span:last-child{display:none}
+  .railnav{display:flex;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;grid-area:nav;gap:2px;margin:0 -4px}
+  .railnav::-webkit-scrollbar{display:none}
   .grp{display:none}
-  .rail a.it{margin:0;padding:8px 10px;min-height:var(--tap)}
+  .rail a.it{margin:0;padding:8px 10px;min-height:var(--tap);white-space:nowrap;flex:none}
   .rail a.it .c{margin-inline-start:6px}
-  .railend{margin-top:0;padding:0;margin-inline-start:auto;display:flex;align-items:center;gap:10px}
+  .railend{grid-area:end;margin-top:0;padding:0;display:flex;align-items:center;gap:10px}
   .railout{margin:0}
   .tg{margin:0}
   .me{display:none}
@@ -493,6 +547,13 @@ form.reply{display:grid;gap:8px;max-width:760px;margin-top:14px}
 @media (max-width:720px){
   .thread,form.reply{max-width:none}
   .bub{max-width:90%}
+}
+/* A narrow phone (P1 2026-12-13): the menu's words only, closer together, so more of it shows without scrolling. */
+@media (max-width:480px){
+  .rail a.it .i{display:none}
+  .rail a.it{padding:8px 9px;gap:0}
+  .railnav{gap:0}
+  .rail{padding:8px 10px}
 }
 @media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 `.trim();
@@ -609,7 +670,7 @@ export const byUrgency = (now) => (a, b) => {
   return Number(b.created ?? 0) - Number(a.created ?? 0);
 };
 
-export function layout({ title, body, active = null, chrome = true, counts = {}, subtitle = null, actions = '', me = null }) {
+export function layout({ title, body, active = null, chrome = true, counts = {}, subtitle = null, actions = '', me = null, loginScript = false }) {
   // Each rail item is drawn inline: the CSP opens nothing but our own app files, so an
   // icon font or a sprite sheet from anywhere — including our own /img — is one more
   // thing that can fail to load. An inline path cannot.
@@ -639,7 +700,7 @@ export function layout({ title, body, active = null, chrome = true, counts = {},
   const nav = chrome
     ? `<div class="rail">
   <div class="brandrow"><span class="mk" aria-hidden="true">B</span><span><b>Bona</b><s>Jeddah · Brokerage</s></span></div>
-  ${rail}
+  <nav class="railnav" aria-label="Menu">${rail}</nav>
   <div class="railend">
     <div class="me"><span class="ava" aria-hidden="true">${esc(initials(me?.name))}</span><span><b><bdi>${esc(me?.name ?? '')}</bdi></b><s>${me ? (me.role === 'owner' ? 'Owner' : 'Team') : 'Signed in'}</s></span></div>
     <label class="tg" for="thm"><em><span class="dk">Dark</span><span class="lt">Light</span></em><span class="trk" aria-hidden="true"><span class="knb"></span></span></label>
@@ -653,10 +714,12 @@ export function layout({ title, body, active = null, chrome = true, counts = {},
     : '';
 
   // Only a signed-in page carries the push key and our one script (P3-13); the login and
-  // logout pages have neither. The key may be empty: push is off until keys exist.
+  // logout pages have neither. The key may be empty: push is off until keys exist. The one
+  // exception is the code step waiting for a phone's approval (2026-12-13 spec §2.4): it
+  // carries the signed-out page's own script, login.js, and nothing else.
   const app = me
     ? [`<meta name="bona-push-key" content="${esc(me.pushKey ?? '')}">`, '<script src="/dashboard/app.js" defer></script>']
-    : [];
+    : (loginScript ? ['<script src="/dashboard/login.js" defer></script>'] : []);
 
   return `<!doctype html>
 <html lang="en" translate="no">
@@ -791,6 +854,8 @@ export const MESSAGES = {
   candidate_gone: 'That chat is no longer on the list: it was moved or marked already.',
   candidate_no_number: 'That chat has no phone number, so it cannot be moved in. If you know the number, use Add chat by phone number.',
   replies_off: 'Replies from the dashboard are not switched on yet.',
+  not_yet: 'Not approved yet. Tap the link on your phone and pick the number.',
+  passkey_not_found: 'That Face ID is not on the list: it may have been removed already.',
 };
 
 /** A code the templates will render, or null. Anything unrecognised is nothing at all. */
@@ -809,7 +874,7 @@ export const messageFor = (code) => (knownError(code) ? MESSAGES[code] : 'Someth
  * them team membership is a thing to probe for. An unlisted code shows nothing.
  */
 const LOGIN_ERRORS = new Set([
-  'forbidden', 'bad_phone', 'rate_limited', 'no_request', 'used', 'expired', 'attempts', 'bad_code', 'send_failed',
+  'forbidden', 'bad_phone', 'rate_limited', 'no_request', 'used', 'expired', 'attempts', 'bad_code', 'send_failed', 'not_yet',
 ]);
 const loginMessage = (code) => (typeof code === 'string' && LOGIN_ERRORS.has(code) ? messageFor(code) : null);
 
@@ -822,7 +887,10 @@ const loginMessage = (code) => (typeof code === 'string' && LOGIN_ERRORS.has(cod
  * `loginNext`): both forms carry it as a hidden field and "Send another code" keeps it.
  * Anything that is not a non-empty string is no return-to.
  */
-export function loginPage({ step = 'request', error = null, sent = false, next = null } = {}) {
+/** A match number the code page may show: two digits, as auth.mjs draws them. Anything else is none. */
+const isMatch = (n) => Number.isInteger(n) && n >= 10 && n <= 99;
+
+export function loginPage({ step = 'request', error = null, sent = false, next = null, match = null } = {}) {
   const returnTo = typeof next === 'string' && next ? next : null;
   const nextField = returnTo ? `\n  <input type="hidden" name="next" value="${esc(returnTo)}">` : '';
   const again = returnTo ? `/dashboard/login?next=${encodeURIComponent(returnTo)}` : '/dashboard/login';
@@ -831,26 +899,94 @@ export function loginPage({ step = 'request', error = null, sent = false, next =
   const notice = sent && !error
     ? '<div class="ok">If that number is on the Bona team, a code is on its way to its WhatsApp. It is valid for 10 minutes.</div>'
     : '';
+  // The other way in (2026-12-13 spec §2.4): the link in the same message, approved on the phone by
+  // this number. Shown while this browser's challenge is live, a decoy's too, so the page looks the
+  // same for anyone; login.js asks /dashboard/login/wait every 2 s, and the button does one check without JS.
+  const wait = step === 'code' && isMatch(match)
+    ? `
+<div class="waitbox" data-wait="/dashboard/login/wait">
+  <p class="muted">Or tap the link we sent on WhatsApp, then pick this number.</p>
+  <b class="match" id="match">${esc(match)}</b>
+  <form method="post" action="/dashboard/login/wait">
+    <input type="hidden" name="_dash" value="1">
+    <button type="submit" class="alt">I approved it — continue</button>
+  </form>
+</div>`
+    : '';
+  // Face ID or a fingerprint (2026-12-13 spec §3.3): hidden until login.js finds a browser that can use a passkey.
+  const passkey = `
+<div class="pk">
+  <button type="button" id="pk-signin" class="alt" hidden>Sign in with Face ID or fingerprint</button>
+  <div class="pkmsg" id="pk-msg" role="status" hidden></div>
+</div>`;
   const body = step === 'code'
     ? `<form method="post" action="/dashboard/login/verify">
   <input type="hidden" name="_dash" value="1">${nextField}
   <div><label for="code">6-digit code</label>
   <input class="code" id="code" name="code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9٠-٩۰-۹]{6}" maxlength="6" required autofocus></div>
   <button type="submit">Sign in</button>
-</form>
+</form>${wait}${passkey}
 <p class="muted" style="margin-top:1rem"><a href="${esc(again)}">Send another code</a></p>`
     : `<form method="post" action="/dashboard/login/code">
   <input type="hidden" name="_dash" value="1">${nextField}
   <div><label for="phone">Your WhatsApp number</label>
   <input id="phone" name="phone" inputmode="tel" autocomplete="tel" dir="ltr" placeholder="05XXXXXXXX" maxlength="20" required autofocus></div>
   <button type="submit">Send me a code</button>
-</form>`;
+</form>${passkey}`;
   return layout({
     title: 'Sign in',
     chrome: false,
+    // login.js: the passkey button on both steps, and the code step's wait for a phone's approval.
+    loginScript: true,
     body: `<div class="login"><h1>Bona</h1>${message}${notice}${body}<footer>Private dashboard</footer></div>`,
   });
 }
+
+/* ------------------------------------------------------------------ */
+/* The tap-to-sign-in link (2026-12-13 spec §2)                        */
+/* ------------------------------------------------------------------ */
+
+/*
+ * Signed out, no chrome, no script. The token is only ever in a form's `action`, which is the
+ * address the browser already has (routes.mjs sends these pages with `Referrer-Policy:
+ * strict-origin`, so no request from them names more than our origin). Every unknown, used,
+ * expired or withdrawn link gets the one same page.
+ */
+const linkShell = (title, inner) => layout({
+  title,
+  chrome: false,
+  body: `<div class="login"><h1>Bona</h1>${inner}<footer>Private dashboard</footer></div>`,
+});
+const BACK_TO_LOGIN = '<p class="muted" style="margin-top:1rem"><a href="/dashboard/login">Back to sign in</a></p>';
+
+/** What a GET of a live link shows: one button that posts back to it. A link preview stops here. */
+export function linkPage({ action }) {
+  return linkShell('Sign in', `<p class="muted">Sign in to the Bona dashboard.</p>
+<form method="post" action="${esc(action)}">
+  <input type="hidden" name="_dash" value="1">
+  <button type="submit">Sign in</button>
+</form>`);
+}
+
+/** Another device opened the link: approve the waiting screen by its number, out of three. */
+export function linkApprovePage({ action, choices = [] }) {
+  const picks = (Array.isArray(choices) ? choices : []).filter(isMatch).map((n) => `<form method="post" action="${esc(action)}">
+  <input type="hidden" name="_dash" value="1">
+  <input type="hidden" name="pick" value="${esc(n)}">
+  <button type="submit" aria-label="Pick ${esc(n)}">${esc(n)}</button>
+</form>`).join('\n');
+  // The warning comes before the numbers: someone who did not start a sign-in must not pick one.
+  return linkShell('Approve sign-in', `<p><b>Approve the sign-in waiting on your other screen?</b></p>
+<p class="muted">If you did not just try to sign in on another screen, close this page.</p>
+<p class="muted">Pick the number that screen shows.</p>
+<div class="picks">${picks}</div>`);
+}
+
+export const linkDonePage = () => linkShell('Approved', '<div class="ok">Done. Your other screen is signing in.</div>');
+export const linkMismatchPage = () => linkShell('Not approved',
+  `<div class="err">That number did not match. Nothing was approved. Ask for a new code.</div>${BACK_TO_LOGIN}`);
+export const linkGonePage = () => linkShell('Link expired', `<div class="err">This link no longer works. Ask for a new code.</div>${BACK_TO_LOGIN}`);
+export const linkLimitedPage = () => linkShell('Too many tries', '<div class="err">Too many tries from this network. Wait a few minutes, then try again.</div>');
 
 /* ------------------------------------------------------------------ */
 /* Overview                                                            */
@@ -1069,7 +1205,8 @@ export function leadRow(lead, now) {
 
 export function overviewPage({
   daily, sources, matchQuality, responseTimes, pipeline, days,
-  waiting = [], waitingTotal = null, tasks = [], tasksPage = 0, tasksTotal = tasks.length, now = Date.now(), me = null,
+  waiting = [], waitingTotal = null, tasks = [], tasksPage = 0, tasksTotal = tasks.length, telegramOn = false, now = Date.now(), me = null,
+  pkOffer = false,
 }) {
   // Each of these is a separate query wrapped in its own try/catch in the route, so any
   // one of them can legitimately arrive as null after a failure. A default parameter
@@ -1204,7 +1341,15 @@ export function overviewPage({
   const seg = ['7', '14', '30', '90'].map((d) =>
     `<a${String(days) === d ? ' class="on"' : ''} href="/dashboard?days=${d}">${d} days</a>`).join('');
 
-  const body = `${me?.role === 'owner' ? '<h2>Handoffs &amp; next actions</h2>' + taskQueue(tasks,{page:tasksPage,total:tasksTotal}) : ''}
+  // Face ID next time (2026-12-13 spec §3.2): while the person has no passkey and has not said "Not now" in this browser
+  // (routes.mjs decides). Hidden until app.js finds a browser that can make a passkey; "Not now" works without it.
+  const offer = pkOffer === true
+    ? `<div class="card cp pkoffer" id="pk-offer" data-pk-offer hidden><p><b>Use Face ID or fingerprint next time?</b> Sign in on this device with one touch instead of a WhatsApp code.</p>
+<button type="button" data-pk-add>Yes, set it up</button> <form method="post" action="/dashboard/pk-later" style="display:inline;margin:0"><input type="hidden" name="_dash" value="1"><button type="submit" class="alt">Not now</button></form>
+<p class="muted" data-pk-msg role="status" hidden></p></div>\n`
+    : '';
+
+  const body = `${offer}${me?.role === 'owner' ? '<h2>Handoffs &amp; next actions</h2>' + taskQueue(tasks,{page:tasksPage,total:tasksTotal,telegramOn:telegramOn===true}) : ''}
 <div class="kpis">
   <div class="kc"><u>Waiting on you</u><b class="${trueWaiting ? 'alert' : 'good'}"><span class="n">${esc(trueWaiting)}</span></b>
     <div class="f">${trueWaiting ? `longest ${esc(ago(oldest))}${overnight ? ` · ${esc(overnight)} over a day` : ''}` : 'everyone has had a reply'}</div></div>
@@ -1657,11 +1802,43 @@ export const CHECKLISTS = [
 ];
 const CHECKLIST_BASE = 'https://github.com/azoz778/bona/blob/main/docs/checklists';
 
+/* ------------------------------------------------------------------ */
+/* Passkeys (2026-12-13 spec §3.4)                                     */
+/* ------------------------------------------------------------------ */
+
+/** `dateTime` writes UTC; shifted by Riyadh's fixed +03:00 it reads as the owner's clock. */
+const riyadhTime = (ms) => `${dateTime(ms + TZ_OFFSET_MS)} Riyadh time`;
+const isInstant = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
+
+/**
+ * A person's passkeys: the device's label, when it was added and last used, and a Remove form posting the credential
+ * id in its body to /v1/admin/passkeys/remove (never in the address). `from` is where the form comes back to:
+ * 'people' (the Team page, owners) or anything else = 'setup'. Every value is escaped.
+ */
+export function passkeyList(keys, { from = 'setup' } = {}) {
+  const list = Array.isArray(keys) ? keys : [];
+  if (!list.length) return '<p class="muted">No Face ID yet.</p>';
+  const back = from === 'people' ? 'people' : 'setup';
+  return `<ul class="pkl">${list.map((k) => {
+    const used = isInstant(k.last_used) ? `last used ${riyadhTime(k.last_used)}` : 'never used';
+    const added = isInstant(k.created) ? `added ${riyadhTime(k.created)}` : 'added —';
+    return `<li><b>${esc(k.label || 'Device')}</b><span class="muted">${esc(`${added} · ${used}`)}</span>${
+      postButton('/v1/admin/passkeys/remove', 'Remove', { cred: k.cred_id, from: back })}</li>`;
+  }).join('')}</ul>`;
+}
+
+/** What the Setup page says after a passkey was added or removed (app.js adds; the remove form comes back here). */
+export const SETUP_OK = Object.freeze({ passkey_added: 'Face ID is set up on this device.', passkey_removed: 'Removed.' });
+const SETUP_ERRORS = new Set(['passkey_not_found']);
+
 /**
  * What is wired up and what is still a form the owner has to fill in. Only booleans
  * about the keys — never a key, never a fragment of one.
+ *
+ * First, for everyone on the team (staff cannot open the Team page): their own passkeys, "Face ID and fingerprint"
+ * (2026-12-13 spec §3.4), and the button that adds one on this device (hidden until app.js finds a browser that can).
  */
-export function integrationsPage({ keys, fanout, retell, poller, lastAccepted, db, me = null }) {
+export function integrationsPage({ keys, fanout, retell, poller, lastAccepted, db, me = null, passkeys = [], ok = null, error = null }) {
   // Every input here describes a subsystem that can be down — that is the entire point
   // of the page. It must render when one of them answers with nothing, rather than
   // 500ing and taking away the one screen that would have told the owner what broke.
@@ -1678,6 +1855,10 @@ export function integrationsPage({ keys, fanout, retell, poller, lastAccepted, d
       `${cell(last ? dateTime(last.ts) : '—')}${cell(last?.event_id ?? '—')}</tr>`;
   });
 
+  const flash = typeof error === 'string' && SETUP_ERRORS.has(error)
+    ? `<div class="err">${esc(messageFor(error))}</div>`
+    : (typeof ok === 'string' && Object.hasOwn(SETUP_OK, ok) ? `<div class="ok">${esc(SETUP_OK[ok])}</div>` : '');
+
   const pollerBlock = poller
     ? `<div class="grid">
         ${kpi('Poller last run', poll.lastRun ? dateTime(poll.lastRun) : '—', poll.lag === null || poll.lag === undefined ? '' : `lag ${ago(poll.lag)}`)}
@@ -1689,7 +1870,13 @@ export function integrationsPage({ keys, fanout, retell, poller, lastAccepted, d
     title: 'Integrations',
     active: '/dashboard/integrations',
     me,
-    body: `<h1>Integrations</h1><p class="sub">Which keys this process can see — presence only, never a value.</p>
+    body: `<h1>Integrations</h1>${flash}<p class="sub">Which keys this process can see — presence only, never a value.</p>
+
+<h2>Face ID and fingerprint</h2>
+<p class="sub">Sign in on a device with Face ID, a fingerprint or its screen lock instead of a WhatsApp code. Each device you set up is listed here; remove one you no longer use.</p>
+${passkeyList(passkeys, { from: 'setup' })}
+<p><button type="button" data-pk-add hidden>Add Face ID on this device</button></p>
+<p class="muted" data-pk-msg role="status" hidden></p>
 
 ${me?.role === 'owner' ? '<p><a href="/dashboard/tiktok">TikTok account authorization and publishing prototype</a></p>' : ''}
 <h2>Keys</h2>

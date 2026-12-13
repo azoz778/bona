@@ -245,8 +245,10 @@ test('a login code goes out through the one real sender and leaves an outbox row
     assert.equal(calls.length, 1, 'exactly one request, through the fetch createApp was given');
     assert.equal(calls[0].url, 'http://evo.test/message/sendText/abdulaziz-personal');
     assert.equal(calls[0].body.number, '966593296933');
-    const code = /^Bona dashboard code: (\d{6}) \(valid 10 min\)$/.exec(calls[0].body.text)?.[1];
+    // The code, and on a second line the tap-to-sign-in link (2026-12-13 spec §2.1).
+    const [, code, token] = /^Bona dashboard code: (\d{6}) \(valid 10 min\)\nOr tap to sign in: https:\/\/\S+\/dashboard\/login\/link\/([A-Za-z0-9_-]{43})$/.exec(calls[0].body.text) ?? [];
     assert.ok(code, 'the code went to WhatsApp');
+    assert.ok(token, 'with its link');
 
     const rows = h.db.db.prepare('SELECT * FROM wa_outbox').all();
     assert.equal(rows.length, 1);
@@ -258,6 +260,7 @@ test('a login code goes out through the one real sender and leaves an outbox row
     assert.equal(rows[0].jid, '966593296933@s.whatsapp.net');
     assert.equal(rows[0].lead_id, null);
     assert.ok(!JSON.stringify(h.logs).includes(code), 'nor in the log');
+    assert.ok(!JSON.stringify([h.logs, rows]).includes(token), 'the link\'s token neither');
   } finally {
     await h.close();
   }
@@ -1846,13 +1849,13 @@ test('T14-2 the Ops panel is the owner\'s only and shows the latency, answers an
     const ops = app.ops();
     assert.equal(ops['Answers (24 h)'], 1);
     assert.deepEqual(ops['Skips (24 h)'], { human_recent: 1 });
-    assert.match(String(ops['Latency p50 / p90 (24 h)']), /^\d+ s \/ \d+ s$/);
+    assert.match(String(ops['AI answer time, typical / slowest 1 in 10 (24 h)']), /^\d+ s \/ \d+ s$/);
     assert.deepEqual(ops['Send failures (24 h)'], { network: 1 }, 'a failed row by its reason; marks are not failures');
     assert.deepEqual(ops['Sends unsure (24 h)'], { timeout: 1 }, 'an unsure row by the reason after its mark');
     assert.deepEqual(ops['AI turns by model (24 h)'], { 'gpt-test': 3 });
     assert.deepEqual(ops['AI errors by code (24 h)'], { quota: 1, timeout: 2 });
     assert.equal(ops['AI guard repairs / hand-overs (24 h)'], '2 / 1');
-    assert.equal(ops['AI cached-token ratio'], '80%');
+    assert.equal(ops['AI text reused (cheaper)'], '80%');
     assert.equal(ops['AI $ today / month'], '$0.12 / $3.40');
     assert.doesNotMatch(JSON.stringify(ops), /966500000052|966500000053|villa|Hello/, 'never a number or a client\'s words');
 
@@ -1875,14 +1878,14 @@ test('T14-2 the Ops panel is the owner\'s only and shows the latency, answers an
     };
     try {
       const owner = await login('0500000009', OWNER14);
-      const page = await (await fetch(`${base}/dashboard/team`, { headers: { Cookie: owner } })).text();
-      for (const row of ['Latency p50 / p90 (24 h)', 'Answers (24 h)', 'Skips (24 h)', 'AI turns by model (24 h)', 'AI errors by code (24 h)', 'AI guard repairs / hand-overs (24 h)', 'AI cached-token ratio', 'AI $ today / month']) {
+      const page = await (await fetch(`${base}/dashboard/team/stats`, { headers: { Cookie: owner } })).text();
+      for (const row of ['AI answer time, typical / slowest 1 in 10 (24 h)', 'Answers (24 h)', 'Skips (24 h)', 'AI turns by model (24 h)', 'AI errors by code (24 h)', 'AI guard repairs / hand-overs (24 h)', 'AI text reused (cheaper)', 'AI $ today / month']) {
         assert.ok(page.includes(`<td>${row.replace(/&/g, '&amp;').replace(/</g, '&lt;')}</td>`), row);
       }
       assert.match(page, /<td>Skips \(24 h\)<\/td><td>human_recent 1<\/td>/);
       app.team.addUser({ name: 'Sara', phone: '0500000001', role: 'staff' });
       const staff = await login('0500000001', '966500000001');
-      const res = await fetch(`${base}/dashboard/team`, { headers: { Cookie: staff }, redirect: 'manual' });
+      const res = await fetch(`${base}/dashboard/team/stats`, { headers: { Cookie: staff }, redirect: 'manual' });
       const body = await res.text();
       assert.notEqual(res.status, 200, 'staff never see the Team page');
       assert.doesNotMatch(body, /Answers \(24 h\)|AI turns by model/);
@@ -2079,16 +2082,16 @@ test('T14 Ops and /health: the latency reads the last 24 h only; the lid-only co
     const health = async () => (await (await fetch(`http://127.0.0.1:${app.server.address().port}/health`)).json()).dana.latencyOk;
     try {
       assert.equal(await health(), false, 'five answers of 70 s: p90 over 60 s');
-      assert.match(String(app.ops()['Latency p50 / p90 (24 h)']), /^7\d s \/ 7\d s$/);
+      assert.match(String(app.ops()['AI answer time, typical / slowest 1 in 10 (24 h)']), /^7\d s \/ 7\d s$/);
       h.advance(25 * 3_600_000);
       assert.equal(await health(), null, 'a day later those answers say nothing');
-      assert.equal(app.ops()['Latency p50 / p90 (24 h)'], 'no answers yet');
+      assert.equal(app.ops()['AI answer time, typical / slowest 1 in 10 (24 h)'], 'no answers yet');
     } finally {
       await new Promise((resolve) => app.server.close(resolve));
     }
-    assert.equal(app.ops()['Lid-only chats to check'], 0);
+    assert.equal(app.ops()['Chats with no phone number to check'], 0);
     db.db.prepare("INSERT INTO inbox_candidates (cand_id, lid, first_ts, last_ts, updated) VALUES ('CAND-lid1', '101010101010101@lid', ?, ?, ?)").run(h.now, h.now, h.now);
-    assert.equal(app.ops()['Lid-only chats to check'], 1);
+    assert.equal(app.ops()['Chats with no phone number to check'], 1);
   } finally {
     await h.close();
   }

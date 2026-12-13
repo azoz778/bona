@@ -62,6 +62,31 @@
  * Known limit (owner decision): anyone who knows a member's number can spend that
  * member's code budget, locking their NEW logins out for up to a day (a login DoS);
  * sessions already signed in are unaffected.
+ *
+ * ## The tap-to-sign-in link (2026-12-13 spec §2)
+ *
+ * The same WhatsApp message also carries a link: 32 random bytes, base64url, written in
+ * that message and nowhere else (the row keeps `sha256(token)` in `link_hash`; never a log
+ * line, an audit row or a response). It is one more way to finish the SAME challenge row:
+ * same ten minutes, same `used` flag, so the code, the link and an approval burn each other
+ * and whichever finishes first wins. A decoy has no link (`link_hash` NULL).
+ *
+ * - The browser that asked (it holds the try nonce) signs in by the link directly
+ *   (`linkSignIn`).
+ * - Any other browser (the phone's WhatsApp opening it) only approves: it must pick, out
+ *   of three, the 2-digit `match_n` the asking browser's code page shows (`linkApprove`).
+ *   The right pick sets `approved_at` and gives the approving browser nothing; a wrong one
+ *   burns the challenge. Then the asking browser, and only it — the row is found by the
+ *   try nonce, never by anything else — collects the session (`collect`).
+ * - Every challenge has a `match_n`, decoys too, and a decoy's `collect` says 'waiting'
+ *   until it expires, exactly like a real one nobody approved: neither the code page nor
+ *   the wait tells a stranger whether a number is on the team.
+ * - Approve and sign-in need a live real row (not used, not expired, a member who is still
+ *   active). Deactivating a member clears their rows' link and approval and turns them into
+ *   decoys (lib/team.mjs).
+ *
+ * Every session, by code, by link or by passkey, starts in one place (`startSession`); a passkey sign-in, verified by
+ * the routes (webauthn.mjs, passkeys.mjs), reaches it through `sessionFor`.
  */
 import crypto from 'node:crypto';
 import { createLimiter } from '../ratelimit.mjs';
@@ -167,14 +192,32 @@ export function generateCode(random = crypto.randomInt) {
   return String(random(0, 1_000_000)).padStart(6, '0');
 }
 
-/** The message a member receives. The only place the code is ever written. */
-export const codeMessage = (code) => `Bona dashboard code: ${code} (valid 10 min)`;
+/**
+ * The message a member receives: the only place the code, and the sign-in link's token, are
+ * ever written. Without a link it is the one line it always was.
+ */
+export const codeMessage = (code, link = null) => (link
+  ? `Bona dashboard code: ${code} (valid 10 min)\nOr tap to sign in: ${link}`
+  : `Bona dashboard code: ${code} (valid 10 min)`);
 
 /**
- * True for the text of a `codeMessage`, spaces around it aside: the inbox's ingest refuses a
- * WhatsApp record that carries one, even when no outbox row names its message id any more.
+ * True for the text of a `codeMessage`, with or without its link, spaces around it aside: the
+ * inbox's ingest refuses a WhatsApp record that carries one, even when no outbox row names
+ * its message id any more.
  */
-export const isCodeMessage = (text) => typeof text === 'string' && /^Bona dashboard code: \d{6} \(valid 10 min\)$/.test(text.trim());
+export const isCodeMessage = (text) => typeof text === 'string'
+  && /^Bona dashboard code: \d{6} \(valid 10 min\)(?:\nOr tap to sign in: https:\/\/\S+\/dashboard\/login\/link\/[A-Za-z0-9_-]{43})?$/.test(text.trim());
+
+/** The shape of a link token: 32 bytes in base64url, no padding. Anything else is no link at all. */
+export const isLinkToken = (v) => typeof v === 'string' && /^[A-Za-z0-9_-]{43}$/.test(v);
+/**
+ * What `cfg.linkBase` must look like (routes.mjs builds it from `cfg.publicApi`): a link made from
+ * it must be one `isCodeMessage` recognises, or the inbox could ingest a live sign-in link.
+ */
+const LINK_BASE_RE = /^https:\/\/[^\s/]+(?:\/\S*)?\/dashboard\/login\/link\/$/;
+/** The two-digit numbers a match number is drawn from. */
+const MATCH_MIN = 10;
+const MATCH_MAX = 100; // exclusive
 
 /** Equal-length hex compare that does not leak where two values diverge. */
 export function hashEquals(a, b) {
@@ -200,13 +243,16 @@ export function parseCookies(header) {
 }
 
 const isHex32 = (v) => typeof v === 'string' && /^[0-9a-f]{32}$/.test(v);
+/** The ways in `sessionFor` may name: those whose proof is checked outside this file. Code and link stay in here. */
+const SESSION_VIAS = new Set(['passkey']);
 
 /**
  * @param {object} o
  * @param {ReturnType<import('../db.mjs').openDb>} o.db
  * @param {ReturnType<import('../team.mjs').createTeam>} o.team
  * @param {ReturnType<import('../audit.mjs').createAudit>} [o.audit]
- * @param {object} [o.cfg]  `dashCookieDays`
+ * @param {object} [o.cfg]  `dashCookieDays`; `linkBase`, the sign-in link's URL up to the token
+ *   (`https://…/dashboard/login/link/`). Without it the message carries no link and no link is stored.
  * @param {(o: { jid: string, text: string, kind: 'code', bypassSwitch: boolean }) => Promise<{ ok?: boolean, error?: string }>} o.sendCode
  *   Shaped to be `sender.sendTo` from lib/wa-send.mjs as-is; that gate, not this file,
  *   decides whether `bypassSwitch` is honoured (only for the owner's own jid).
@@ -216,6 +262,12 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
   // Refused here, not at the first login: a missing sender would otherwise surface only
   // as a code that never arrives, while the page still says "a code is on its way".
   if (typeof sendCode !== 'function') throw new TypeError('createAuth needs a sendCode function');
+  // A link base that is set but would not make a message `isCodeMessage` knows is a wiring bug:
+  // refused at start-up rather than sending links the inbox might then store.
+  const linkBase = cfg.linkBase ?? null;
+  if (linkBase !== null && !(typeof linkBase === 'string' && LINK_BASE_RE.test(linkBase))) {
+    throw new TypeError('createAuth: cfg.linkBase must be https://<host>/…/dashboard/login/link/');
+  }
   const cookieDays = Number(cfg.dashCookieDays ?? 30) > 0 ? Number(cfg.dashCookieDays ?? 30) : 30;
   const sessionTtlMs = cookieDays * DAY_MS;
   const perPhone = createLimiter({ capacity: PHONE_CODES, perMs: CODE_WINDOW_MS, now });
@@ -284,6 +336,12 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
     const nonce = crypto.randomBytes(16).toString('hex');
     // A decoy's hash is of 32 random hex characters: no six digits can ever match it.
     const codeHash = sha256(real ? code : crypto.randomBytes(16).toString('hex'));
+    // The link token and the match number are drawn on both paths, so the work is the same;
+    // only a real member's row keeps the link's hash (a decoy has no link to open).
+    const linkToken = crypto.randomBytes(32).toString('base64url');
+    const linkHash = sha256(linkToken);
+    const link = real && linkBase ? `${linkBase}${linkToken}` : null;
+    const matchN = crypto.randomInt(MATCH_MIN, MATCH_MAX);
     const key = phoneKey(digits);
     db.transaction(() => {
       // One live challenge per NUMBER, real or decoy alike: every new challenge voids the
@@ -291,14 +349,15 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
       // first of two nonces would see 'used' for a member and 'bad_code' for anyone else.
       // Voiding never un-counts: the budget above counts rows, used or not.
       prep('UPDATE auth_challenges SET used = 1 WHERE phone_key = ? AND used = 0').run(key);
-      prep('INSERT INTO auth_challenges (challenge_id, user_id, code_hash, nonce_hash, created, expires, attempts, used, phone_key) VALUES (?,?,?,?,?,?,0,0,?)')
-        .run(`CH-${crypto.randomBytes(8).toString('hex')}`, real?.user_id ?? null, codeHash, sha256(nonce), t, t + CODE_TTL_MS, key);
+      prep('INSERT INTO auth_challenges (challenge_id, user_id, code_hash, nonce_hash, created, expires, attempts, used, phone_key, link_hash, match_n) VALUES (?,?,?,?,?,?,0,0,?,?,?)')
+        .run(`CH-${crypto.randomBytes(8).toString('hex')}`, real?.user_id ?? null, codeHash, sha256(nonce), t, t + CODE_TTL_MS, key,
+          link ? linkHash : null, matchN);
     });
 
     if (real) {
       later(async () => {
         audit?.record({ userId: real.user_id, action: 'code_request' });
-        const res = await sendCode({ jid: real.wa_jid, text: codeMessage(code), kind: 'code', bypassSwitch: real.role === 'owner' });
+        const res = await sendCode({ jid: real.wa_jid, text: codeMessage(code, link), kind: 'code', bypassSwitch: real.role === 'owner' });
         if (res?.ok) log({ evt: 'dash.code_sent', expiresInS: CODE_TTL_MS / 1000 });
         else log({ level: 'error', evt: 'dash.code_send_failed', reason: sendErrorLabel(res?.error) });
       });
@@ -315,6 +374,40 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
     log({ level: 'warn', evt: 'dash.login_failed', reason: error });
     return { ok: false, error };
   };
+
+  /**
+   * The one place a session starts, whichever way the member proved it was them (`via`:
+   * 'code', 'link'; Part C adds 'passkey'). Called inside the caller's transaction, after the
+   * challenge it spent is marked used. The token is returned once, for the cookie, and only
+   * its hash is stored.
+   */
+  function startSession(user, ua, t, via) {
+    const token = crypto.randomBytes(16).toString('hex');
+    const { expires } = db.createAuthSession(token, { now: t, ttlMs: sessionTtlMs, ua, userId: user.user_id });
+    team.touchLogin(user.user_id);
+    audit?.record({ userId: user.user_id, action: 'login', meta: { via } });
+    log({ evt: 'dash.login', days: cookieDays, role: user.role, via });
+    return { ok: true, token, expires, user: team.getUser(user.user_id) };
+  }
+
+  /**
+   * A session for a member whose proof the caller checked itself: a passkey (2026-12-13 spec §3.3). Through
+   * `startSession` like every other way in (thirty days, `touchLogin`, audit `login` with `via`), for an active
+   * member only, read again here. Joins the caller's transaction when there is one, so the passkey's new counter and
+   * the session are one step. `via` must be a way in this file knows: no caller can invent one.
+   * @returns {{ ok: true, token: string, expires: number, user: object } | { ok: false, error: 'no_user' }}
+   */
+  function sessionFor(userId, ua = null, via) {
+    if (!SESSION_VIAS.has(via)) throw new TypeError(`sessionFor: unknown way in: ${String(via)}`);
+    const t = now();
+    return db.transaction(() => {
+      const user = typeof userId === 'string' && userId ? team.getUser(userId) : null;
+      if (!user || !user.active) return { ok: false, error: 'no_user' };
+      return startSession(user, ua, t, via);
+    });
+  }
+
+  const markUsed = (row) => prep('UPDATE auth_challenges SET used = 1 WHERE challenge_id = ?').run(row.challenge_id);
 
   /**
    * Redeem a code for a session.
@@ -334,14 +427,127 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
       if (cleaned.length !== 6 || !hashEquals(sha256(cleaned), row.code_hash) || !row.user_id) return refuse('bad_code');
       const user = team.getUser(row.user_id);
       if (!user || !user.active) return refuse('no_request');
-      prep('UPDATE auth_challenges SET used = 1 WHERE challenge_id = ?').run(row.challenge_id);
-      const token = crypto.randomBytes(16).toString('hex');
-      const { expires } = db.createAuthSession(token, { now: t, ttlMs: sessionTtlMs, ua, userId: user.user_id });
-      team.touchLogin(user.user_id);
-      audit?.record({ userId: user.user_id, action: 'login' });
-      log({ evt: 'dash.login', days: cookieDays, role: user.role });
-      return { ok: true, token, expires, user: team.getUser(user.user_id) };
+      markUsed(row);
+      return startSession(user, ua, t, 'code');
     });
+  }
+
+  /* -------------------- the sign-in link (spec §2) -------------------- */
+
+  /**
+   * The live real challenge behind a link token, with its member, or null: not used, not
+   * expired, a member (a decoy has no link) who is still active. A token of the wrong shape
+   * is no link at all; the lookup is by its hash, which is unique.
+   */
+  function liveByLink(token, t) {
+    if (!isLinkToken(token)) return null;
+    const row = prep('SELECT * FROM auth_challenges WHERE link_hash = ?').get(sha256(token));
+    if (!row || row.used || row.expires < t || !row.user_id) return null;
+    const user = team.getUser(row.user_id);
+    return user && user.active ? { row, user } : null;
+  }
+
+  /** 'live' or 'gone' (unknown, used, expired, deactivated: one answer). Reads only: a link preview changes nothing. */
+  const linkState = (token) => (liveByLink(token, now()) ? 'live' : 'gone');
+
+  /**
+   * The right number and two other distinct 2-digit ones, in an order of their own: the same three,
+   * the same way round, every time this challenge's page is drawn. Drawn afresh per page, the two
+   * others would change on a reload and the right one would be the number that never does. They
+   * come from a hash of the row's own unguessable values (its id and link hash, which never leave
+   * the database), so a restart draws them the same too.
+   */
+  function choicesFor(row) {
+    const n = row.match_n;
+    const bytes = crypto.createHash('sha256').update(`bona-link-choices:${row.challenge_id}:${row.link_hash}`, 'utf8').digest();
+    const span = MATCH_MAX - MATCH_MIN;
+    const set = new Set([n]);
+    for (let i = 0; set.size < 3 && i + 1 < 28; i += 2) set.add(MATCH_MIN + (bytes.readUInt16BE(i) % span));
+    // Fourteen draws that all hit n or each other is ~1 in 10^20; still, never fewer than three.
+    for (let k = 1; set.size < 3; k += 1) set.add(MATCH_MIN + ((n - MATCH_MIN + k * 37) % span));
+    const out = [...set];
+    for (let k = out.length - 1, b = 28; k > 0; k -= 1, b += 1) {
+      const j = bytes[b] % (k + 1);
+      [out[k], out[j]] = [out[j], out[k]];
+    }
+    return out;
+  }
+
+  /**
+   * The link opened, and its form posted, in some browser. The one that asked for the code
+   * (its try nonce matches the challenge's) signs in at once; any other gets the three numbers
+   * to choose from and nothing changes.
+   * @returns {{ ok: true, token: string, expires: number, user: object }
+   *   | { ok: false, error: 'other_browser', choices: number[] } | { ok: false, error: 'gone' }}
+   */
+  function linkSignIn(token, { nonce = null, ua = null } = {}) {
+    const t = now();
+    return db.transaction(() => {
+      const live = liveByLink(token, t);
+      if (!live) return { ok: false, error: 'gone' };
+      if (!isHex32(nonce) || !hashEquals(sha256(nonce), live.row.nonce_hash)) {
+        return { ok: false, error: 'other_browser', choices: choicesFor(live.row) };
+      }
+      markUsed(live.row);
+      audit?.record({ userId: live.user.user_id, action: 'link_signin' });
+      return startSession(live.user, ua, t, 'link');
+    });
+  }
+
+  /** A pick is the match number exactly: a whole number, or its two digits as text. Anything else is no pick. */
+  const pickOf = (v) => {
+    if (typeof v === 'number') return Number.isInteger(v) ? v : null;
+    return typeof v === 'string' && /^\d{2}$/.test(v) ? Number(v) : null;
+  };
+
+  /**
+   * Another device approves the sign-in waiting on the asking browser by picking its number.
+   * The right one marks the challenge approved and gives THIS browser nothing; any other
+   * burns the challenge (code and link with it).
+   * @returns {{ ok: true } | { ok: false, error: 'mismatch'|'gone' }}
+   */
+  function linkApprove(token, pick) {
+    const t = now();
+    return db.transaction(() => {
+      const live = liveByLink(token, t);
+      if (!live) return { ok: false, error: 'gone' };
+      if (pickOf(pick) !== live.row.match_n) {
+        markUsed(live.row);
+        log({ level: 'warn', evt: 'dash.link_mismatch' });
+        return { ok: false, error: 'mismatch' };
+      }
+      prep('UPDATE auth_challenges SET approved_at = ? WHERE challenge_id = ?').run(t, live.row.challenge_id);
+      audit?.record({ userId: live.user.user_id, action: 'link_approve' });
+      return { ok: true };
+    });
+  }
+
+  /**
+   * The asking browser's wait: its challenge is found by its try nonce and nothing else.
+   * Approved (and still live, and its member still active) → the session, once. Not approved,
+   * or a decoy, or a deactivated member's row (a decoy now) → 'waiting' until it expires; used,
+   * expired or unknown → 'expired'.
+   * @returns {{ state: 'in', ok: true, token: string, expires: number, user: object } | { state: 'waiting'|'expired' }}
+   */
+  function collect(nonce, ua = null) {
+    if (!isHex32(nonce)) return { state: 'expired' };
+    const t = now();
+    return db.transaction(() => {
+      const row = prep('SELECT * FROM auth_challenges WHERE nonce_hash = ?').get(sha256(nonce));
+      if (!row || row.used || row.expires < t) return { state: 'expired' };
+      if (!row.approved_at || !row.user_id) return { state: 'waiting' };
+      const user = team.getUser(row.user_id);
+      if (!user || !user.active) return { state: 'waiting' };
+      markUsed(row);
+      return { state: 'in', ...startSession(user, ua, t, 'link') };
+    });
+  }
+
+  /** The number the asking browser's code page shows while its challenge is live (a decoy's too), else null. */
+  function matchNumber(nonce) {
+    if (!isHex32(nonce)) return null;
+    const row = prep('SELECT match_n, used, expires FROM auth_challenges WHERE nonce_hash = ?').get(sha256(nonce));
+    return row && !row.used && row.expires >= now() && Number.isInteger(row.match_n) ? row.match_n : null;
   }
 
   /**
@@ -403,6 +609,7 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
 
   return {
     requestCode, verify, check, logout, flush,
+    linkState, linkSignIn, linkApprove, collect, matchNumber, sessionFor,
     setCookie, clearCookie, readCookie,
     setTryCookie, clearTryCookie, readTryCookie,
     cookieValue, clearedCookie,

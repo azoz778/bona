@@ -288,7 +288,7 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     return insertUser({ name: clean, digits, role });
   }
 
-  /** Off, logged out everywhere, codes void, phone alerts gone — one transaction. */
+  /** Off, logged out everywhere, codes and sign-in links void, phone alerts and passkeys gone — one transaction. */
   function deactivateUser(userId) {
     return transaction(() => {
       const user = getUser(userId);
@@ -300,6 +300,13 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
       // Their phones stop getting alerts at once (§3.4, Phase 3): every device, not only the
       // sessions' ones — a subscription whose session was already gone is theirs too.
       prep('DELETE FROM push_subscriptions WHERE user_id = ?').run(user.user_id);
+      // Their passkeys go too (2026-12-13 spec §3.4): Face ID on a phone they keep must not sign them in again if they
+      // are taken back later. Reactivating brings none back; they add a new one.
+      prep('DELETE FROM passkeys WHERE user_id = ?').run(user.user_id);
+      // Their sign-in links stop working and an approval waiting to be collected is withdrawn
+      // (2026-12-13 spec §2.5): a decoy has neither. Before the decoy step below, which is what
+      // still finds their rows by user_id.
+      prep('UPDATE auth_challenges SET link_hash = NULL, approved_at = NULL WHERE user_id = ?').run(user.user_id);
       // Their codes become decoys rather than vanishing: a deleted row would answer
       // 'no_request' where a stranger's challenge answers 'bad_code', telling whoever holds
       // the nonce that this number was on the team (see dashboard/auth.mjs).
@@ -313,6 +320,10 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
       const user = getUser(userId);
       if (!user) throw new TeamError('not_found');
       prep('UPDATE users SET active = 1, deactivated = NULL WHERE user_id = ?').run(user.user_id);
+      // Back with no passkey (spec §3.4): normally none is left, but one kept by a deactivation under older code (a
+      // rollback) must not sign them in again. They add a new one. A member who is already active (a second tap, an old
+      // tab) keeps theirs.
+      if (!user.active) prep('DELETE FROM passkeys WHERE user_id = ?').run(user.user_id);
       return getUser(user.user_id);
     });
   }

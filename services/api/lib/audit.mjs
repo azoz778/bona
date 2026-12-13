@@ -15,7 +15,7 @@
 import { newId } from './db.mjs';
 
 export const AUDIT_ACTIONS = [
-  'login', 'logout', 'code_request',
+  'login', 'logout', 'code_request', 'link_signin', 'link_approve', 'passkey_add', 'passkey_remove',
   'team_add', 'team_deactivate', 'team_reactivate', 'team_role',
   'never_add', 'never_remove', 'setting', 'stop_all', 'limit',
   'stage', 'note', 'lead_task',

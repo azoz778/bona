@@ -47,7 +47,7 @@ test('handoff details come from the explicit tool, with strict boolean flags and
 test('task UI escapes private details and exposes no mutation forms to staff',()=>{
  const task={task_id:'task-1',lead_id:'LEAD-20261010-1234abcd',kind:'handoff',status:'open',reason:'<script>x</script>',details:{area:'<img onerror=evil>'},telegram_status:'disabled'};
  const staff=leadTasksPanel(task.lead_id,[task],false);assert.doesNotMatch(staff,/<script>|<img|<form/);assert.match(staff,/&lt;img/);
- assert.match(leadTasksPanel(task.lead_id,[task],true),/Save task; do not send a message/);assert.match(taskQueue([task]),/Telegram: disabled/);
+ assert.match(leadTasksPanel(task.lead_id,[task],true),/Save task; do not send a message/);assert.match(taskQueue([task],{telegramOn:true}),/Telegram: disabled/);
 });
 
 
@@ -161,4 +161,49 @@ test('the calendar moves and cancels a booked task itself (moveBookedViewing / c
   assert.equal(tasksForLead(db,id)[0].status,'cancelled');
   assert.equal(cancelBookedViewing(db,{taskId:t.task_id,bookingId:'bk-1',now:5}),false,'already cancelled');
  }finally{db.close();}
+});
+
+/* ---------------- Desk "Handoffs & next actions" rows (2026-12-13 spec §1.6) ---------------- */
+test('openTasks carries the lead\'s name and phone (LEFT JOIN): null when the lead has none, or no row at all',async()=>{
+ const {openTasks}=await import('../lib/lead-tasks.mjs');const {db,id}=fixture();try{
+  db.updateLead(id,{name:'Sara'});
+  const h=ensureHandoff(db,{leadId:id});
+  const row=openTasks(db).find(t=>t.task_id===h.task_id);
+  assert.equal(row.lead_name,'Sara');assert.equal(row.lead_phone,'966500000000');assert.equal(row.lead_id,id);
+  assert.equal(row.status,'open');assert.equal(row.kind,'handoff');assert.deepEqual(row.details,{});
+  db.insertLead({lead_id:'LEAD-NONAME',created:1,updated:1,stage:'new',source:'google'});
+  addTask(db,{leadId:'LEAD-NONAME',kind:'followup',dueTs:5});
+  const bare=openTasks(db).find(t=>t.lead_id==='LEAD-NONAME');
+  assert.equal(bare.lead_name,null);assert.equal(bare.lead_phone,null);
+  // A task whose lead row is gone (foreign keys off, as an old copy could hold): the task still lists, with nulls.
+  db.db.exec('PRAGMA foreign_keys=OFF');
+  db.db.prepare("INSERT INTO lead_tasks(task_id,lead_id,kind,source,details,status,created,updated) VALUES('task-orphan','LEAD-GONE','followup','owner','{}','open',1,1)").run();
+  const orphan=openTasks(db).find(t=>t.task_id==='task-orphan');
+  assert.equal(orphan.lead_id,'LEAD-GONE');assert.equal(orphan.lead_name,null);assert.equal(orphan.lead_phone,null);
+ }finally{db.close();}
+});
+test('Desk row: the lead\'s name and ••last 4, linked to the lead page; no lead id text, no "open", no "Not scheduled", Telegram only while its switch is on',()=>{
+ const t={lead_id:'LEAD-1',lead_name:'Sara',lead_phone:'+966501234907',kind:'handoff',status:'open',due_ts:null,details:{},telegram_status:'uncertain'};
+ const off=taskQueue([t],{telegramOn:false});
+ assert.match(off,/<a href="\/dashboard\/leads\/LEAD-1"><bdi dir="auto">Sara<\/bdi> ••4907<\/a> · Handoff/);
+ assert.doesNotMatch(off,/LEAD-1<\/a>/);assert.doesNotMatch(off,/Telegram/);assert.doesNotMatch(off,/Not scheduled/);assert.doesNotMatch(off,/· open/);
+ assert.doesNotMatch(off,/501234907|\+966/,'never the whole number');
+ assert.match(taskQueue([t],{telegramOn:true}),/Telegram: not confirmed; check Telegram before resending/);
+ assert.doesNotMatch(taskQueue([t]),/Telegram/,'off unless told it is on');
+});
+test('Desk row: a viewing shows its status; a set time shows in Riyadh time; an open follow-up shows no status word',()=>{
+ const v={lead_id:'L2',lead_name:'Omar',lead_phone:'966500001111',kind:'viewing',status:'requested',due_ts:null,details:{},telegram_status:'disabled'};
+ assert.match(taskQueue([v]),/Viewing · requested/);
+ const c={...v,status:'confirmed',due_ts:Date.UTC(2026,11,6,7)};
+ assert.match(taskQueue([c]),/Viewing · confirmed · 06\/12\/2026, 10:00:00 Riyadh/);
+ const f={...v,kind:'followup',status:'open',due_ts:Date.UTC(2026,11,6,7)};
+ const html=taskQueue([f]);assert.match(html,/Follow-up · 06\/12\/2026, 10:00:00 Riyadh/);assert.doesNotMatch(html,/· open/);
+ assert.match(taskQueue([{...f,details:{no_match:true}}]),/· External sourcing needed/);
+});
+test('Desk row: no name → "No name"; no phone → no •• part; names are escaped and isolated',()=>{
+ const t={lead_id:'L/3?x',lead_name:null,lead_phone:null,kind:'handoff',status:'open',due_ts:null,details:{},telegram_status:'disabled'};
+ const html=taskQueue([t]);
+ assert.match(html,/<a href="\/dashboard\/leads\/L%2F3%3Fx"><bdi dir="auto">No name<\/bdi><\/a>/);assert.doesNotMatch(html,/••/);
+ const hostile=taskQueue([{...t,lead_name:'<img src=x onerror=alert(1)>',lead_phone:'12'}]);
+ assert.doesNotMatch(hostile,/<img/);assert.match(hostile,/&lt;img src=x onerror=alert\(1\)&gt;/);assert.doesNotMatch(hostile,/••/,'too short to mask');
 });

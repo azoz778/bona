@@ -995,13 +995,13 @@ test('replies ship switched off: the chat reads but has no reply box, a posted r
     assert.equal(h.team.repliesEnabled(), false);
 
     const both = await h.postForm('/v1/admin/settings', { inbox_replies: '1', sending_enabled: '1' }, { cookie: boss });
-    assert.equal(both.headers.get('location'), '/dashboard/team?error=bad_setting', 'one switch per post');
+    assert.equal(both.headers.get('location'), '/dashboard/team/switches?error=bad_setting', 'one switch per post');
     assert.equal(h.team.repliesEnabled(), false);
 
     assert.match(await (await h.get('/dashboard/team', { cookie: boss })).text(), /name="inbox_replies" value="1"/, 'the Team page offers to turn them on');
     const on = await h.postForm('/v1/admin/settings', { inbox_replies: '1' }, { cookie: boss });
     assert.equal(on.status, 303);
-    assert.equal(on.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(on.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(h.team.repliesEnabled(), true);
     const audited = h.app.audit.recent(50).filter((r) => r.action === 'setting');
     assert.equal(audited.length, 1);
@@ -1144,7 +1144,7 @@ test('adding a number to the never list takes its chat out of the inbox and purg
     seedScene(h);
     const boss = await h.boss();
     const res = await h.postForm('/v1/admin/never', { phone: '0500000077', note: 'cousin' }, { cookie: boss });
-    assert.equal(res.headers.get('location'), '/dashboard/team?ok=never_added');
+    assert.equal(res.headers.get('location'), '/dashboard/team/people?ok=never_added');
     assert.equal(h.db.getLead('LEAD-A').inbox_state, 'out');
     assert.equal(h.inboxStore.hasMessages('LEAD-A'), false);
     assert.equal((await h.get('/dashboard/inbox/LEAD-A', { cookie: boss })).status, 404);
@@ -1158,14 +1158,14 @@ test('adding a colleague whose number already has a chat takes it out of the inb
     seedScene(h);
     const boss = await h.boss();
     const res = await h.postForm('/v1/admin/team', { name: 'Alya Now Staff', phone: '0500000077', role: 'staff' }, { cookie: boss });
-    assert.equal(res.headers.get('location'), '/dashboard/team?ok=added');
+    assert.equal(res.headers.get('location'), '/dashboard/team/people?ok=added');
     assert.equal(h.db.getLead('LEAD-A').inbox_state, 'out');
     assert.equal(h.inboxStore.hasMessages('LEAD-A'), false, 'a colleague\'s words are never kept (§3.5)');
     assert.equal((await h.get('/dashboard/inbox/LEAD-A', { cookie: boss })).status, 404);
     assert.ok(h.app.audit.recent(50).some((r) => r.action === 'inbox_out' && r.target === 'LEAD-A'));
     // A number with no chat: the person is added and nothing else moves.
     const fresh = await h.postForm('/v1/admin/team', { name: 'New Hand', phone: '0500000090', role: 'staff' }, { cookie: boss });
-    assert.equal(fresh.headers.get('location'), '/dashboard/team?ok=added');
+    assert.equal(fresh.headers.get('location'), '/dashboard/team/people?ok=added');
     assert.equal(h.app.audit.recent(50).filter((r) => r.action === 'inbox_out').length, 1);
     assert.equal(h.db.getLead('LEAD-U').inbox_state, 'unsure');
     assert.doesNotMatch(JSON.stringify(h.app.audit.recent(50)), /500000077|Alya/);
@@ -1603,9 +1603,9 @@ test('a number added to the never list or the team leaves the list of chats to c
     const never = noteCand(h, { phone: '966500000093', name: 'Cousin' });
     const hire = noteCand(h, { phone: '966500000094', name: 'New Hire' });
     const boss = await h.boss();
-    assert.equal((await h.postForm('/v1/admin/never', { phone: '0500000093' }, { cookie: boss })).headers.get('location'), '/dashboard/team?ok=never_added');
+    assert.equal((await h.postForm('/v1/admin/never', { phone: '0500000093' }, { cookie: boss })).headers.get('location'), '/dashboard/team/people?ok=never_added');
     assert.equal(h.inboxStore.getCandidate(never), null);
-    assert.equal((await h.postForm('/v1/admin/team', { name: 'New Hire', phone: '0500000094', role: 'staff' }, { cookie: boss })).headers.get('location'), '/dashboard/team?ok=added');
+    assert.equal((await h.postForm('/v1/admin/team', { name: 'New Hire', phone: '0500000094', role: 'staff' }, { cookie: boss })).headers.get('location'), '/dashboard/team/people?ok=added');
     assert.equal(h.inboxStore.getCandidate(hire), null);
   });
 });
@@ -1753,13 +1753,13 @@ test('the Dana switch ships off and only the owner turns her on, with a value th
 
     const odd = await h.postForm('/v1/admin/settings', { dana_enabled: 'yes' }, { cookie: boss });
     assert.equal(odd.status, 303);
-    assert.equal(odd.headers.get('location'), '/dashboard/team?error=bad_setting_value');
+    assert.equal(odd.headers.get('location'), '/dashboard/team/switches?error=bad_setting_value');
     assert.equal(h.team.danaEnabled(), false);
 
-    assert.match(await (await h.get('/dashboard/team', { cookie: boss })).text(), /name="dana_enabled" value="1"/, 'the Team page offers to turn her on');
+    assert.match(await (await h.get('/dashboard/team', { cookie: boss })).text(), /href="\/dashboard\/team\/confirm\?key=dana_enabled&amp;to=1"/, 'the Team page offers to turn her on (its confirm page asks first)');
     const on = await h.postForm('/v1/admin/settings', { dana_enabled: '1' }, { cookie: boss });
     assert.equal(on.status, 303);
-    assert.equal(on.headers.get('location'), '/dashboard/team?ok=setting');
+    assert.equal(on.headers.get('location'), '/dashboard/team/switches?ok=setting');
     assert.equal(h.team.danaEnabled(), true);
     const audited = h.app.audit.recent(50).filter((r) => r.action === 'setting');
     assert.equal(audited.length, 1);
@@ -1779,6 +1779,6 @@ test('the Team page counts the chats under a Dana test in its "Off" line', async
     const boss = await h.boss();
     await h.postForm('/v1/admin/inbox/LEAD-A/dana', { dana_test: '1' }, { cookie: boss });
     const html = await (await h.get('/dashboard/team', { cookie: boss })).text();
-    assert.match(html, /Off\. The AI assistant answers nobody on WhatsApp, except 1 chat under test\./);
+    assert.match(html, /The AI assistant answers nobody on WhatsApp, except 1 chat under test\./);
   });
 });

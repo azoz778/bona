@@ -983,7 +983,7 @@ export function createApp(options = {}) {
     const seconds = (ms) => (typeof ms === 'number' && Number.isFinite(ms) ? `${Math.round(ms / 1000)} s` : '—');
     part(() => {
       const l = dana.latency?.() ?? {};
-      out['Latency p50 / p90 (24 h)'] = Number(l.n) > 0 ? `${seconds(l.p50)} / ${seconds(l.p90)}` : 'no answers yet';
+      out['AI answer time, typical / slowest 1 in 10 (24 h)'] = Number(l.n) > 0 ? `${seconds(l.p50)} / ${seconds(l.p90)}` : 'no answers yet';
     });
     const events = opsEvents.filter((e) => e.at >= since);
     out['Answers (24 h)'] = events.filter((e) => e.kind === 'answered').length;
@@ -1009,7 +1009,7 @@ export function createApp(options = {}) {
       out['Assistant turns this month'] = inboxStore.countDanaTurns({ sinceTs: riyadhMonth(t).start });
     });
     part(() => {
-      out['Lid-only chats to check'] = db.db.prepare("SELECT COUNT(*) AS n FROM inbox_candidates WHERE state = 'open' AND phone_e164 IS NULL AND lid IS NOT NULL").get().n;
+      out['Chats with no phone number to check'] = db.db.prepare("SELECT COUNT(*) AS n FROM inbox_candidates WHERE state = 'open' AND phone_e164 IS NULL AND lid IS NOT NULL").get().n;
     });
     part(() => {
       out['Chats held by an AI outage'] = db.db.prepare("SELECT COUNT(*) AS n FROM leads WHERE inbox_state = 'in' AND dana_hold_reason = 'brain_out'").get().n;
@@ -1022,7 +1022,7 @@ export function createApp(options = {}) {
       out['AI backup turns (24 h)'] = o.backupTurns ?? 0;
       out['AI errors by code (24 h)'] = o.errors ?? {};
       out['AI guard repairs / hand-overs (24 h)'] = `${o.guardRepairs ?? 0} / ${o.guardHandovers ?? 0}`;
-      out['AI cached-token ratio'] = typeof o.cachedRatio === 'number' && Number.isFinite(o.cachedRatio) ? `${Math.round(o.cachedRatio * 100)}%` : '—';
+      out['AI text reused (cheaper)'] = typeof o.cachedRatio === 'number' && Number.isFinite(o.cachedRatio) ? `${Math.round(o.cachedRatio * 100)}%` : '—';
       out['AI $ today / month'] = `${money(o.usdToday)} / ${money(o.usdMonth)}`;
       out['AI state'] = o.out ? 'out (not answering)' : o.breaker ? 'breaker open' : o.cooldown ? 'main model cooling down' : 'ok';
     });

@@ -20,7 +20,8 @@
  * lib/inbox/store.mjs); a login code's outbox row never carries its text. Since v5 it
  * holds push subscription endpoints (bearer URLs for a member's device; never logged).
  * Since v8 it holds the owner-notes ledger (codes only, never a note's text) and the
- * viewing bookings (a lead id, a listing, a time and the calendar event's id).
+ * viewing bookings (a lead id, a listing, a time and the calendar event's id). Since v11 it holds the team's
+ * passkeys (credential ids and public keys: nothing that signs anyone in on its own; never logged).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -28,7 +29,7 @@ import { createHash } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 9;
+export const SCHEMA_VERSION = 11;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -469,6 +470,48 @@ const MIGRATIONS = [
         need TEXT,
         created INTEGER NOT NULL
       );
+    `,
+  },
+  {
+    // The tap-to-sign-in link (2026-12-13 spec §2): one more way to finish the same challenge row.
+    // - `link_hash` is sha256 of the link's token, which is written only in the WhatsApp message (never
+    //   stored, logged or answered). NULL for a decoy and for every row from before the link; unique when set.
+    // - `match_n` is the 2-digit number the code page shows and the approving phone must pick. Every
+    //   challenge has one, decoys too, so the code page looks the same for anyone.
+    // - `approved_at` is set when another device picked the right number; the browser holding the try nonce
+    //   then collects the session. The row's one `used` flag still ends it, whichever way finishes first.
+    // All nullable: the v9 code's own insert names none of them, so a code rollback still starts and signs in.
+    version: 10,
+    sql: `
+      ALTER TABLE auth_challenges ADD COLUMN link_hash TEXT;
+      ALTER TABLE auth_challenges ADD COLUMN match_n INTEGER;
+      ALTER TABLE auth_challenges ADD COLUMN approved_at INTEGER;
+      CREATE UNIQUE INDEX IF NOT EXISTS auth_challenges_link ON auth_challenges(link_hash) WHERE link_hash IS NOT NULL;
+    `,
+  },
+  {
+    // Passkeys, "Face ID / fingerprint" (2026-12-13 spec §3.1). Nothing here is a secret: a row is a credential's id
+    // (base64url), whose public key (SPKI DER, base64) it is, its algorithm (ES256 or RS256) and its signature counter.
+    // Still never logged or audited (lib/dashboard/passkeys.mjs).
+    // - `users.webauthn_id` is the WebAuthn user handle: 16 random bytes (base64url) made at a person's first passkey,
+    //   never their phone or user id. Unique when set.
+    // - A member's passkeys go when they are deactivated (lib/team.mjs), in the same transaction as their sessions.
+    // All additive and nullable: the v10 code names none of them, so a code rollback still starts and signs in.
+    version: 11,
+    sql: `
+      CREATE TABLE IF NOT EXISTS passkeys (
+        cred_id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL,
+        public_key TEXT NOT NULL,
+        alg INTEGER NOT NULL CHECK (alg IN (-7, -257)),
+        sign_count INTEGER NOT NULL DEFAULT 0 CHECK (sign_count >= 0),
+        created INTEGER NOT NULL,
+        last_used INTEGER,
+        label TEXT
+      );
+      CREATE INDEX IF NOT EXISTS passkeys_user ON passkeys(user_id);
+      ALTER TABLE users ADD COLUMN webauthn_id TEXT;
+      CREATE UNIQUE INDEX IF NOT EXISTS users_webauthn ON users(webauthn_id) WHERE webauthn_id IS NOT NULL;
     `,
   },
 ];

@@ -381,9 +381,15 @@ test("a login code's own text is refused even when its outbox row carries no mes
   // A code relayed back into the chat is a live credential all the same.
   assert.deepEqual(gone.ingest(gone.lead(), rec({ id: 'CODE-4', text: ` ${code}\n` })), { stored: false, reason: 'code' });
   assert.equal(gone.inbox.hasMessages(LEAD_ID), false);
+  // The message with its tap-to-sign-in link (2026-12-13 spec §2.1) is a live credential twice over: refused the same way.
+  const withLink = codeMessage('482913', `https://api.bona-real-estate.com/dashboard/login/link/${'Ab1_-'.repeat(8)}xyz`);
+  assert.deepEqual(gone.ingest(gone.lead(), rec({ id: 'CODE-5', fromMe: true, jid: PHONE_JID, jidAlt: null, text: withLink })), { stored: false, reason: 'code' });
+  assert.deepEqual(gone.ingest(gone.lead(), rec({ id: 'CODE-6', text: `${withLink}\n` })), { stored: false, reason: 'code' });
+  assert.equal(gone.inbox.hasMessages(LEAD_ID), false);
   // Only the code's own shape: a message that merely talks about a code is stored.
   assert.equal(gone.ingest(gone.lead(), rec({ id: 'OWN-C', fromMe: true, text: 'Your viewing code is 482913' })).stored, true);
   assert.equal(JSON.stringify(gone.logs).includes('482913'), false);
+  assert.equal(JSON.stringify(gone.logs).includes('Ab1_-Ab1_-'), false);
   gone.s.close();
 });
 

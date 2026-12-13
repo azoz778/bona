@@ -13,6 +13,8 @@ const JS = 'text/javascript; charset=utf-8';
 const FILES = [
   ['/dashboard/sw.js', 'sw.js', JS],
   ['/dashboard/app.js', 'app.js', JS],
+  // The signed-out pages' one script (2026-12-13 spec §2.4): the code step's wait for a phone's approval.
+  ['/dashboard/login.js', 'login.js', JS],
   // The manifest's `scope` is `/dashboard` with no trailing slash (a manifest cannot hold
   // this comment): the overview lives at `/dashboard` itself and every login lands there,
   // and a `/dashboard/` scope would open it out of scope — on an iPhone that is a second

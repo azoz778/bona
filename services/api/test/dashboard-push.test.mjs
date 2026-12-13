@@ -527,6 +527,102 @@ test('funds: the Team page carries the red banner only while the flag is set; /h
   });
 });
 
+/* ---------------- The Retell warning only while a chat still uses Retell (2026-12-13 spec §1.5) ---------------- */
+
+/** The Team page and the owners' inbox list, both drawn for an owner. */
+async function bothPages(h, boss) {
+  return Promise.all(['/dashboard/team', '/dashboard/inbox'].map(async (p) => (await h.get(p, { cookie: boss })).text()));
+}
+const RETELL_BOX = /Retell credit ran out/;
+
+test('retell gate: every chat on the AI service (dana_brain on, website chat on the AI) → no Retell box on the Team page or the inbox list', async () => {
+  await withPush({ config: { webChatBrain: true } }, async (h) => {
+    const boss = await h.boss();
+    outOfCredit(h, Date.UTC(2026, 9, 3, 9, 30));
+    h.team.setSetting('dana_brain', '1');
+    h.team.setSetting('dana_enabled', '1');
+    h.team.setSetting('web_chat_enabled', '1');
+    for (const html of await bothPages(h, boss)) assert.doesNotMatch(html, RETELL_BOX);
+    // /health still says the flag is set: only the box goes.
+    assert.equal((await (await fetch(h.base + '/health')).json()).dana.fundsOut, true);
+  });
+});
+
+test('retell gate: dana_brain off and the assistant on → WhatsApp chats use Retell, both pages show the box', async () => {
+  await withPush({ config: { webChatBrain: true } }, async (h) => {
+    const boss = await h.boss();
+    outOfCredit(h, Date.UTC(2026, 9, 3, 9, 30));
+    h.team.setSetting('dana_brain', '0');
+    h.team.setSetting('dana_enabled', '1');
+    const [teamHtml, inboxHtml] = await bothPages(h, boss);
+    assert.match(teamHtml, /<div class="err">The AI assistant can’t answer the chats on the Retell agent: Retell credit ran out at 2026-10-03 12:30 Riyadh time\./);
+    assert.match(inboxHtml, /<div class="err">Dana can’t answer: Retell credit ran out at 2026-10-03 12:30 Riyadh time\./);
+  });
+});
+
+test('retell gate: dana_brain off but the assistant off, no chat under test and the website chat off → no box; a chat under test brings it back', async () => {
+  await withPush(async (h) => {
+    const boss = await h.boss();
+    outOfCredit(h, Date.UTC(2026, 9, 3, 9, 30));
+    h.team.setSetting('dana_brain', '0');
+    h.team.setSetting('dana_enabled', '0');
+    h.team.setSetting('web_chat_enabled', '0');
+    for (const html of await bothPages(h, boss)) assert.doesNotMatch(html, RETELL_BOX);
+    h.db.db.prepare("UPDATE leads SET dana_test = 1 WHERE lead_id = 'LEAD-A'").run();
+    for (const html of await bothPages(h, boss)) assert.match(html, RETELL_BOX, 'the chat under test still goes to Retell');
+  });
+});
+
+test('retell gate: a chat under test while Stop everything has the assistant off → no box (it answers no chat then); off by hand → the box', async () => {
+  await withPush(async (h) => {
+    const boss = await h.boss();
+    outOfCredit(h, Date.UTC(2026, 9, 3, 9, 30));
+    h.team.setSetting('dana_brain', '0');
+    h.team.setSetting('web_chat_enabled', '0');
+    h.db.db.prepare("UPDATE leads SET dana_test = 1 WHERE lead_id = 'LEAD-A'").run();
+    h.team.setSetting('dana_enabled', '0', { by: `stop-all:${h.owner.user_id}` });
+    assert.equal(h.team.changedBy('dana_enabled').by, 'stop-all');
+    for (const html of await bothPages(h, boss)) assert.doesNotMatch(html, RETELL_BOX, 'stopped: the chat under test is not answered');
+    h.team.setSetting('dana_enabled', '0', { by: h.owner.user_id });
+    for (const html of await bothPages(h, boss)) assert.match(html, RETELL_BOX, 'off by hand: the chat under test goes to Retell');
+    // On, whoever last wrote it: the box, as before.
+    h.team.setSetting('dana_enabled', '1', { by: h.owner.user_id });
+    h.db.db.prepare("UPDATE leads SET dana_test = 0 WHERE lead_id = 'LEAD-A'").run();
+    for (const html of await bothPages(h, boss)) assert.match(html, RETELL_BOX, 'on');
+  });
+});
+
+test('retell gate: dana_brain on, the website chat on and still on Retell (no BONA_WEB_CHAT_BRAIN) → the box shows', async () => {
+  await withPush({ config: { webChatBrain: false } }, async (h) => {
+    const boss = await h.boss();
+    outOfCredit(h, Date.UTC(2026, 9, 3, 9, 30));
+    h.team.setSetting('dana_brain', '1');
+    h.team.setSetting('web_chat_enabled', '1');
+    for (const html of await bothPages(h, boss)) assert.match(html, RETELL_BOX);
+    h.team.setSetting('web_chat_enabled', '0');
+    for (const html of await bothPages(h, boss)) assert.doesNotMatch(html, RETELL_BOX, 'website chat off: nothing on Retell');
+  });
+});
+
+test('retell gate: the AI-service banner shows whatever retellInUse says; staff never see the Retell box', async () => {
+  await withPush({ config: { webChatBrain: true } }, async (h) => {
+    const boss = await h.boss();
+    const at = Date.UTC(2026, 9, 3, 9, 30);
+    outOfCredit(h, at);
+    h.team.setSetting('brain_out', String(at));
+    h.team.setSetting('dana_brain', '1');
+    const first = await (await h.get('/dashboard/team', { cookie: boss })).text();
+    assert.match(first, /The AI service has not answered since 2026-10-03 12:30 Riyadh time\./);
+    assert.doesNotMatch(first, RETELL_BOX);
+    h.team.setSetting('dana_brain', '0');
+    h.team.setSetting('dana_enabled', '1');
+    const again = await (await h.get('/dashboard/team', { cookie: boss })).text();
+    assert.match(again, /The AI service has not answered since/);
+    assert.match(again, RETELL_BOX);
+    assert.doesNotMatch(await (await h.get('/dashboard/inbox', { cookie: await h.staff() })).text(), RETELL_BOX);
+  });
+});
+
 test('funds: the app wires the watch into Dana — a 402 from Retell flags the owners and pushes them once', async () => {
   const refuse = { async createChat() { const e = new Error('Retell POST -> 402'); e.status = 402; throw e; }, async createChatCompletion() { throw new Error('unused'); } };
   await withPush({ config: { waChatAgentId: 'agent_wa' }, appOptions: { danaOnMock: true, retell: refuse } }, async (h) => {
