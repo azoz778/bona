@@ -1431,7 +1431,8 @@ export function overviewPage({
 
   return layout({
     title: 'Desk',
-    subtitle: dateTime(now),
+    // The owner's clock, as riyadhTime shifts it: `dateTime` alone writes UTC, three hours behind Riyadh.
+    subtitle: dateTime(now + TZ_OFFSET_MS),
     active: '/dashboard',
     counts: { '/dashboard': trueWaiting || null, '/dashboard/leads': allLeads || null },
     actions: `<div class="seg">${seg}</div>`,

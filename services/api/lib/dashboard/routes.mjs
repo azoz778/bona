@@ -30,8 +30,10 @@
  * Phone numbers are masked everywhere a list is rendered and whole only on the one
  * page (and the one JSON route) that exists to show a single person's record.
  */
+import { isIP } from 'node:net';
 import { getSystemErrorMap } from 'node:util';
 import { enquiryNotifications } from '../enquiry-receipt.mjs';
+import { normaliseHost } from '../legacy.mjs';
 import { tasksForLead, openTasks, countOpenTasks, addTask, updateTask, CALENDAR_BOOKED } from '../lead-tasks.mjs';
 import { STAGES, tokenHash } from '../db.mjs';
 import { createLimiter } from '../ratelimit.mjs';
@@ -248,6 +250,9 @@ const LINK_HEADERS = { 'Referrer-Policy': 'strict-origin' };
 /** Does this request belong to the dashboard? Used by the server before anything else runs. */
 const ownsDashboardPath = (p) => p === '/dashboard' || p.startsWith('/dashboard/') || p === '/v1/admin' || p.startsWith('/v1/admin/');
 
+/** A host with no name to move away from (publicPageFor): `localhost` or any IP literal, `[::1]` included. Tests and local runs. */
+const isLocalOrIp = (host) => host === 'localhost' || isIP(host.replace(/^\[(.*)\]$/, '$1')) !== 0;
+
 const isForm = (ct) => /^application\/x-www-form-urlencoded\s*(?:;|$)/i.test(String(ct ?? '').trim());
 const isJson = (ct) => /^application\/(?:[\w.+-]+\+)?json\s*(?:;|$)/i.test(String(ct ?? '').trim());
 
@@ -385,6 +390,28 @@ export function createDashboardRoutes({
       return null;
     }
   })();
+  /**
+   * One address for the dashboard: the public one. This API also answers on its old host (bona-api.azoz.uk, the same
+   * tunnel), but Face ID is tied to the public host (webauthnSite) and the WhatsApp sign-in link points there, so a page
+   * opened anywhere else can use neither. Where a GET or HEAD for a dashboard page on another host goes instead: the
+   * same path and query on the public origin, from the parsed URL (the host is always ours, whatever the target said).
+   * Null, so the request is answered where it is, for a write (answered as before; `ownOrigins` counts the host it was
+   * asked on as ours), the public host however spelled, a loopback or IP host (tests, local runs), no Host at all, a
+   * build without a public address, and STAY_PATHS: the TikTok callback, which refuses any host but the public one by
+   * itself and must never hop with its one-time code, and the alert worker's script and its push question.
+   */
+  const publicHost = webauthnSite ? normaliseHost(webauthnSite.rpId) : '';
+  // Answered where they are asked, never moved: the TikTok callback (above), and the alert worker's own file and its one
+  // question per push, so an alert subscription made on the old host keeps showing the right alert (a worker cannot
+  // follow a redirect to another origin for its script or a fetch with its cookie).
+  const STAY_PATHS = new Set(['/dashboard/tiktok/callback', '/dashboard/sw.js', '/dashboard/push/latest']);
+  function publicPageFor(req, url, p) {
+    if (!publicHost || (req.method !== 'GET' && req.method !== 'HEAD')) return null;
+    if ((url.pathname !== '/dashboard' && !url.pathname.startsWith('/dashboard/')) || STAY_PATHS.has(p)) return null;
+    const host = normaliseHost(req.headers.host);
+    if (!host || host === publicHost || isLocalOrIp(host)) return null;
+    return `${webauthnSite.origin}${url.pathname}${url.search}`;
+  }
   const maxBodyBytes = Number(cfg.maxBodyBytes ?? 16 * 1024);
   const limiters = {
     // The login is the one surface a stranger reaches, so guessing is capped separately
@@ -2770,6 +2797,9 @@ export function createDashboardRoutes({
   async function handle({ req, res, url, p, ip }) {
     if (!limiters.page.take(`dash:${ip}`).ok) return sendJson(res, 429, { error: 'rate_limited' }, { 'Retry-After': '5' });
     try {
+      // A page on another host goes to the public address first, before any cookie or session is read (publicPageFor).
+      const moved = publicPageFor(req, url, p);
+      if (moved) return redirect(res, moved, 302);
       if (p === '/v1/admin' || p.startsWith('/v1/admin/')) return await handleAdmin({ req, res, url, p, ip });
       return await handleHtml({ req, res, url, p, ip });
     } catch (err) {

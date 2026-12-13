@@ -111,6 +111,14 @@ test('the People tab\'s "Last login" is Riyadh time, like the Face ID row under 
   }
 });
 
+test('the Desk header under "Desk" is the owner\'s clock (Riyadh), short form, never UTC', () => {
+  const header = (now) => /<h1>Desk<\/h1><div class="cr">([^<]*)<\/div>/.exec(desk({ now }))?.[1];
+  // 01:05 UTC is 04:05 in Riyadh; 16:26 UTC is 19:26 (the time the owner saw as 16:26); 22:30 UTC is already tomorrow.
+  assert.equal(header(T), '2026-12-13 04:05');
+  assert.equal(header(Date.UTC(2026, 11, 13, 16, 26)), '2026-12-13 19:26');
+  assert.equal(header(Date.UTC(2026, 11, 13, 22, 30)), '2026-12-14 01:30');
+});
+
 test('C5 the login page, both steps: a hidden "Sign in with Face ID or fingerprint" button, a hidden message, and login.js as its one script', () => {
   for (const page of [loginPage({ step: 'request' }), loginPage({ step: 'code' }), loginPage({ step: 'code', match: 42 })]) {
     assert.match(page, /<button type="button" id="pk-signin" class="alt" hidden>Sign in with Face ID or fingerprint<\/button>/);

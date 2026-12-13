@@ -376,18 +376,19 @@ test('every page renders for a signed-in owner', async () => {
 
 /**
  * A request sent exactly as written: `fetch` normalises `..`, and this test needs the
- * server to see the literal target. Resolves once the whole body is in.
+ * server to see the literal target. `fetch` will not name another `Host` either; `headers`
+ * can. Resolves once the whole body is in.
  */
-function rawRequest(base, { path: target, method = 'GET' }) {
+function rawRequest(base, { path: target, method = 'GET', headers = {}, body }) {
   const { hostname, port } = new URL(base);
   return new Promise((resolve, reject) => {
-    const req = http.request({ host: hostname, port, path: target, method }, (res) => {
+    const req = http.request({ host: hostname, port, path: target, method, headers }, (res) => {
       const chunks = [];
       res.on('data', (c) => chunks.push(c));
       res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, body: Buffer.concat(chunks) }));
     });
     req.on('error', reject);
-    req.end();
+    req.end(body);
   });
 }
 
@@ -434,6 +435,171 @@ test('the app files are served signed out, with their types, never cached; a POS
       assert.equal(res.headers.location, '/dashboard/login', target);
     }
   });
+});
+
+/* ---------------- one address: the dashboard lives on the public API address only ---------------- */
+
+/**
+ * Live, this API answers on its public address and on its old one (bona-api.azoz.uk, the same tunnel). Face ID is
+ * tied to the public one and the WhatsApp sign-in link points there, so a dashboard page asked on any other host is
+ * sent there: its path and query kept, nothing else of the request used.
+ */
+const PUBLIC_API = 'https://api.bona-real-estate.com';
+const OLD_HOST = 'bona-api.azoz.uk';
+const onHost = (h, target, host, init = {}) => rawRequest(h.base, { path: target, ...init, headers: { Host: host, ...init.headers } });
+
+test('a dashboard GET or HEAD on another host goes to the public address, path and query kept, signed in or not', async () => {
+  await withDash({ config: { publicApi: PUBLIC_API } }, async (h) => {
+    const { cookie } = await h.login();
+    const cases = [
+      ['GET', '/dashboard'], ['GET', '/dashboard/'], ['HEAD', '/dashboard'],
+      ['GET', '/dashboard/login'], ['GET', '/dashboard/login?next=%2Fdashboard%2Finbox%2FLEAD-x'],
+      ['GET', '/dashboard/inbox/LEAD-x?days=7'], ['HEAD', '/dashboard/inbox/LEAD-x?days=7'],
+      ['GET', '/dashboard/team/people?ok=1&q=a%20b'], ['GET', '/dashboard/app.js'],
+    ];
+    for (const [method, target] of cases) {
+      for (const headers of [{}, { Cookie: cookie }]) {
+        const what = `${method} ${target}${headers.Cookie ? ' (signed in)' : ''}`;
+        const res = await onHost(h, target, OLD_HOST, { method, headers });
+        assert.equal(res.status, 302, what);
+        assert.equal(res.headers.location, `${PUBLIC_API}${target}`, what);
+        assert.equal(res.headers['cache-control'], 'no-store', what);
+        assert.equal(res.headers['set-cookie'], undefined, `${what}: nothing is set on the old host`);
+        assert.equal(res.body.length, 0, what);
+      }
+    }
+    // The old host however a browser or a proxy spells it: any case, a port, the root dot. Any other name too.
+    for (const host of ['bona-api.azoz.uk:443', 'BONA-API.AZOZ.UK', 'Bona-Api.Azoz.Uk:8443', 'bona-api.azoz.uk.', 'evil.example']) {
+      const res = await onHost(h, '/dashboard/leads?stage=1', host);
+      assert.equal(res.status, 302, host);
+      assert.equal(res.headers.location, `${PUBLIC_API}/dashboard/leads?stage=1`, host);
+    }
+  });
+});
+
+test('a dashboard redirect only ever names the public host, whatever the request target says', async () => {
+  await withDash({ config: { publicApi: PUBLIC_API } }, async (h) => {
+    // The target parsed, never echoed: a second slash, a scheme or another host in it cannot become the Location's host.
+    const expected = {
+      '/dashboard//evil.example/x': `${PUBLIC_API}/dashboard//evil.example/x`,
+      '/dashboard//evil.example/x?y=//evil.example': `${PUBLIC_API}/dashboard//evil.example/x?y=//evil.example`,
+      '/dashboard/%2F%2Fevil.example': `${PUBLIC_API}/dashboard/%2F%2Fevil.example`,
+      '/dashboard/@evil.example': `${PUBLIC_API}/dashboard/@evil.example`,
+      '//evil.example/dashboard?x=1': `${PUBLIC_API}/dashboard?x=1`,
+      'http://evil.example/dashboard/leads': `${PUBLIC_API}/dashboard/leads`,
+    };
+    for (const [target, location] of Object.entries(expected)) {
+      const res = await onHost(h, target, OLD_HOST);
+      assert.equal(res.status, 302, target);
+      assert.equal(res.headers.location, location, target);
+      assert.equal(new URL(res.headers.location).host, 'api.bona-real-estate.com', target);
+    }
+    // Ones that parse to no dashboard address at all are not the dashboard's to move; any Location is still not elsewhere.
+    for (const target of ['/dashboard/..//evil.example/x', '/dashboard\\..\\..\\/evil.example', '/x/../dashboard/../..//evil.example']) {
+      const res = await onHost(h, target, OLD_HOST);
+      const location = res.headers.location;
+      if (location !== undefined) assert.equal(new URL(location, `https://${OLD_HOST}`).host, 'api.bona-real-estate.com', `${target} -> ${location}`);
+    }
+  });
+});
+
+test('not moved: a write, the public host itself, a loopback or IP host, the TikTok callback, the alert worker, and anything outside /dashboard', async () => {
+  await withDash({ config: { publicApi: PUBLIC_API } }, async (h) => {
+    // The public host itself, however spelled: the page as always (the login when signed out, the Desk when in).
+    const { cookie } = await h.login();
+    for (const host of ['api.bona-real-estate.com', 'API.Bona-Real-Estate.com:443', 'api.bona-real-estate.com.']) {
+      const out = await onHost(h, '/dashboard', host);
+      assert.equal(out.status, 302, host);
+      assert.equal(out.headers.location, '/dashboard/login', host);
+      const inside = await onHost(h, '/dashboard', host, { headers: { Cookie: cookie } });
+      assert.equal(inside.status, 200, host);
+    }
+
+    // A write on the old host is answered there, as before: the origin check counts the host it was asked on as ours.
+    assert.equal((await onHost(h, '/dashboard/login', OLD_HOST, { method: 'POST' })).status, 405);
+    const before = h.sent.length;
+    const asked = await onHost(h, '/dashboard/login/code', OLD_HOST, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Origin: `https://${OLD_HOST}` },
+      body: new URLSearchParams({ _dash: '1', phone: '0593296933' }).toString(),
+    });
+    assert.equal(asked.status, 303);
+    assert.match(asked.headers.location, /^\/dashboard\/login\?step=code/);
+    await h.app.dashboard.auth.flush();
+    assert.equal(h.sent.length, before + 1, 'the code went out');
+
+    // Tests and local runs: loopback names and any IP literal.
+    for (const host of ['127.0.0.1', '127.0.0.1:4102', 'localhost', 'localhost:4102', '[::1]', '[::1]:4102', '10.0.0.5', '192.0.2.10:443', '[2001:db8::1]:443']) {
+      const res = await onHost(h, '/dashboard', host);
+      assert.equal(res.status, 302, host);
+      assert.equal(res.headers.location, '/dashboard/login', host);
+    }
+
+    // The TikTok callback keeps its own rule: the public host or a refusal, never a hop that carries its code.
+    const callback = await onHost(h, '/dashboard/tiktok/callback/?state=s&code=c', OLD_HOST, { headers: { Cookie: cookie } });
+    assert.equal(callback.status, 400);
+    assert.equal(callback.headers.location, undefined);
+
+    // The alert worker made on the old host keeps working there: its script and its one question per push stay put.
+    const worker = await onHost(h, '/dashboard/sw.js', OLD_HOST);
+    assert.equal(worker.status, 200);
+    assert.equal(worker.headers.location, undefined);
+    assert.match(String(worker.headers['content-type']), /^text\/javascript/);
+    for (const headers of [{}, { Cookie: cookie }]) {
+      const latest = await onHost(h, '/dashboard/push/latest', OLD_HOST, { headers });
+      assert.notEqual(latest.status, 302, `push/latest${headers.Cookie ? ' (signed in)' : ''}`);
+      assert.equal(latest.headers.location, undefined);
+    }
+
+    // Outside /dashboard other systems still call the old host: the admin JSON, health, a near miss.
+    const admin = await onHost(h, '/v1/admin/leads', OLD_HOST);
+    assert.equal(admin.status, 401);
+    assert.equal((await onHost(h, '/v1/admin/leads', OLD_HOST, { headers: { Cookie: cookie } })).status, 200);
+    assert.equal((await onHost(h, '/health', OLD_HOST)).status, 200);
+    for (const target of ['/v1/admin', '/v1/admin/stats', '/dashboardx', '/v1/dashboard', '/v1/enquiry']) {
+      const res = await onHost(h, target, OLD_HOST);
+      assert.notEqual(res.status, 302, target);
+      assert.equal(res.headers.location, undefined, target);
+    }
+  });
+});
+
+test('not moved without a public address to move to, or without a Host to compare', async () => {
+  const db = openDb(':memory:');
+  const team = createTeam(db);
+  const servers = [];
+  const serve = async (cfg) => {
+    const routes = createDashboardRoutes({ db, cfg, inventory, team, sendCode: async () => ({ ok: true }) });
+    // requireHostHeader off, so a request without a Host at all reaches the routes.
+    const server = http.createServer({ requireHostHeader: false }, (req, res) => {
+      const url = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+      routes.handle({ req, res, url, p: url.pathname.replace(/\/+$/, '') || '/', ip: '127.0.0.1' });
+    });
+    await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+    servers.push(server);
+    return server.address().port;
+  };
+  const ask = (port, headers, setHost = true) => new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: '/dashboard/inbox?days=7', headers, setHost }, (res) => {
+      res.resume();
+      res.on('end', () => resolve({ status: res.statusCode, location: res.headers.location }));
+    });
+    req.on('error', reject);
+    req.end();
+  });
+  try {
+    for (const publicApi of [undefined, '', 'not a url', 'https://']) {
+      const port = await serve(publicApi === undefined ? {} : { publicApi });
+      assert.deepEqual(await ask(port, { Host: OLD_HOST }), { status: 302, location: '/dashboard/login' }, String(publicApi));
+    }
+    const port = await serve({ publicApi: PUBLIC_API });
+    assert.deepEqual(await ask(port, {}, false), { status: 302, location: '/dashboard/login' }, 'no Host header');
+    assert.deepEqual(await ask(port, { Host: '' }), { status: 302, location: '/dashboard/login' }, 'an empty Host');
+    assert.deepEqual(await ask(port, { Host: OLD_HOST }), { status: 302, location: `${PUBLIC_API}/dashboard/inbox?days=7` }, 'the same build moves the old host');
+  } finally {
+    for (const server of servers) await new Promise((resolve) => server.close(resolve));
+    db.close();
+  }
 });
 
 test('a phone number is masked in the list and whole on the record', async () => {
