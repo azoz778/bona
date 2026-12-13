@@ -358,6 +358,34 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
   }
 
   /**
+   * The first non-blank line of calls.jsonl (only the start of the file is read): `{ none: true }` when there is no
+   * file or no line, `{ line: true, value }` when it parses, `{ bad: true }` when it does not or is over 64 KiB.
+   * Throws on other read errors.
+   */
+  function firstJsonlLine() {
+    if (!dataDir) return { none: true };
+    let fd;
+    try {
+      fd = fs.openSync(path.join(dataDir, 'calls.jsonl'), 'r');
+    } catch (err) {
+      if (err?.code === 'ENOENT') return { none: true };
+      throw err;
+    }
+    try {
+      const buf = Buffer.alloc(64 * 1024);
+      const n = fs.readSync(fd, buf, 0, buf.length, 0);
+      const head = buf.subarray(0, n).toString('utf8');
+      const lines = head.split('\n');
+      const complete = n < buf.length ? lines : lines.slice(0, -1);      // a cut last line is not a line
+      const line = complete.find((l) => l.trim());
+      if (line === undefined) return n < buf.length ? { none: true } : { bad: true };
+      try { return { line: true, value: JSON.parse(line) }; } catch { return { bad: true }; }
+    } finally {
+      fs.closeSync(fd);
+    }
+  }
+
+  /**
    * calls.jsonl without the lines `drop(parsedLine)` says go (a line that does not parse stays) -> how many went.
    * Atomic (a temp file, then a rename; 0600), sync, so no append interleaves. Throws when the file could not be
    * read (other than missing) or rewritten.
@@ -472,15 +500,22 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     const failed = new Set();                        // counted once: the sweep below does not count them again
     for (const f of files) if (unlinkQuiet(f) === 'error') failed.add(f);
     let stuck = failed.size;
-    // A calls.jsonl line's time is when the call ended (`ts`); a website line also has its seconds.
+    // A calls.jsonl line's time is when the call ended (`ts`); a website line also has its seconds. The file only
+    // grows at its end, so when its first line is inside the five years nothing is due, and the file is not read
+    // whole (follow-up of review r1 Claude C3).
     let lines = 0;
+    const lineStart = (o) => {
+      const end = Date.parse(o?.ts);
+      if (!Number.isFinite(end)) return null;
+      const secs = Number(o?.seconds);
+      return end - (Number.isFinite(secs) && secs > 0 ? secs * 1000 : 0);
+    };
     try {
-      lines = rewriteJsonl((o) => {
-        const end = Date.parse(o?.ts);
-        if (!Number.isFinite(end)) return false;
-        const secs = Number(o?.seconds);
-        return end - (Number.isFinite(secs) && secs > 0 ? secs * 1000 : 0) < t - CALL_KEEP_MS;
-      });
+      const first = firstJsonlLine();
+      const start = first.line ? lineStart(first.value) : null;
+      if (first.none) lines = 0;                                        // no file, or no line
+      else if (start !== null && start >= t - CALL_KEEP_MS) lines = 0;
+      else lines = rewriteJsonl((o) => { const s0 = lineStart(o); return s0 !== null && s0 < t - CALL_KEEP_MS; });
     } catch (err) {
       log({ level: 'warn', evt: 'calls.jsonl_retention_failed', code: err?.code ?? 'error' });
     }

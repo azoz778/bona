@@ -1021,3 +1021,16 @@ test('follow-up (review final C1): a call state that cannot be read still hangs 
   assert.deepEqual(rows[0].shown, []);
   assert.equal(h.records().at(-1).callId, 'rtc_t1', 'the calls.jsonl line is written too');
 });
+
+test('follow-up (review r1 Claude C4): a minutes settle that throws still hangs up and writes the record', async () => {
+  const rows = [];
+  const h = harness({ onRecord: (r) => rows.push(r) });
+  await startOne(h);
+  h.sockets[0].emit('open');
+  h.minutes.settle = () => { throw new Error('disk gone'); };
+  assert.equal(await h.calls.end('rtc_t1', 'visitor'), true);
+  assert.ok(h.requests.some((r) => /\/hangup$/.test(r.url)), 'hung up at OpenAI');
+  assert.ok(h.logs.some((l) => l.evt === 'webcall.settle_failed'));
+  assert.equal(rows.length, 1);
+  assert.equal(h.records().at(-1).callId, 'rtc_t1');
+});

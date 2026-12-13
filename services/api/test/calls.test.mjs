@@ -826,3 +826,30 @@ test('review r2 (Codex C2, Claude C1): a file the upkeep cannot delete counts on
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/* ---------------- last LOW follow-ups (14 Dec 2026) ---------------- */
+
+test('follow-up: the daily calls.jsonl pass stops at a first line inside five years, and reads the file whole otherwise', () => withStore(({ calls, dir }) => {
+  const file = path.join(dir, 'calls.jsonl');
+  const day = 86_400_000;
+  const line = (ts, id, seconds) => JSON.stringify({ ts: new Date(ts).toISOString(), callId: id, engine: 'webcall', seconds });
+  // The first line is inside the window: nothing is due, so even a later old line (out of order) waits.
+  fs.writeFileSync(file, `${line(T0 + 10 * day, 'rtc_u0_New1', 5)}\n${line(T0, 'rtc_u0_Old1', 5)}\n`, { mode: 0o600 });
+  const t = T0 + CALL_KEEP_MS + day;
+  assert.equal(calls.retention(t).lines, 0);
+  assert.match(fs.readFileSync(file, 'utf8'), /rtc_u0_Old1/);
+  // An old first line: the whole file is read and every old line goes.
+  fs.writeFileSync(file, `${line(T0, 'rtc_u0_Old1', 5)}\n${line(T0 + 10 * day, 'rtc_u0_New1', 5)}\n${line(T0 + day, 'rtc_u0_Old2', 5)}\n`, { mode: 0o600 });
+  assert.equal(calls.retention(t).lines, 2);
+  assert.doesNotMatch(fs.readFileSync(file, 'utf8'), /Old1|Old2/);
+  // A first line that is not JSON, has no time, or is JSON null: the whole file is read.
+  for (const head of ['not json', JSON.stringify({ callId: 'no-ts' }), 'null', '']) {
+    fs.writeFileSync(file, `${head}\n${line(T0, 'rtc_u0_Old3', 5)}\n`, { mode: 0o600 });
+    assert.equal(calls.retention(t).lines, 1, `first line ${JSON.stringify(head)}`);
+  }
+  // An empty file, or none: nothing to do.
+  fs.writeFileSync(file, '', { mode: 0o600 });
+  assert.equal(calls.retention(t).lines, 0);
+  fs.rmSync(file);
+  assert.equal(calls.retention(t).lines, 0);
+}));

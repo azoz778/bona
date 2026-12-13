@@ -563,7 +563,10 @@ export function createWebCalls({
     if (call.watch) { try { clearTimer(call.watch); } catch { /* gone */ } call.watch = null; }
     const seconds = Math.max(0, Math.round((now() - call.startedAt) / 1000));
     try { store.endCall(callId); } catch { /* the record still goes */ }
-    minutes.settle(callId, seconds);
+    // In a try too (follow-up of review r1 Claude C4): a failed settle must not stop the hang-up below (billing).
+    try { minutes.settle(callId, seconds); } catch (err) {
+      say({ level: 'error', evt: 'webcall.settle_failed', callId, error: short(err?.code ?? err?.name) });
+    }
     // Read in a try (review final C1): nothing here may stop end() before the hang-up below (billing).
     let leadCaptured = false;
     let leadId = null;
@@ -576,7 +579,8 @@ export function createWebCalls({
     } catch (err) {
       say({ level: 'warn', evt: 'webcall.record_state_failed', callId, error: short(err?.code ?? err?.name) });
     }
-    const usd = priceTokens(model, call.tokens);
+    let usd = null;
+    try { usd = priceTokens(model, call.tokens); } catch { /* the record still goes, without a price */ }
     try {
       // leadId + shown (review r2, Codex C1): the Calls page's backfill reads them from here too.
       appendJsonl(dataDir, 'calls.jsonl', {
