@@ -170,3 +170,11 @@ test('labelFromUa names the device in plain words, never more', () => {
   assert.equal(labelFromUa(ua.linux), 'Device');
   for (const v of [null, undefined, '', 42, {}]) assert.equal(labelFromUa(v), 'Device');
 });
+
+test('a flood of sign-in challenges never evicts a live create challenge', () => {
+  const { pk, sara } = harness();
+  const c = pk.newChallenge('create', { userId: sara.user_id });
+  for (let i = 0; i < MAX_LIVE_CHALLENGES * 2; i++) pk.newChallenge('get');
+  assert.equal(pk.liveChallenges(), MAX_LIVE_CHALLENGES);
+  assert.deepEqual(pk.takeChallenge(c.nonce, 'create'), { challenge: c.challenge, userId: sara.user_id });
+});

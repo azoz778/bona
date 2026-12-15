@@ -14,10 +14,12 @@
  *   refusal       the model refused (never retried on another model)
  *   guard         the reply guard failed again after its one repair call
  *   budget        a runaway stop (day or month) is reached, at a turn's start or by any of its requests
+ *   price         the model in use has no price in the table (prices.mjs): nothing is sent, as with `budget`, but the
+ *                 cause is a wrong model name, not a spend stop
  *   off           no brain: no key, no prompt, an unknown host, a route not offered
  */
 
-export const CODES = Object.freeze(['quota', 'auth', 'rate', 'down', 'timeout', 'bad_response', 'refusal', 'guard', 'budget', 'off']);
+export const CODES = Object.freeze(['quota', 'auth', 'rate', 'down', 'timeout', 'bad_response', 'refusal', 'guard', 'budget', 'price', 'off']);
 
 /** A failure the backup model (same key) may cover. */
 export const BACKUP_CODES = new Set(['rate', 'down', 'timeout', 'bad_response']);

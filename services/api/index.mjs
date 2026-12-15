@@ -134,6 +134,8 @@ const TRANSCRIPT_MAX_CHARS = 20_000;
 const CODE_ROW_TTL_MS = 2 * 86_400_000;
 /** How often the real server runs `app.inboxMaintenance()` (TIMERS 'upkeep'). */
 const INBOX_UPKEEP_EVERY_MS = 24 * 3_600_000;
+/** A call recording due before the next upkeep run (one hour of slack) goes at this run, and none is taken in that window. */
+const AUDIO_EARLY_MS = INBOX_UPKEEP_EVERY_MS + 3_600_000;
 /**
  * The only error codes /health may name (DESIGN §5.4): a fixed enum, never upstream text, which
  * can carry a calendar id or an address. Anything else a module reports reads as null.
@@ -754,7 +756,8 @@ export function createApp(options = {}) {
 
   // The Calls page (docs/superpowers/plans/2026-12-13-bona-calls-page.md): the phone line's records and recordings,
   // uploaded by the PC (signed, off without BONA_CALLS_UPLOAD_SECRET), and the website calls (webcalls below).
-  const calls = options.calls ?? createCalls({ db, dataDir: cfg.dataDir, now: clock, log });
+  // A recording due before the next upkeep run is deleted early (see the 'calls' step): none is taken in that window.
+  const calls = options.calls ?? createCalls({ db, dataDir: cfg.dataDir, now: clock, log, audioEarlyMs: AUDIO_EARLY_MS });
   const callUpload = createCallUpload({
     calls, secret: cfg.callsUploadSecret, limiter: createLimiter({ capacity: 120, perMs: perMin }), now: clock, log,
   });
@@ -865,11 +868,11 @@ export function createApp(options = {}) {
       // The pre-update database copies past 29 days (PLAN T14, "Added 27 Nov"); its own line, counts only.
       step('backups', () => pruneBackups(t));
       // The Calls page (owner, 13 Dec 2026): recordings after a year, calls after five years; its own line, counts only.
+      // A recording due before the next run goes now (one hour of slack), so none is on disk past its limit; the line
+      // is written on every run, so a run that silently did nothing shows too.
       step('calls', () => {
-        const r = calls.retention(t);
-        if (r.rows || r.recordings || r.orphans || r.lines || r.stuck) {
-          upkeepLog({ level: r.stuck ? 'warn' : 'info', evt: 'calls.retention', rows: r.rows, recordings: r.recordings, orphans: r.orphans, lines: r.lines, stuck: r.stuck });
-        }
+        const r = calls.retention(t, { horizonMs: AUDIO_EARLY_MS });
+        upkeepLog({ level: r.stuck ? 'warn' : 'info', evt: 'calls.retention', rows: r.rows, recordings: r.recordings, orphans: r.orphans, lines: r.lines, stuck: r.stuck });
         return r;
       });
       // Sign-in leftovers (2026-12-13 easy-staff-sign-in design §7, §9): spent alert links, OAuth states, QR rows,

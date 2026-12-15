@@ -267,6 +267,9 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
       if (existing && existing.role === 'owner' && existing.active) {
         owner = existing;
       } else if (existing) {
+        // Same rule as reactivateUser: an inactive owner row comes back with no passkey (a staff member being promoted
+        // is active and keeps his).
+        if (!existing.active) prep('DELETE FROM passkeys WHERE user_id = ?').run(existing.user_id);
         prep("UPDATE users SET role = 'owner', active = 1, deactivated = NULL WHERE user_id = ?").run(existing.user_id);
         owner = getUser(existing.user_id);
       } else {
@@ -520,6 +523,8 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
    * (lib/dashboard/routes.mjs: a stale page, or one sent again after a system pause, must not switch it). Throws when it cannot be read.
    */
   const reachStamp = () => String(Number(prep('SELECT updated FROM settings WHERE key = ?').get('reach_enabled')?.updated ?? 0) || 0);
+  /** The same stamp for `dana_enabled`: the "Back to test chats only" form carries it (lib/dashboard/routes.mjs). Throws when unreadable. */
+  const danaStamp = () => String(Number(prep('SELECT updated FROM settings WHERE key = ?').get('dana_enabled')?.updated ?? 0) || 0);
   /**
    * True while Bona Reach is off because the system paused it (lib/reach/send.mjs writes '0' by 'system'), not because
    * an owner turned it off: the Team page says so. Fails closed to false (no row, another writer, an unreadable row).
@@ -565,7 +570,7 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     addNever, removeNever, listNever, isExcludedPhone, exceptLid,
     getSetting, setSetting, setSettingWith, addBrainSpend, stopAll, sendingEnabled, repliesEnabled, danaEnabled,
     isOn, ownInboxEnabled, ownerAsClientEnabled, calendarBookingEnabled, ownerNotesEnabled, emailRepliesEnabled,
-    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, reachPausedBySystem, reachStamp, changedBy,
+    ownerMailCopyEnabled, danaBrainEnabled, reachEnabled, reachPausedBySystem, reachStamp, danaStamp, changedBy,
     webChatEnabled, adDataEnabled, telegramHandoffEnabled, dailySummaryEnabled, brainOutSince,
   };
 }

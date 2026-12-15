@@ -352,6 +352,12 @@ test('Stop everything: every key it turns off has a name, the confirm page lists
   assert.match(stopAllPage({ me: OWNER, on: [], tests: 1 }), /This turns off at once:<\/p><ul><li>The AI assistant on the 1 chat under test<\/li><\/ul>/);
   assert.doesNotMatch(stopAllPage({ me: OWNER, on: ['dana_enabled'], tests: 2 }), /on the 2 chats/, 'the assistant item already says it');
   assert.match(stopAllPage({ me: OWNER, on: [] }), /Nothing on its list is on right now/);
+  // Already off: named, and the page says Stop everything still locks the assistant (chats under test stay silent).
+  const byHand = stopAllPage({ me: OWNER, on: [], off: ['dana_enabled', 'reach_enabled'] });
+  assert.match(byHand, /Already off: The AI assistant on WhatsApp, chats under test included, Bona Reach\./);
+  assert.match(byHand, /Stop everything still locks the AI assistant, so chats under test stay silent/);
+  assert.doesNotMatch(stopAllPage({ me: OWNER, on: [], off: ['reach_enabled'] }), /still locks the AI assistant/, 'only when the assistant is among them');
+  assert.doesNotMatch(stopAllPage({ me: OWNER, on: [] }), /Already off:/);
   assert.match(stopAllPage({ me: OWNER, on: ['<b>'] }), /<li>&lt;b&gt;<\/li>/, 'an unknown key is escaped');
   assert.match(TEAM_OK.stopped, /Every switch on the Stop everything list is off, and the AI assistant answers no chat, chats under test included\./);
   assert.doesNotMatch(TEAM_OK.stopped, /chats under test (and|are not)/);
@@ -603,6 +609,10 @@ test('Team v2 switches: every one-line text is short, plain and says what happen
 
 test('Team v2 switches: the special states stay visible in the one line', () => {
   const base = { me: OWNER, users: [OWNER], ...allState(false) };
+  // Stopped by Stop everything: one form back to "test chats only" (the assistant stays off, posted as a person).
+  const back = sw(teamPage({ ...base, danaStopped: true, danaSeen: '1765000000000' }), 'dana_enabled').row;
+  assert.match(back, /<form method="post" action="\/v1\/admin\/settings"[^>]*><input type="hidden" name="_dash" value="1"><input type="hidden" name="dana_enabled" value="0"><input type="hidden" name="dana_seen" value="1765000000000"><button type="submit">Back to test chats only<\/button><\/form>/);
+  for (const state of [{}, { danaEnabled: true, danaStopped: true }]) assert.doesNotMatch(sw(teamPage({ ...base, ...state }), 'dana_enabled').row, /Back to test chats only/);
   assert.match(lineOf(sw(teamPage({ ...base, danaStopped: true, danaTests: 2 }), 'dana_enabled').row), /stopped by Stop everything/);
   assert.match(sw(teamPage({ ...base, danaStopped: true, danaTests: 2 }), 'dana_enabled').more, /The AI assistant answers nobody on WhatsApp, chats under test included, until you turn it on here\./);
   const tests = teamPage({ ...base, danaTests: 2 });

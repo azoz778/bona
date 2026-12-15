@@ -57,8 +57,9 @@ export const STOP_ALL_LABELS = Object.freeze({
  * does not change, and what it cannot reach yet: the jobs on the owner's PC (Phase 2). `tests` counts the chats under
  * test that still answer because the assistant is off by hand (inbox.countDanaTests; routes.mjs passes 0 otherwise):
  * Stop everything stops them too (team.stopAll marks the switch), so they are listed while the assistant is not.
+ * `off` lists the switches on the list that are already off (the assistant only when a person turned it off).
  */
-export function stopAllPage({ me, on = [], tests = 0 }) {
+export function stopAllPage({ me, on = [], off = [], tests = 0 }) {
   const list = Array.isArray(on) ? on : [];
   const n = Number.isInteger(tests) && tests > 0 && !list.includes('dana_enabled') ? tests : 0;
   const names = list.map((k) => (Object.hasOwn(STOP_ALL_LABELS, k) ? STOP_ALL_LABELS[k] : k));
@@ -66,8 +67,15 @@ export function stopAllPage({ me, on = [], tests = 0 }) {
   const items = names.length
     ? `<p class="sub">This turns off at once:</p><ul>${names.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>`
     : '<p class="sub">Nothing on its list is on right now.</p>';
+  // Already off (by a person, the system or its default): named, so the page does not read as if nothing happens.
+  // The POST still marks the assistant.
+  const offList = (Array.isArray(off) ? off : []).filter((k) => typeof k === 'string');
+  const offNames = offList.map((k) => (Object.hasOwn(STOP_ALL_LABELS, k) ? STOP_ALL_LABELS[k] : k));
+  const already = offNames.length
+    ? `<p class="sub">Already off: ${esc(offNames.join(', '))}.${offList.includes('dana_enabled') ? ' Stop everything still locks the AI assistant, so chats under test stay silent.' : ''}</p>\n`
+    : '';
   const body = `${items}
-<p class="sub">Not changed: website forms (leads are still saved), Sending, notes to your WhatsApp and the 08:00 summary, the Telegram hand-off, and replies the team sends by hand.</p>
+${already}<p class="sub">Not changed: website forms (leads are still saved), Sending, notes to your WhatsApp and the 08:00 summary, the Telegram hand-off, and replies the team sends by hand.</p>
 <p class="sub">The jobs on your PC, such as the phone line’s AI and social posts, are not stopped from here yet.</p>
 <p class="sub">Afterwards, turn things back on one by one on the Team page.</p>
 ${post('/v1/admin/stop-all', 'Yes, stop everything', { confirm: 'stop' })} <a href="/dashboard/team/switches">Cancel</a>`;
@@ -398,7 +406,7 @@ ${row('brain_month_stop_usd', 'Per month', l.monthStop, l.monthCeiling, l.monthS
  * fields as before (the marker, one key, '0' or '1'); a big one's is a link to its confirm page (§1.3), which holds the
  * real form. Every value is escaped; the key and `to` are fixed by SWITCH_ROWS and the state.
  */
-function switchRow(def, { isOn, line, more, who = '' }) {
+function switchRow(def, { isOn, line, more, who = '', extra = '' }) {
   const to = isOn ? '0' : '1';
   const label = `${isOn ? 'Turn off' : 'Turn on'} ${def.title.replace(/^The /, 'the ')}`;
   const attrs = `class="tgl" role="switch" aria-checked="${isOn ? 'true' : 'false'}" aria-label="${esc(label)}"`;
@@ -406,7 +414,7 @@ function switchRow(def, { isOn, line, more, who = '' }) {
     ? `<a ${attrs} href="/dashboard/team/confirm?key=${encodeURIComponent(def.key)}&amp;to=${to}"><span class="kn"></span></a>`
     : `<form method="post" action="/v1/admin/settings" class="swf"><input type="hidden" name="_dash" value="1"><input type="hidden" name="${esc(def.key)}" value="${to}"><button type="submit" ${attrs}><span class="kn"></span></button></form>`;
   const tag = def.pending === true ? ' <span class="tag warn">not built yet</span>' : '';
-  return `<div class="swr" id="sw-${esc(def.key)}"><div class="sw">${toggle}<div class="swt"><b>${esc(def.title)}</b>${tag}<span class="sub">${esc(line)}</span></div></div>
+  return `<div class="swr" id="sw-${esc(def.key)}"><div class="sw">${toggle}<div class="swt"><b>${esc(def.title)}</b>${tag}<span class="sub">${esc(line)}</span></div></div>${extra}
 <details class="swm"><summary>more</summary><p class="sub">${esc(more)}${who}</p></details></div>`;
 }
 
@@ -471,7 +479,7 @@ function tabStrip(tab, checks) {
  * hand-off's env. `who` maps a switch key to team.changedBy's answer (whoLine), and `warnings` lists
  * controlWarnings' lines, drawn in a box at the top of the Switches tab. `ops` is the injected `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
  */
-export function teamPage({ me, tab = 'switches', users = [], never = [], passkeys = {}, sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, fundsOut = null, brainOut = null, switches = {}, controls = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, signin = {}, history = null, ok = null, error = null }) {
+export function teamPage({ me, tab = 'switches', users = [], never = [], passkeys = {}, sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaSeen = '', danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, fundsOut = null, brainOut = null, switches = {}, controls = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, signin = {}, history = null, ok = null, error = null }) {
   const current = typeof tab === 'string' && TAB_KEYS.includes(tab) ? tab : 'switches';
   const checks = Array.isArray(warnings) ? warnings : [];
   // Fails closed like the setting itself: only a real `true` from team.repliesEnabled() is on.
@@ -554,7 +562,13 @@ export function teamPage({ me, tab = 'switches', users = [], never = [], passkey
     } else if (def.pending === true) {
       more += ' Email is being built; this switch does nothing yet.';
     }
-    return { def, html: switchRow(def, { isOn, line, more, who: whoOf(def.key) }) };
+    // Stopped by Stop everything: one form that writes the assistant off as a person. That clears the stop-all mark, so
+    // chats under test answer again while everyone else stays off (the page is owner only, like every switch form). It
+    // carries the stop's stamp: a newer stop (the send breaker, another Stop everything) refuses it (dana_changed).
+    const extra = def.key === 'dana_enabled' && !isOn && danaStopped === true
+      ? `<div class="sub" style="margin:.2rem 0 .5rem">${post('/v1/admin/settings', 'Back to test chats only', { dana_enabled: '0', dana_seen: typeof danaSeen === 'string' ? danaSeen : '' })}</div>`
+      : '';
+    return { def, html: switchRow(def, { isOn, line, more, who: whoOf(def.key), extra }) };
   });
   const groups = [];
   for (const { def, html } of rows) {

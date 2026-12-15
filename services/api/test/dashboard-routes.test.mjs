@@ -545,6 +545,11 @@ test('not moved: a write, the public host itself, a loopback or IP host, the Tik
     assert.equal(worker.status, 200);
     assert.equal(worker.headers.location, undefined);
     assert.match(String(worker.headers['content-type']), /^text\/javascript/);
+    // The notification icon is a public static file the worker names: it stays put too, while a page still moves.
+    const icon = await onHost(h, '/dashboard/icon-192.png', OLD_HOST);
+    assert.equal(icon.status, 200);
+    assert.equal(icon.headers.location, undefined);
+    assert.equal((await onHost(h, '/dashboard/team', OLD_HOST)).status, 302);
     for (const headers of [{}, { Cookie: cookie }]) {
       const latest = await onHost(h, '/dashboard/push/latest', OLD_HOST, { headers });
       assert.notEqual(latest.status, 302, `push/latest${headers.Cookie ? ' (signed in)' : ''}`);
@@ -588,10 +593,12 @@ test('not moved without a public address to move to, or without a Host to compar
     req.end();
   });
   try {
-    for (const publicApi of [undefined, '', 'not a url', 'https://']) {
+    // Only an http(s) address is a place to move to: another scheme is no public address.
+    for (const publicApi of [undefined, '', 'not a url', 'https://', 'ftp://x.example', 'javascript:alert(1)']) {
       const port = await serve(publicApi === undefined ? {} : { publicApi });
       assert.deepEqual(await ask(port, { Host: OLD_HOST }), { status: 302, location: '/dashboard/login' }, String(publicApi));
     }
+    assert.deepEqual(await ask(await serve({ publicApi: 'http://localhost:3000' }), { Host: OLD_HOST }), { status: 302, location: 'http://localhost:3000/dashboard/inbox?days=7' }, 'http still moves');
     const port = await serve({ publicApi: PUBLIC_API });
     assert.deepEqual(await ask(port, {}, false), { status: 302, location: '/dashboard/login' }, 'no Host header');
     assert.deepEqual(await ask(port, { Host: '' }), { status: 302, location: '/dashboard/login' }, 'an empty Host');
@@ -2368,6 +2375,63 @@ test('Stop everything with the assistant off by hand: the confirm page lists the
     // The owner turns the assistant on: the pages read as before.
     team.setSetting('dana_enabled', '1', { by: owner.user_id });
     assert.doesNotMatch(await (await get(`/dashboard/inbox/${id}`, { cookie })).text(), /Stop everything turned her off/);
+  }, ({ db }) => ({ inbox: createInboxStore(db) }));
+});
+
+test('Stop everything, then "Back to test chats only": the assistant stays off, written by a person, so the stop-all mark is gone', async () => {
+  await withTeamRoutes(async ({ team, owner, postForm, login, get }) => {
+    team.setSetting('dana_enabled', '1', { by: owner.user_id });
+    const cookie = await login(OWNER_PHONE);
+    await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
+    assert.equal(team.changedBy('dana_enabled').by, 'stop-all');
+    const page = await (await get('/dashboard/team/switches', { cookie })).text();
+    const seen = page.match(/name="dana_enabled" value="0"><input type="hidden" name="dana_seen" value="(\d+)"><button type="submit">Back to test chats only<\/button>/)?.[1];
+    assert.ok(seen, 'the button and the stamp of this stop');
+    const res = await postForm('/v1/admin/settings', { _dash: '1', dana_enabled: '0', dana_seen: seen }, { cookie });
+    assert.equal(res.status, 303);
+    assert.equal(team.getSetting('dana_enabled'), '0', 'still off for everyone else');
+    assert.equal(team.changedBy('dana_enabled').by, 'person', 'the stop-all mark is cleared');
+    assert.doesNotMatch(await (await get('/dashboard/team/switches', { cookie })).text(), /Back to test chats only/);
+  });
+});
+
+test('"Back to test chats only" from a page drawn before a newer stop is refused (review r1 Codex C1)', async () => {
+  await withTeamRoutes(async ({ team, owner, postForm, login, get }) => {
+    team.setSetting('dana_enabled', '1', { by: owner.user_id });
+    const cookie = await login(OWNER_PHONE);
+    await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
+    const page = await (await get('/dashboard/team/switches', { cookie })).text();
+    const seen = page.match(/name="dana_seen" value="([^"]*)"/)?.[1];
+    assert.ok(seen, 'the button carries the stop it was drawn for');
+    // The send breaker trips after the page was drawn: the old button must not clear it.
+    team.setSetting('dana_enabled', '0', { by: 'system' });
+    const stale = await postForm('/v1/admin/settings', { _dash: '1', dana_enabled: '0', dana_seen: seen }, { cookie });
+    assert.equal(stale.status, 303);
+    assert.equal(stale.headers.get('location'), '/dashboard/team/switches?error=dana_changed');
+    assert.equal(team.changedBy('dana_enabled').by, 'system', 'the breaker mark stays');
+    assert.match(await (await get('/dashboard/team/switches?error=dana_changed', { cookie })).text(), /The AI assistant changed since this page was opened/);
+    // A stamp that is not the row's (another Stop everything since) is refused too, and so is an empty one.
+    team.setSetting('dana_enabled', '1', { by: owner.user_id });
+    await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
+    assert.equal(team.changedBy('dana_enabled').by, 'stop-all');
+    for (const bad of ['1', '']) {
+      const r = await postForm('/v1/admin/settings', { _dash: '1', dana_enabled: '0', dana_seen: bad }, { cookie });
+      assert.equal(r.headers.get('location'), '/dashboard/team/switches?error=dana_changed', `stamp ${JSON.stringify(bad)}`);
+      assert.equal(team.changedBy('dana_enabled').by, 'stop-all');
+    }
+  });
+});
+
+test('Stop everything with the assistant off by hand and no chat under test: the confirm page says it still locks the assistant', async () => {
+  await withTeamRoutes(async ({ team, owner, login, get }) => {
+    team.setSetting('dana_enabled', '0', { by: owner.user_id });
+    const cookie = await login(OWNER_PHONE);
+    const page = await (await get('/dashboard/team/stop-all', { cookie })).text();
+    assert.match(page, /Already off: The AI assistant on WhatsApp, chats under test included/);
+    assert.match(page, /Stop everything still locks the AI assistant, so chats under test stay silent/);
+    // Off by the system or an earlier Stop everything is not "by hand".
+    team.setSetting('dana_enabled', '0', { by: `stop-all:${owner.user_id}` });
+    assert.doesNotMatch(await (await get('/dashboard/team/stop-all', { cookie })).text(), /AI assistant on WhatsApp, chats under test included/);
   }, ({ db }) => ({ inbox: createInboxStore(db) }));
 });
 

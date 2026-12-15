@@ -826,7 +826,7 @@ export function createBrain(deps = {}) {
     // on any route (the website first; WhatsApp, mail and Reach since Part D fix round 2, Codex r2).
     if (!isPriced(model)) {
       say({ level: 'error', evt: 'brain.meter_failed', kind: 'price' });
-      return fail('budget');
+      return fail('price');
     }
     // The website (route web, T28): this request at its most is in the day and month counters before it is sent, for
     // good (countMost: never given back, whatever comes back); a turn's share is checked first. Not counted: not sent.
@@ -1053,7 +1053,7 @@ export function createBrain(deps = {}) {
   function endTrial(code) {
     const b = state.breaker;
     b.trial = false;
-    if (code === undefined || code === 'budget') return;
+    if (code === undefined || code === 'budget' || code === 'price') return;
     if (code === 'down' || code === 'timeout') b.openUntil = now() + limits.breakerOpenMs;
     else { b.open = false; b.fails = []; }
   }

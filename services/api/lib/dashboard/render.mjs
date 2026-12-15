@@ -874,6 +874,7 @@ export const MESSAGES = {
   stop_not_confirmed: 'Nothing was stopped: press “Yes, stop everything” on the confirm page.',
   bad_limit: 'That limit was not saved: type a whole number of dollars from 0 up to the server’s ceiling, or leave the box empty.',
   reach_changed: 'Bona Reach changed since this page was opened (on another page, on WhatsApp, or paused by the system). Nothing was saved: its state now is below. Press again if you still want the change.',
+  dana_changed: 'The AI assistant changed since this page was opened (stopped again, or by the system for safety). Nothing was saved: its state now is below.',
   self_change: "You can't remove your own access — ask another owner.",
   owner_only: 'Only an owner can do that.',
   stale: 'New activity since you opened this chat. Read it, then send again — your text is still in the box.',

@@ -157,7 +157,13 @@ export function webSummary({ seconds, locale, endedBy, saved }) {
 /**
  * @param {{ db: ReturnType<import('./db.mjs').openDb>, dataDir?: string|null, now?: () => number, log?: Function }} o
  */
-export function createCalls({ db, dataDir = null, now = () => Date.now(), log = () => {} } = {}) {
+/**
+ * `audioEarlyMs`: the upkeep deletes a recording whose limit falls before its next run (retention's horizon), so a
+ * record or a PUT inside that window takes no audio either: otherwise a late upload could sit on disk past the limit
+ * until the following run (review r2 Codex C12). 0 = the exact limit (today's rule).
+ */
+export function createCalls({ db, dataDir = null, now = () => Date.now(), log = () => {}, audioEarlyMs = 0 } = {}) {
+  const early = Number.isFinite(audioEarlyMs) && audioEarlyMs > 0 ? audioEarlyMs : 0;
   const audioDir = dataDir ? path.join(dataDir, 'call-audio') : null;
   const q = (sql) => db.db.prepare(sql);
 
@@ -200,7 +206,7 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
       // A decline is for good (Codex r1 C9): an older copy of the record sent again never takes it back.
       const declined = parsed.declined || old?.audio_status === 'declined';
       // Past the privacy page's limit (Codex r3 C1 follow-up): no audio is wanted, and a copy still here goes.
-      const expired = !declined && audioExpired(row.started, now())
+      const expired = !declined && audioExpired(row.started, now() + early)
         && (Boolean(old?.audio_file) || ['ok', 'pending'].includes(row.audio_status) || old?.audio_status === 'expired');
       const stored = Boolean(old?.audio_file) && !declined && !expired;
       if (old?.audio_file && (declined || expired)) drop = old.audio_file;
@@ -235,7 +241,7 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     const row = getRow(id);
     if (!row || row.kind !== 'phone') return { ok: false, status: 404, error: 'not_found' };
     if (row.audio_status === 'declined') return { ok: false, status: 409, error: 'declined' };
-    if (audioExpired(row.started, now())) return { ok: false, status: 409, error: 'expired' };
+    if (audioExpired(row.started, now() + early)) return { ok: false, status: 409, error: 'expired' };
     if (row.audio_status !== 'ok' && row.audio_status !== 'stored') return { ok: false, status: 409, error: 'not_wanted' };
     const digest = sha256(buf);
     if (row.audio_file && row.audio_sha256 === digest) return { ok: true, sha256: digest, bytes: buf.length };
@@ -478,15 +484,18 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
    * The daily upkeep: recordings past their limit go (the row says "expired"), calls older than CALL_KEEP_MS go with
    * their files and their calls.jsonl lines (review r2 Claude C4), and files with no row (or a temp file) older than
    * an hour are swept. -> counts; `stuck` = files that could not be deleted (they are tried again the next day).
+   * `horizonMs`: a recording whose limit falls within that time after `t` goes now, so with a daily run it is never
+   * on disk past its limit. Only recording files; calls, transcripts and the sweep use `t` as before (default 0).
    */
-  function retention(t = now()) {
+  function retention(t = now(), { horizonMs = 0 } = {}) {
+    const tAudio = t + horizonMs;
     const files = [];
     const out = db.transaction(() => {
       const old = q('SELECT call_id, audio_file FROM calls WHERE started < ?').all(t - CALL_KEEP_MS);
       for (const r of old) if (r.audio_file) files.push(r.audio_file);
       const rows = q('DELETE FROM calls WHERE started < ?').run(t - CALL_KEEP_MS).changes;
       const expired = q('SELECT call_id, audio_file FROM calls WHERE audio_file IS NOT NULL AND (started < ? OR (started < ? AND started < ?))')
-        .all(t - AUDIO_KEEP_MS, AUDIO_YEAR_FROM, t - OLD_AUDIO_KEEP_MS);
+        .all(tAudio - AUDIO_KEEP_MS, AUDIO_YEAR_FROM, tAudio - OLD_AUDIO_KEEP_MS);
       for (const r of expired) {
         files.push(r.audio_file);
         q("UPDATE calls SET audio_file = NULL, audio_bytes = NULL, audio_sha256 = NULL, audio_at = NULL, audio_status = 'expired' WHERE call_id = ?").run(r.call_id);

@@ -34,7 +34,7 @@ export const NEED_PER_RUN = 200;
 export const NEED_VERSION = 'reach-need-v2';
 const INTENTS = new Set(['buy', 'invest', 'rent', 'sell', 'unknown']);
 /** Brain codes after which no later call of the run can succeed (a timeout too: 200 slow calls would take 50 min). */
-const STOP_CODES = new Set(['off', 'budget', 'quota', 'auth', 'down', 'rate', 'timeout']);
+const STOP_CODES = new Set(['off', 'budget', 'price', 'quota', 'auth', 'down', 'rate', 'timeout']);
 /** Between the groups of a short phone: what minimise joins on (spaces, dashes of any kind, `.`, `(`, `)`, `/`, `_`, format marks). */
 const SHORT_SEP = String.raw`[\s\p{Pd}\u2212\p{Cf}.()/_]`;
 /** 7 or 8 digits, standalone: no letter or digit before, no further digit group after. */

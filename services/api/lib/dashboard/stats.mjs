@@ -58,7 +58,7 @@ const ACQUIRED = `COALESCE(match_method, '') NOT IN (${[...OWNER_METHODS].map((m
  * The assistant's hand-over reasons that mean "it could not answer at all" (an outage, a
  * limit, a message left too long), for the daily summary's "Not answered by the AI" line.
  */
-export const NOT_ANSWERED_REASONS = Object.freeze(['missed', 'cap_day', 'cap_chat', 'brain', 'brain_out', 'budget', 'retell_error', 'not_configured']);
+export const NOT_ANSWERED_REASONS = Object.freeze(['missed', 'cap_day', 'cap_chat', 'brain', 'brain_out', 'budget', 'price', 'retell_error', 'not_configured']);
 
 /** A lead's channel as the daily summary groups it: whatsapp, form, chat, email, phone or other. */
 export function channelBucket(channel) {

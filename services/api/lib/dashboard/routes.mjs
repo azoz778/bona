@@ -389,7 +389,8 @@ export function createDashboardRoutes({
   const webauthnSite = (() => {
     try {
       const u = new URL(cfg.publicApi);
-      return u.hostname ? { origin: u.origin, rpId: u.hostname } : null;
+      // Only a web address: another scheme (ftp:, javascript:) is no relying party and no place to move the dashboard to.
+      return u.hostname && (u.protocol === 'https:' || u.protocol === 'http:') ? { origin: u.origin, rpId: u.hostname } : null;
     } catch {
       return null;
     }
@@ -408,7 +409,8 @@ export function createDashboardRoutes({
   // Answered where they are asked, never moved: the TikTok callback (above), and the alert worker's own file and its one
   // question per push, so an alert subscription made on the old host keeps showing the right alert (a worker cannot
   // follow a redirect to another origin for its script or a fetch with its cookie).
-  const STAY_PATHS = new Set(['/dashboard/tiktok/callback', '/dashboard/sw.js', '/dashboard/push/latest']);
+  // The icon is the worker's notification icon (a public static file the worker names by path), so it stays put with it.
+  const STAY_PATHS = new Set(['/dashboard/tiktok/callback', '/dashboard/sw.js', '/dashboard/push/latest', '/dashboard/icon-192.png']);
   function publicPageFor(req, url, p) {
     if (!publicHost || (req.method !== 'GET' && req.method !== 'HEAD')) return null;
     if ((url.pathname !== '/dashboard' && !url.pathname.startsWith('/dashboard/')) || STAY_PATHS.has(p)) return null;
@@ -1391,6 +1393,7 @@ export function createDashboardRoutes({
       repliesEnabled: team.repliesEnabled(),
       danaEnabled: team.danaEnabled(),
       danaStopped: danaStoppedByStopAll(),
+      danaSeen: (() => { try { return team.danaStamp(); } catch { return ''; } })(),
       danaConfigured: Boolean(app?.dana?.configured),
       danaTests: inbox ? inbox.countDanaTests() : 0,
       // Bona Reach (old TK leads, lib/reach/): its switch, and whether the system paused it.
@@ -1796,6 +1799,14 @@ export function createDashboardRoutes({
           after = team.setSetting(key, value, { by: me.user_id });
         }
       } else {
+        // "Back to test chats only" (render-team.mjs) carries the stamp of the Stop everything it was drawn for. It writes
+        // only while that same stop holds: a page drawn before the send breaker tripped, or before another Stop
+        // everything, must not clear the newer stop (review r1 Codex C1). Other assistant forms carry no stamp.
+        if (key === 'dana_enabled' && Object.hasOwn(fields, 'dana_seen')) {
+          let held = false;
+          try { held = team.changedBy('dana_enabled')?.by === 'stop-all' && team.danaStamp() === asText(fields.dana_seen); } catch { held = false; }
+          if (!held || value !== '0') throw new TeamError('dana_changed');
+        }
         after = team.setSetting(key, value, { by: me.user_id });
       }
       audit?.record({ userId: me.user_id, action: 'setting', target: key, meta: { value } });
@@ -1876,7 +1887,9 @@ export function createDashboardRoutes({
     // The chats under test answer while the assistant is off by hand, not after the breaker or an earlier stop.
     const by = team.changedBy('dana_enabled')?.by;
     const testsAnswer = !team.danaEnabled() && by !== 'system' && by !== 'stop-all';
-    return sendHtml(res, 200, stopAllPage({ me, on: STOP_ALL_KEYS.filter((k) => team.isOn(k)), tests: testsAnswer && inbox ? inbox.countDanaTests() : 0 }));
+    // Off by hand: the assistant only when a person turned it off (the stop-all mark and the breaker are not by hand).
+    const off = STOP_ALL_KEYS.filter((k) => !team.isOn(k) && (k !== 'dana_enabled' || testsAnswer));
+    return sendHtml(res, 200, stopAllPage({ me, on: STOP_ALL_KEYS.filter((k) => team.isOn(k)), off, tests: testsAnswer && inbox ? inbox.countDanaTests() : 0 }));
   }
 
   /**

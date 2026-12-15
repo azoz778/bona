@@ -188,7 +188,7 @@ test('usageOf (Responses names): input_tokens incl. the cached ones, cached_toke
 });
 
 test('the one error enum (DESIGN-brain §4.1): HTTP status and thrown errors map to a code, never upstream text', () => {
-  assert.deepEqual(CODES, ['quota', 'auth', 'rate', 'down', 'timeout', 'bad_response', 'refusal', 'guard', 'budget', 'off']);
+  assert.deepEqual(CODES, ['quota', 'auth', 'rate', 'down', 'timeout', 'bad_response', 'refusal', 'guard', 'budget', 'price', 'off']);
   assert.equal(codeFromHttp(429, { error: { type: 'insufficient_quota', code: 'insufficient_quota', message: 'You exceeded…' } }), 'quota');
   assert.equal(codeFromHttp(429, { error: { code: 'insufficient_quota' } }), 'quota');
   assert.equal(codeFromHttp(402, {}), 'quota');

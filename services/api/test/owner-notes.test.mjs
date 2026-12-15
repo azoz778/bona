@@ -1064,7 +1064,7 @@ test('the brain codes: brain_out (quota names Lisa\'s voice and the phone line),
     await h.notes.tick();
     assert.ok(h.sent.at(-1).includes(words), `${code}: ${h.sent.at(-1)}`);
   }
-  for (const [code, sentence] of [['auth', /refused the Bona key/], ['down', /is not answering/], ['budget', /spend stop was reached/]]) {
+  for (const [code, sentence] of [['auth', /refused the Bona key/], ['down', /is not answering/], ['budget', /spend stop was reached/], ['price', /no price in the table.*model name/]]) {
     const one = harness();
     one.notes.alert('brain_out', { code });
     await one.notes.tick();

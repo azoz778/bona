@@ -244,7 +244,7 @@ test('switch on: a page outside the site\'s own paths never reaches the model', 
 });
 
 test('switch on: every failure code is 503 ai_unavailable (the widget shows its offline card); guard and refusal give one fixed line and a WhatsApp button', async () => {
-  for (const code of ['off', 'quota', 'auth', 'rate', 'down', 'timeout', 'bad_response', 'budget']) {
+  for (const code of ['off', 'quota', 'auth', 'rate', 'down', 'timeout', 'bad_response', 'budget', 'price']) {
     await withWeb({ brain: createFakeBrain({ turns: [brainError(code)] }) }, async ({ open, say }) => {
       const { sessionId } = await open();
       const r = await say(sessionId, 'hello');

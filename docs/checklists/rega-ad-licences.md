@@ -130,7 +130,7 @@ verbs work and are answered in Arabic (`ترخيص`, `وافي`), and `licence B
 
 ## 6. What the dashboard flags
 
-`https://bona-api.azoz.uk/dashboard/listings` (and the Aqar export's `--list`) mark:
+`https://api.bona-real-estate.com/dashboard/listings` (and the Aqar export's `--list`) mark:
 
 | Flag | Meaning | Fix |
 |---|---|---|

@@ -1078,15 +1078,15 @@ test('T28 fix round 4 (Codex 3): a count that commits just before a Riyadh midni
   assert.deepEqual(counters(f), ['', '']);
 });
 
-test('T28 fix round (Codex item 6): a website request on a model the price table does not list has no real maximum: never sent, nothing counted (budget); WhatsApp too since Part D fix round 2; a listed model is sent', async () => {
+test('T28 fix round (Codex item 6): a website request on a model the price table does not list has no real maximum: never sent, nothing counted (price, its own cause: not the spend stop); WhatsApp too since Part D fix round 2; a listed model is sent', async () => {
   const env = { BONA_BRAIN_MODEL: 'gpt-unlisted-9', BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10' };
   const w = harness({ env, script: [reply('Here is one home.')] });
-  assert.equal((await w.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'budget');
+  assert.equal((await w.brain.turn(webArgs({ spendShare: 0.5 }))).code, 'price');
   assert.equal(w.calls.length, 0, 'never sent');
   assert.deepEqual(counters(w), ['', ''], 'nothing counted');
   assert.deepEqual(w.logs.filter((e) => e.evt === 'brain.meter_failed'), [{ level: 'error', evt: 'brain.meter_failed', kind: 'price' }]);
   const wa = harness({ env, script: [reply('WhatsApp answers.')] });
-  assert.deepEqual(await wa.brain.turn(turnArgs()), { ok: false, code: 'budget' }, 'WhatsApp is not sent either (fix round 2, G3)');
+  assert.deepEqual(await wa.brain.turn(turnArgs()), { ok: false, code: 'price' }, 'WhatsApp is not sent either (fix round 2, G3)');
   assert.equal(wa.calls.length, 0);
   const ok = harness({ script: [reply('Here is one home.')] });
   assert.equal((await ok.brain.turn(webArgs({ spendShare: 0.5 }))).ok, true, 'a listed model is sent');
@@ -2944,21 +2944,21 @@ test('fix round 2 (G2): a WhatsApp request whose outcome is unknown counts its m
   assert.equal(microToday(mail), mostOf(mail.calls[0]));
 });
 
-test('fix round 2 (G3): a model the price table does not list is never sent on any route (WhatsApp, mail, Reach): budget, as the website', async () => {
+test('fix round 2 (G3): a model the price table does not list is never sent on any route (WhatsApp, mail, Reach): price, its own cause (not the spend stop)', async () => {
   const env = { BONA_BRAIN_MODEL: 'gpt-unlisted-9', BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10', BONA_BRAIN_CLASSIFY_MODEL: 'gpt-unlisted-11' };
   const h = harness({ env, promptDir: promptDirWithClassifier(), script: [reply('WhatsApp answers.'), reply('{"class":"client","wants":"a villa"}')] });
-  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'budget' });
-  assert.deepEqual(await h.brain.classify({ fromName: 'Sara Example', fromDomain: 'example.com', subject: 'Villa', text: 'Hello.', senderKey: 'sara@example.com' }), { error: 'budget' });
+  assert.deepEqual(await h.brain.turn(turnArgs()), { ok: false, code: 'price' });
+  assert.deepEqual(await h.brain.classify({ fromName: 'Sara Example', fromDomain: 'example.com', subject: 'Villa', text: 'Hello.', senderKey: 'sara@example.com' }), { error: 'price' });
   assert.equal(h.calls.length, 0, 'nothing sent');
   assert.deepEqual(counters(h), ['', ''], 'nothing counted');
   assert.ok(h.logs.some((e) => e.evt === 'brain.meter_failed' && e.kind === 'price'));
   // Bona Reach reads its need on the classifier model too (fix round 3, T1: the test now calls it).
   const reach = harness({ env, promptDir: promptDirWithReach(), script: [reply(JSON.stringify(NEED_JSON))] });
-  assert.deepEqual(await reach.brain.reachNeed(ENQUIRY), { error: 'budget' });
+  assert.deepEqual(await reach.brain.reachNeed(ENQUIRY), { error: 'price' });
   assert.equal(reach.calls.length, 0, 'Reach sends nothing');
   // A listed main model with an unlisted backup: the main answers; the backup is never sent.
   const backup = harness({ env: { BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10' }, script: [http(500, {}), reply('Backup.')] });
-  assert.equal((await backup.brain.turn(turnArgs())).code, 'budget');
+  assert.equal((await backup.brain.turn(turnArgs())).code, 'price');
   assert.equal(backup.calls.length, 1, 'only the listed main model was sent');
 });
 

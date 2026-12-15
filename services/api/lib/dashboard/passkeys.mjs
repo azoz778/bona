@@ -100,7 +100,13 @@ export function createPasskeys({ db, team, now = () => Date.now() } = {}) {
     if (!KINDS.has(kind)) throw new TypeError(`unknown challenge kind: ${kind}`);
     const t = now();
     sweep(t);
-    while (live.size >= MAX_LIVE_CHALLENGES) live.delete(live.keys().next().value);
+    // Full: the oldest sign-in ('get') challenge goes first, so a flood of those from a few addresses cannot evict a
+    // member's live 'create' one. Only when none is left does the oldest of any kind go.
+    while (live.size >= MAX_LIVE_CHALLENGES) {
+      let victim;
+      for (const [k, v] of live) { if (v.kind === 'get') { victim = k; break; } }
+      live.delete(victim ?? live.keys().next().value);
+    }
     const nonce = crypto.randomBytes(16).toString('hex');
     const challenge = crypto.randomBytes(32).toString('base64url');
     live.set(sha256(nonce), { kind, challenge, userId: typeof userId === 'string' && userId ? userId : null, expires: t + CHALLENGE_TTL_MS });

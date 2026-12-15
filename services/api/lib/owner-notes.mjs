@@ -185,7 +185,7 @@ const REACH_PAUSED = Object.freeze({
 });
 /** The codes a Bona Reach failure note prints: lib/reach/tk-source.mjs TkSourceError, the brain's enum (step need), or `error`. */
 const REACH_CODES = new Set(['not_configured', 'http', 'network', 'timeout', 'bad_response', 'too_many', 'error',
-  'quota', 'auth', 'rate', 'down', 'refusal', 'guard', 'budget', 'off']);
+  'quota', 'auth', 'rate', 'down', 'refusal', 'guard', 'budget', 'price', 'off']);
 /** What a Bona Reach failure could not do, per step: [the real day's words, a dry run's words]. */
 const REACH_STEPS = Object.freeze({
   tk: ["read TK's lead list", "read TK's lead list"],
@@ -198,6 +198,7 @@ const BRAIN_OUT = Object.freeze({
   auth: 'OpenAI refused the Bona key (auth). Clients get a holding line and are handed to you until it is fixed.',
   down: 'The AI service (OpenAI) is not answering. Clients get a holding line and are handed to you.',
   budget: 'The AI spend stop was reached. Clients get a holding line until the day or the month rolls over.',
+  price: 'The AI model in use has no price in the table, so nothing is sent. Clients get a holding line and are handed to you. Check the model name.',
 });
 /**
  * The stop's words when the stop in force is the owner's own Team-page limit (Part D fix round 1): a saved $0 stays until
@@ -249,6 +250,7 @@ export const HANDOVER_REASONS = Object.freeze({
   empty: 'the assistant had no answer',
   retell_error: 'the assistant could not answer',
   budget: "the assistant's budget for today is used up",
+  price: 'the AI model in use has no price in the table',
 });
 const STOP_REASONS = Object.freeze({
   stop: 'the client asked the assistant to stop',

@@ -1085,3 +1085,24 @@ test('the AI spend limits are whole dollars or empty (= the server ceiling)', ()
     assert.ok(!STOP_ALL_KEYS.includes(key), `${key} is not Stop everything's`);
   }
 });
+
+test('ensureOwner reactivating an inactive owner row drops his passkeys; an active owner keeps his', () => {
+  const db = openDb(':memory:');
+  const team = createTeam(db, { now: () => NOW });
+  const owner = team.ensureOwner({ phone: '966500000071', name: 'Owner' });
+  team.addUser({ name: 'Second', phone: '966500000001', role: 'owner' });
+  const pk = createPasskeys({ db, team, now: () => NOW });
+  const key = () => ({ userId: owner.user_id, credId: crypto.randomBytes(16).toString('base64url'), publicKey: 'MFkw', alg: -7, signCount: 0, label: 'iPhone' });
+  pk.add(key());
+  team.ensureOwner({ phone: '966500000071' });
+  assert.equal(pk.count(owner.user_id), 1, 'an active owner keeps his passkey');
+
+  team.deactivateUser(owner.user_id);
+  // One kept by a deactivation under older code (a rollback), written straight into the table.
+  db.db.prepare('INSERT INTO passkeys (cred_id, user_id, public_key, alg, sign_count, created) VALUES (?, ?, ?, ?, 0, 1)')
+    .run('old-cred', owner.user_id, 'MFkw', -7);
+  assert.equal(pk.count(owner.user_id), 1);
+  team.ensureOwner({ phone: '966500000071' });
+  assert.equal(team.getUser(owner.user_id).active, 1);
+  assert.equal(pk.count(owner.user_id), 0, 'reactivated by ensureOwner: no passkey left');
+});

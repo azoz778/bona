@@ -886,3 +886,79 @@ test('follow-up: the daily calls.jsonl pass stops at a first line inside five ye
   fs.rmSync(file);
   assert.equal(calls.retention(t).lines, 0);
 }));
+
+test('retention horizon: a recording whose limit is within the horizon goes now, a later one stays (both rules)', () => withStore(({ calls, dir, setNow }) => {
+  const H = 25 * 3600_000;
+  const file = (id) => path.join(dir, 'call-audio', `${id}.mp3`);
+  // A call before 14 Dec (90 days) and one after it (a year); each at 10 h and 30 h before its limit.
+  const mk = (id, started) => {
+    setNow(started + 120_000);                       // stored when the call was fresh
+    calls.upsertPhone(record({ call_id: id, started_at: new Date(started).toISOString(), ended_at: new Date(started + 60_000).toISOString() }));
+    calls.storeAudio(id, MP3);
+  };
+  const oldNear = 'bona-20261110-100000-aaaaa1', oldFar = 'bona-20261111-100000-aaaaa2';
+  const newNear = 'bona-20261220-100000-bbbbb1', newFar = 'bona-20261221-100000-bbbbb2';
+  const tOld = Date.parse('2026-12-10T00:00:00Z');
+  const tNew = Date.parse('2027-12-20T00:00:00Z');
+  mk(oldNear, tOld - OLD_AUDIO_KEEP_MS + 10 * 3600_000);
+  mk(oldFar, tOld - OLD_AUDIO_KEEP_MS + 30 * 3600_000);
+  setNow(tOld);
+  assert.equal(calls.retention(tOld, { horizonMs: 0 }).recordings, 0, 'horizon 0 is today');
+  assert.equal(calls.retention(tOld).recordings, 0, 'no option is horizon 0');
+  assert.equal(calls.retention(tOld, { horizonMs: H }).recordings, 1);
+  assert.equal(calls.get(oldNear).audio_status, 'expired');
+  assert.equal(fs.existsSync(file(oldNear)), false);
+  assert.equal(fs.existsSync(file(oldFar)), true);
+  assert.notEqual(calls.get(oldFar).audio_status, 'expired');
+  mk(newNear, tNew - AUDIO_KEEP_MS + 10 * 3600_000);
+  mk(newFar, tNew - AUDIO_KEEP_MS + 30 * 3600_000);
+  setNow(tNew);
+  assert.equal(calls.retention(tNew, { horizonMs: H }).recordings, 2, 'the far old one is long past, the near new one goes');
+  assert.equal(fs.existsSync(file(newNear)), false);
+  assert.equal(calls.get(newNear).audio_status, 'expired');
+  assert.equal(fs.existsSync(file(newFar)), true);
+  assert.notEqual(calls.get(newFar).audio_status, 'expired');
+}));
+
+test('retention horizon: it never reaches the calls themselves (five years) or the stray-file sweep', () => withStore(({ calls, dir }) => {
+  calls.upsertPhone(record());
+  calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
+  const stray = path.join(dir, 'call-audio', '.bona-x.1.2.tmp');
+  fs.writeFileSync(stray, 'x');
+  const fresh = new Date(T0 + CALL_KEEP_MS - 3600_000 - 1000);
+  fs.utimesSync(stray, fresh, fresh);
+  const r = calls.retention(T0 + CALL_KEEP_MS - 3600_000, { horizonMs: 25 * 3600_000 });
+  assert.equal(r.rows, 0, 'the call stays a few hours before its five years');
+  assert.equal(r.orphans, 0, 'a fresh temp file is not swept early');
+  assert.equal(calls.count(), 1);
+}));
+
+test('upload cut-off (review r2 Codex C12): inside the early window a record wants no audio and a PUT is refused', () => {
+  const dir = tmpDir();
+  const db = openDb(':memory:');
+  const H = 25 * 3600_000;
+  let t = 0;
+  const early = createCalls({ db, dataDir: dir, now: () => t, audioEarlyMs: H });
+  const plain = createCalls({ db, dataDir: dir, now: () => t });
+  try {
+    const tOld = Date.parse('2026-12-10T00:00:00Z');
+    const at = (id, started) => record({ call_id: id, started_at: new Date(started).toISOString(), ended_at: new Date(started + 60_000).toISOString() });
+    const near = 'bona-20261110-100000-ccccc1', far = 'bona-20261111-100000-ccccc2';
+    const nearRec = at(near, tOld - OLD_AUDIO_KEEP_MS + 10 * 3600_000);
+    const farRec = at(far, tOld - OLD_AUDIO_KEEP_MS + 30 * 3600_000);
+    t = tOld;
+    // Without the option: today's rule (the exact limit), so the near call is still wanted.
+    assert.equal(plain.upsertPhone(nearRec).audio, 'wanted');
+    // With it: the near call is past the cut-off, so no audio is wanted and a PUT is refused (the PC sends none).
+    assert.equal(early.upsertPhone(nearRec).audio, 'none');
+    assert.equal(early.get(near).audio_status, 'expired');
+    assert.deepEqual(early.storeAudio(near, MP3), { ok: false, status: 409, error: 'expired' });
+    assert.equal(fs.existsSync(path.join(dir, 'call-audio', `${near}.mp3`)), false);
+    // The far call is outside the window: wanted and stored as before.
+    assert.equal(early.upsertPhone(farRec).audio, 'wanted');
+    assert.equal(early.storeAudio(far, MP3).ok, true);
+  } finally {
+    db.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

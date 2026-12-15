@@ -46,7 +46,7 @@ const chatOf = (b) => [
   ...(typeof b.instructions === 'string' ? [{ role: 'system', content: b.instructions }] : []),
   ...b.input.map((i) => ({ role: i.role === 'developer' ? 'system' : i.role, content: i.content })),
 ];
-function realBrain(script, { team = null } = {}) {
+function realBrain(script, { team = null, env = {} } = {}) {
   const keyFile = path.join(brainTmp, `key-${Math.random().toString(36).slice(2)}.env`);
   fs.writeFileSync(keyFile, `${KEY_NAME}=sk-test-not-a-real-key-000000000000\n`, { mode: 0o600 });
   const bodies = [];
@@ -56,7 +56,7 @@ function realBrain(script, { team = null } = {}) {
     return new Response(JSON.stringify(queue.length ? queue.shift() : reply200('ok')), { status: 200 });
   };
   const brain = createBrain({
-    cfg: loadConfig({ env: {}, ids: {}, home: path.join(brainTmp, 'no-home') }), keyFile, fetchImpl,
+    cfg: loadConfig({ env, ids: {}, home: path.join(brainTmp, 'no-home') }), keyFile, fetchImpl,
     runTool: async () => JSON.stringify({ count: 0, results: [] }), siteFacts: { ok: () => true, block: (l) => `SITE-FACTS-${l}`, version: () => 1 },
     now: () => Date.parse('2026-11-29T12:00:00+03:00'), sleep: async () => {}, team,
   });
@@ -2196,6 +2196,24 @@ test('T12 r3: the breaker (dana_enabled 0 by system) binds a per-chat test too; 
   const q = bh({ lead: { dana_test: 1 }, turns: [brainError('quota')], pacing: { ...immediate, fifo: async (fn) => { q.team.setSetting('dana_enabled', '0', { by: 'system' }); return fn(); } } });
   await ask(q, 'hello');
   assert.equal(q.sent().length, 0);
+});
+
+test('identity alert: none while Stop everything or the breaker halts the assistant, even for a test chat; as before once it runs', async () => {
+  const mk = () => bh({ lead: { dana_test: 1 }, wa: { ownNumberFrom: 'instance' }, link: { identityOk: () => false, identityMismatch: () => true, linkStable: () => true } });
+  // Stop everything: a test chat is still refused, but nothing is raised to the owners.
+  const s = mk();
+  s.team.stopAll({ by: s.team.getUserByPhone('966500000009').user_id });
+  assert.deepEqual(await s.dana.answer(LEAD, { ts: s.now() }), { skipped: 'identity' });
+  assert.deepEqual(s.owners, []);
+  // The send-failure breaker ('system' off) is a halt too.
+  const b = mk();
+  b.team.setSetting('dana_enabled', '0', { by: 'system' });
+  assert.deepEqual(await b.dana.answer(LEAD, { ts: b.now() }), { skipped: 'identity' });
+  assert.deepEqual(b.owners, []);
+  // Not halted (a test chat on): the alert is raised as before.
+  const ok = mk();
+  assert.deepEqual(await ok.dana.answer(LEAD, { ts: ok.now() }), { skipped: 'identity' });
+  assert.deepEqual(ok.owners, [{ reason: 'identity_mismatch' }]);
 });
 
 test('Stop everything (dana_enabled 0 by stop-all:<user>) binds a per-chat test too, until a person turns the assistant on; the owner\'s own off and the breaker are as before', async () => {
@@ -4376,6 +4394,16 @@ test('PR 134 r3: in a chat Bona did not open, request_human(declined) and then s
   assert.equal(h.sent().length, 1);
   assert.ok(![CLOSING.en, REACH_CLOSING.en].includes(h.sent()[0]), 'the hand-over line, not a closing');
   assert.deepEqual(handoffReasons(h), [{ reason: 'request_human', status: 'open' }]);
+});
+
+test('an AI model with no price in the table: no OpenAI request, the outage line once, the chat handed to the team, the owner told the model problem (not the spend stop)', async () => {
+  const { brain, bodies } = realBrain([reply200('never')], { env: { BONA_BRAIN_MODEL: 'gpt-unlisted-9', BONA_BRAIN_BACKUP_MODEL: 'gpt-unlisted-10' } });
+  const h = bh({ brain });
+  await ask(h, 'is it free?');
+  assert.equal(bodies.length, 0, 'fails closed: nothing sent');
+  assert.deepEqual(h.sent(), [`${disclosureFor(LEAD, 'en')}\n\n${HANDOVER.en}`], 'the holding line, once');
+  assert.deepEqual([h.lead().dana_hold_reason, h.lead().needs_human], ['brain_out', 1]);
+  assert.deepEqual(h.notes.calls[0].slice(0, 3), ['alert', 'brain_out', { code: 'price' }]);
 });
 
 test('Part D fix round 1 (Codex LOW): the owner\'s $0 AI limit on a WhatsApp chat: no OpenAI request, the outage line once, the chat handed to the team', async () => {

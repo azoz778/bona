@@ -3048,3 +3048,19 @@ test('Bona Reach PR 2 wiring: BONA_REACH_TEST_PHONES makes the source those phon
     await h.close();
   }
 });
+
+test('the upkeep asks the calls store for its recordings a day (plus an hour) ahead and logs one counts-only line even when nothing went', async () => {
+  const seen = [];
+  const calls = {
+    retention(t, opts) { seen.push([t, opts]); return { rows: 0, recordings: 0, lines: 0, orphans: 0, stuck: 0 }; },
+  };
+  const h = build({ calls });
+  try {
+    await h.app.inboxMaintenance();
+    assert.deepEqual(seen, [[NOW, { horizonMs: 25 * 3_600_000 }]], 'the upkeep interval and one hour');
+    assert.deepEqual(h.logs.filter((e) => e.evt === 'calls.retention'),
+      [{ level: 'info', evt: 'calls.retention', rows: 0, recordings: 0, orphans: 0, lines: 0, stuck: 0 }]);
+  } finally {
+    await h.close();
+  }
+});

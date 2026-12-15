@@ -97,6 +97,10 @@ test('needsFor stops calling once the brain is off, out of budget or down: the r
   const out = await h.needs.needsFor([cand(1), cand(2), cand(3)]);
   assert.equal(h.brain.reachNeedCalls.length, 1);
   assert.deepEqual([...out.values()], [null, null, null]);
+  // An unpriced model is a stop too (its own cause, not the spend stop): one refused call, not 3.
+  const unpriced = harness({ reachNeed: [{ error: 'price' }, { need: NEED }] });
+  await unpriced.needs.needsFor([cand(1), cand(2), cand(3)]);
+  assert.equal(unpriced.brain.reachNeedCalls.length, 1);
   const bad = harness({ reachNeed: [{ error: 'bad_response' }, { need: NEED }] });
   const out2 = await bad.needs.needsFor([cand(1), cand(2)]);
   assert.equal(bad.brain.reachNeedCalls.length, 2, 'one bad answer is that enquiry\'s, not the brain\'s');
