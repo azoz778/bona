@@ -44,6 +44,20 @@ const AUDIO_NOTE = {
   pending: 'The recording is on its way from the phone line (it usually arrives within a few minutes).',
 };
 
+/**
+ * "Person on the call": the name, then how. The name sits in its own <bdi>: inside the field's `dir="auto"` an
+ * Arabic name would otherwise turn the whole English line right-to-left ("answered the call :المالك"). The <bdi>
+ * keeps the name's own direction and is skipped when the line's direction is chosen, so the line stays
+ * left-to-right: name, then ":", then the action. Invisible direction controls (embeddings, overrides, isolates:
+ * U+202A-202E, U+2066-2069) are dropped from the name first: an unmatched isolate in it would pair with the <bdi>'s
+ * own end and pull the action out of order (review r1 C1). Display only; the stored name is unchanged.
+ */
+const BIDI_CONTROLS = /[‪-‮⁦-⁩]/g;
+export const personOnCall = (staff) => {
+  const name = String(staff?.name ?? '').replace(BIDI_CONTROLS, '').trim();
+  return `<bdi>${esc(name || 'A team member')}</bdi>: ${staff?.took_over ? 'took over from the AI' : 'answered the call'}`;
+};
+
 /** The lead a call shows, as the viewer may see it: `{ lead_id, name }` or null. */
 const leadCell = (lead) => (lead
   ? `<a href="/dashboard/leads/${encodeURIComponent(lead.lead_id)}"><span dir="auto">${esc(lead.name || 'Unnamed lead')}</span></a>`
@@ -158,7 +172,7 @@ ${error ? '<div class="err">That did not work. Try again.</div>' : ''}
     ${field('Language', plain(call.language))}
     ${call.page ? field('Page', plain(call.page)) : ''}
     ${details.paused ? field('Line', 'Paused at the time') : ''}
-    ${details.staff ? field('Person on the call', plain(`${details.staff.name || 'A team member'}: ${details.staff.took_over ? 'took over from the AI' : 'answered the call'}`)) : ''}
+    ${details.staff ? field('Person on the call', personOnCall(details.staff)) : ''}
   </dl></div>
   <div class="card"><h3>Saved by the AI</h3>${call.kind === 'web'
     ? (details.lead_saved ? `<p>Saved as a lead${lead ? `: ${leadCell(lead)}` : ' (open it from Leads).'}</p>` : '<p class="muted">Nothing saved.</p>')

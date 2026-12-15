@@ -679,9 +679,42 @@ test('follow-up: the desk\'s staff key shows who had the call (name and how), no
   assert.equal(JSON.parse(parsePhoneRecord(record({ staff: ['x'] })).row.details).staff, undefined);
   const { callDetailPage } = await import('../lib/dashboard/render-calls.mjs');
   const base = { call_id: 'bona-20261213-182051-ee74ea', kind: 'phone', started: T0, seconds: 50, end_reason: 'owner took over', turns: [], listings: {}, has_audio: false, audio_status: 'none' };
-  assert.match(callDetailPage({ call: { ...base, details: { staff: { name: 'Owner', took_over: true } } } }), /Person on the call<\/dt><dd dir="auto">Owner: took over from the AI/);
-  assert.match(callDetailPage({ call: { ...base, details: { staff: { name: '', took_over: false } } } }), /A team member: answered the call/);
+  assert.match(callDetailPage({ call: { ...base, details: { staff: { name: 'Owner', took_over: true } } } }), /Person on the call<\/dt><dd dir="auto"><bdi>Owner<\/bdi>: took over from the AI/);
+  assert.match(callDetailPage({ call: { ...base, details: { staff: { name: '', took_over: false } } } }), /<bdi>A team member<\/bdi>: answered the call/);
   assert.doesNotMatch(callDetailPage({ call: { ...base, details: {} } }), /Person on the call/);
+});
+
+test('display: "Person on the call" keeps name, ":", action in order for Arabic and English names (the name in its own <bdi>)', async () => {
+  // In the field's dir="auto" a bare Arabic name turned the whole English line right-to-left on the phone
+  // ("answered the call :المالك", 14 Dec 2026). A <bdi> is skipped when dir="auto" picks the line's direction, so
+  // the line's first strong letter is the English action's and it stays left-to-right; the name keeps its own.
+  const { callDetailPage, personOnCall } = await import('../lib/dashboard/render-calls.mjs');
+  const base = { call_id: 'bona-20261213-182051-ee74ea', kind: 'phone', started: T0, seconds: 50, end_reason: 'goodbye', turns: [], listings: {}, has_audio: false, audio_status: 'none' };
+  const field = (staff) => /Person on the call<\/dt><dd dir="auto">(.*?)<\/dd>/.exec(callDetailPage({ call: { ...base, details: { staff } } }))[1];
+  // Arabic, English, mixed both ways, Arabic with a digit, no name: always <bdi>name</bdi> first, then the action.
+  assert.equal(field({ name: 'المالك', took_over: false }), '<bdi>المالك</bdi>: answered the call');
+  assert.equal(field({ name: 'المالك', took_over: true }), '<bdi>المالك</bdi>: took over from the AI');
+  assert.equal(field({ name: 'Sara Ahmed', took_over: false }), '<bdi>Sara Ahmed</bdi>: answered the call');
+  assert.equal(field({ name: 'Sara Ahmed', took_over: true }), '<bdi>Sara Ahmed</bdi>: took over from the AI');
+  assert.equal(field({ name: 'سارة Sara', took_over: false }), '<bdi>سارة Sara</bdi>: answered the call');
+  assert.equal(field({ name: 'Sara سارة', took_over: false }), '<bdi>Sara سارة</bdi>: answered the call');
+  assert.equal(field({ name: 'محمد 2', took_over: false }), '<bdi>محمد 2</bdi>: answered the call');
+  assert.equal(field({ name: '', took_over: false }), '<bdi>A team member</bdi>: answered the call');
+  // Outside the <bdi> there is no right-to-left letter, so dir="auto" resolves the line left-to-right.
+  for (const name of ['المالك', 'سارة Sara', 'محمد 2']) {
+    const outside = field({ name, took_over: false }).replace(/<bdi>.*?<\/bdi>/g, '');
+    assert.doesNotMatch(outside, /[֐-ࣿיִ-﷿ﹰ-﻿]/, name);
+    assert.match(outside, /^: [a-z]/, 'the first letter outside the name is the English action');
+  }
+  // The name is still escaped, inside its <bdi>; the helper is the one the page uses.
+  assert.equal(personOnCall({ name: '<b>x</b>', took_over: false }), '<bdi>&lt;b&gt;x&lt;/b&gt;</bdi>: answered the call');
+  assert.equal(personOnCall(null), '<bdi>A team member</bdi>: answered the call');
+  // Review r1 C1: invisible direction controls are dropped from the shown name (an unmatched isolate initiator would
+  // pair with the <bdi>'s end); a name of controls only shows as "A team member". The stored name is not touched.
+  assert.equal(personOnCall({ name: '⁧المالك', took_over: true }), '<bdi>المالك</bdi>: took over from the AI');
+  assert.equal(personOnCall({ name: 'Sara⁦ ‮سارة‬⁩', took_over: false }), '<bdi>Sara سارة</bdi>: answered the call');
+  assert.equal(personOnCall({ name: '⁨‫⁩', took_over: false }), '<bdi>A team member</bdi>: answered the call');
+  assert.equal(personOnCall({ name: '‏المالك', took_over: false }), '<bdi>‏المالك</bdi>: answered the call', 'a plain mark stays');
 });
 
 test('follow-up: retention drops calls.jsonl lines past five years, keeps the rest and lines it cannot read', () => withStore(({ calls, dir }) => {
