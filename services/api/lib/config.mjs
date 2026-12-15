@@ -200,6 +200,8 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     toolToken: env.BONA_TOOL_TOKEN ?? '',
     // The phone line's call upload (lib/calls-upload.mjs): HMAC key shared with the PC's call_upload.py; unset = off.
     callsUploadSecret: env.BONA_CALLS_UPLOAD_SECRET ?? null,
+    // The owner's Claude Duet reading new inquiries (lib/inquiries-read.mjs): its own HMAC key; unset = off.
+    inquiryReadSecret: env.BONA_INQUIRY_READ_SECRET ?? null,
     allowQueryToken: truthy(env.BONA_ALLOW_QUERY_TOKEN, false),
     trustedProxies: parseTrustedProxies(env.BONA_TRUSTED_PROXY),
     retellApiKey: env.RETELL_API_KEY ?? '',
@@ -309,6 +311,7 @@ export function redacted(cfg) {
     legacyHosts: cfg.legacyHosts,
     retellMock: cfg.retellMock, hasRetellKey: Boolean(cfg.retellApiKey),
     hasToolToken: Boolean(cfg.toolToken), allowQueryToken: cfg.allowQueryToken, callsUpload: Boolean(cfg.callsUploadSecret),
+    inquiryRead: Boolean(cfg.inquiryReadSecret),
     trustedProxies: cfg.trustedProxies, chatAgentId: cfg.chatAgentId,
     voiceAgentId: cfg.voiceAgentId, waChatAgentId: cfg.waChatAgentId ?? null, version: cfg.version,
     maxChatsPerDay: cfg.maxChatsPerDay, maxCallsPerDay: cfg.maxCallsPerDay,

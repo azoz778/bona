@@ -155,6 +155,25 @@ line's calls with their recordings, and the website voice calls (text only). Pla
 - **Website calls:** `lib/webcall.mjs` writes the row when a call ends, with the lead its `create_lead` saved. The
   calls from before 13 Dec: `node services/api/bin/calls-backfill.mjs --apply` once (Retell rows are skipped).
 
+### New inquiries for the owner's Claude Duet (`BONA_INQUIRY_READ_SECRET`, 14 Dec 2026)
+
+`GET /v1/inquiries` (code: `lib/inquiries-read.mjs`): the read-only list of new leads for the owner's own Claude Duet
+(owner decision E2, 14 Dec 2026: the owner's Duet B only). TK has the same route (`GET /api/v1/inquiries`) with the same
+answer, so one reader on the owner's PC maps both.
+- **Who:** HMAC-signed like the call upload (`X-Bona-Timestamp`, `X-Bona-Signature` over the exact request target,
+  query included), with its OWN key `BONA_INQUIRY_READ_SECRET` (at least 32 characters; never the call-upload key).
+  Unset, or equal to `BONA_CALLS_UPLOAD_SECRET` = 404. Served only while the `BONA_OWNER_JID` account is an active
+  owner (else 403). GET only.
+- **What:** real inbound leads created since `since` (ISO; default the last 24 h, at most 7 days), oldest first,
+  `limit` 1-25, then `cursor` (the answer's `next_cursor`) for the next page. Not listed: "not a client", the owner's
+  WhatsApp test (`owner_test`), a lead on the owner's own phone, and a WhatsApp or manual lead the client never wrote
+  to (a Reach send, an owner-started chat). Listed: `own_number` leads (a client who wrote to Bona's number and matched
+  nothing else). Each with its channel, status, assigned yes/no, name, MASKED phone (none for a LID-only chat), the
+  client's last WhatsApp message (280 characters at most; for media only its kind, e.g. `[document]`) and the last
+  time a person answered (the inbox's own rule, plus `first_reply_ts` unless Dana stamped it). The text and the name go
+  through the brain's `minimise()` (phone numbers in any digit form, e-mails, IBANs, ID numbers). No full phone, LID,
+  staff identity or notes; nothing is written; logs hold no phone, name or text.
+
 ### The website voice call (`BONA_WEB_CALL=1`, 12 Dec 2026)
 
 A visitor taps "Talk to our AI now" in the chat panel and talks to Bona's AI by voice in the browser. Design:

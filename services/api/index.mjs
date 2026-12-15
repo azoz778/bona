@@ -84,6 +84,7 @@ import { createBrain, defaultKeyFile, readKey } from './lib/brain.mjs';
 import { createWebCalls } from './lib/webcall.mjs';
 import { createCalls } from './lib/calls.mjs';
 import { createCallUpload } from './lib/calls-upload.mjs';
+import { createInquiriesRead } from './lib/inquiries-read.mjs';
 import { createMinutes } from './lib/webcall-minutes.mjs';
 import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
 import { phonesIn, clipWhole } from './lib/brain/minimise.mjs';
@@ -756,6 +757,12 @@ export function createApp(options = {}) {
   const calls = options.calls ?? createCalls({ db, dataDir: cfg.dataDir, now: clock, log });
   const callUpload = createCallUpload({
     calls, secret: cfg.callsUploadSecret, limiter: createLimiter({ capacity: 120, perMs: perMin }), now: clock, log,
+  });
+  // The owner's Claude Duet reads new inquiries (owner decision E2, 14 Dec 2026; lib/inquiries-read.mjs): read only,
+  // signed like the call upload with its own key, off without BONA_INQUIRY_READ_SECRET, only for the owner's account.
+  const inquiriesRead = createInquiriesRead({
+    db, team, ownerPhone: bareJid(wa.ownerJid), secret: cfg.inquiryReadSecret, uploadSecret: cfg.callsUploadSecret,
+    limiter: createLimiter({ capacity: 30, perMs: perMin }), now: clock, log,
   });
 
   // The website voice call (12 Dec 2026, lib/webcall.mjs): off unless BONA_WEB_CALL=1. The key is the brain's own file
@@ -2026,6 +2033,8 @@ export function createApp(options = {}) {
     // well as JSON, and they must never be handed the site's CORS headers.
     // The phone line's call upload (lib/calls-upload.mjs): signed by the PC, not a browser route (no CORS).
     if (callUpload.owns(p)) return callUpload.handle({ req, res, p, ip });
+    // The owner's Duet reading new inquiries (lib/inquiries-read.mjs): signed, GET only, not a browser route (no CORS).
+    if (inquiriesRead.owns(p)) return inquiriesRead.handle({ req, res, url, p, ip });
 
     if (dashboard.owns(p)) return dashboard.handle({ req, res, url, p, ip });
 
