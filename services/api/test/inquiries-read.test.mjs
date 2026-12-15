@@ -11,6 +11,7 @@ import { openDb } from '../lib/db.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { signUpload } from '../lib/calls.mjs';
 import { createInquiriesRead } from '../lib/inquiries-read.mjs';
+import { redacted } from '../lib/config.mjs';
 
 const SECRET = 'r'.repeat(40);
 const OWNER_PHONE = '966500000009';
@@ -51,6 +52,11 @@ function seed(store) {
   // a handset opener from BEFORE the lead existed (backfill on join, wa-poller.mjs), then only Dana answered
   lead.run('L-opener', min(11), min(11), '966999000219', null, 'Synthetic Opener', 'whatsapp', 'new', null, min(9));
   db.prepare("UPDATE leads SET match_method = 'own_number' WHERE lead_id = 'L-opener'").run();
+  // an earlier WhatsApp exchange answered on the handset, merged into a later form lead after an outage (Codex r3 C1)
+  lead.run('L-formwa', min(5) + 444, min(5) + 444, '966999000220', null, 'Synthetic Form After Chat', 'form', 'new', null, min(8.5));
+  db.prepare("UPDATE leads SET inbox_state = 'in', inbox_via = 'own_number' WHERE lead_id = 'L-formwa'").run();
+  // a handset opener stamped by recordReply (first_reply_ts) BEFORE the client's first message and the form: no answer
+  lead.run('L-m5', min(4), min(4), '966999000221', null, 'Synthetic Stamped Opener', 'form', 'new', null, min(30));
   // Dana's first answer stamps first_reply_ts (dana-wa.mjs), and is not a person's answer
   db.prepare('UPDATE leads SET first_reply_ts = ? WHERE lead_id = ?').run(min(298), 'L-wa');
   db.prepare("UPDATE leads SET match_method = 'own_number' WHERE lead_id = 'L-ownnum'").run();
@@ -84,6 +90,15 @@ function seed(store) {
   msg.run('K20', 'L-opener', null, 'out', 'owner_number', 'Synthetic: hello from the office', null, min(60));
   msg.run('K21', 'L-opener', null, 'in', 'client', 'Synthetic: hi, is the villa free?', null, min(11));
   msg.run('K22', 'L-opener', null, 'out', 'dana', 'Synthetic: Dana here', null, min(9));
+  // L-opener also holds an older client message (24 h history on join): stored replies count from it, the Dana check
+  // still starts at the lead's creation, so the handset opener never turns Dana's stamp into a person's answer
+  msg.run('K27', 'L-opener', null, 'in', 'client', 'Synthetic: older question', null, min(70));
+  msg.run('K28', 'L-m5', null, 'out', 'owner_number', 'Synthetic: hello from the office', null, min(30));
+  msg.run('K29', 'L-m5', null, 'in', 'client', 'Synthetic: thanks, sent the form', null, min(3.5));
+  msg.run('K23', 'L-formwa', null, 'in', 'client', 'Synthetic: is it free?', null, min(9));
+  msg.run('K24', 'L-formwa', null, 'out', 'owner_number', 'Synthetic: yes', null, min(8.5));
+  msg.run('K25', 'L-formwa', null, 'in', 'client', 'Synthetic: and the price?', null, min(8));
+  msg.run('K26', 'L-formwa', null, 'out', 'owner_number', 'Synthetic: 1.2m', null, min(7.5));
   db.prepare(`INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, created, updated)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`).run('S1', 'L-out', 'synthetic@s', 'On my way', 'u-staff', 'staff', 'accepted', min(80), min(80));
   db.prepare(`INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, created, updated)
@@ -181,7 +196,7 @@ test('new leads of the last 24 h, oldest first, minimal fields, masked phone, no
     assert.equal(res.body.company, 'bona');
     assert.equal(res.body.as_of, new Date(NOW).toISOString());
     assert.equal(res.body.has_more, false);
-    assert.deepEqual(res.body.data.map((i) => i.ref), ['L-wa', 'L-ans', 'L-lid', 'L-form', 'L-call', 'L-out', 'L-tt', 'L-reply', 'L-ownnum', 'L-phrep', 'L-doc', 'L-same', 'L-opener']);
+    assert.deepEqual(res.body.data.map((i) => i.ref), ['L-wa', 'L-ans', 'L-lid', 'L-form', 'L-call', 'L-out', 'L-tt', 'L-reply', 'L-ownnum', 'L-phrep', 'L-doc', 'L-same', 'L-opener', 'L-formwa', 'L-m5']);
     assert.equal(res.body.next_cursor, null);
     const wa = byRef(res.body)['L-wa'];
     assert.deepEqual(Object.keys(wa).sort(), ['assigned', 'channel', 'contact', 'last_inbound', 'last_team_answer_at',
@@ -215,8 +230,14 @@ test('needs_reply follows Bona\'s own "a person answered" rule (inbox store huma
     assert.equal(items['L-phrep'].last_team_answer_at, new Date(min(16)).toISOString());
     assert.equal(items['L-same'].needs_reply, true); // an answer in the same second as the client's next message
     // a handset message from before the lead existed is no answer, and does not make Dana's answer a person's
-    assert.equal(items['L-opener'].last_team_answer_at, null);
+    assert.equal(items['L-opener'].last_team_answer_at, new Date(min(60)).toISOString()); // the opener answered K27
     assert.equal(items['L-opener'].needs_reply, true);
+    // a first_reply_ts older than every stored client message and the lead is no answer (Claude R3-1)
+    assert.equal(items['L-m5'].last_team_answer_at, null);
+    assert.equal(items['L-m5'].needs_reply, true);
+    // a chat answered on the handset, then merged into a later form lead: the handset answers still count
+    assert.equal(items['L-formwa'].last_team_answer_at, new Date(min(7.5)).toISOString());
+    assert.equal(items['L-formwa'].needs_reply, false);
   } finally { await t.close(); }
 });
 
@@ -241,6 +262,49 @@ test('a phone number or e-mail typed in a message or used as a name is masked by
     assert.equal(items['L-doc'].last_inbound.text, '[document]'); // the kind only, never the file name
     assert.equal(items['L-lid'].last_inbound.text, '[image]');
   } finally { await t.close(); }
+});
+
+test('follow-up: a bare 9-digit number left by minimise() is masked; dates and comma prices stay', async () => {
+  const t = await setup();
+  try {
+    t.real.db.prepare("UPDATE wa_messages SET text = ? WHERE key_id = 'K3'")
+      .run('Synthetic: call 612 345 678 or 12 654 3210, meet 2026-12-14 10:30, price 2,950,000');
+    t.real.db.prepare("UPDATE leads SET name = ? WHERE lead_id = 'L-wa'").run('Synthetic 777 123 456');
+    const wa = byRef((await t.get()).body)['L-wa'];
+    assert.equal(wa.last_inbound.text, 'Synthetic: call [phone] or [phone], meet 2026-12-14 10:30, price 2,950,000');
+    assert.equal(wa.contact.name, 'Synthetic [phone]');
+  } finally { await t.close(); }
+});
+
+test('follow-up: punctuation stops the fallback only when it joins digits; any Unicode space or mark may split', async () => {
+  const t = await setup();
+  try {
+    t.real.db.prepare("UPDATE wa_messages SET text = ? WHERE key_id = 'K3'").run('Synthetic: office/12 654 3210, mob '
+      + '12\u202F654\u202F3210, or 12\u200F654\u200F3210, tel-612345678, at 14/12/2026 1030, 09:00-17:00, ref 1234 5678');
+    assert.equal(byRef((await t.get()).body)['L-wa'].last_inbound.text, 'Synthetic: office/[phone], mob [phone], or '
+      + '[phone], tel-[phone], at 14/12/2026 1030, 09:00-17:00, ref 1234 5678');
+    // each joined to a digit by punctuation, so each stays (one per message: minimise() reads two runs side by side as
+    // one account number)
+    for (const kept of ['2026-12-14-612345678', '612345678:30', '12:612345678', '3/612345678']) {
+      t.real.db.prepare("UPDATE wa_messages SET text = ? WHERE key_id = 'K3'").run(`Synthetic: ${kept}`);
+      assert.equal(byRef((await t.get()).body)['L-wa'].last_inbound.text, `Synthetic: ${kept}`);
+    }
+  } finally { await t.close(); }
+});
+
+test('follow-up: a captioned photo or file shows its kind before the (masked) caption, never the file name', async () => {
+  const t = await setup();
+  try {
+    t.real.db.prepare("UPDATE wa_messages SET text = ? WHERE key_id = 'K16'").run('deed attached, call 0599999781');
+    assert.equal(byRef((await t.get()).body)['L-doc'].last_inbound.text, '[document] deed attached, call [phone]');
+  } finally { await t.close(); }
+});
+
+test('follow-up: the start-up summary says the reader is off when its key is short or the upload key', () => {
+  const k = 'k'.repeat(40);
+  assert.equal(redacted({ inquiryReadSecret: k, callsUploadSecret: 'u'.repeat(40) }).inquiryRead, true);
+  assert.equal(redacted({ inquiryReadSecret: k, callsUploadSecret: k }).inquiryRead, false);
+  assert.equal(redacted({ inquiryReadSecret: 'short', callsUploadSecret: null }).inquiryRead, false);
 });
 
 test('a cut text never splits a character in two', async () => {
@@ -275,7 +339,7 @@ test('pages with a cursor: limit=1 walks every lead once, in order, and stops', 
       if (!res.body.has_more) break;
       target = `/v1/inquiries?limit=1&cursor=${encodeURIComponent(res.body.next_cursor)}`;
     }
-    assert.deepEqual(seen, ['L-wa', 'L-ans', 'L-lid', 'L-form', 'L-call', 'L-out', 'L-tt', 'L-reply', 'L-ownnum', 'L-phrep', 'L-doc', 'L-same', 'L-opener']);
+    assert.deepEqual(seen, ['L-wa', 'L-ans', 'L-lid', 'L-form', 'L-call', 'L-out', 'L-tt', 'L-reply', 'L-ownnum', 'L-phrep', 'L-doc', 'L-same', 'L-opener', 'L-formwa', 'L-m5']);
     // two leads in the same millisecond are both read
     t.real.db.prepare("UPDATE leads SET created = ? WHERE lead_id = 'L-ans'").run(min(300));
     const first = await t.get('/v1/inquiries?limit=1');
@@ -292,7 +356,7 @@ test('since and limit are checked', async () => {
     assert.equal((await t.get(`/v1/inquiries?since=${new Date(min(8 * 24 * 60)).toISOString()}`)).body.error, 'since_too_old');
     const old = await t.get(`/v1/inquiries?since=${new Date(min(31 * 60)).toISOString()}`);
     assert.equal(old.body.data[0].ref, 'L-old');
-    assert.equal((await t.get('/v1/inquiries?limit=500')).body.data.length, 13);
+    assert.equal((await t.get('/v1/inquiries?limit=500')).body.data.length, 15);
   } finally { await t.close(); }
 });
 

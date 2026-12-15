@@ -169,10 +169,13 @@ answer, so one reader on the owner's PC maps both.
   WhatsApp test (`owner_test`), a lead on the owner's own phone, and a WhatsApp or manual lead the client never wrote
   to (a Reach send, an owner-started chat). Listed: `own_number` leads (a client who wrote to Bona's number and matched
   nothing else). Each with its channel, status, assigned yes/no, name, MASKED phone (none for a LID-only chat), the
-  client's last WhatsApp message (280 characters at most; for media only its kind, e.g. `[document]`) and the last
-  time a person answered (the inbox's own rule, plus `first_reply_ts` unless Dana stamped it). The text and the name go
-  through the brain's `minimise()` (phone numbers in any digit form, e-mails, IBANs, ID numbers). No full phone, LID,
-  staff identity or notes; nothing is written; logs hold no phone, name or text.
+  client's last WhatsApp message (280 characters at most; for media its kind first, e.g. `[document]`, then the
+  caption, never a file name) and the last time a person answered (the inbox's own rule, plus `first_reply_ts` unless
+  Dana stamped it; stored answers count from the lead's creation, or from the client's first stored message when that
+  is older, as Bona's own unansweredClientMessages does: so a lead the owner moves or adds into the inbox with an older
+  chat that ended in a handset reply shows that reply and no "needs reply" until the client writes again). The text and the name go through the brain's `minimise()` (phone numbers in any digit form, e-mails, IBANs,
+  ID numbers), then a bare 9-15 digit number it left (split by single spaces or marks) is masked too. No full phone, LID, staff identity or notes;
+  nothing is written; logs hold no phone, name or text.
 
 ### The website voice call (`BONA_WEB_CALL=1`, 12 Dec 2026)
 

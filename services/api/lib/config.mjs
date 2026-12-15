@@ -311,7 +311,9 @@ export function redacted(cfg) {
     legacyHosts: cfg.legacyHosts,
     retellMock: cfg.retellMock, hasRetellKey: Boolean(cfg.retellApiKey),
     hasToolToken: Boolean(cfg.toolToken), allowQueryToken: cfg.allowQueryToken, callsUpload: Boolean(cfg.callsUploadSecret),
-    inquiryRead: Boolean(cfg.inquiryReadSecret),
+    // the same rule as the reader itself (inquiries-read.mjs): 32+ characters and never the call-upload key
+    inquiryRead: typeof cfg.inquiryReadSecret === 'string' && cfg.inquiryReadSecret.length >= 32
+      && cfg.inquiryReadSecret !== cfg.callsUploadSecret,
     trustedProxies: cfg.trustedProxies, chatAgentId: cfg.chatAgentId,
     voiceAgentId: cfg.voiceAgentId, waChatAgentId: cfg.waChatAgentId ?? null, version: cfg.version,
     maxChatsPerDay: cfg.maxChatsPerDay, maxCallsPerDay: cfg.maxCallsPerDay,

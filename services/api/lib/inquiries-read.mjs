@@ -17,14 +17,18 @@
  * message and the last time a PERSON answered, by the inbox's own rule (store.mjs humanOutboundAfter): a stored
  * staff / owner_number message, or a staff send in the outbox that did not fail; plus first_reply_ts (the owner's reply
  * from his phone, wa-poller recordReply), except when Dana stamped it (dana-wa.mjs; the same test as owner-notes.mjs
- * firstAnswerSince). Only answers from the lead's creation on count (a backfilled handset message from before it is
- * no answer). An answer in the same second as the client's message does not count as after it.
+ * firstAnswerSince). Stored answers count from the lead's creation, or from the client's first stored message when
+ * that is older (a chat merged into a later lead keeps its handset answers, as Bona's own unansweredClientMessages
+ * does; a first_reply_ts older than that start is ignored); the Dana and person checks behind first_reply_ts start at
+ * the lead's creation, so a backfilled handset opener never makes Dana's stamp a person's answer. An answer in the
+ * same second as the client's message does not count as after it.
  *
  * Each item: ref (lead id), channel, source (the lead's own channel value), received_at, status (stage), assigned
  * (yes/no, not who), contact {name, phone masked as +966*****123, or null for a chat known only by its LID},
- * last_inbound {at, text (max 280 chars; for media the kind only, e.g. "[document]", never a file name), channel} or
- * null, last_team_answer_at, needs_reply. The text and the name go through the brain's minimise() (phone numbers in
- * any digit form, e-mails, IBANs and ID numbers become [phone], [email], ...). No full phone, no LID, no staff
+ * last_inbound {at, text (max 280 chars; for media its kind first, e.g. "[document]", then the caption, never a file
+ * name), channel} or null, last_team_answer_at, needs_reply. The text and the name go through the brain's minimise()
+ * (phone numbers in any digit form, e-mails, IBANs and ID numbers become [phone], [email], ...), then a bare 9-15 digit
+ * number it left becomes [phone] too. No full phone, no LID, no staff
  * identity, no notes. Logs carry no phone, name or text. Off when its secret is the call-upload secret.
  */
 
@@ -57,6 +61,14 @@ export function mediaLabel(media) {
   const kind = /^\[([a-z ]+)/.exec(String(media ?? ''))?.[1];
   return MEDIA.has(kind) ? `[${kind}]` : '[message]';
 }
+
+// After minimise(): a bare run of 9-15 digits, each pair maybe split by one space of any kind or one invisible mark,
+// that minimise() left whole (a foreign mobile without its country code, a landline without its 0) is masked too.
+// Punctuation stops it only where it joins digits: a date ("2026-12-14", "14/12/2026"), a time ("10:30") or a grouped
+// price ("2,950,000") stays; "tel-612345678", "office/12 654 3210" and a full stop after the number do not.
+const JOIN = '[.,:/\\-\\u2010-\\u2015]';
+const BARE_NUMBER = new RegExp(`(?<!\\p{Nd})(?<!\\p{Nd}${JOIN})\\p{Nd}(?:[\\p{Zs}\\p{Cf}]?\\p{Nd}){8,14}(?!\\p{Nd})(?!${JOIN}\\p{Nd})`, 'gu');
+const mask = (text) => minimise(String(text)).replace(BARE_NUMBER, '[phone]');
 
 // Cut at `max` characters (code points: an emoji is never split in two).
 const clip = (text, max) => {
@@ -123,17 +135,22 @@ export function createInquiriesRead({ db, team, ownerPhone = null, secret = null
     const last = q(`SELECT text, media_type, ts FROM wa_messages WHERE lead_id = ? AND direction = 'in'
       ORDER BY ts DESC LIMIT 1`).get(lead.lead_id);
     const from = Math.floor(Number(lead.created) / 1000) * 1000;
+    // Codex r3 C1: a stored reply counts from the client's first stored message when that is older than the lead (an
+    // earlier WhatsApp exchange merged into a later lead, or history the owner brought in with inboxMove/inboxAdd).
+    // The Dana attribution below stays at `from`.
+    const firstIn = Number(q(`SELECT MIN(ts) AS t FROM wa_messages WHERE lead_id = ? AND direction = 'in'`).get(lead.lead_id)?.t);
+    const replyFrom = Number.isFinite(firstIn) && firstIn > 0 ? Math.min(from, firstIn) : from;
     const said = q(`SELECT MAX(ts) AS t FROM wa_messages WHERE lead_id = ? AND direction = 'out'
-      AND sender_kind IN ('staff','owner_number') AND ts >= ?`).get(lead.lead_id, from);
+      AND sender_kind IN ('staff','owner_number') AND ts >= ?`).get(lead.lead_id, replyFrom);
     const queued = q(`SELECT MAX(created) AS t FROM wa_outbox WHERE lead_id = ? AND sender_kind = 'staff'
-      AND status <> 'failed' AND created >= ?`).get(lead.lead_id, from);
+      AND status <> 'failed' AND created >= ?`).get(lead.lead_id, replyFrom);
     // first_reply_ts is a person's answer unless Dana stamped it: an accepted Dana send done by then, and no person's
     // message by then (owner-notes.mjs firstAnswerSince). Both looks start at the lead's creation (to the whole second,
     // as WhatsApp times are), like firstAnswerSince's `from`: a handset message from before the lead existed (backfill on
     // join, wa-poller.mjs) is no answer to this inquiry.
     const fr = Number(lead.first_reply_ts);
     let firstReply = 0;
-    if (Number.isFinite(fr) && fr > 0) {
+    if (Number.isFinite(fr) && fr > 0 && fr >= replyFrom) {
       const dana = q(`SELECT 1 FROM wa_outbox WHERE lead_id = ? AND sender_kind = 'dana' AND status = 'accepted'
         AND created >= ? AND updated <= ? LIMIT 1`).get(lead.lead_id, from, fr);
       const person = q(`SELECT 1 FROM wa_messages WHERE lead_id = ? AND direction = 'out' AND sender_kind <> 'dana'
@@ -143,7 +160,8 @@ export function createInquiriesRead({ db, team, ownerPhone = null, secret = null
     const answered = Math.max(Number(said?.t) || 0, Number(queued?.t) || 0, firstReply);
     const inbound = last ? {
       at: iso(Number(last.ts)),
-      text: last.text ? clip(minimise(String(last.text)), TEXT_MAX) : (last.media_type ? mediaLabel(last.media_type) : ''),
+      // media: its kind first, then the client's caption (masked); never the file name
+      text: clip([last.media_type ? mediaLabel(last.media_type) : '', last.text ? mask(last.text) : ''].filter(Boolean).join(' '), TEXT_MAX),
       channel: 'whatsapp',
     } : null;
     const asked = last ? Number(last.ts) : Number(lead.created);
@@ -154,7 +172,7 @@ export function createInquiriesRead({ db, team, ownerPhone = null, secret = null
       received_at: iso(Number(lead.created)),
       status: lead.stage == null ? null : String(lead.stage),
       assigned: Boolean(lead.handler_user_id),
-      contact: { name: lead.name ? clip(minimise(String(lead.name)), NAME_MAX) : null, phone: maskPhone(lead.phone_e164) },
+      contact: { name: lead.name ? clip(mask(lead.name), NAME_MAX) : null, phone: maskPhone(lead.phone_e164) },
       last_inbound: inbound,
       last_team_answer_at: answered > 0 ? iso(answered) : null,
       // an answer in the same (whole) second as the client's message is not counted as after it
