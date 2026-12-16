@@ -128,10 +128,19 @@ test('GET /v1/call/<id>/context tells the web calls the page is still there (the
 test('a context poll the per-IP limiter refuses (429) still tells the web calls the page is there (review 151 r1 L1)', async () => {
   const webcalls = fakeWebcalls();
   await withCalls({ config: { webCall: true }, options: { webcalls } }, async ({ call }) => {
+    // The per-IP bucket (120 a minute) refills on the real clock, two a second: on a busy machine 121 polls that take
+    // over half a second all pass (VPS deploy 16 Dec 2026). So poll until the first refusal; 121 is the least it takes.
     let last = null;
-    for (let i = 0; i < 121; i++) last = await call('/v1/call/rtc_fake/context');
-    assert.equal(last.status, 429, 'the 121st poll in a minute is refused');
-    assert.equal(webcalls.seen.polled.length, 121, 'and still counted as a sign of life');
+    let sent = 0;
+    while (sent < 600) {
+      last = await call('/v1/call/rtc_fake/context');
+      sent += 1;
+      if (last.status === 429) break;
+      assert.equal(last.status, 200, `poll ${sent}`);
+    }
+    assert.equal(last.status, 429, 'a poll over the per-IP limit is refused');
+    assert.ok(sent >= 121, `the first ${sent - 1} polls pass (120 a minute)`);
+    assert.equal(webcalls.seen.polled.length, sent, 'and the refused one still counts as a sign of life');
   });
 });
 

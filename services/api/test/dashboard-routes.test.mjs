@@ -4181,7 +4181,10 @@ test('B4 limits: the 21st link request from one address in ten minutes is refuse
   const db = openDb(':memory:');
   const team = createTeam(db);
   team.ensureOwner({ phone: OWNER_PHONE, name: 'Abdulaziz' });
-  const routes = createDashboardRoutes({ db, cfg: { publicApi: 'https://bona-api.azoz.uk' }, inventory, team, sendCode: async () => ({ ok: true }) });
+  // A frozen clock: the wait bucket refills 400 per ten minutes (one every 1.5 s), so on a busy machine 400 real-time
+  // requests that take over 1.5 s let the 401st through (VPS deploy 16 Dec 2026, load 6.5 on 4 cores).
+  const frozen = Date.now();
+  const routes = createDashboardRoutes({ db, cfg: { publicApi: 'https://bona-api.azoz.uk' }, inventory, team, sendCode: async () => ({ ok: true }), now: () => frozen });
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
     routes.handle({ req, res, url, p: url.pathname, ip: String(req.headers['x-test-ip']) });
