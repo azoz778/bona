@@ -116,6 +116,11 @@ export const CONTROL_SWITCHES = ['web_chat_enabled', 'ad_data_enabled', 'telegra
  * reads them over GET /v1/switches and reports back (lib/switches.mjs); the Team page says what it confirmed.
  */
 export const PC_SWITCHES = PC_ROWS_SHOWN;
+/**
+ * The owner's Claude app (2026-12-16 MCP spec §3, lib/mcp-action.mjs): Claude's changes to leads and its WhatsApp replies to
+ * inbox clients. Owner-only like the rest, small switches (one tap), both off until the owner turns them on, both in Stop everything.
+ */
+export const MCP_SWITCHES = ['mcp_writes', 'mcp_sends'];
 /** The built-in error classes a hook failure may be named by: their names are never data. */
 const ERROR_CLASSES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError', 'AbortError', 'TimeoutError']);
 /**
@@ -1410,7 +1415,7 @@ export function createDashboardRoutes({
       // Since when the AI service has not answered (the `brain_out` marker): its own banner.
       brainOut: team.brainOutSince(),
       // The go-live switches (DESIGN §5.1), each read fail-closed: only an exact '1' is on.
-      switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES].map((k) => [k, team.isOn(k)])),
+      switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES].map((k) => [k, team.isOn(k)])),
       // What the PC mirror last confirmed for each PC key (lib/switches.mjs): shown under its row, on the Switches tab only.
       pc: tab === 'switches' ? team.pcStatuses(PC_SWITCHES) : {},
       // The Bona controls (2026-12-11), read fail-closed like the go-live switches.
@@ -1768,7 +1773,7 @@ export function createDashboardRoutes({
    * (`brain_out`, `owner_summary_day`, `mail_from_ok`, …) are not here, so the form can never
    * set one; code and, later, their own audited actions do.
    */
-  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_SWITCHES];
+  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES];
 
   function saveSetting(ctx) {
     const { fields, me } = ctx;

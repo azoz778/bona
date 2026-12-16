@@ -24,7 +24,9 @@
  * passkeys (credential ids and public keys: nothing that signs anyone in on its own; never logged). Since v12 it holds
  * the calls (lib/calls.mjs): caller numbers, transcripts and summaries; the recordings are files beside it. Since
  * v13 it holds the team's sign-in emails, linked Google / Zoho / Microsoft accounts (provider, subject, the email shown
- * at link time), their known devices (a cookie's hash and a label) and 90 days of sign-in history (never logged).
+ * at link time), their known devices (a cookie's hash and a label) and 90 days of sign-in history (never logged). Since v14
+ * it holds the `ai_*` views the owner's Claude app reads (through the bridge, the file opened read-only) and the log of the
+ * actions Claude took (`mcp_action_log`: ids, codes and results, never a message's text).
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -32,7 +34,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 13;
+export const SCHEMA_VERSION = 14;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -51,6 +53,40 @@ export const tokenHash = (token) => sha256(token ?? '');
 /* ------------------------------------------------------------------ */
 /* Schema                                                              */
 /* ------------------------------------------------------------------ */
+
+/** ISO 8601 UTC text (whole seconds) of a ms time column, NULL for NULL: the views' `*_at` columns. */
+const isoOf = (col) => `strftime('%Y-%m-%dT%H:%M:%SZ', ${col} / 1000, 'unixepoch')`;
+/**
+ * One text field of a JSON column, else NULL. json_extract and json_type raise on malformed JSON and SQLite promises no order
+ * for the two sides of an AND (see v4), so validity is asked first, in a CASE: a damaged row never makes a view raise.
+ */
+const jsonText = (col, key) => `CASE WHEN json_valid(${col}) THEN CASE WHEN json_type(${col}, '$.${key}') = 'text' THEN json_extract(${col}, '$.${key}') END END`;
+/**
+ * The owner's on/off switches and their defaults as of v14 (lib/team.mjs SWITCH_KEYS, SETTINGS_DEFAULTS; written out here,
+ * not imported: team.mjs imports this file). test/ai-views.test.mjs pins it to SWITCH_KEYS: a later switch needs a migration
+ * that recreates `ai_switches`.
+ */
+const AI_SWITCH_DEFAULTS = [
+  ['sending_enabled', '1'], ['inbox_replies', '0'], ['dana_enabled', '0'], ['own_inbox', '0'], ['owner_as_client', '0'],
+  ['calendar_booking', '0'], ['owner_notes', '1'], ['email_replies', '0'], ['owner_mail_copy', '1'], ['dana_brain', '0'],
+  ['reach_enabled', '0'], ['web_chat_enabled', '1'], ['ad_data_enabled', '1'], ['telegram_handoff', '0'], ['daily_summary', '1'],
+  ['phone_ai_enabled', '1'], ['phone_voice_eleven', '0'], ['post_instagram', '1'], ['post_facebook', '1'], ['post_tiktok', '1'],
+  ['post_linkedin', '1'], ['cold_email_enabled', '1'], ['intake_enabled', '1'], ['call_alert', '1'], ['mcp_writes', '0'], ['mcp_sends', '0'],
+];
+/** The dashboard's waiting rule (WAITING_WHERE below) on a lead row aliased `l`. */
+const AI_WAITING = "(l.first_reply_ts IS NULL AND (l.stage IS NULL OR l.stage NOT IN ('won','lost')))";
+/** lib/inbox/store.mjs RETENTION_MS (5 years; not imported: the inbox store imports this file). A test pins it. */
+const AI_RETENTION_MS = Math.round(5 * 365.25 * 86_400_000);
+/**
+ * The chat of lead `col` is one the owner threw out, so its words are not shown (as the dashboard shows none): out of the
+ * inbox (Not a client, a never-list or colleague number, the owner's test switched off: every `leaveInbox`, which purges
+ * the transcript), or a number on the never list or a team member's (hidden at once, before the daily sweep purges it).
+ */
+const aiChatHidden = (col) => `EXISTS (SELECT 1 FROM leads hl WHERE hl.lead_id = ${col} AND (hl.inbox_state = 'out'
+  OR EXISTS (SELECT 1 FROM never_list hn WHERE hn.phone_e164 = hl.phone_e164)
+  OR EXISTS (SELECT 1 FROM users hu WHERE hu.phone_e164 = hl.phone_e164)))`;
+/** Reach contacts of one plan day in one status (ai_reach). */
+const reachCount = (status) => `(SELECT COUNT(*) FROM reach_contacts c WHERE c.plan_day = d.day AND c.status = '${status}') AS ${status}`;
 
 const MIGRATIONS = [
   {
@@ -618,6 +654,137 @@ const MIGRATIONS = [
       );
       CREATE INDEX IF NOT EXISTS signin_events_ts ON signin_events(ts);
       CREATE INDEX IF NOT EXISTS signin_events_user ON signin_events(user_id, ts);
+    `,
+  },
+  {
+    // The owner's Claude app (2026-12-16 MCP spec §2-§3). Read: the `ai_*` views, the only thing the bridge on this host
+    // reads (bona.db opened read-only). They show what the owner decided Claude may see (16 Dec 2026): names, full phones,
+    // notes, WhatsApp text, call transcripts. They never show an id or deed number, a password, a token, a secret, a code,
+    // a passkey or push key, a tracking id (ip, ua, fbp, fbc, click ids, a visitor's session and anon ids, the touch
+    // bundles that carry them, a touchpoint's raw meta), a WhatsApp jid or lid, a recording's file, or who on the team moved
+    // a stage; and they read no sign-in, session, device or push table (test/ai-views.test.mjs checks names and values).
+    // Calls the owner deleted are left out; a purged chat's messages are gone from wa_messages already. Times stay in ms
+    // as stored, with ISO 8601 UTC text beside the main ones (`*_at`). `ai_leads.waiting` and `wait_since` are the
+    // dashboard's queue (WAITING_WHERE: no first reply and not won or lost), timed from the first inbound message, else
+    // from creation. `ai_viewings` lists the calendar bookings (one counts only with its task: status 'booked' without a
+    // task is a hold) and the viewing tasks that have no booking. `ai_switches` lists every switch (only an exact '1' is
+    // on, as team.isOn reads it) and what kind of writer changed it last, never a user id.
+    // Write: `mcp_action_log`, one row per action request (lib/mcp-action.mjs): its request_id (UNIQUE: dedupe), the
+    // action, the actor (`claude:owner`), the lead, the outcome (ok NULL while it runs), the answer's result and the call's
+    // digest (sha256 of action, args and actor: a request_id replays only for the same call); the
+    // message.send rows are the day's cap. Never a note's or a message's text.
+    // Views and a new table only: the v13 code opens a v14 file (migrate() skips every step at or below user_version).
+    // A LATER MIGRATION that drops, renames or rebuilds a column or table an ai_ view reads must DROP those views first
+    // and CREATE them again in the same step: SQLite refuses the change while a view names it ("error in view ...").
+    // Chat words (a touchpoint's first-message snippet, WhatsApp text) are not shown for a chat the owner threw out
+    // (aiChatHidden: Not a client, a never-list or colleague number), and no snippet older than the 5-year retention.
+    version: 14,
+    sql: `
+      CREATE TABLE IF NOT EXISTS mcp_action_log (
+        id TEXT NOT NULL PRIMARY KEY, request_id TEXT NOT NULL UNIQUE, action TEXT NOT NULL, actor TEXT NOT NULL, lead_id TEXT,
+        ok INTEGER CHECK (ok IS NULL OR ok IN (0,1)), error TEXT, result_json TEXT, created INTEGER NOT NULL, call_digest TEXT
+      );
+      CREATE INDEX IF NOT EXISTS mcp_action_log_day ON mcp_action_log(action, created);
+
+      CREATE VIEW IF NOT EXISTS ai_leads AS
+        SELECT l.lead_id, l.created, ${isoOf('l.created')} AS created_at, l.updated, ${isoOf('l.updated')} AS updated_at,
+          l.name, l.phone_e164, (l.wa_jid IS NOT NULL OR l.wa_lid IS NOT NULL) AS on_whatsapp,
+          l.channel, l.source, l.medium, l.campaign, l.campaign_id, l.content, l.match_method, l.listing_id,
+          l.interest, l.budget, l.timeline, l.district, l.language, l.notes,
+          l.stage, l.stage_ts, l.value_sar, l.first_inbound_ts, ${isoOf('l.first_inbound_ts')} AS first_inbound_at,
+          l.first_reply_ts, ${isoOf('l.first_reply_ts')} AS first_reply_at, l.legacy_id, l.consent_ads, l.consent_analytics,
+          l.inbox_state, l.inbox_since, l.inbox_via, l.handler_user_id, (SELECT u.name FROM users u WHERE u.user_id = l.handler_user_id) AS handler_name,
+          l.last_msg_ts, ${isoOf('l.last_msg_ts')} AS last_msg_at, l.needs_human, l.last_human_out_ts,
+          l.dana_off, l.dana_test, l.dana_introduced, l.dana_hold_until, l.dana_hold_reason,
+          CASE WHEN ${AI_WAITING} THEN 1 ELSE 0 END AS waiting,
+          CASE WHEN ${AI_WAITING} THEN COALESCE(l.first_inbound_ts, l.created) END AS wait_since,
+          CASE WHEN ${AI_WAITING} THEN ${isoOf('COALESCE(l.first_inbound_ts, l.created)')} END AS wait_since_at,
+          EXISTS (SELECT 1 FROM never_list n WHERE n.phone_e164 = l.phone_e164) AS on_never_list,
+          EXISTS (SELECT 1 FROM users u WHERE u.phone_e164 = l.phone_e164) AS is_team_number
+        FROM leads l;
+
+      CREATE VIEW IF NOT EXISTS ai_touchpoints AS
+        SELECT t.id, t.lead_id, t.ts, ${isoOf('t.ts')} AS ts_at, t.channel, t.event_type, t.source, t.medium, t.campaign, t.campaign_id,
+          t.listing_id, ${jsonText('t.meta', 'note')} AS note,
+          CASE WHEN ${aiChatHidden('t.lead_id')} OR t.ts < CAST(strftime('%s', 'now') AS INTEGER) * 1000 - ${AI_RETENTION_MS} THEN NULL
+            ELSE ${jsonText('t.meta', 'snippet')} END AS snippet
+        FROM touchpoints t;
+
+      CREATE VIEW IF NOT EXISTS ai_stage_history AS
+        SELECT h.id, h.lead_id, h.stage, h.ts, ${isoOf('h.ts')} AS ts_at, h.note FROM lead_stage_history h;
+
+      CREATE VIEW IF NOT EXISTS ai_tasks AS
+        SELECT t.task_id, t.lead_id, t.kind, t.source, t.reason, t.status, t.due_ts, ${isoOf('t.due_ts')} AS due_at,
+          ${jsonText('t.details', 'note')} AS note, CASE WHEN json_valid(t.details) THEN t.details END AS details,
+          t.telegram_status, t.created, ${isoOf('t.created')} AS created_at, t.updated
+        FROM lead_tasks t;
+
+      CREATE VIEW IF NOT EXISTS ai_viewings AS
+        SELECT 'calendar' AS kind, v.booking_id AS viewing_id, v.lead_id, v.task_id, v.listing_id,
+          v.start_ts, ${isoOf('v.start_ts')} AS start_at, v.end_ts, ${isoOf('v.end_ts')} AS end_at,
+          CASE WHEN v.status = 'booked' AND v.task_id IS NULL THEN 'hold' ELSE v.status END AS status,
+          CASE WHEN v.status = 'booked' AND v.task_id IS NOT NULL THEN 1 ELSE 0 END AS active,
+          v.client_told, NULL AS note, v.created, v.updated
+        FROM viewing_bookings v
+        UNION ALL
+        SELECT 'task', t.task_id, t.lead_id, t.task_id, ${jsonText('t.details', 'listing_id')},
+          t.due_ts, ${isoOf('t.due_ts')}, NULL, NULL, t.status,
+          CASE WHEN t.status IN ('requested','confirmed') THEN 1 ELSE 0 END,
+          NULL, ${jsonText('t.details', 'note')}, t.created, t.updated
+        FROM lead_tasks t
+        WHERE t.kind = 'viewing' AND (CASE WHEN json_valid(t.details) THEN json_type(t.details, '$.booking_id') IS NULL ELSE 1 END);
+
+      CREATE VIEW IF NOT EXISTS ai_wa_messages AS
+        SELECT m.key_id AS message_id, m.lead_id, m.direction, m.sender_kind, m.sender_user_id,
+          (SELECT u.name FROM users u WHERE u.user_id = m.sender_user_id) AS sender_name,
+          m.text, m.media_type, m.ts, ${isoOf('m.ts')} AS ts_at, m.status
+        FROM wa_messages m
+        WHERE NOT ${aiChatHidden('m.lead_id')};
+
+      CREATE VIEW IF NOT EXISTS ai_calls AS
+        SELECT c.call_id, c.kind, c.started, ${isoOf('c.started')} AS started_at, c.ended, c.seconds, c.caller_e164, c.end_reason, c.missed,
+          c.language, c.lead_id, c.summary, c.turns, c.details, c.listings,
+          CASE WHEN instr(c.page, '?') > 0 THEN substr(c.page, 1, instr(c.page, '?') - 1) ELSE c.page END AS page,
+          c.audio_status, c.received
+        FROM calls c
+        WHERE NOT EXISTS (SELECT 1 FROM calls_deleted d WHERE d.call_id = c.call_id);
+
+      CREATE VIEW IF NOT EXISTS ai_ad_spend AS
+        SELECT a.day, a.platform, a.campaign_id, a.campaign_name, a.spend_sar, a.clicks, a.impressions, a.source_spend, a.source_currency, a.imported_at
+        FROM ad_spend a;
+
+      CREATE VIEW IF NOT EXISTS ai_events_daily AS
+        SELECT date(e.ts / 1000, 'unixepoch', '+3 hours') AS day, e.name, e.listing_id, COUNT(*) AS events,
+          COUNT(DISTINCT e.session_id) AS sessions, COUNT(DISTINCT e.lead_id) AS leads
+        FROM events e
+        GROUP BY 1, e.name, e.listing_id;
+
+      CREATE VIEW IF NOT EXISTS ai_reach AS
+        SELECT d.day, d.status AS day_status, d.dry, d.noted_ts, d.release_ts,
+          (SELECT COUNT(*) FROM reach_contacts c WHERE c.plan_day = d.day) AS contacts,
+          ${['planned', 'skipped', 'vetoed', 'expired', 'sending', 'sent', 'failed', 'uncertain', 'declined', 'opted_out'].map(reachCount).join(', ')}
+        FROM reach_days d;
+
+      CREATE VIEW IF NOT EXISTS ai_switches AS
+        WITH defaults(key, default_value) AS (VALUES ${AI_SWITCH_DEFAULTS.map(([k, v]) => `('${k}', '${v}')`).join(', ')})
+        SELECT d.key, CASE WHEN COALESCE(s.value, d.default_value) = '1' THEN 1 ELSE 0 END AS is_on,
+          CASE WHEN d.default_value = '1' THEN 1 ELSE 0 END AS default_on,
+          s.updated AS changed, ${isoOf('s.updated')} AS changed_at,
+          CASE WHEN s.key IS NULL THEN NULL WHEN COALESCE(s.updated_by, '') = '' THEN 'unknown' WHEN s.updated_by = 'system' THEN 'system'
+            WHEN s.updated_by LIKE 'stop-all:%' THEN 'stop-all' ELSE 'person' END AS changed_by
+        FROM defaults d LEFT JOIN settings s ON s.key = d.key;
+
+      CREATE VIEW IF NOT EXISTS ai_owner_notes AS
+        SELECT n.note_id, n.kind, n.lead_id, n.due_ts, ${isoOf('n.due_ts')} AS due_at, n.status,
+          CASE WHEN json_valid(n.meta) THEN n.meta END AS meta_codes, n.created, n.updated
+        FROM owner_notes n;
+
+      CREATE VIEW IF NOT EXISTS ai_team AS
+        SELECT u.user_id, u.name, u.role, u.active, u.created, u.last_login FROM users u;
+
+      CREATE VIEW IF NOT EXISTS ai_mcp_actions AS
+        SELECT a.id, a.request_id, a.action, a.actor, a.lead_id, a.ok, a.error, a.created, ${isoOf('a.created')} AS created_at
+        FROM mcp_action_log a;
     `,
   },
 ];

@@ -50,6 +50,7 @@ const post = (action, label, fields = {}, cls = '') => `<form method="post" acti
 export const STOP_ALL_LABELS = Object.freeze({
   dana_enabled: 'The AI assistant on WhatsApp, chats under test included', reach_enabled: 'Bona Reach', calendar_booking: 'Viewing bookings',
   web_chat_enabled: 'Website AI chat', ad_data_enabled: 'Lead data to ad platforms', email_replies: 'Email replies',
+  mcp_writes: 'Claude app: changes to leads', mcp_sends: 'Claude app: WhatsApp messages to clients',
 });
 
 /**
@@ -315,6 +316,25 @@ export const SWITCH_ROWS = Object.freeze([
     more: {
       on: 'Each morning at 08:00 a summary of new enquiries, viewings and chats waiting for a reply comes to your WhatsApp, while Notes is on.',
       off: 'No morning summary; your other notes still come.',
+    },
+  },
+  // The owner's Claude app (2026-12-16 MCP spec §3, lib/mcp-action.mjs): two small switches, both off until he turns them on.
+  {
+    group: 'Claude app', key: 'mcp_writes', title: 'Claude app: changes',
+    on: 'Claude may change leads: stage, notes, tasks, handler, viewings.',
+    off: 'Claude in your Claude app can read Bona but changes nothing.',
+    more: {
+      on: 'Claude in your own Claude app (the Bona connector) may move a lead’s stage, add a note, a follow-up task or a viewing task, and hand an inbox chat to someone on the team. The Claude app asks you before each change, and each one is logged under your name as done by Claude. It never deletes anything. Stop everything turns this off.',
+      off: 'Claude in your Claude app can still read Bona’s leads, chats, calls and numbers, but every change it tries is refused.',
+    },
+  },
+  {
+    group: 'Claude app', key: 'mcp_sends', title: 'Claude app: WhatsApp messages',
+    on: 'Claude may send WhatsApp replies to inbox clients, 20 a day at most.',
+    off: 'Claude in your Claude app sends no WhatsApp message.',
+    more: {
+      on: 'Claude may send a reply to a client already in the Bona inbox, from Bona’s number, exactly like a reply from the dashboard: never to a new number, a colleague or the never list, and only while Changes above, Sending and Replies from the dashboard are on. At most 20 a day (Riyadh time). The Claude app shows you the exact text and asks before each one. Stop everything turns this off.',
+      off: 'Claude in your Claude app sends no WhatsApp message to anyone.',
     },
   },
   // The jobs on the owner's PC (Phase 2 step 1): the PC mirror reads these over GET /v1/switches (lib/switches.mjs) about

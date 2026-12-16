@@ -204,6 +204,9 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     switchesToken: env.BONA_SWITCHES_TOKEN ?? null,
     // The owner's Claude Duet reading new inquiries (lib/inquiries-read.mjs): its own HMAC key; unset = off.
     inquiryReadSecret: env.BONA_INQUIRY_READ_SECRET ?? null,
+    // The owner's Claude app (lib/mcp-action.mjs, POST /v1/mcp/action): the sha256 (64 hex) of the bridge's key, never
+    // the key itself; unset or malformed = the route answers 404.
+    mcpActionKeySha256: env.BONA_MCP_ACTION_KEY_SHA256 ?? null,
     allowQueryToken: truthy(env.BONA_ALLOW_QUERY_TOKEN, false),
     trustedProxies: parseTrustedProxies(env.BONA_TRUSTED_PROXY),
     retellApiKey: env.RETELL_API_KEY ?? '',
@@ -316,6 +319,7 @@ export function redacted(cfg) {
     // the same rule as the reader itself (inquiries-read.mjs): 32+ characters and never the call-upload key
     inquiryRead: typeof cfg.inquiryReadSecret === 'string' && cfg.inquiryReadSecret.length >= 32
       && cfg.inquiryReadSecret !== cfg.callsUploadSecret,
+    mcpAction: /^[0-9a-f]{64}$/i.test(String(cfg.mcpActionKeySha256 ?? '')),
     trustedProxies: cfg.trustedProxies, chatAgentId: cfg.chatAgentId,
     voiceAgentId: cfg.voiceAgentId, waChatAgentId: cfg.waChatAgentId ?? null, version: cfg.version,
     maxChatsPerDay: cfg.maxChatsPerDay, maxCallsPerDay: cfg.maxCallsPerDay,

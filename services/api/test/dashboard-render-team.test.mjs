@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layout, loginPage, esc, NAV, OWNER_NAV, STYLE } from '../lib/dashboard/render.mjs';
 import { teamPage, pcLine, fundsBanner, opsPanel, whoLine, controlWarnings, stopAllPage, STOP_ALL_LABELS, TEAM_OK, SWITCH_ROWS, CONTROLS, BIG_SWITCHES, confirmSwitchPage } from '../lib/dashboard/render-team.mjs';
-import { GO_LIVE_SWITCHES, CONTROL_SWITCHES, PC_SWITCHES } from '../lib/dashboard/routes.mjs';
+import { GO_LIVE_SWITCHES, CONTROL_SWITCHES, PC_SWITCHES, MCP_SWITCHES } from '../lib/dashboard/routes.mjs';
 import { threadPage } from '../lib/dashboard/render-inbox.mjs';
 import { leadTasksPanel } from '../lib/dashboard/render-tasks.mjs';
 import { STOP_ALL_KEYS, PC_ROWS_SHOWN, PC_KEYS } from '../lib/team.mjs';
@@ -474,6 +474,7 @@ const GROUP_ORDER = [
   ['Website and ads', ['web_chat_enabled', 'ad_data_enabled']],
   ['Bona Reach', ['reach_enabled']],
   ['Back office', ['telegram_handoff', 'daily_summary']],
+  ['Claude app', ['mcp_writes', 'mcp_sends']],
   ['On your PC', ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert']],
   ['Email (not built yet)', ['email_replies', 'owner_mail_copy']],
 ];
@@ -482,7 +483,7 @@ const BIG_KEYS = ['dana_enabled', 'sending_enabled', 'reach_enabled', 'web_chat_
 /** The page props that put every switch in one state (`on` is passed through as is, so 'yes' tests fail-closed). */
 const allState = (on) => ({
   sendingEnabled: on, repliesEnabled: on, danaEnabled: on, reachEnabled: on, danaConfigured: true, telegramReady: true,
-  switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES].map((k) => [k, on])), controls: Object.fromEntries(CONTROL_SWITCHES.map((k) => [k, on])),
+  switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES].map((k) => [k, on])), controls: Object.fromEntries(CONTROL_SWITCHES.map((k) => [k, on])),
 });
 /** One switch as drawn: the whole block, the visible row, and its "more". */
 function sw(html, key) {
@@ -496,12 +497,12 @@ function sw(html, key) {
 /** The visible one-line text of a row. */
 const lineOf = (row) => /<span class="sub">([^<]*)<\/span>/.exec(row)?.[1] ?? '';
 
-test('Team v2 switches: one row per switch, 22 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
-  assert.deepEqual([...SWITCH_ROWS.map((r) => r.key)].sort(), ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_ROWS_SHOWN].sort(),
+test('Team v2 switches: one row per switch, 24 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
+  assert.deepEqual([...SWITCH_ROWS.map((r) => r.key)].sort(), ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_ROWS_SHOWN, ...MCP_SWITCHES].sort(),
     'exactly the switches the settings route accepts');
   for (const on of [true, false]) {
     const html = teamPage({ me: OWNER, users: [OWNER], ...allState(on) });
-    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 22);
+    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 24);
     for (const key of ALL_KEYS) {
       const { row, more } = sw(html, key);
       assert.equal((row.match(/role="switch"/g) ?? []).length, 1, key);
@@ -941,4 +942,21 @@ test('Stop everything names every PC job as not stopped (review r2 Codex C1), an
   for (const job of ['listing intake', 'Sellbird cold emails', 'call alert', 'phone line’s AI']) assert.match(html, new RegExp(job), job);
   assert.doesNotMatch(html.split('Not stopped from here')[0], /Instagram|intake|Sellbird/, 'not in the list of what is turned off');
   for (const key of PC_ROWS_SHOWN) assert.equal(Object.hasOwn(STOP_ALL_LABELS, key), false, key);
+});
+
+test('Claude app: two small switches in their own group, posted to the settings route, both in Stop everything', () => {
+  assert.deepEqual([...MCP_SWITCHES], ['mcp_writes', 'mcp_sends']);
+  assert.deepEqual(SWITCH_ROWS.filter((r) => r.group === 'Claude app').map((r) => r.key), [...MCP_SWITCHES]);
+  for (const on of [true, false]) {
+    const html = teamPage({ me: OWNER, users: [OWNER], ...allState(on) });
+    assert.equal((html.match(/<h2 class="swg">Claude app<\/h2>/g) ?? []).length, 1);
+    for (const key of MCP_SWITCHES) {
+      assert.equal(BIG_SWITCHES.includes(key), false, `${key} is a small switch: one tap`);
+      assert.ok(STOP_ALL_KEYS.includes(key), `${key} is in Stop everything`);
+      assert.match(sw(html, key).row, new RegExp(`action="/v1/admin/settings"[^>]*><input type="hidden" name="_dash" value="1"><input type="hidden" name="${key}" value="${on ? '0' : '1'}">`), key);
+    }
+  }
+  const page = stopAllPage({ me: OWNER, on: ['mcp_writes', 'mcp_sends'] });
+  assert.match(page, /Claude app: changes to leads/);
+  assert.match(page, /Claude app: WhatsApp messages to clients/);
 });

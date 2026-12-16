@@ -177,6 +177,33 @@ answer, so one reader on the owner's PC maps both.
   ID numbers), then a bare 9-15 digit number it left (split by single spaces or marks) is masked too. No full phone, LID, staff identity or notes;
   nothing is written; logs hold no phone, name or text.
 
+### The owner's Claude app (`BONA_MCP_ACTION_KEY_SHA256`, 16 Dec 2026)
+
+The owner's Claude app reads and changes Bona through the bridge on hermes-vps (2026-12-16 MCP spec). Two parts here:
+- **Read: the `ai_*` views** (migration v14, `lib/db.mjs`; the bridge opens `bona.db` read-only): `ai_leads` (with the
+  dashboard's `waiting` rule and `wait_since`), `ai_touchpoints`, `ai_stage_history`, `ai_tasks`, `ai_viewings`,
+  `ai_wa_messages`, `ai_calls`, `ai_ad_spend`, `ai_events_daily`, `ai_reach`, `ai_switches`, `ai_owner_notes`, `ai_team`,
+  `ai_mcp_actions`. They show names, full phones, notes, WhatsApp text and call transcripts (owner decision, 16 Dec
+  2026), never an id or deed number, a password, token, secret, code, passkey or push key, a tracking id (ip, ua, fbp,
+  fbc, click ids, a visitor's session or anon id, the Ref code), a WhatsApp jid or lid, a recording's file, or who moved a
+  stage; deleted calls are left out, and a chat the owner threw out (Not a client, a never-list or colleague number)
+  shows no words. `test/ai-views.test.mjs` checks the column names and the values.
+- **Write: `POST /v1/mcp/action`** (`lib/mcp-action.mjs`, contract B1): `{"action", "args", "actor", "request_id"}`.
+  Actions: `lead.stage`, `lead.note`, `lead.task` (a follow-up task), `lead.assign` (the inbox chat's handler, by user id
+  or sign-in email), `viewing.book` (a viewing task, not on Google Calendar), `message.send` (the inbox reply, existing
+  inbox chats only, never a raw number). No deletes, refunds, payment links or bulk actions.
+  - **Who:** `Authorization: Bearer <key>`; the server keeps only `BONA_MCP_ACTION_KEY_SHA256`, the sha256 of the key
+    in hex (`printf %s "$KEY" | sha256sum`). Unset or not 64 hex = 404. 10 wrong keys a minute an address = 429.
+  - **Switches (Team page, group "Claude app"):** `mcp_writes` (any action) and `mcp_sends` (message.send as well),
+    both shipped OFF, both in Stop everything. message.send also needs Sending and Replies to clients on.
+  - **Rules:** Claude acts under the `BONA_OWNER_JID` account (an active owner, else `not_allowed`); actor
+    `claude:owner` in the stage history, the note and the task, `via: claude:owner` in the audit log. `actor: saleh`
+    is `not_allowed` (Saleh's app works on More only). Never a client who opted out of Bona Reach. 20 messages a
+    Riyadh day (the day it goes out). One run per `request_id` (24 h: the
+    first answer again, with `"duplicate": true`). Each request is a row in `mcp_action_log` (codes and ids, never the
+    words).
+  - **Off at once:** the Team page switch, or Stop everything; for good, unset the env var and restart.
+
 ### The website voice call (`BONA_WEB_CALL=1`, 12 Dec 2026)
 
 A visitor taps "Talk to our AI now" in the chat panel and talks to Bona's AI by voice in the browser. Design:

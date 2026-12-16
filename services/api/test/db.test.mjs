@@ -679,7 +679,9 @@ const V11_USER_COLUMNS = ['webauthn_id'];
 /** What v13 (easy staff sign-in, 2026-12-13) adds: seven tables and five session columns. Earlier steps' tests leave them out. */
 const V13_TABLES = ['known_devices', 'linked_identities', 'oauth_states', 'qr_logins', 'signin_alerts', 'signin_emails', 'signin_events'];
 const V13_SESSION_COLUMNS = ['sid', 'method', 'device_hash', 'device_label', 'last_used'];
-const NOT_EARLIER = [...V11_TABLES, ...V12_TABLES, ...V13_TABLES, 'sqlite_sequence'];
+/** What v14 (the Claude app, 2026-12-16) adds: one table (and the ai_ views, which dumpTables does not read). */
+const V14_TABLES = ['mcp_action_log'];
+const NOT_EARLIER = [...V11_TABLES, ...V12_TABLES, ...V13_TABLES, ...V14_TABLES, 'sqlite_sequence'];
 
 /** Every row of every table, in rowid order: what a migration must leave exactly as it found it. */
 function dumpTables(db) {
@@ -1349,7 +1351,7 @@ test('v11: a v10 file opens as v11 with the passkeys table and users.webauthn_id
       'a WebAuthn user id is unique when set');
 
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V12_TABLES.includes(name) && !V13_TABLES.includes(name) && name !== 'sqlite_sequence'), V11_TABLES, 'one new table, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V12_TABLES.includes(name) && !V13_TABLES.includes(name) && !V14_TABLES.includes(name) && name !== 'sqlite_sequence'), V11_TABLES, 'one new table, nothing else');
     for (const name of Object.keys(before)) {
       const added = name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
@@ -1408,14 +1410,14 @@ test('v13: a v12 file (main\'s Calls page step) opens as v13 with the seven sign
   seed.close();
   const a = openDb(file);
   try {
-    assert.equal(SCHEMA_VERSION, 13);
-    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, 13);
+    assert.ok(SCHEMA_VERSION >= 13, 'v14 (the Claude app) follows; this test pins what v13 itself adds');
+    assert.equal(a.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
     const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value];
     assert.deepEqual(a.db.prepare('PRAGMA table_info(auth_sessions)').all().slice(-5).map(shape), [
       ['sid', 'TEXT', 0, null], ['method', 'TEXT', 0, null], ['device_hash', 'TEXT', 0, null], ['device_label', 'TEXT', 0, null], ['last_used', 'INTEGER', 0, null],
     ]);
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before)).sort(), V13_TABLES, 'seven new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V14_TABLES.includes(name)).sort(), V13_TABLES, 'seven new tables, nothing else');
     for (const name of Object.keys(before)) {
       const added = name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);

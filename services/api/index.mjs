@@ -86,6 +86,7 @@ import { createCalls } from './lib/calls.mjs';
 import { createCallUpload } from './lib/calls-upload.mjs';
 import { createSwitches } from './lib/switches.mjs';
 import { createInquiriesRead } from './lib/inquiries-read.mjs';
+import { createMcpAction } from './lib/mcp-action.mjs';
 import { createMinutes } from './lib/webcall-minutes.mjs';
 import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
 import { phonesIn, clipWhole } from './lib/brain/minimise.mjs';
@@ -772,6 +773,14 @@ export function createApp(options = {}) {
   const inquiriesRead = createInquiriesRead({
     db, team, ownerPhone: bareJid(wa.ownerJid), secret: cfg.inquiryReadSecret, uploadSecret: cfg.callsUploadSecret,
     limiter: createLimiter({ capacity: 30, perMs: perMin }), now: clock, log,
+  });
+  // The owner's Claude app (2026-12-16 MCP spec §3; lib/mcp-action.mjs): the bridge's changes and replies, off unless
+  // BONA_MCP_ACTION_KEY_SHA256 is set, and then only while the Team page's Claude app switches are on. It acts under the
+  // owner's account, through the dashboard's own paths (the inbox reply, the stage, the note, the task, the handler).
+  const mcpAction = createMcpAction({
+    db, team, inbox: inboxStore, sender, backfill, audit, fanout, inventory, ownerTest, ownerPhone: bareJid(wa.ownerJid),
+    keySha256: cfg.mcpActionKeySha256, limiter: createLimiter({ capacity: 60, perMs: perMin }),
+    authLimiter: createLimiter({ capacity: 10, perMs: perMin }), now: clock, log,
   });
 
   // The website voice call (12 Dec 2026, lib/webcall.mjs): off unless BONA_WEB_CALL=1. The key is the brain's own file
@@ -2011,6 +2020,8 @@ export function createApp(options = {}) {
 
     // The PC mirror's routes, ahead of the preflight: machine routes with no CORS at all, an OPTIONS included.
     if (pcSwitches.owns(p)) return pcSwitches.handle({ req, res, p, ip });
+    // The Claude app's action route: a machine route too, no CORS, ahead of the preflight.
+    if (mcpAction.owns(p)) return mcpAction.handle({ req, res, p, ip });
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204, { ...cors, 'Cache-Control': 'no-store' });

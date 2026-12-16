@@ -56,6 +56,9 @@ export const SETTINGS_DEFAULTS = {
   // notes come, cold email goes; the recorded-message voice (ElevenLabs) stays off. The minutes number: '' = no limit.
   phone_ai_enabled: '1', phone_voice_eleven: '0', post_instagram: '1', post_facebook: '1', post_tiktok: '1', post_linkedin: '1',
   cold_email_enabled: '1', intake_enabled: '1', call_alert: '1', phone_ai_minutes_day: '',
+  // The owner's Claude app (2026-12-16 MCP spec §3, lib/mcp-action.mjs): Claude may change leads (`mcp_writes`) and send a
+  // WhatsApp reply to an inbox client (`mcp_sends`, which needs `mcp_writes` too). Both ship off; Stop everything turns them off.
+  mcp_writes: '0', mcp_sends: '0',
   // The mirror's last report (savePcReport): one fixed row, never a person. Not a switch, and the Team page's form cannot post it.
   pc_switch_report: '',
 };
@@ -113,6 +116,7 @@ export const SETTINGS_ALLOWED = {
   post_linkedin: SWITCH, cold_email_enabled: SWITCH, intake_enabled: SWITCH, call_alert: SWITCH,
   // Whole minutes a day, 1 to 1440, written the one way; '' = no limit.
   phone_ai_minutes_day: /^(?:|[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)$/,
+  mcp_writes: SWITCH, mcp_sends: SWITCH,
   // What the mirror reported (JSON, see savePcReport): the shape only; the writer and the reader check each entry.
   pc_switch_report: /^(?:|\{"revision":"\d{1,20}","applied":\{[^{}]{0,1500}\},"local_off":\[[^\[\]]{0,600}\]\})$/,
 };
@@ -121,9 +125,12 @@ export const SWITCH_KEYS = Object.keys(SETTINGS_ALLOWED).filter((k) => SETTINGS_
 /**
  * What Stop everything turns off (2026-12-11 design §3): every switch for a feature that acts with nobody watching.
  * It leaves Sending, Replies, Notes, the daily summary, the Telegram hand-off and forms alone (owner decision 11 Dec:
- * leads are still saved, the owner is still told, the team can still answer by hand). Phases 2-3 add their keys.
+ * leads are still saved, the owner is still told, the team can still answer by hand). Phases 2-3 add their keys. The Claude
+ * app's two switches joined on 16 Dec 2026 (MCP spec §3): Stop everything stops Claude's changes and messages too.
  */
-export const STOP_ALL_KEYS = Object.freeze(['dana_enabled', 'reach_enabled', 'calendar_booking', 'web_chat_enabled', 'ad_data_enabled', 'email_replies']);
+export const STOP_ALL_KEYS = Object.freeze([
+  'dana_enabled', 'reach_enabled', 'calendar_booking', 'web_chat_enabled', 'ad_data_enabled', 'email_replies', 'mcp_writes', 'mcp_sends',
+]);
 /**
  * The ten keys the PC mirror serves (GET /v1/switches): nine switches and the phone minutes number. None is in
  * STOP_ALL_KEYS: a key joins it only after its job is verified to obey it live (Phase 2 plan, rules under §2).

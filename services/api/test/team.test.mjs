@@ -1216,3 +1216,21 @@ test('pcStatuses: confirmed only when the report holds the current value and is 
   assert.equal(after.intake_enabled.localOff, false);
   s.close();
 });
+
+test('the Claude app switches (mcp_writes, mcp_sends) ship off, are switches, and Stop everything turns them off', () => {
+  const { s, team } = teamHarness();
+  const owner = team.ensureOwner({ phone: '0500000010', name: 'Owner' });
+  for (const k of ['mcp_writes', 'mcp_sends']) {
+    assert.equal(SETTINGS_DEFAULTS[k], '0', `${k} ships off`);
+    assert.ok(SWITCH_KEYS.includes(k), `${k} is a switch`);
+    assert.ok(STOP_ALL_KEYS.includes(k), `${k} is in Stop everything`);
+    assert.equal(team.isOn(k), false);
+    team.setSetting(k, '1', { by: owner.user_id });
+    assert.equal(team.isOn(k), true);
+  }
+  assert.deepEqual(team.stopAll({ by: owner.user_id }).filter((k) => k.startsWith('mcp_')).sort(), ['mcp_sends', 'mcp_writes']);
+  assert.equal(team.isOn('mcp_writes'), false);
+  assert.equal(team.isOn('mcp_sends'), false);
+  assert.equal(team.changedBy('mcp_sends').by, 'stop-all');
+  s.close();
+});
