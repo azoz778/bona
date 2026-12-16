@@ -1,4 +1,6 @@
 ; Bona WhatsApp intake — systemd USER unit (no root anywhere).
+; SUPERSEDED by ops/systemd/bona-intake.service (own checkout ~/bona-intake, synced to origin/main);
+; kept for a box that has not been moved yet.
 ;
 ;   install -Dm644 ~/bona/services/deploy/bona-intake.service ~/.config/systemd/user/bona-intake.service
 ;   systemctl --user daemon-reload && systemctl --user enable --now bona-intake

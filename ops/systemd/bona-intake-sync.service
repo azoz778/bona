@@ -1,0 +1,24 @@
+[Unit]
+Description=Bona intake: when origin/main has a new commit, restart intake (its start-up brings ~/bona-intake to it)
+Documentation=file:%h/bona-intake/services/intake/README.md
+; A failed run (no network at boot, the git server down) tries again every 15 min; after 5 starts in
+; 3 h it stays failed (visible in systemctl --user --failed) until the next timer run.
+StartLimitIntervalSec=3h
+StartLimitBurst=5
+[Service]
+Type=oneshot
+Environment=PATH=%h/.nvm/versions/node/v24.23.0/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/env bash %h/bona-intake/ops/systemd/sync-intake-tree.sh %h/bona-intake
+TimeoutStartSec=5min
+Restart=on-failure
+RestartSec=15min
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+; git fetch writes only the shared .git of ~/bona; the tree itself is moved by the intake's start-up.
+ReadWritePaths=%h/bona/.git
+MemoryMax=512M
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bona-intake-sync

@@ -43,14 +43,18 @@ The other keys (`phone_*`, `cold_email_enabled`, `call_alert`) are mirrored to f
 Order on the server side: the bona-api change with `GET /v1/switches` and `POST /v1/switches/applied` first (it answers 404
 until `BONA_SWITCHES_TOKEN` is set there), then the PC install. The mirror's logs carry counts only: no token, no URL, no value.
 
-## Intake needs a restart
+## Intake needs its own checkout
 
-`bona-intake` reads the switch file on every poll, but the code that does it only exists after `~/bona` is on a main that has this
-change and the service is restarted (`systemctl --user restart bona-intake`; the owner decides when, as the unit runs from `~/bona`).
+`bona-intake` reads the switch file on every poll, but the code that does it only exists in the running daemon after the intake runs
+a main that has this change. The intake runs from its own checkout `~/bona-intake` (detached at origin/main, like `~/bona-publish`;
+installed once by `ops/systemd/install-intake.sh`, steps in `services/intake/README.md`, "Install"). After that, `bona-intake-sync.timer`
+(daily 04:30 Riyadh, retry 05:30) restarts the intake when origin/main has a new commit and no job holds the intake lock; the
+intake's start-up then moves the tree, so later merges arrive without a manual step.
+Until the install has been done the unit still runs from `~/bona` and ignores the file.
 The Team page has no "Listing intake" row yet: it would say "PC confirmed" for a daemon that ignores the file. The row is added by its own small change (`intake_enabled` back in `PC_ROWS_SHOWN` in `team.mjs`, and its row in `render-team.mjs`) after intake runs the new code.
 The social jobs run from `~/bona-publish`, which syncs to origin/main before each run: they obey from the first run after the merge.
 
 ## Tests
 
-`node --test scripts/test/pc-switch.test.mjs scripts/test/switch-mirror.test.mjs services/intake/test/pause.test.mjs`
+`node --test scripts/test/pc-switch.test.mjs scripts/test/switch-mirror.test.mjs services/intake/test/pause.test.mjs scripts/test/intake-checkout.test.mjs`
 (the mirror test uses a fake HTTP server on 127.0.0.1 and a temp folder under `.scratch/`).

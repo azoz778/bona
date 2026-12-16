@@ -408,8 +408,10 @@ one quota notice rather than repeated failure replies. No provider limits are by
 
 ## Install
 
-The service runs from `~/bona` and writes to a **separate clone** so that a `git pull` during
-a publish can never rewrite the code running the publish.
+The service runs from its **own checkout, `~/bona-intake`** (a detached git worktree of the `~/bona`
+clone, pinned to origin/main, the same way `~/bona-publish` is made for the publishers) and writes to a
+**separate clone, `~/bona-bot`**. So neither a feature branch checked out in `~/bona` nor a `git pull`
+during a publish can change the code of the running daemon.
 
 **Node 24 or newer is required** (`services/package.json` engines, and what CI runs). Node 22
 cannot parse the inline regex modifiers `(?-i:…)` in `lib/price.mjs` and `lib/pipeline.mjs`, so
@@ -420,38 +422,41 @@ the intake will not even start on it. Check with `node --version` before install
 gh repo clone azoz778/bona ~/bona-bot
 cd ~/bona-bot && npm ci
 
-# 2. the code the service runs (the owner's normal checkout, already there)
-cd ~/bona && npm ci
-
-# 3. secrets — already created; only BONA_* live here, Evolution creds stay in their own file
+# 2. secrets — already created; only BONA_* live here, Evolution creds stay in their own file
 #    (do not print this file)
 ls -l ~/.secrets/bona-services.env ~/.secrets/evolution-api.env
 
-# 4. the unit
-install -Dm644 ~/bona/services/deploy/bona-intake.service ~/.config/systemd/user/bona-intake.service
-systemctl --user daemon-reload
-systemctl --user enable --now bona-intake
+# 3. checkout + units + switch over, in one script (read it first; it stops the old unit):
+#    worktree ~/bona-intake at origin/main, node_modules there, old unit file backed up to
+#    ~/bona-data/intake/legacy-unit-backups, new unit + sync service + sync timer installed, enabled.
+cd ~/bona && git fetch origin && git show origin/main:ops/systemd/install-intake.sh | bash
 loginctl enable-linger "$USER"        # keeps it running when no shell is logged in
 
-# 5. watch it
+# 4. watch it
 systemctl --user status bona-intake
 journalctl --user -u bona-intake -f -o cat | jq .
 ```
 
-**After a merge that changes the intake.** The daemon rebases only its publishing clone
-(`~/bona-bot`) and loads its own code once, from `~/bona`, at start. Nothing updates `~/bona`
-by itself, so a change to `services/intake/` or to `scripts/curate/rules.mjs` (which the intake
-imports) is not live until both of these have run:
+**After a merge that changes the intake.** Nothing to do by hand. `bona-intake-sync.timer` runs
+`ops/systemd/sync-intake-tree.sh` daily at 04:30 Riyadh (retry 05:30): it fetches and, **only if origin/main has
+a commit `~/bona-intake` does not run yet**, restarts a running intake (`systemctl --user --no-block try-restart
+bona-intake`; a stopped or failed unit stays as it is, and a unit still starting is left alone). The job never moves the tree itself: the unit's start-up does that while the daemon is stopped. If the
+intake holds its lock (`~/bona-data/intake.lock`, a publish in its repo phase) there is no restart and the next run
+tries again. With no network, or local edits in `~/bona-intake`, the run changes nothing and fails; the service
+tries again every 15 min, and after 5 tries it stays failed, so it shows in `systemctl --user --failed`. The lock does not cover a job in its AI step, so a restart can
+land mid-job: that is the normal SIGTERM path (the daemon waits up to 40 s for the job in flight), and PDF and
+video jobs are durable, so what is unfinished stays queued in the state file and is replayed on start. The unit
+also syncs and runs the guard (`guard-main.sh`: the tree must be origin/main and clean) before every start, so a
+restart for any reason picks up the latest main; to deploy at once instead of at 04:30:
+`systemctl --user start bona-intake-sync.service`. Check a start: `journalctl --user -u bona-intake -n 30 -o cat`
+(a `start` line, no `fatal` or `config.*` error). `build.mjs` and `validate.mjs` run from `~/bona-bot` after its
+rebase, so the site-side gates apply from the merge on.
 
-```bash
-git -C ~/bona pull --ff-only                  # ~/bona must be clean apart from untracked files
-systemctl --user restart bona-intake
-journalctl --user -u bona-intake -n 30 -o cat # a clean start: a `start` line, no `fatal` or `config.*` error
-```
-
-Until then the old daemon keeps answering with the old rules. `build.mjs` and `validate.mjs` are
-the exception: `rebuild()` runs them from `~/bona-bot` after its rebase, so the site-side gates
-apply from the merge on.
+Roll back to the old setup: `systemctl --user disable --now bona-intake-sync.timer`, `systemctl --user stop
+bona-intake-sync.service` (waits for a run in progress), remove `~/.config/systemd/user/bona-intake-sync.service`
+and `bona-intake-sync.timer`, `systemctl --user stop bona-intake`, copy
+the backup unit file from `~/bona-data/intake/legacy-unit-backups/` to `~/.config/systemd/user/bona-intake.service`,
+`daemon-reload`, start.
 
 **Rolling back the unit-models branch** (`feat/intake-brochure-models`): after a revert, the older
 `changedSincePublished` knows none of `intake: enrich …`, `intake: rebuild brochure …` and
@@ -666,5 +671,5 @@ services/deploy/bona-intake.service
 The Team page switch `intake_enabled` (mirrored to `~/bona-data/switches/intake_enabled`, see `docs/switch-mirror.md`)
 pauses intake. While paused nothing new starts: no poll, no queue drain, no start-up replay. Queued work is kept, a job
 already running finishes. What the owner sends is not marked seen; on resume each group is paged back to the pause cursor
-(`pause.since` in the state file, a few minutes before the pause was noticed) and handled in order. When he sends a file, a clip
+(`pause.since` in the state file, a few minutes before the pause was noticed) and handled in order. When the owner sends a file, a clip
 or a command during the pause, the group gets one reply per pause: "Intake is paused on the dashboard".

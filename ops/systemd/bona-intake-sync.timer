@@ -1,0 +1,11 @@
+[Unit]
+Description=Bona intake: daily check for a new origin/main at a quiet hour (04:30, retry 05:30, Riyadh)
+[Timer]
+; One line per time: "04:30,05:30" would read as 04:05:30 and 04:30:30 (systemd-analyze calendar).
+OnCalendar=*-*-* 04:30:00 Asia/Riyadh
+OnCalendar=*-*-* 05:30:00 Asia/Riyadh
+Persistent=true
+AccuracySec=1min
+Unit=bona-intake-sync.service
+[Install]
+WantedBy=timers.target

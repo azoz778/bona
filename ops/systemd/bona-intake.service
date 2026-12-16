@@ -1,0 +1,89 @@
+; Bona WhatsApp intake — systemd USER unit (no root anywhere). Runs from its OWN checkout,
+; ~/bona-intake: a detached git worktree pinned to origin/main, the same way the publishers
+; run from ~/bona-publish. A feature branch checked out in ~/bona therefore never changes the
+; code of the running daemon, and a merged change reaches it through bona-intake-sync.timer
+; (see services/intake/README.md, "Install"). Install with ops/systemd/install-intake.sh.
+;
+; WRITES still go to $BONA_REPO (~/bona-bot, the dedicated publishing clone), unchanged.
+;
+; PATH must carry both the node bin dir (for `node` itself and `npx`) and ~/.local/bin
+; (for `claude` and `uv`, which the pipeline shells out to). A user unit inherits almost
+; nothing from the login shell, so an incomplete PATH here shows up as
+; "spawn claude ENOENT" at the AI step and nowhere earlier.
+
+[Unit]
+Description=Bona WhatsApp PDF -> website listing intake
+Documentation=file:%h/bona-intake/services/intake/README.md
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=5
+
+[Service]
+Type=simple
+WorkingDirectory=%h/bona-intake
+Environment=NODE_ENV=production
+Environment=PATH=%h/.nvm/versions/node/v24.23.0/bin:%h/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+; BONA_* settings; the service reads ~/.secrets/evolution-api.env itself.
+; Leading "-": a missing secrets file must not stop the unit from starting — the daemon
+; itself reports exactly which settings are missing, which is a far better error.
+EnvironmentFile=-%h/.secrets/bona-services.env
+; Bring the tree to origin/main (best effort: no network = run what is there), refuse to start
+; unless the tree IS origin/main and clean, then refresh node_modules only when
+; package-lock.json changed (best effort too; after the guard, so it never installs from a tree
+; the guard refuses). The sync must come before the guard: the tree
+; shares ~/bona's .git, so any `git fetch` in ~/bona moves origin/main, and the guard alone
+; would then refuse every restart until the daily sync. The "+" runs these two steps outside
+; the sandbox below (systemd.service(5): "+" = no file system namespacing for that line), so
+; they can write the tree and ~/bona/.git while the daemon itself, which reads PDFs from the
+; internet, keeps its own code read-only. Start-up includes these, hence the long timeout.
+ExecStartPre=-+/usr/bin/timeout 60 /usr/bin/env bash %h/bona-intake/ops/systemd/sync-publish-tree.sh %h/bona-intake
+ExecStartPre=/usr/bin/env bash %h/bona-intake/ops/systemd/guard-main.sh %h/bona-intake
+ExecStartPre=-+/usr/bin/timeout 600 /usr/bin/env bash %h/bona-intake/ops/systemd/ensure-deps.sh %h/bona-intake
+ExecStart=%h/.nvm/versions/node/v24.23.0/bin/node %h/bona-intake/services/intake/index.mjs
+TimeoutStartSec=15min
+Environment=npm_config_cache=%h/bona-data/.npm
+Restart=always
+; Stay below 5 starts / 300 s even when startup fails immediately. A disk-full
+; outage must recover after space returns, not hit start-limit and stay down.
+RestartSec=75
+; SIGTERM makes the daemon stop taking work and wait up to 40 s for the job in flight
+; (lib/shutdown.mjs) — never a process.exit() in the middle of a git push or a sharp encode.
+KillSignal=SIGTERM
+TimeoutStopSec=45
+
+; ---- sandbox -----------------------------------------------------------------------
+; This service reads PDFs from the internet and hands them to a model. Give it as little
+; of the machine as it can still work with.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=true
+ProtectKernelTunables=true
+RestrictSUIDSGID=true
+LockPersonality=true
+; Everything the pipeline legitimately writes. ~/.claude* and the caches are the CLI's and
+; uv's own state — without them `claude -p` and `uv run --with pymupdf` fail at startup.
+; A "-" prefix means "only if it exists", so a fresh box still starts.
+; Its own code tree (~/bona-intake) and the shared ~/bona/.git stay read-only for the daemon
+; (only the "+" start-up steps above write the tree; bona-intake-sync.service fetches into ~/bona/.git).
+ReadWritePaths=%h/bona-data %h/bona-bot
+ReadWritePaths=-%h/.claude -%h/.claude.json -%h/.cache -%h/.local/share -%h/.local/state -%h/.config
+; RAM ceiling. Three processes can be resident at once: this daemon, the `claude` it spawns
+; (another node process, 300-600 MB), and a `uv run python` rendering one brochure page
+; (~230 MB for the worst page the owner has sent). 1 G was not enough for that and the unit
+; was OOM-killed in a loop on 2026-09-06 re-queueing two brochures; the crop step was made
+; memory-bounded (one page at a time, 12 MP budget, no libvips cache) AND this was raised.
+; MemoryHigh throttles and reclaims before MemoryMax kills, so a run that creeps up is slowed
+; rather than shot. If the journal shows an OOM at the "ai" stage, raise these rather than
+; removing them.
+MemoryHigh=1536M
+MemoryMax=2G
+
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bona-intake
+
+[Install]
+WantedBy=default.target
