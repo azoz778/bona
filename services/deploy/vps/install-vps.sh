@@ -10,6 +10,10 @@
 #                                  System units, not `systemctl --user`: see lib.sh (BONA_UNIT_DIR) and
 #                                  templates/bona-api.service.in — Ubuntu 24.04's userns restriction
 #                                  kills the sandboxed user unit with 218/CAPABILITIES.
+#                                  bona-auto-deploy.timer is installed like the others and switched on or
+#                                  off only by hand (services/README.md, "The automatic deploy"): a re-run
+#                                  changes the unit files, never whether the timer is on, because
+#                                  enabling is a link this script never makes or removes.
 #   install-vps.sh --check         report what is still missing (exit 0 = ready, 2 = not yet); no changes.
 #   install-vps.sh --render-only D render units + bona.yml into directory D only (tests use this).
 #   install-vps.sh --smoke         start the API in the foreground for 15 s on a throw-away port and
@@ -40,10 +44,10 @@ LEGACY_USER_UNIT_DIR="$HOME_DIR/.config/systemd/user"
 render_all() { # render_all DIR
   local dir=$1 u
   install -d -m 700 "$dir"
-  for u in bona-api.service cloudflared-bona.service bona-repo-sync.service; do
+  for u in bona-api.service cloudflared-bona.service bona-repo-sync.service bona-auto-deploy.service; do
     render "$TEMPLATE_DIR/$u.in" > "$dir/$u.tmp" && install -m 600 "$dir/$u.tmp" "$dir/$u" && rm -f "$dir/$u.tmp"
   done
-  install -m 600 "$TEMPLATE_DIR/bona-repo-sync.timer" "$dir/bona-repo-sync.timer"
+  for u in bona-repo-sync.timer bona-auto-deploy.timer; do install -m 600 "$TEMPLATE_DIR/$u" "$dir/$u"; done
   render_tunnel_config > "$dir/bona.yml.tmp" && install -m 600 "$dir/bona.yml.tmp" "$dir/bona.yml" && rm -f "$dir/bona.yml.tmp"
 }
 
@@ -132,7 +136,13 @@ if [ "$MODE" = smoke ]; then
 fi
 
 # ---------------------------------------------------------------- install
-need curl; need sha256sum; need tar; need git; need systemctl; need sudo
+need curl; need sha256sum; need tar; need git; need systemctl; need sudo; need flock
+# The deploy lock (lib.sh DEPLOY_LOCK), held until this script exits: the checkout below must not move while a deploy
+# (by hand, or bona-auto-deploy) tests it, snapshots and restarts bona-api, or the restart could start code that no
+# test ran. A deploy that runs = stop here, before anything is changed.
+install -d -m 700 "$DATA_DIR" "$DEPLOY_STATE_DIR"
+exec 9>>"$DEPLOY_LOCK"
+flock -n 9 || die "a deploy is running (by hand, or bona-auto-deploy): nothing was changed; re-run install-vps.sh when it has finished ($DEPLOY_HISTORY says when)"
 # Before anything is downloaded or probed: the pinned node tarball and cloudflared binary are x86_64 builds.
 [ "$(uname -m)" = x86_64 ] || die "install-vps.sh supports x86_64 only (pinned node linux-x64 + cloudflared amd64); this machine is $(uname -m)"
 say "Node $NODE_VERSION"
@@ -169,14 +179,15 @@ if [ ! -d "$BONA_VPS_REPO/.git" ]; then
   if [ ! -d "$BONA_VPS_REPO" ]; then
     sudo -n install -d -o "$(id -un)" -g "$(id -gn)" -m 755 "$BONA_VPS_REPO" || die "cannot create $BONA_VPS_REPO (needs passwordless sudo once)"
   fi
-  git clone --quiet --filter=blob:none --no-checkout "$BONA_REPO_URL" "$BONA_VPS_REPO"
-  git -C "$BONA_VPS_REPO" sparse-checkout init --cone
-  git -C "$BONA_VPS_REPO" sparse-checkout set services src/data
-  git -C "$BONA_VPS_REPO" checkout --quiet main
+  # 9>&- on every git: a gc it leaves running must not keep the deploy lock.
+  git clone --quiet --filter=blob:none --no-checkout "$BONA_REPO_URL" "$BONA_VPS_REPO" 9>&-
+  git -C "$BONA_VPS_REPO" sparse-checkout init --cone 9>&-
+  git -C "$BONA_VPS_REPO" sparse-checkout set services src/data 9>&-
+  git -C "$BONA_VPS_REPO" checkout --quiet main 9>&-
   ok "cloned"
 else
-  git -C "$BONA_VPS_REPO" sparse-checkout set services src/data
-  git -C "$BONA_VPS_REPO" pull --ff-only --quiet
+  git -C "$BONA_VPS_REPO" sparse-checkout set services src/data 9>&-
+  git -C "$BONA_VPS_REPO" pull --ff-only --quiet 9>&-
   ok "refreshed ($(git -C "$BONA_VPS_REPO" rev-parse --short HEAD))"
 fi
 for f in services/api/index.mjs src/data/listings.json src/data/site.json services/api/retell/ids.json; do

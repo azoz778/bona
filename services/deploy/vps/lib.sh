@@ -56,7 +56,11 @@ VPS_KEEP_FILES="bona-services.env bona-marketing.env"
 VPS_KEEP_SERVICES_KEYS="BONA_WA_INSTANCE BONA_WA_INSTANCE_JID BONA_WA_POLL_MS BONA_VAPID_PUBLIC BONA_VAPID_PRIVATE"
 VPS_KEEP_MARKETING_KEYS="TIKTOK_PIXEL_ID TIKTOK_EVENTS_ACCESS_TOKEN TIKTOK_TEST_EVENT_CODE"
 DATA_FILES="bona.db bona.db-wal bona.db-shm leads.jsonl chats.jsonl calls.jsonl"
-UNITS="bona-api.service cloudflared-bona.service bona-repo-sync.service bona-repo-sync.timer"
+# Every unit install-vps.sh renders, installs and --check looks for. The automatic deploy's two units (16 Dec 2026)
+# are here, and NOT in VPS_UNITS below: rollback.sh stops VPS_UNITS and must do exactly what it did before. After a
+# rollback bona-api is disabled on the VPS, and auto-deploy.sh then deploys nothing (it needs bona-api enabled), so
+# the timer left running there cannot start a second API.
+UNITS="bona-api.service cloudflared-bona.service bona-repo-sync.service bona-repo-sync.timer bona-auto-deploy.service bona-auto-deploy.timer"
 # Stop order on the VPS: the tunnel connector first (no more public traffic), then the API, then the timer.
 VPS_UNITS="cloudflared-bona bona-api bona-repo-sync.timer"
 
@@ -71,6 +75,80 @@ SECRETS_DIR="$HOME_DIR/.secrets"
 CF_DIR="$HOME_DIR/.cloudflared"
 VPS_LIB_DIR=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 TEMPLATE_DIR="$VPS_LIB_DIR/templates"
+
+# ---- Deploys (16 Dec 2026): one at a time, and the commit that is live -----------------------------
+# deploy.sh (by hand) and auto-deploy.sh (bona-auto-deploy.timer) take the same lock. deploy.sh writes the commit it
+# deployed to DEPLOYED_FILE, and one line to DEPLOY_HISTORY, only after /health passed. Just before it restarts
+# bona-api it writes the new commit to STARTED_FILE, and deletes that file once /health passed and the commit is
+# recorded: while it is there, bona-api may run that code, unconfirmed (a failed restart or health check, or a deploy
+# that was killed), and not the code of DEPLOYED_FILE. auto-deploy.sh keeps its own files (attempts, logs, messages)
+# in the same folder. install-vps.sh takes the lock too, before it touches the checkout.
+DEPLOY_STATE_DIR="$DATA_DIR/deploy"
+DEPLOY_LOCK="$DEPLOY_STATE_DIR/deploy.lock"
+DEPLOYED_FILE="$DEPLOY_STATE_DIR/deployed-commit"
+STARTED_FILE="$DEPLOY_STATE_DIR/started-commit"
+DEPLOY_HISTORY="$DEPLOY_STATE_DIR/history"
+# deploy.sh writes this file before it stops bona-repo-sync.timer for a deploy, and deletes it once the timer runs
+# again. Left behind = a deploy was killed in between (SIGKILL skips its EXIT trap): heal_repo_sync below.
+REPO_SYNC_PAUSED="$DEPLOY_STATE_DIR/repo-sync-paused"
+
+# What bona-api loads when it starts, as git pathspecs. auto-deploy.sh deploys when one of these changed between the
+# live commit and main, and does nothing for any other change (the listings commits of the intake, the site, docs).
+# How it was found: the unit's ExecStart is `node services/api/index.mjs` (WorkingDirectory services/); its imports are
+# all under services/api/lib (and only node: built-ins, no npm package); at start it also reads
+# services/api/retell/ids.json, services/api/prompts/*.md, services/api/lib/dashboard/assets/*, services/package.json
+# (the version) and src/data/site.json (lib/config.mjs, once). Left out: the tests, the brain eval and the bin/ tools
+# (the API never loads them), the Retell provisioning files (retell/provision.mjs and the two prompts it uploads to
+# Retell, `npm run provision`; the API only reads retell/ids.json, which it writes), and the src/data files it re-reads
+# by mtime while it runs (listings.json, units.json, about.json, faq.json; lib/site-facts.mjs re-reads site.json too,
+# but config.mjs reads it only at start). Excludes are single files where a folder keeps a file that is loaded: git's
+# exclude wins over every include, so ':(exclude)services/api/retell' would leave ids.json out too.
+# vps-auto-deploy.test.mjs walks the imports from index.mjs and fails when the API loads a file outside this list. Only
+# two forms, so that test reads them as git does: a path, or ':(exclude)' and a path; no glob character.
+RESTART_PATHS=(
+  services/api
+  ':(exclude)services/api/test'
+  ':(exclude)services/api/eval'
+  ':(exclude)services/api/bin'
+  ':(exclude)services/api/retell/provision.mjs'
+  ':(exclude)services/api/retell/prompt.md'
+  ':(exclude)services/api/retell/prompt-whatsapp.md'
+  services/package.json
+  src/data/site.json
+)
+# What a deploy runs before the restart as well as what bona-api loads: the tests (and every file they import or
+# read: bin/, eval/, the Retell files), deploy.sh and db-snapshot.mjs. auto-deploy.sh's cap of tries counts a change
+# here as other code, so a fix to a test that fails only on the VPS, or to the snapshot, is tried at once.
+CAP_PATHS=(
+  services
+  src/data/site.json
+)
+
+# commit_in FILE → the full commit on the first line of FILE (DEPLOYED_FILE, STARTED_FILE); nothing when the file is
+# missing or does not hold a 40-hex commit.
+commit_in() {
+  local c=""
+  if [ -r "$1" ]; then IFS= read -r c < "$1" || true; fi
+  if [[ $c =~ ^[0-9a-f]{40}$ ]]; then printf '%s' "$c"; fi
+}
+# write_commit FILE COMMIT → the whole file written beside it, then renamed into place: a reader never sees half of it.
+write_commit() {
+  printf '%s\n' "$2" > "$1.$$.tmp" && mv -f "$1.$$.tmp" "$1"
+}
+# heal_repo_sync → with the deploy lock held (so no deploy runs): a REPO_SYNC_PAUSED left by a deploy that was killed
+# means bona-repo-sync.timer was stopped by that deploy and never started again. Start it, delete the file, say so.
+# Only while bona-api is enabled here: after a move back to the PC (rollback.sh) the timer stays as rollback.sh left
+# it. A timer stopped by a person leaves no such file, and stays stopped.
+heal_repo_sync() {
+  [ -f "$REPO_SYNC_PAUSED" ] || return 0
+  [ "$($VPS_SYSTEMCTL is-enabled bona-api.service 2>/dev/null)" = enabled ] || return 0
+  if $VPS_SYSTEMCTL start bona-repo-sync.timer; then
+    rm -f "$REPO_SYNC_PAUSED"
+    ok "started bona-repo-sync.timer again: a deploy that was killed had left it stopped"
+  else
+    warn "bona-repo-sync.timer was left stopped by a deploy that was killed, and did not start — run: $VPS_SYSTEMCTL start bona-repo-sync.timer"
+  fi
+}
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }
 ok()   { printf '\033[1;32m ok \033[0m %s\n' "$*"; }

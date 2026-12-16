@@ -650,14 +650,14 @@ cannot apply the hardening directives (`ProtectSystem`, `PrivateTmp`, …) — i
 
 | I want to… | Run |
 |---|---|
-| deploy a code change (pull, test, restart, health) | `ssh hermes-vps bash /opt/bona/services/deploy/vps/deploy.sh` |
+| deploy a code change (pull, test, snapshot, restart, health) | nothing: `bona-auto-deploy.timer` does it after a merge (below, "The automatic deploy"); by hand: `ssh hermes-vps bash /opt/bona/services/deploy/vps/deploy.sh` |
 | see logs | `ssh hermes-vps sudo journalctl -u bona-api -f` (tunnel: `-u cloudflared-bona`) |
 | unit status / restart by hand | `ssh hermes-vps sudo systemctl status bona-api cloudflared-bona` / `… sudo systemctl restart bona-api` |
 | is the repo-sync timer ticking | `ssh hermes-vps sudo systemctl list-timers bona-repo-sync.timer` |
 | check readiness / what is missing | `ssh hermes-vps bash /opt/bona/services/deploy/vps/install-vps.sh --check` |
 | copy changed secrets from the PC | `bash services/deploy/vps/sync-secrets.sh` (on the PC) |
 | undo the WhatsApp move | on the VPS only: the two `BONA_WA_INSTANCE*` env lines back, then `ssh hermes-vps sudo systemctl restart bona-api` (cutover runbook R1, minutes); the PC twin stays locked (below) |
-| bring it back to the PC | `bash services/deploy/vps/rollback.sh [--copy-back]` (on the PC): refuses while the PC twin is locked, and until it has its WhatsApp drop-in (below); unlock only with the owner |
+| bring it back to the PC | first switch the automatic deploy off and let a deploy that runs finish: `ssh hermes-vps 'sudo -n systemctl disable --now bona-auto-deploy.timer && flock ~/bona-data/deploy/deploy.lock true'` (`flock` returns when no deploy runs); then `bash services/deploy/vps/rollback.sh [--copy-back]` (on the PC): refuses while the PC twin is locked, and until it has its WhatsApp drop-in (below); unlock only with the owner. Moving to the VPS again: switch the timer back on after `cutover.sh` |
 
 `install.sh` in this directory is the **PC/WSL** installer and is kept only for rollback; its units
 are disabled on the PC. `bona-intake` (WhatsApp PDF → listing) still runs on the PC — it needs the
@@ -729,11 +729,78 @@ it says the automatic deletion does not reach are the WhatsApp gateway and the p
 backups kept for up to 30 days comes with PR-D1 (PLAN T15), not with this change.
 
 To restore a snapshot (the last resort, owner OK; on the VPS; the copies there are the newest 5 deploys and any copy
-by hand, going back at most 30 days before the last deploy): stop bona-api (`sudo -n systemctl stop bona-api`),
+by hand, going back at most 30 days before the last deploy): switch the automatic deploy off
+(`sudo -n systemctl disable --now bona-auto-deploy.timer`, and back on at the end), wait until no deploy runs
+(`flock ~/bona-data/deploy/deploy.lock true` returns once a deploy that runs has finished; a hand deploy too must not
+run during a restore), stop bona-api (`sudo -n systemctl stop bona-api`),
 check that nothing else has the database open (`ls -l /proc/[0-9]*/fd 2>/dev/null | grep -F bona-data/bona.db`
 prints nothing), move `~/bona-data/bona.db-wal` and `~/bona-data/bona.db-shm` aside (SQLite replays a WAL left
 beside the restored file onto it, so the restore would quietly not restore), copy the snapshot to
 `~/bona-data/bona.db`, `chmod 600` it, then start bona-api (`sudo -n systemctl start bona-api`).
+
+### The automatic deploy (since 16 Dec 2026)
+
+A merge to main is live in about 10 minutes. A PR that needs a hand step on the server before its code starts (a new secret, a unit) gets that step first, or stays on hold with that reason.
+
+`bona-auto-deploy.timer` (a system unit like the others, run as `azoz`) deploys main by itself, the way TK does;
+no Claude session is needed. Every 5 minutes, two minutes after the repo-sync timer, `auto-deploy.sh` fetches main
+and compares it with the code bona-api runs. When something bona-api loads at start changed (lib.sh
+`RESTART_PATHS`: `services/api` without its tests, eval and bin tools and the Retell provisioning files
+`retell/provision.mjs`, `retell/prompt.md` and `retell/prompt-whatsapp.md`, plus `services/package.json` and
+`src/data/site.json`), it runs `deploy.sh`, the same steps as a hand deploy (tests with the pinned node, snapshot,
+restart, /health), and sends the owner one Telegram message. A listings commit of the intake, a site page or a
+docs change restarts nothing: the API re-reads the listings by itself. The message goes through the bot and chat of
+Uptime Kuma's Telegram notification (`telegram-send.sh`, as `/usr/local/lib/power-back` does), with no AI and
+without bona-api, so a failure is told while the API is down.
+
+| I want to… | Run (on the VPS: `ssh hermes-vps '…'`) |
+|---|---|
+| switch it off | `sudo -n systemctl disable --now bona-auto-deploy.timer` |
+| switch it on | `sudo -n systemctl enable --now bona-auto-deploy.timer` |
+| see what it did | `sudo journalctl -u bona-auto-deploy -n 50`; `systemctl list-timers bona-auto-deploy.timer` |
+| see what is live | `cat ~/bona-data/deploy/deployed-commit` (the full commit) |
+| see every deploy | `tail ~/bona-data/deploy/history`: UTC time, from, to, `hand` or `auto`, snapshot file |
+| read a deploy's output | `ls ~/bona-data/deploy/logs/` (one file per automatic deploy, the newest 30) |
+
+`install-vps.sh` installs the two units and never switches them on or off, so a re-run keeps the owner's OFF. It
+takes the deploy lock before it touches the checkout: while a deploy runs it stops at once and changes nothing; run
+it again when that deploy has finished.
+
+- **Messages.** Live: `Bona API live: <commit> "<subject>" (was <commit>). Way back: revert on main. Snapshot:
+  <file>.` Failed: the step (pull, tests, check, snapshot, prepare, restart, health, record, history), whether
+  the API still runs the OLD code or is (or may be) on the NEW code and NOT healthy, and the log. One message per
+  failure of one code, not one per try. Both say so when `bona-repo-sync.timer` did not start again after the
+  deploy. Told once each, too: main could not be fetched for more than an hour (an expired access key), and the
+  deploy lock was held for more than an hour (a hand deploy that hangs). A message Telegram does not take waits
+  in `~/bona-data/deploy/spool/` and goes with the next run (dropped after a day, with a line in the journal).
+- **The way back** is a revert on main: it is deployed like any other code, tests and snapshot first. There is no
+  automatic rollback. Restoring a snapshot stays the hand job above, with the owner.
+- **Tries.** A failure before the restart (pull, tests, snapshot) is tried again up to 3 times, then once an hour,
+  while main has that code (a listings commit on top is the same code). A code that was restarted and not
+  confirmed healthy (restart, health or record failed, or a deploy was killed after the restart;
+  `~/bona-data/deploy/started-commit` names it) is not tried again at all: every try takes a snapshot and only
+  the newest 5 are kept, so the copy from before that code's migrations would go. Other code on main (a fix or a
+  revert), or a hand deploy that passes, ends the wait; `rm ~/bona-data/deploy/attempts` gives a code that failed
+  before its restart a try now. For the 3 tries, a change to the tests or to the deploy scripts is other code too
+  (lib.sh `CAP_PATHS`): a fix to a test that fails only on the VPS is tried at once.
+- **One deploy at a time.** Hand and automatic deploys share the lock `~/bona-data/deploy/deploy.lock`. A hand
+  deploy while another one runs stops at once, does nothing and says so: the one that runs deploys the head of
+  main; read the history when it is done. The timer skips its turn while any deploy runs. The "BONA-DEPLOY by
+  <who>" line that sessions wrote is not needed any more.
+- **When it does nothing.** While bona-api is disabled on the VPS (`rollback.sh` disables it and leaves this timer
+  as it is, so the VPS never starts a second API) or stopped (a snapshot restore). A deploy that runs looks again
+  before the snapshot and before the restart: when a person stopped or disabled bona-api meanwhile, it stops there
+  (step check) and does not start it. Before a restore or a move back to the PC, still switch the timer off and
+  wait for the lock (above), so that no deploy runs at all.
+- **A killed deploy and the repo-sync timer.** `deploy.sh` pauses `bona-repo-sync.timer` and writes
+  `~/bona-data/deploy/repo-sync-paused` until the timer runs again. A deploy killed in between (SIGKILL) leaves the
+  file; the next deploy, or the next run of this timer, starts the timer again and says so in its output. A timer
+  that a person stopped has no such file and stays stopped.
+- **A stale deployed-commit.** Only a deploy writes `deployed-commit`, after /health passed. A crash restart
+  (`Restart=always`) or a hand `sudo systemctl restart bona-api` can start newer code without a deploy (the
+  repo-sync timer pulls code commits too), and then the file is stale until the next deploy. With the timer on,
+  that is its next run: main's code differs from the recorded commit, so it deploys main (one more restart, after
+  the tests and a snapshot).
 
 ### Legacy / rollback only: the PC installer
 
@@ -819,6 +886,7 @@ back, legacy path) the same commands are `systemctl --user …` / `journalctl --
 | Dashboard code never arrives | `/health` → `evolution` must be reachable; `ssh hermes-vps sudo journalctl -u bona-api \| grep dashboard`; the owner JID is `BONA_OWNER_JID` |
 | `/health` `poller.lagS` keeps growing | Evolution outage or wrong `EVOLUTION_API_URL`; messages are picked up when it is back. Meanwhile login codes do not arrive, dashboard replies fail or come back uncertain (check WhatsApp before sending again), threads show only what is stored, and an automatic join or the inbox catch-up leaves a gap in the thread (opening the thread later reads the chat again) |
 | `/health` `fanout.failed` > 0 | a key is wrong or expired — `node scripts/marketing/verify-integrations.mjs` says which; rows retry ≤ 5 times with backoff |
+| A merge is not live after 15 minutes | the owner got a Telegram message if a deploy failed; `ssh hermes-vps sudo journalctl -u bona-auto-deploy -n 30` and `ssh hermes-vps systemctl list-timers bona-auto-deploy.timer` (§6, "The automatic deploy") |
 | PC is off | nothing happens to Dana (she runs on the VPS); only `bona-intake` (PC) pauses — legacy path: everything pauses, the site falls back to WhatsApp and no data is lost |
 
 Logs are one JSON object per line: `ssh hermes-vps sudo journalctl -u bona-api -f`.

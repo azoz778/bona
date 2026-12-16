@@ -1,0 +1,24 @@
+[Unit]
+Description=Bona: deploy new code on main to bona-api (deploy.sh: tests, snapshot, restart, health) and tell the owner
+Documentation=https://github.com/azoz778/bona/blob/main/services/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# System unit run as the service user (see bona-api.service.in for why); git, node and the deploy state resolve
+# ~/bona-data and ~/.local through HOME. The Telegram message reads Uptime Kuma with `docker exec` (the user is in
+# the docker group).
+User=@USER@
+Group=@USER@
+Environment=HOME=@HOME@
+# No sandbox directive on purpose: deploy.sh drives the units with `sudo -n systemctl`, and NoNewPrivileges= (or any
+# directive that implies it for a User= unit: SystemCallFilter=, Protect*=, Restrict*=, Private*=, LockPersonality=,
+# MemoryDenyWriteExecute=) would make sudo fail. A deploy is what a hand deploy is, run by a timer.
+# The tests, the snapshot and the health wait take a few minutes; a run still going after 30 minutes is stopped (deploy.sh
+# then starts the repo-sync timer again and names the step, and the next run tells the owner).
+TimeoutStartSec=30min
+ExecStart=/bin/bash @REPO@/services/deploy/vps/auto-deploy.sh
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bona-auto-deploy

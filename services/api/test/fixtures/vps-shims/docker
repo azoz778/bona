@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# Fake `docker` for telegram-send.sh: records argv in $SHIM_LOG; `docker exec uptime-kuma sqlite3 …` answers the
+# Telegram query of Uptime Kuma's notification with two lines, a stand-in bot token and chat id. SHIM_DOCKER_FAIL=1 →
+# exit 1 (Kuma is down); SHIM_KUMA_EMPTY=1 → no line (no such notification). Anything else → exit 99.
+set -u
+[ -n "${SHIM_LOG:-}" ] && printf 'docker %s\n' "$*" >> "$SHIM_LOG"
+[ "${SHIM_DOCKER_FAIL:-0}" = 1 ] && { echo "Error response from daemon: shim" >&2; exit 1; }
+case "$*" in
+  "exec uptime-kuma sqlite3 -readonly /app/data/kuma.db "*)
+    [ "${SHIM_KUMA_EMPTY:-0}" = 1 ] && exit 0
+    printf '%s\n%s\n' 'shim-bot-123' 'shim-chat-456'; exit 0 ;;
+esac
+echo "docker shim: unexpected: $*" >&2
+exit 99

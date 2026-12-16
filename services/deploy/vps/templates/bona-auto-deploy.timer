@@ -1,0 +1,12 @@
+[Unit]
+Description=Bona: look for new code on main every 5 minutes, and deploy it (bona-auto-deploy.service)
+
+[Timer]
+# Two minutes after bona-repo-sync.timer (*:0/5): the two git runs on the same checkout do not meet, and
+# the code that timer pulled is deployed in the same 5 minutes. No catch-up after a reboot (Persistent=):
+# the next tick comes within 5 minutes anyway.
+OnCalendar=*:2/5
+RandomizedDelaySec=30
+
+[Install]
+WantedBy=timers.target

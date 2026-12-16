@@ -1,8 +1,11 @@
 #!/usr/bin/env bash
 # Fake LOCAL `systemctl` (the PC side, and the VPS side for deploy.sh): records argv in $SHIM_LOG
-# and exits 0. `is-active --quiet U` answers active (0) until a `stop` has been recorded here,
-# inactive (1) after — and inactive from the start for every unit named in SHIM_LOCAL_INACTIVE
-# (space-separated).
+# and exits 0. `is-active [--quiet] U` answers active (0), or inactive (1) for every unit named in
+# SHIM_LOCAL_INACTIVE (space-separated); then the last `stop` / `disable --now` (inactive) or `start` /
+# `restart` / `enable --now` (active) recorded here for U itself wins (U and U.service are the same
+# unit; a stop of another unit changes nothing). Without --quiet it prints that word, as systemctl does.
+# `is-enabled U` prints enabled (0), or disabled (1) for every unit named in SHIM_LOCAL_DISABLED.
+# `restart` fails (1) with SHIM_RESTART_FAIL=1; `start U` fails (1) for every unit named in SHIM_START_FAIL.
 # `show U -p EnvironmentFiles [--value]` prints one entry per line of SHIM_PC_ENVFILES ('|'-separated,
 # each "PATH (ignore_errors=yes|no)" as systemd prints it; nothing when unset) and fails when
 # SHIM_SHOW_FAIL is set.
@@ -21,7 +24,33 @@ case " $* " in
     exit 0 ;;
   *" is-active "*)
     unit=${!#}
-    case " ${SHIM_LOCAL_INACTIVE:-} " in *" $unit "*) exit 1 ;; esac
-    if grep -q '^systemctl .* stop ' "$log"; then exit 1; else exit 0; fi ;;
+    state=active
+    case " ${SHIM_LOCAL_INACTIVE:-} " in *" $unit "*) state=inactive ;; esac
+    last=$(awk -v u="${unit%.service}" '
+      $1 == "systemctl" {
+        verb = ""; now = 0; hit = 0
+        for (i = 2; i <= NF; i++) {
+          if ($i == "--now") { now = 1; continue }
+          if ($i ~ /^-/) continue
+          if (verb == "") { verb = $i; continue }
+          n = $i; sub(/\.service$/, "", n); if (n == u) hit = 1
+        }
+        if (!hit) next
+        if (verb == "stop" || (verb == "disable" && now)) last = "inactive"
+        else if (verb == "start" || verb == "restart" || (verb == "enable" && now)) last = "active"
+      }
+      END { print last }' "$log")
+    [ -z "$last" ] || state=$last
+    case " $* " in *" --quiet "*) ;; *) echo "$state" ;; esac
+    [ "$state" = active ] && exit 0 || exit 1 ;;
+  *" is-enabled "*)
+    unit=${!#}
+    case " ${SHIM_LOCAL_DISABLED:-} " in *" $unit "*) echo disabled; exit 1 ;; esac
+    echo enabled; exit 0 ;;
+  *" restart "*) [ "${SHIM_RESTART_FAIL:-0}" = 1 ] && { echo "Job for $2 failed (shim)." >&2; exit 1; } ;;
+  *" start "*)
+    for u in "$@"; do
+      case " ${SHIM_START_FAIL:-} " in *" $u "*) echo "Job for $u failed (shim)." >&2; exit 1 ;; esac
+    done ;;
 esac
 exit 0

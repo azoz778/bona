@@ -1,11 +1,23 @@
 #!/usr/bin/env bash
 # Fake LOCAL `curl`: records argv in $SHIM_LOG and prints a healthy /health body.
 # SHIM_PUBLIC_HEALTH_FAIL=1 makes every request that is not for 127.0.0.1 (i.e. the public
-# health URL) exit 22, the way `curl -f` does on an HTTP error.
+# health URL) exit 22, the way `curl -f` does on an HTTP error; SHIM_LOCAL_HEALTH_FAIL=1 makes every
+# request for 127.0.0.1 exit 7 (nothing listens).
+# `-K -` (telegram-send.sh: the URL with the bot token and the chat id come as a curl config on stdin): each
+# config line is logged on its own line ("curl-config …"), and the answer is Telegram's: {"ok":true}, or with
+# SHIM_TELEGRAM=refuse {"ok":false,…}, or with SHIM_TELEGRAM=down exit 7 and no answer.
 set -u
 [ -n "${SHIM_LOG:-}" ] && printf 'curl %s\n' "$*" >> "$SHIM_LOG"
 case " $* " in
-  *" http://127.0.0.1"*) ;;
+  *" -K - "*)
+    cfg=$(cat)
+    [ -n "${SHIM_LOG:-}" ] && while IFS= read -r l; do printf 'curl-config %s\n' "$l"; done <<< "$cfg" >> "$SHIM_LOG"
+    case "${SHIM_TELEGRAM:-ok}" in
+      down) exit 7 ;;
+      refuse) echo '{"ok":false,"error_code":400,"description":"Bad Request: shim"}'; exit 0 ;;
+    esac
+    echo '{"ok":true,"result":{}}'; exit 0 ;;
+  *" http://127.0.0.1"*) [ "${SHIM_LOCAL_HEALTH_FAIL:-0}" = 1 ] && exit 7 ;;
   *) [ "${SHIM_PUBLIC_HEALTH_FAIL:-0}" = 1 ] && exit 22 ;;
 esac
 echo '{"ok":true,"retell":"ok"}'

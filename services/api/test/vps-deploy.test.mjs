@@ -13,7 +13,7 @@ import { parseEnvText } from '../lib/env.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VPS = path.resolve(HERE, '../../deploy/vps');
-const SCRIPTS = ['lib.sh', 'install-vps.sh', 'deploy.sh', 'sync-secrets.sh', 'cutover.sh', 'rollback.sh'];
+const SCRIPTS = ['lib.sh', 'install-vps.sh', 'deploy.sh', 'sync-secrets.sh', 'cutover.sh', 'rollback.sh', 'auto-deploy.sh', 'telegram-send.sh'];
 const SHIMS = path.join(HERE, 'fixtures', 'vps-shims');
 
 function bash(args, opts = {}) {
@@ -1857,7 +1857,7 @@ test('install-vps.sh --check on a fully provisioned HOME reports every item ok a
   writeFileSync(path.join(cf, 'bona.yml'), 'tunnel: x\n');
   mkdirSync(path.join(home, 'bona-data'));
   chmodSync(path.join(home, 'bona-data'), 0o700);
-  for (const u of ['bona-api.service', 'cloudflared-bona.service', 'bona-repo-sync.service', 'bona-repo-sync.timer']) writeFileSync(path.join(units, u), '[Unit]\n');
+  for (const u of ['bona-api.service', 'cloudflared-bona.service', 'bona-repo-sync.service', 'bona-repo-sync.timer', 'bona-auto-deploy.service', 'bona-auto-deploy.timer']) writeFileSync(path.join(units, u), '[Unit]\n');
   const r = bash([path.join(VPS, 'install-vps.sh'), '--check'], { env });
   assert.equal(r.status, 0, r.stdout + r.stderr);
   const lines = stripAnsi(r.stdout).split('\n').filter(Boolean);

@@ -1,8 +1,12 @@
 #!/usr/bin/env bash
-# Fake `git` for the deploy.sh test: records argv in $SHIM_LOG; rev-parse prints a short SHA.
+# Fake `git` for the deploy.sh test: records argv in $SHIM_LOG; `rev-parse --short` prints a short SHA, any other
+# rev-parse the full one ($SHIM_GIT_HEAD, default abc1234 and 33 zeros). SHIM_GIT_PULL_FAIL=1 → `pull` fails the way a
+# fast-forward that is not possible does.
 set -u
 [ -n "${SHIM_LOG:-}" ] && printf 'git %s\n' "$*" >> "$SHIM_LOG"
 case " $* " in
-  *" rev-parse "*) echo abc1234 ;;
+  *" pull "*) [ "${SHIM_GIT_PULL_FAIL:-0}" = 1 ] && { echo "fatal: Not possible to fast-forward, aborting. (shim)" >&2; exit 128; } ;;
+  *" rev-parse --short "*) echo abc1234 ;;
+  *" rev-parse "*) echo "${SHIM_GIT_HEAD:-abc1234000000000000000000000000000000000}" ;;
 esac
 exit 0
