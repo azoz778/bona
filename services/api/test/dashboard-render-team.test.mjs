@@ -474,7 +474,7 @@ const GROUP_ORDER = [
   ['Website and ads', ['web_chat_enabled', 'ad_data_enabled']],
   ['Bona Reach', ['reach_enabled']],
   ['Back office', ['telegram_handoff', 'daily_summary']],
-  ['On your PC', ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin']],
+  ['On your PC', ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled']],
   ['Email (not built yet)', ['email_replies', 'owner_mail_copy']],
 ];
 const ALL_KEYS = GROUP_ORDER.flatMap(([, keys]) => keys);
@@ -496,12 +496,12 @@ function sw(html, key) {
 /** The visible one-line text of a row. */
 const lineOf = (row) => /<span class="sub">([^<]*)<\/span>/.exec(row)?.[1] ?? '';
 
-test('Team v2 switches: one row per switch, 19 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
+test('Team v2 switches: one row per switch, 20 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
   assert.deepEqual([...SWITCH_ROWS.map((r) => r.key)].sort(), ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_ROWS_SHOWN].sort(),
     'exactly the switches the settings route accepts');
   for (const on of [true, false]) {
     const html = teamPage({ me: OWNER, users: [OWNER], ...allState(on) });
-    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 19);
+    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 20);
     for (const key of ALL_KEYS) {
       const { row, more } = sw(html, key);
       assert.equal((row.match(/role="switch"/g) ?? []).length, 1, key);
@@ -913,7 +913,7 @@ test('On your PC: each row says what the PC confirmed, waits, or has not reporte
   assert.equal(lineIn('post_facebook'), 'waiting for the PC');
   assert.equal(lineIn('post_tiktok'), 'PC not confirmed yet');
   assert.equal(lineIn('post_linkedin'), 'PC confirmed at 14:05; also stopped on the PC (local file)');
-  assert.doesNotMatch(html, /Listing intake|sw-intake_enabled/, 'intake has no row until its job runs the new code');
+  assert.equal(lineIn('intake_enabled'), 'PC not confirmed yet', 'intake has its row (16 Dec 2026: bona-intake runs the new code)');
   assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER], ...allState(true), pc: 'junk' }), /PC confirmed/);
   // Only the PC rows carry the line.
   assert.equal((html.match(/class="sub pcl"/g) ?? []).length, PC_ROWS_SHOWN.length);
@@ -928,11 +928,12 @@ test('On your PC: the toggle follows the state (fails closed), and the off text 
     assert.match(sw(off, key).more, /skips|starts no new job/, key);
   }
   assert.match(sw(off, 'post_tiktok').more, /Posts to the other platforms are not affected/);
+  assert.match(sw(off, 'intake_enabled').more, /kept and handled when you turn it back on/);
 });
 
 test('Stop everything names every PC job as not stopped (review r2 Codex C1), and lists none of them as stopped', () => {
   const html = stopAllPage({ me: OWNER, on: ['dana_enabled'] });
-  assert.match(html, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts off one by one on the Team page, under “On your PC”; the others cannot be switched from the dashboard yet\./);
+  assert.match(html, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts and listing intake off one by one on the Team page, under “On your PC”; the others cannot be switched from the dashboard yet\./);
   for (const job of ['listing intake', 'Sellbird cold emails', 'call alert', 'phone line’s AI']) assert.match(html, new RegExp(job), job);
   assert.doesNotMatch(html.split('Not stopped from here')[0], /Instagram|intake|Sellbird/, 'not in the list of what is turned off');
   for (const key of PC_ROWS_SHOWN) assert.equal(Object.hasOwn(STOP_ALL_LABELS, key), false, key);

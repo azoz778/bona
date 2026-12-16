@@ -76,7 +76,7 @@ export function stopAllPage({ me, on = [], off = [], tests = 0 }) {
     : '';
   const body = `${items}
 ${already}<p class="sub">Not changed: website forms (leads are still saved), Sending, notes to your WhatsApp and the 08:00 summary, the Telegram hand-off, and replies the team sends by hand.</p>
-<p class="sub">Not stopped from here: all the jobs on your PC. That is the social posts (Instagram, Facebook, TikTok, LinkedIn), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI. Turn the four social posts off one by one on the Team page, under “On your PC”; the others cannot be switched from the dashboard yet.</p>
+<p class="sub">Not stopped from here: all the jobs on your PC. That is the social posts (Instagram, Facebook, TikTok, LinkedIn), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI. Turn the four social posts and listing intake off one by one on the Team page, under “On your PC”; the others cannot be switched from the dashboard yet.</p>
 <p class="sub">Afterwards, turn things back on one by one on the Team page.</p>
 ${post('/v1/admin/stop-all', 'Yes, stop everything', { confirm: 'stop' })} <a href="/dashboard/team/switches">Cancel</a>`;
   // The bar's title is the page's one title (P1 2026-12-13): no second <h1> in the body.
@@ -337,6 +337,15 @@ export const SWITCH_ROWS = Object.freeze([
       off: `The browser publisher on your PC skips ${name} until you turn this on. It checks this switch before each post, so a change reaches it within about a minute. Posts to the other platforms are not affected.`,
     },
   })),
+  {
+    group: PC_GROUP, key: 'intake_enabled', title: 'Listing intake',
+    on: 'Brochures you send in the listings group become website listings.',
+    off: 'No new listing job starts; what you send is kept for later.',
+    more: {
+      on: 'The listing intake on your PC turns the brochures and commands you send in the WhatsApp listings group into website listings. It checks this switch every 20 seconds.',
+      off: 'The listing intake on your PC starts no new job until you turn this on. A listing it is already publishing finishes, and queued work is kept. What you send meanwhile is kept and handled when you turn it back on; the group gets one short reply saying intake is paused. A change reaches it within one to two minutes.',
+    },
+  },
   {
     group: 'Email (not built yet)', key: 'email_replies', title: 'Email replies', pending: true,
     on: 'Does nothing yet: email is being built.',

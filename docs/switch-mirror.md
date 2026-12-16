@@ -9,7 +9,7 @@ each PC job reads its own file. Installing the mirror changes nothing by itself:
 |---|---|---|
 | `post_instagram`, `post_facebook` | `scripts/social/daily-publish.mjs` | exits "paused by switch" before any post; Kuma heartbeat stays up ("paused by switch") |
 | `post_tiktok`, `post_linkedin` | `scripts/social/browser-publish.mjs` | same, before the ledger or any browser step |
-| `intake_enabled` (no Team page row yet, see below) | `services/intake` (`bona-intake`) | no new job starts; queued work is kept; a running publish finishes; what the owner sends is kept and handled on resume (paged back to the pause cursor); one group reply per pause |
+| `intake_enabled` (Team page row since 16 Dec 2026) | `services/intake` (`bona-intake`) | no new job starts; queued work is kept; a running publish finishes; what the owner sends is kept and handled on resume (paged back to the pause cursor); one group reply per pause |
 
 A dry run (`--dry-run`) is never stopped by a switch: it posts nothing.
 The other keys (`phone_*`, `cold_email_enabled`, `call_alert`) are mirrored to files too, but no job reads them yet.
@@ -51,7 +51,7 @@ installed once by `ops/systemd/install-intake.sh`, steps in `services/intake/REA
 (daily 04:30 Riyadh, retry 05:30) restarts the intake when origin/main has a new commit and no job holds the intake lock; the
 intake's start-up then moves the tree, so later merges arrive without a manual step.
 Until the install has been done the unit still runs from `~/bona` and ignores the file.
-The Team page has no "Listing intake" row yet: it would say "PC confirmed" for a daemon that ignores the file. The row is added by its own small change (`intake_enabled` back in `PC_ROWS_SHOWN` in `team.mjs`, and its row in `render-team.mjs`) after intake runs the new code.
+The Team page's "Listing intake" row came with its own small change on 16 Dec 2026, after intake ran the new code from `~/bona-intake` (before that it would have said "PC confirmed" for a daemon that ignored the file).
 The social jobs run from `~/bona-publish`, which syncs to origin/main before each run: they obey from the first run after the merge.
 
 ## Tests
