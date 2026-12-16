@@ -8,10 +8,10 @@
 #   1. takes the deploy lock without waiting (the one deploy.sh and install-vps.sh take, lib.sh DEPLOY_LOCK); a deploy
 #      that runs already (by hand, or install-vps.sh) = exit 0, the next tick looks again. A lock held for more than an
 #      hour (a hand deploy that hangs) is told once;
-#   2. sends the messages an earlier run could not send (spool/), settles a run that ended without reading its
-#      result (killed, timed out, the server restarted), and starts bona-repo-sync.timer again when a killed deploy
-#      left it stopped (lib.sh heal_repo_sync);
-#   3. fetches main (failing for more than an hour, an expired key for example, is told once) and compares it with the code bona-api runs: the commit of started-commit when a deploy restarted
+#   2. sends the messages an earlier run could not send (spool/), and settles a run that ended without reading its
+#      result (killed, timed out, the server restarted). A run that does not start deploy.sh also starts
+#      bona-repo-sync.timer again when a killed deploy left it stopped (lib.sh repo_sync_left_paused);
+#   3. fetches main, within 2 minutes (failing for more than an hour, an expired key for example, is told once) and compares it with the code bona-api runs: the commit of started-commit when a deploy restarted
 #      the API on it and /health never confirmed it, else the commit of deployed-commit (lib.sh, "Deploys"). Nothing
 #      to do (exit 0, no output) when nothing bona-api loads changed between the two (lib.sh RESTART_PATHS: the
 #      intake's listings commits, site pages, docs and tests change nothing it runs; it re-reads the listings itself);
@@ -32,7 +32,7 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 # shellcheck source=lib.sh
 . "$HERE/lib.sh"
-need git; need flock
+need git; need flock; need timeout
 
 # The tests point these two at stand-ins.
 DEPLOY_SH=${BONA_DEPLOY_SH:-$HERE/deploy.sh}
@@ -47,6 +47,9 @@ KEEP_LOGS=30
 LOCK_BUSY="$DEPLOY_STATE_DIR/lock-busy-since"         # when this timer first found the lock held (gone once free)
 FETCH_FAILING="$DEPLOY_STATE_DIR/fetch-failing-since"  # when the fetch of main first failed (gone once it works)
 HOUR=3600
+# git has no limit of its own: a fetch that stalls after it connected would hang until the unit's time-out (30 min),
+# holding the lock and never counted as a failure. Past this limit (seconds) it is a fetch that failed.
+FETCH_TIMEOUT=${BONA_FETCH_TIMEOUT:-120}
 
 short() { if [[ ${1:-} =~ ^[0-9a-f]{40}$ ]]; then printf '%s' "${1:0:7}"; else printf 'unknown'; fi; }
 # subject COMMIT → its subject line, at most 80 characters
@@ -59,11 +62,13 @@ subject() {
 changed() { ! git -C "$BONA_VPS_REPO" diff-tree --quiet -r "$1" "$2" -- "${RESTART_PATHS[@]}" 2>/dev/null; }
 # same_code A B → 0 when nothing a deploy runs or bona-api loads differs between A and B (the cap of tries)
 same_code() { git -C "$BONA_VPS_REPO" diff-tree --quiet -r "$1" "$2" -- "${CAP_PATHS[@]}" 2>/dev/null; }
-# first_seen FILE → the time (seconds) a condition was first seen, kept in FILE until the caller deletes it
+# first_seen FILE → the time (seconds) a condition was first seen, kept in FILE until the caller deletes it. Each
+# sighting touches FILE; one not touched for 15 minutes is an earlier episode (this timer was off meanwhile, or the
+# fault went away and came back), and a new one starts now.
 first_seen() {
   local t=""
-  if [ -r "$1" ]; then read -r t < "$1" || true; fi
-  if ! [[ $t =~ ^[0-9]+$ ]]; then t=$(date +%s); printf '%s\n' "$t" > "$1" || true; fi
+  if [ -n "$(find "$1" -maxdepth 0 -mmin -15 2>/dev/null)" ]; then read -r t < "$1" || true; fi
+  if [[ $t =~ ^[0-9]+$ ]]; then touch "$1" || true; else t=$(date +%s); printf '%s\n' "$t" > "$1" || true; fi
   printf '%s' "$t"
 }
 utc() { date -u -d "@$1" +%Y-%m-%dT%H:%MZ; }
@@ -88,6 +93,23 @@ tell() {
   printf '%s\n' "$1" >> "$TOLD" || true
   queue "$1" "$2"
 }
+# tell_repo_sync → bona-repo-sync.timer did not start again (after a deploy, or a repair below): its own message, at
+# most once a day (UTC), whichever deploy or repair found it.
+tell_repo_sync() {
+  tell "repo-sync-$(date -u +%Y%m%d)" "Bona API: bona-repo-sync.timer did NOT start again after a deploy, so new listings do not reach the API until it runs: sudo -n systemctl start bona-repo-sync.timer"
+}
+# heal_repo_sync → a killed deploy left bona-repo-sync.timer stopped (lib.sh repo_sync_left_paused): start it, delete
+# the marker, say so. Only on a run that does not start deploy.sh (deploy.sh starts it at its own end).
+heal_repo_sync() {
+  repo_sync_left_paused || return 0
+  if $VPS_SYSTEMCTL start bona-repo-sync.timer; then
+    rm -f "$REPO_SYNC_PAUSED"
+    ok "started bona-repo-sync.timer again: a deploy that was killed had left it stopped"
+  else
+    warn "bona-repo-sync.timer was left stopped by a deploy that was killed, and did not start — run: $VPS_SYSTEMCTL start bona-repo-sync.timer"
+    tell_repo_sync
+  fi
+}
 
 read_attempts() {
   A_CODE="" A_TRIES=0 A_STATE="" A_TIME=0 A_TARGET="" A_LOG=""
@@ -101,18 +123,16 @@ save_attempts() { printf '%s %s %s %s %s %s\n' "$@" > "$ATTEMPTS.tmp" && mv -f "
 # outcome LOG CODE TRIES TIME TARGET → reads the result line deploy.sh printed last into LOG, tells the owner and
 # records the try. 0 = deployed.
 outcome() {
-  local log=$1 code=$2 tries=$3 time=$4 target=$5 line step from to snapshot what old note sync=""
+  local log=$1 code=$2 tries=$3 time=$4 target=$5 line step from to snapshot what old note
   line=$(grep '^deploy-result ' "$log" 2>/dev/null | tail -n 1) || line=""
   kv() { if [[ $line =~ (^|\ )$1=([^ ]*) ]]; then printf '%s' "${BASH_REMATCH[2]}"; fi; }
   from=$(kv from); to=$(kv to); snapshot=$(kv snapshot)
   [[ $to =~ ^[0-9a-f]{40}$ ]] || to=$target
   what="${to:0:7} \"$(subject "$to")\""
-  if [ "$(kv repo_sync)" = NOT-resumed ]; then
-    sync=" Also: bona-repo-sync.timer did NOT start again after the deploy, so new listings do not reach the API until it runs: sudo -n systemctl start bona-repo-sync.timer"
-  fi
   if [[ $line == "deploy-result ok "* ]]; then
     rm -f "$ATTEMPTS"
-    queue "live-$to" "Bona API live: $what (was $(short "$from")). Way back: revert on main. Snapshot: ${snapshot:-unknown}.$sync"
+    queue "live-$to" "Bona API live: $what (was $(short "$from")). Way back: revert on main. Snapshot: ${snapshot:-unknown}."
+    if [ "$(kv repo_sync)" = NOT-resumed ]; then tell_repo_sync; fi
     return 0
   fi
   step=$(kv step)
@@ -144,7 +164,8 @@ outcome() {
       fi ;;
   esac
   save_attempts "$code" "$tries" "failed:$step" "$time" "$target" "$log"
-  tell "fail-$code-$step" "$what$sync"
+  tell "fail-$code-$step" "$what"
+  if [ "$(kv repo_sync)" = NOT-resumed ]; then tell_repo_sync; fi
   return 1
 }
 
@@ -163,10 +184,12 @@ if ! flock -n 9; then
   if [ $(($(date +%s) - since)) -gt "$HOUR" ]; then
     tell "lock-$since" "Bona API automatic deploy: the deploy lock ($DEPLOY_LOCK) has been held since $(utc "$since"), more than an hour: a deploy by hand or install-vps.sh still runs, or hangs. Nothing is deployed until it ends. See: ps -ef | grep -E 'deploy.sh|install-vps.sh'"
   fi
+  flush   # what waits in the spool (that message too, if Telegram did not take it) goes while the lock stays busy
   exit 0
 fi
 rm -f "$LOCK_BUSY"
-heal_repo_sync
+DEPLOYING=0
+trap '[ "$DEPLOYING" = 1 ] || heal_repo_sync' EXIT
 flush
 read_attempts
 if [ "$A_STATE" = running ]; then
@@ -175,7 +198,7 @@ if [ "$A_STATE" = running ]; then
 fi
 
 # 9>&- here and for every other child that may outlive its call (git can leave a gc running): none keeps the lock.
-if ! git -C "$BONA_VPS_REPO" fetch --quiet origin main 9>&-; then
+if ! timeout "$FETCH_TIMEOUT" git -C "$BONA_VPS_REPO" fetch --quiet origin main 9>&-; then
   since=$(first_seen "$FETCH_FAILING")
   if [ $(($(date +%s) - since)) -gt "$HOUR" ]; then
     tell "fetch-$since" "Bona API automatic deploy: main could not be fetched from GitHub since $(utc "$since"), more than an hour (an expired access key, or GitHub or the network down). Nothing new is deployed until it works. See: sudo journalctl -u bona-auto-deploy -n 20"
@@ -222,6 +245,7 @@ fi
 log="$LOG_DIR/$(date -u +%Y%m%dT%H%M%SZ)-${target:0:7}.log"
 save_attempts "$code" "$tries" running "$now" "$target" "$log"
 echo "deploying $(short "$target") (live: $(short "$live"), try $tries); log: $log"
+DEPLOYING=1
 BONA_DEPLOY_BY=auto bash "$DEPLOY_SH" > "$log" 2>&1 || true
 prune_logs
 if outcome "$log" "$code" "$tries" "$now" "$target"; then

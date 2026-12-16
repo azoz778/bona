@@ -89,7 +89,7 @@ DEPLOYED_FILE="$DEPLOY_STATE_DIR/deployed-commit"
 STARTED_FILE="$DEPLOY_STATE_DIR/started-commit"
 DEPLOY_HISTORY="$DEPLOY_STATE_DIR/history"
 # deploy.sh writes this file before it stops bona-repo-sync.timer for a deploy, and deletes it once the timer runs
-# again. Left behind = a deploy was killed in between (SIGKILL skips its EXIT trap): heal_repo_sync below.
+# again. Left behind = a deploy was killed in between (SIGKILL skips its EXIT trap): repo_sync_left_paused below.
 REPO_SYNC_PAUSED="$DEPLOY_STATE_DIR/repo-sync-paused"
 
 # What bona-api loads when it starts, as git pathspecs. auto-deploy.sh deploys when one of these changed between the
@@ -135,19 +135,15 @@ commit_in() {
 write_commit() {
   printf '%s\n' "$2" > "$1.$$.tmp" && mv -f "$1.$$.tmp" "$1"
 }
-# heal_repo_sync → with the deploy lock held (so no deploy runs): a REPO_SYNC_PAUSED left by a deploy that was killed
-# means bona-repo-sync.timer was stopped by that deploy and never started again. Start it, delete the file, say so.
-# Only while bona-api is enabled here: after a move back to the PC (rollback.sh) the timer stays as rollback.sh left
-# it. A timer stopped by a person leaves no such file, and stays stopped.
-heal_repo_sync() {
-  [ -f "$REPO_SYNC_PAUSED" ] || return 0
-  [ "$($VPS_SYSTEMCTL is-enabled bona-api.service 2>/dev/null)" = enabled ] || return 0
-  if $VPS_SYSTEMCTL start bona-repo-sync.timer; then
-    rm -f "$REPO_SYNC_PAUSED"
-    ok "started bona-repo-sync.timer again: a deploy that was killed had left it stopped"
-  else
-    warn "bona-repo-sync.timer was left stopped by a deploy that was killed, and did not start — run: $VPS_SYSTEMCTL start bona-repo-sync.timer"
-  fi
+# repo_sync_left_paused → 0 when a deploy that was killed left REPO_SYNC_PAUSED (call it with the deploy lock held, so
+# no deploy runs) and bona-repo-sync.timer may be started again: bona-api is enabled here (after a move back to the
+# PC the timer stays as rollback.sh left it), and the timer itself is enabled (a person who disabled it keeps it off).
+# A timer stopped by a person leaves no such file; `rm ~/bona-data/deploy/repo-sync-paused` keeps a stop-only pause.
+# deploy.sh then starts the timer at its end; auto-deploy.sh on a run that does not deploy.
+repo_sync_left_paused() {
+  [ -f "$REPO_SYNC_PAUSED" ] || return 1
+  [ "$($VPS_SYSTEMCTL is-enabled bona-api.service 2>/dev/null)" = enabled ] || return 1
+  [ "$($VPS_SYSTEMCTL is-enabled bona-repo-sync.timer 2>/dev/null)" = enabled ]
 }
 
 say()  { printf '\033[1;34m==>\033[0m %s\n' "$*"; }

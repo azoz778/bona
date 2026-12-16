@@ -3,7 +3,9 @@
 # and exits 0. `is-active [--quiet] U` answers active (0), or inactive (1) for every unit named in
 # SHIM_LOCAL_INACTIVE (space-separated); then the last `stop` / `disable --now` (inactive) or `start` /
 # `restart` / `enable --now` (active) recorded here for U itself wins (U and U.service are the same
-# unit; a stop of another unit changes nothing). Without --quiet it prints that word, as systemctl does.
+# unit; a stop of another unit changes nothing). SHIM_STATE ("U=word …", space-separated) fixes the word for U,
+# any word systemd uses (activating, deactivating, failed, …), or none at all ("U="). Without --quiet it prints
+# that word, as systemctl does.
 # `is-enabled U` prints enabled (0), or disabled (1) for every unit named in SHIM_LOCAL_DISABLED.
 # `restart` fails (1) with SHIM_RESTART_FAIL=1; `start U` fails (1) for every unit named in SHIM_START_FAIL.
 # `show U -p EnvironmentFiles [--value]` prints one entry per line of SHIM_PC_ENVFILES ('|'-separated,
@@ -41,7 +43,8 @@ case " $* " in
       }
       END { print last }' "$log")
     [ -z "$last" ] || state=$last
-    case " $* " in *" --quiet "*) ;; *) echo "$state" ;; esac
+    for kv in ${SHIM_STATE:-}; do case $kv in "$unit="*) state=${kv#*=} ;; esac; done
+    case " $* " in *" --quiet "*) ;; *) [ -z "$state" ] || echo "$state" ;; esac
     [ "$state" = active ] && exit 0 || exit 1 ;;
   *" is-enabled "*)
     unit=${!#}

@@ -657,7 +657,7 @@ cannot apply the hardening directives (`ProtectSystem`, `PrivateTmp`, …) — i
 | check readiness / what is missing | `ssh hermes-vps bash /opt/bona/services/deploy/vps/install-vps.sh --check` |
 | copy changed secrets from the PC | `bash services/deploy/vps/sync-secrets.sh` (on the PC) |
 | undo the WhatsApp move | on the VPS only: the two `BONA_WA_INSTANCE*` env lines back, then `ssh hermes-vps sudo systemctl restart bona-api` (cutover runbook R1, minutes); the PC twin stays locked (below) |
-| bring it back to the PC | first switch the automatic deploy off and let a deploy that runs finish: `ssh hermes-vps 'sudo -n systemctl disable --now bona-auto-deploy.timer && flock ~/bona-data/deploy/deploy.lock true'` (`flock` returns when no deploy runs); then `bash services/deploy/vps/rollback.sh [--copy-back]` (on the PC): refuses while the PC twin is locked, and until it has its WhatsApp drop-in (below); unlock only with the owner. Moving to the VPS again: switch the timer back on after `cutover.sh` |
+| bring it back to the PC | first switch the automatic deploy off and let a deploy that runs finish: `ssh hermes-vps 'sudo -n systemctl disable --now bona-auto-deploy.timer && while [ "$(sudo -n systemctl is-active bona-auto-deploy.service)" = activating ]; do sleep 5; done && flock ~/bona-data/deploy/deploy.lock true'` (the loop waits for a run the timer has started; `flock` returns when no deploy runs, a hand deploy too); then `bash services/deploy/vps/rollback.sh [--copy-back]` (on the PC): refuses while the PC twin is locked, and until it has its WhatsApp drop-in (below); unlock only with the owner. Moving to the VPS again: switch the timer back on after `cutover.sh` |
 
 `install.sh` in this directory is the **PC/WSL** installer and is kept only for rollback; its units
 are disabled on the PC. `bona-intake` (WhatsApp PDF → listing) still runs on the PC — it needs the
@@ -730,9 +730,11 @@ backups kept for up to 30 days comes with PR-D1 (PLAN T15), not with this change
 
 To restore a snapshot (the last resort, owner OK; on the VPS; the copies there are the newest 5 deploys and any copy
 by hand, going back at most 30 days before the last deploy): switch the automatic deploy off
-(`sudo -n systemctl disable --now bona-auto-deploy.timer`, and back on at the end), wait until no deploy runs
-(`flock ~/bona-data/deploy/deploy.lock true` returns once a deploy that runs has finished; a hand deploy too must not
-run during a restore), stop bona-api (`sudo -n systemctl stop bona-api`),
+(`sudo -n systemctl disable --now bona-auto-deploy.timer`, and back on at the end), wait while a run it has started
+goes on (`while [ "$(sudo -n systemctl is-active bona-auto-deploy.service)" = activating ]; do sleep 5; done`:
+`is-active` without `--quiet`, because a run that goes on reads `activating`; do not stop that run, it may be past
+its restart), then wait until no deploy runs (`flock ~/bona-data/deploy/deploy.lock true` returns once a deploy that
+runs has finished; a hand deploy too must not run during a restore), stop bona-api (`sudo -n systemctl stop bona-api`),
 check that nothing else has the database open (`ls -l /proc/[0-9]*/fd 2>/dev/null | grep -F bona-data/bona.db`
 prints nothing), move `~/bona-data/bona.db-wal` and `~/bona-data/bona.db-shm` aside (SQLite replays a WAL left
 beside the restored file onto it, so the restore would quietly not restore), copy the snapshot to
@@ -769,10 +771,12 @@ it again when that deploy has finished.
 - **Messages.** Live: `Bona API live: <commit> "<subject>" (was <commit>). Way back: revert on main. Snapshot:
   <file>.` Failed: the step (pull, tests, check, snapshot, prepare, restart, health, record, history), whether
   the API still runs the OLD code or is (or may be) on the NEW code and NOT healthy, and the log. One message per
-  failure of one code, not one per try. Both say so when `bona-repo-sync.timer` did not start again after the
-  deploy. Told once each, too: main could not be fetched for more than an hour (an expired access key), and the
-  deploy lock was held for more than an hour (a hand deploy that hangs). A message Telegram does not take waits
-  in `~/bona-data/deploy/spool/` and goes with the next run (dropped after a day, with a line in the journal).
+  failure of one code, not one per try. Told once each, too: main could not be fetched for more than an hour (an
+  expired access key, or a fetch that stalls: 2 minutes is a failed fetch), and the deploy lock was held for more
+  than an hour (a hand deploy that hangs); a fault not seen for 15 minutes (the timer was off) starts a new hour.
+  `bona-repo-sync.timer` that did not start again (after a deploy, or after the repair below) is its own message,
+  at most once a day. A message Telegram does not take waits in `~/bona-data/deploy/spool/` and goes with the next
+  run, a run that finds the lock busy too (dropped after a day, with a line in the journal).
 - **The way back** is a revert on main: it is deployed like any other code, tests and snapshot first. There is no
   automatic rollback. Restoring a snapshot stays the hand job above, with the owner.
 - **Tries.** A failure before the restart (pull, tests, snapshot) is tried again up to 3 times, then once an hour,
@@ -794,8 +798,10 @@ it again when that deploy has finished.
   wait for the lock (above), so that no deploy runs at all.
 - **A killed deploy and the repo-sync timer.** `deploy.sh` pauses `bona-repo-sync.timer` and writes
   `~/bona-data/deploy/repo-sync-paused` until the timer runs again. A deploy killed in between (SIGKILL) leaves the
-  file; the next deploy, or the next run of this timer, starts the timer again and says so in its output. A timer
-  that a person stopped has no such file and stays stopped.
+  file; the next deploy starts the timer at its end, or the next run of this timer that deploys nothing starts it,
+  and says so in its output; only while bona-api and the repo-sync timer are both enabled. A timer that a person
+  stopped has no such file and stays stopped. To keep it stopped after a killed deploy: `rm
+  ~/bona-data/deploy/repo-sync-paused` (or `sudo -n systemctl disable --now bona-repo-sync.timer`).
 - **A stale deployed-commit.** Only a deploy writes `deployed-commit`, after /health passed. A crash restart
   (`Restart=always`) or a hand `sudo systemctl restart bona-api` can start newer code without a deploy (the
   repo-sync timer pulls code commits too), and then the file is stale until the next deploy. With the timer on,

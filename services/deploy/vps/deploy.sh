@@ -8,7 +8,8 @@
 # database, restart the unit, wait for /health; on exit — whatever happened in between — the timer
 # starts again IF it was active when this script began (a timer the owner had paused stays paused).
 # ~/bona-data/deploy/repo-sync-paused marks the pause until the timer runs again: a deploy killed with SIGKILL (no
-# EXIT trap) leaves it, and the next deploy (or bona-auto-deploy run) starts the timer again (lib.sh heal_repo_sync).
+# EXIT trap) leaves it, and the next deploy starts the timer at its end, as if it had been active (or the next
+# bona-auto-deploy run that deploys nothing starts it; lib.sh repo_sync_left_paused).
 # Tests failing, or the snapshot failing = the running service is left untouched.
 # An automatic deploy (BONA_DEPLOY_BY=auto) looks again, before the snapshot and before the restart, that bona-api is
 # still enabled and not stopped: a person may have stopped it meanwhile (a snapshot restore copies over bona.db; a
@@ -65,12 +66,17 @@ finish() {
     printf 'deploy-result failed step=%s from=%s to=%s snapshot=%s repo_sync=%s\n' "$STEP" "${FROM:-unknown}" "${TO:-unknown}" "${SNAPSHOT:-unknown}" "$REPO_SYNC"
   fi
 }
-# still_wanted → 0 when a hand deploy, or when bona-api is still enabled here and not stopped (an automatic deploy
-# must not start an API that a person stopped or disabled while it ran: a restore, a move back to the PC).
+# still_wanted → 0 when a hand deploy, or when bona-api is still enabled here and running, starting, reloading or
+# failed (a bad start gets its fix). It refuses inactive, deactivating (a person stops it right now) and no answer:
+# an automatic deploy must not start an API that a person stopped or disabled while it ran (a restore, a move back
+# to the PC).
 still_wanted() {
   [ "$BY" = auto ] || return 0
-  [ "$($VPS_SYSTEMCTL is-enabled bona-api.service 2>/dev/null)" = enabled ] \
-    && [ "$($VPS_SYSTEMCTL is-active bona-api.service 2>/dev/null)" != inactive ]
+  [ "$($VPS_SYSTEMCTL is-enabled bona-api.service 2>/dev/null)" = enabled ] || return 1
+  case "$($VPS_SYSTEMCTL is-active bona-api.service 2>/dev/null)" in
+    active | activating | reloading | failed) return 0 ;;
+    *) return 1 ;;
+  esac
 }
 STOPPED_MSG="bona-api was stopped or disabled while this deploy ran (a snapshot restore, or a move back to the PC): this deploy stops here and does NOT start it"
 
@@ -95,7 +101,12 @@ RUNNING=$(commit_in "$STARTED_FILE")
 RUNNING=${RUNNING:-$FROM}
 RUNNING=${RUNNING:0:7}
 RUNNING=${RUNNING:-the code it runs now}
-heal_repo_sync
+# A deploy that was killed left bona-repo-sync.timer stopped: this one starts it at its end, as if it had been active
+# (not now: a pull it would start could be stopped by the pause below in the middle of writing files).
+if repo_sync_left_paused; then
+  TIMER_WAS_ACTIVE=1
+  ok "bona-repo-sync.timer was left stopped by a deploy that was killed: it starts again when this deploy ends"
+fi
 
 STEP=pause
 say "Pause bona-repo-sync.timer"

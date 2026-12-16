@@ -89,11 +89,11 @@ esac
 case "\${FAKE_DEPLOY:-ok}" in
   ok) git -C "$BONA_VPS_REPO" pull --ff-only -q; to=$(git -C "$BONA_VPS_REPO" rev-parse HEAD)
       printf '%s\\n' "$to" > "$HOME/bona-data/deploy/deployed-commit"; rm -f "$HOME/bona-data/deploy/started-commit"
-      echo "deploy-result ok from=$from to=$to snapshot=${SNAP}"; exit 0 ;;
+      echo "deploy-result ok from=$from to=$to snapshot=${SNAP}\${FAKE_REPO_SYNC:+ repo_sync=$FAKE_REPO_SYNC}"; exit 0 ;;
   silent) exit 137 ;;
   killed | killed-after-restart) kill -KILL "$PPID"; exit 137 ;;
   killed-after-result) echo "deploy-result failed step=tests from=$from to=$to snapshot=unknown"; kill -KILL "$PPID"; exit 143 ;;
-  *) echo "deploy-result failed step=$FAKE_DEPLOY from=$from to=$to snapshot=${SNAP}"; exit 1 ;;
+  *) echo "deploy-result failed step=$FAKE_DEPLOY from=$from to=$to snapshot=${SNAP}\${FAKE_REPO_SYNC:+ repo_sync=$FAKE_REPO_SYNC}"; exit 1 ;;
 esac
 `;
 function world() {
@@ -953,12 +953,13 @@ test('auto-deploy.sh: the deploy lock held for more than an hour (a hand deploy 
   assert.ok(!existsSync(stamp));
 });
 
-test('auto-deploy.sh + the real deploy.sh: bona-repo-sync.timer does not start again after the deploy — the message says so in plain words; the next run starts it', () => {
+const SYNC_NOTE = 'Bona API: bona-repo-sync.timer did NOT start again after a deploy, so new listings do not reach the API until it runs: sudo -n systemctl start bona-repo-sync.timer';
+test('auto-deploy.sh + the real deploy.sh: bona-repo-sync.timer does not start again after the deploy — its own message in plain words; the next run starts it', () => {
   const w = world();
   const to = w.commit({ 'services/api/lib/a.mjs': '// timer trouble\n' }, 'Timer trouble');
   const r = w.run({ BONA_DEPLOY_SH: '', SHIM_START_FAIL: 'bona-repo-sync.timer' });
   assert.equal(r.status, 0, r.out);
-  assert.equal(w.messages()[0], `${liveMessage(w, to, w.first)} Also: bona-repo-sync.timer did NOT start again after the deploy, so new listings do not reach the API until it runs: sudo -n systemctl start bona-repo-sync.timer`);
+  assert.deepEqual(w.messages(), [liveMessage(w, to, w.first), SYNC_NOTE]);
   const marker = path.join(w.deployDir, 'repo-sync-paused');
   assert.ok(existsSync(marker), 'the marker stays');
   const next = w.run();
@@ -1002,11 +1003,18 @@ test('deploy.sh: the repo-sync-paused marker is there from the pause until the t
   const busy = spawnSync('flock', [lock, '-c', `bash '${DEPLOY}'`], { encoding: 'utf8', env: k.env });
   assert.notEqual(busy.status, 0);
   assert.ok(existsSync(kMarker), 'not while another deploy holds the lock');
+  const before = k.lines().length;
   const next = k.run();
   assert.equal(next.status, 0, next.stdout + next.stderr);
-  assert.match(next.stdout, /started bona-repo-sync\.timer again: a deploy that was killed had left it stopped/);
+  assert.match(next.stdout, /bona-repo-sync\.timer was left stopped by a deploy that was killed: it starts again when this deploy ends/);
   assert.ok(!existsSync(kMarker));
   assert.match(lastLine(next.stdout), / repo_sync=resumed$/);
+  // R2K1: started at the end, after the restart; never before its own pause (a pull it starts could be cut by the stop)
+  const calls = k.lines().slice(before);
+  const startAt = calls.indexOf('sudo -n systemctl start bona-repo-sync.timer');
+  assert.equal(calls.filter((l) => l === 'sudo -n systemctl start bona-repo-sync.timer').length, 1, calls.join('\n'));
+  assert.ok(startAt > calls.indexOf('sudo -n systemctl restart bona-api.service'), calls.join('\n'));
+  assert.ok(startAt > calls.indexOf('sudo -n systemctl stop bona-repo-sync.timer bona-repo-sync.service'), calls.join('\n'));
 });
 
 test('auto-deploy.sh: a repo-sync-paused marker left by a killed deploy — the next run starts the timer again, also with nothing to deploy; not while a deploy holds the lock, not after a move back to the PC', () => {
@@ -1071,6 +1079,153 @@ test('auto-deploy.sh: failed at prepare — the OLD code still runs, tried again
   assert.equal(next.out, '');
 });
 
+// ---------------------------------------------------------------- follow-ups (review round 2 of bfcf9014)
+// 1. C13: a fetch that stalls
+test('auto-deploy.sh: a fetch that stalls is stopped at the limit (120 s; here 1 s) and is a failed fetch: exit 1, the stamp, past an hour told', () => {
+  const w = world();
+  const realGit = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).stdout.trim();
+  const slow = path.join(w.root, 'slowbin');
+  mkdirSync(slow);
+  exe(path.join(slow, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" fetch "*) exec sleep 20 ;; esac\nexec '${realGit}' "$@"\n`);
+  const extra = { PATH: `${slow}:${w.env.PATH}`, BONA_FETCH_TIMEOUT: '1' };
+  const t0 = Date.now();
+  const r = w.run(extra);
+  assert.ok(Date.now() - t0 < 15000, `stopped at the limit (${Date.now() - t0} ms)`);
+  assert.equal(r.status, 1, r.out);
+  assert.match(r.out, /could not fetch main/);
+  const stamp = path.join(w.deployDir, 'fetch-failing-since');
+  assert.ok(existsSync(stamp), 'counted as a failed fetch');
+  writeFileSync(stamp, `${Math.floor(Date.now() / 1000) - 3601}\n`);
+  assert.equal(w.run(extra).status, 1);
+  assert.equal(w.messages().length, 1);
+  assert.match(w.messages()[0], /^Bona API automatic deploy: main could not be fetched from GitHub since /);
+  assert.match(readFileSync(AUTO, 'utf8'), /^FETCH_TIMEOUT=\$\{BONA_FETCH_TIMEOUT:-120\}$/m);
+});
+
+// 2. C1: the states an automatic deploy may restart
+for (const [word, wanted] of [['active', true], ['activating', true], ['reloading', true], ['failed', true], ['deactivating', false], ['inactive', false], ['', false]]) {
+  test(`deploy.sh, automatic: bona-api ${word || '(no answer)'} at the check — ${wanted ? 'deployed' : 'step check, NOT restarted'}`, () => {
+    const v = vpsHome();
+    const r = v.run({ BONA_DEPLOY_BY: 'auto', SHIM_STATE: `bona-api.service=${word}` });
+    const restarted = v.lines().includes('sudo -n systemctl restart bona-api.service');
+    if (wanted) {
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.ok(restarted);
+    } else {
+      assert.notEqual(r.status, 0, r.stdout + r.stderr);
+      assert.match(lastLine(r.stdout), /^deploy-result failed step=check /);
+      assert.ok(!restarted, v.lines().join('\n'));
+    }
+  });
+}
+
+// 3. C12: the spool goes while the lock stays busy
+test('auto-deploy.sh: the lock stays busy — a message Telegram did not take goes on a later busy run', () => {
+  const w = world();
+  const held = () => spawnSync('flock', [path.join(w.deployDir, 'deploy.lock'), '-c', `bash '${AUTO}'`], { encoding: 'utf8', env: w.env });
+  held();
+  const stamp = path.join(w.deployDir, 'lock-busy-since');
+  writeFileSync(stamp, `${Math.floor(Date.now() / 1000) - 3601}\n`);
+  writeFileSync(w.sendFails, '');
+  assert.equal(held().status, 0);
+  assert.deepEqual(w.messages(), []);
+  assert.equal(readdirSync(path.join(w.deployDir, 'spool')).length, 1);
+  rmSync(w.sendFails);
+  assert.equal(held().status, 0);
+  assert.equal(w.messages().length, 1);
+  assert.match(w.messages()[0], /the deploy lock .* has been held since /);
+  assert.deepEqual(readdirSync(path.join(w.deployDir, 'spool')), []);
+});
+
+// 4. R2K1 + 5. C4/R2K2: who starts a repo-sync timer a killed deploy left stopped, and when
+test('auto-deploy.sh: with a leftover repo-sync-paused marker, a run that starts deploy.sh leaves the timer to deploy.sh; a run that deploys nothing starts it', () => {
+  const w = world();
+  const marker = path.join(w.deployDir, 'repo-sync-paused');
+  writeFileSync(marker, '');
+  const starts = () => w.lines().filter((l) => l === 'sudo -n systemctl start bona-repo-sync.timer').length;
+  w.commit({ 'services/api/lib/a.mjs': '// x\n' }, 'Code');
+  const r = w.run();
+  assert.equal(r.status, 0, r.out);
+  assert.equal(w.deploys().length, 1);
+  assert.equal(starts(), 0, 'not started by auto-deploy.sh around a deploy');
+  assert.ok(existsSync(marker), 'the stand-in deploy.sh does not touch it');
+  const idle = w.run();
+  assert.equal(idle.status, 0, idle.out);
+  assert.equal(starts(), 1);
+  assert.ok(!existsSync(marker));
+});
+
+test('a leftover repo-sync-paused marker and a bona-repo-sync.timer that a person disabled: neither auto-deploy.sh nor deploy.sh starts it', () => {
+  const w = world();
+  const marker = path.join(w.deployDir, 'repo-sync-paused');
+  writeFileSync(marker, '');
+  assert.equal(w.run({ SHIM_LOCAL_DISABLED: 'bona-repo-sync.timer' }).status, 0);
+  assert.ok(!w.lines().some((l) => /start bona-repo-sync/.test(l)), w.lines().join('\n'));
+  assert.ok(existsSync(marker));
+  const v = vpsHome();
+  mkdirSync(v.deployDir, { recursive: true });
+  writeFileSync(path.join(v.deployDir, 'repo-sync-paused'), '');
+  const r = v.run({ SHIM_LOCAL_DISABLED: 'bona-repo-sync.timer', SHIM_LOCAL_INACTIVE: 'bona-repo-sync.timer' });
+  assert.equal(r.status, 0, r.stdout + r.stderr);
+  assert.ok(!v.lines().some((l) => /start bona-repo-sync/.test(l)), v.lines().join('\n'));
+  assert.match(lastLine(r.stdout), / repo_sync=untouched$/);
+});
+
+// 6. C14: "the repo-sync timer did not start again" has its own key, at most once a day
+test('auto-deploy.sh: "bona-repo-sync.timer did NOT start again" is its own message, at most once a day: after a failed deploy (also the same failure again), after a repair that failed', () => {
+  const w = world();
+  w.commit({ 'services/api/lib/a.mjs': '// red\n' }, 'Red');
+  assert.equal(w.run({ FAKE_DEPLOY: 'tests', FAKE_REPO_SYNC: 'NOT-resumed' }).status, 1);
+  assert.equal(w.messages().length, 2);
+  assert.match(w.messages()[0], OLD('tests'));
+  assert.equal(w.messages()[1], SYNC_NOTE);
+  assert.equal(w.run({ FAKE_DEPLOY: 'tests', FAKE_REPO_SYNC: 'NOT-resumed' }).status, 1);
+  assert.equal(w.messages().length, 2, 'the same day: not again');
+  // the next day (the key of an earlier day in told): told again, even for the same failure of the same code
+  const told = path.join(w.deployDir, 'told');
+  writeFileSync(told, readFileSync(told, 'utf8').replace(/^repo-sync-\d{8}$/m, 'repo-sync-20000101'));
+  assert.equal(w.run({ FAKE_DEPLOY: 'tests', FAKE_REPO_SYNC: 'NOT-resumed' }).status, 1);
+  assert.deepEqual(w.messages().slice(2), [SYNC_NOTE]);
+  // a repair that fails: the same daily key
+  const h = world();
+  writeFileSync(path.join(h.deployDir, 'repo-sync-paused'), '');
+  assert.equal(h.run({ SHIM_START_FAIL: 'bona-repo-sync.timer' }).status, 0);
+  assert.equal(h.run({ SHIM_START_FAIL: 'bona-repo-sync.timer' }).status, 0);
+  assert.deepEqual(h.messages(), [SYNC_NOTE]);
+});
+
+// 7. R2K3: the stamps of the busy lock and of the failing fetch
+test('auto-deploy.sh: the busy-lock and fetch-failing stamps are touched on each sighting; one not touched for 15 minutes is an earlier episode (no "more than an hour" at once)', () => {
+  for (const kind of ['fetch', 'lock']) {
+    const w = world();
+    let stamp;
+    let run;
+    if (kind === 'fetch') {
+      git(w.repo, 'remote', 'set-url', 'origin', path.join(w.root, 'gone.git'));
+      stamp = path.join(w.deployDir, 'fetch-failing-since');
+      run = () => w.run();
+    } else {
+      stamp = path.join(w.deployDir, 'lock-busy-since');
+      run = () => spawnSync('flock', [path.join(w.deployDir, 'deploy.lock'), '-c', `bash '${AUTO}'`], { encoding: 'utf8', env: w.env });
+    }
+    const old = Math.floor(Date.now() / 1000) - 7200;
+    const ago = (min) => { const t = new Date(Date.now() - min * 60000); utimesSync(stamp, t, t); };
+    // the timer was off for a while: a stamp from 2 hours ago, last touched 20 minutes ago
+    writeFileSync(stamp, `${old}\n`);
+    ago(20);
+    run();
+    assert.deepEqual(w.messages(), [], `${kind}: a new episode, not told`);
+    assert.ok(Number(readFileSync(stamp, 'utf8').trim()) > old + 3600, `${kind}: it starts now`);
+    // a fault that goes on: started 2 hours ago, last seen 10 minutes ago
+    writeFileSync(stamp, `${old}\n`);
+    ago(10);
+    run();
+    assert.equal(w.messages().length, 1, `${kind}: told`);
+    assert.equal(readFileSync(stamp, 'utf8').trim(), String(old), `${kind}: the start stays`);
+    assert.ok(statSync(stamp).mtimeMs > Date.now() - 60000, `${kind}: touched now`);
+  }
+});
+
 // ---------------------------------------------------------------- the docs
 test('services/README.md: the automatic deploy — how, OFF and ON, the files, the way back, the 10-minute rule, the stale record after a restart by hand', () => {
   const readme = readFileSync(path.resolve(VPS, '../../README.md'), 'utf8');
@@ -1088,9 +1243,12 @@ test('services/README.md: the automatic deploy — how, OFF and ON, the files, t
   const restore = readme.slice(readme.indexOf('To restore a snapshot'));
   const para = restore.slice(0, restore.indexOf('\n\n'));
   assert.match(para, /bona-auto-deploy\.timer/, 'a restore switches the automatic deploy off first');
-  assert.ok(para.indexOf('flock ~/bona-data/deploy/deploy.lock true') > para.indexOf('disable --now bona-auto-deploy.timer'), 'then waits for a deploy that runs');
-  assert.ok(para.indexOf('flock ~/bona-data/deploy/deploy.lock true') < para.indexOf('sudo -n systemctl stop bona-api'), 'before it stops bona-api');
+  const WAIT = 'while [ "$(sudo -n systemctl is-active bona-auto-deploy.service)" = activating ]; do sleep 5; done';
+  const order = (text, parts) => parts.map((x) => text.indexOf(x)).every((at, i, all) => at >= 0 && (i === 0 || at > all[i - 1]));
+  assert.ok(order(para.replace(/\n/g, ' '), ['disable --now bona-auto-deploy.timer', WAIT, 'flock ~/bona-data/deploy/deploy.lock true', 'sudo -n systemctl stop bona-api']), para);
   const back = readme.split('\n').find((l) => l.startsWith('| bring it back to the PC |'));
-  assert.ok(back.indexOf('disable --now bona-auto-deploy.timer && flock ~/bona-data/deploy/deploy.lock true') >= 0 && back.indexOf('flock') < back.indexOf('rollback.sh'), back);
+  assert.ok(order(back, ['disable --now bona-auto-deploy.timer', WAIT, 'flock ~/bona-data/deploy/deploy.lock true', 'rollback.sh']), back);
+  assert.ok(!/stop bona-auto-deploy\.service|is-active --quiet bona-auto-deploy/.test(readme), 'never stop a run, and no --quiet (a run that goes on is "activating")');
+  assert.match(readme, /`rm\s+~\/bona-data\/deploy\/repo-sync-paused`/, 'how to keep the repo-sync timer stopped after a killed deploy');
   assert.match(sec, /takes the deploy lock before it touches the checkout/);
 });
