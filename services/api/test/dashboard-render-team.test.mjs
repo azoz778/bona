@@ -474,7 +474,7 @@ const GROUP_ORDER = [
   ['Website and ads', ['web_chat_enabled', 'ad_data_enabled']],
   ['Bona Reach', ['reach_enabled']],
   ['Back office', ['telegram_handoff', 'daily_summary']],
-  ['On your PC', ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled']],
+  ['On your PC', ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert']],
   ['Email (not built yet)', ['email_replies', 'owner_mail_copy']],
 ];
 const ALL_KEYS = GROUP_ORDER.flatMap(([, keys]) => keys);
@@ -496,12 +496,12 @@ function sw(html, key) {
 /** The visible one-line text of a row. */
 const lineOf = (row) => /<span class="sub">([^<]*)<\/span>/.exec(row)?.[1] ?? '';
 
-test('Team v2 switches: one row per switch, 21 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
+test('Team v2 switches: one row per switch, 22 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
   assert.deepEqual([...SWITCH_ROWS.map((r) => r.key)].sort(), ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_ROWS_SHOWN].sort(),
     'exactly the switches the settings route accepts');
   for (const on of [true, false]) {
     const html = teamPage({ me: OWNER, users: [OWNER], ...allState(on) });
-    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 21);
+    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 22);
     for (const key of ALL_KEYS) {
       const { row, more } = sw(html, key);
       assert.equal((row.match(/role="switch"/g) ?? []).length, 1, key);
@@ -887,7 +887,7 @@ test('On your PC: a row for each shown PC key only, in its own group, with the n
   const html = teamPage({ me: OWNER, users: [OWNER], ...allState(true) });
   assert.equal((html.match(/<h2 class="swg">On your PC<\/h2>/g) ?? []).length, 1);
   assert.match(html, /<h2 class="swg">On your PC<\/h2>\n<p class="sub">These reach jobs on your PC through a link the PC checks about once a minute\./);
-  assert.doesNotMatch(html, /name="phone_ai_enabled"|name="call_alert"|name="phone_voice_eleven"|name="phone_ai_minutes_day"/, 'the keys without a row show nothing');
+  assert.doesNotMatch(html, /name="phone_ai_enabled"|name="phone_voice_eleven"|name="phone_ai_minutes_day"/, 'the keys without a row show nothing');
   for (const key of PC_ROWS_SHOWN) {
     assert.equal(BIG_SWITCHES.includes(key), false, `${key} is a small switch: one tap`);
     assert.match(sw(html, key).row, new RegExp(`action="/v1/admin/settings"[^>]*><input type="hidden" name="_dash" value="1"><input type="hidden" name="${key}" value="0">`), key);
@@ -914,6 +914,7 @@ test('On your PC: each row says what the PC confirmed, waits, or has not reporte
   assert.equal(lineIn('post_tiktok'), 'PC not confirmed yet');
   assert.equal(lineIn('post_linkedin'), 'PC confirmed at 14:05; also stopped on the PC (local file)');
   assert.equal(lineIn('intake_enabled'), 'PC not confirmed yet', 'intake has its row (16 Dec 2026: bona-intake runs the new code)');
+  assert.equal(lineIn('call_alert'), 'PC not confirmed yet', 'the call alert has its row (16 Dec 2026: ~/bona-line runs the switch code)');
   assert.doesNotMatch(teamPage({ me: OWNER, users: [OWNER], ...allState(true), pc: 'junk' }), /PC confirmed/);
   // Only the PC rows carry the line.
   assert.equal((html.match(/class="sub pcl"/g) ?? []).length, PC_ROWS_SHOWN.length);
@@ -925,16 +926,18 @@ test('On your PC: the toggle follows the state (fails closed), and the off text 
   for (const key of PC_ROWS_SHOWN) {
     assert.match(sw(off, key).row, /aria-checked="false"/, key);
     assert.match(sw(fuzzy, key).row, /aria-checked="false"/, key);
-    assert.match(sw(off, key).more, /skips|starts no new job|makes no new list/, key);
+    assert.match(sw(off, key).more, /skips|starts no new job|makes no new list|sends you nothing/, key);
   }
   assert.match(sw(off, 'post_tiktok').more, /Posts to the other platforms are not affected/);
   assert.match(sw(off, 'intake_enabled').more, /kept and handled when you turn it back on/);
   assert.match(sw(off, 'cold_email_enabled').more, /Replies to emails already sent are still watched[\s\S]*A2Z’s cold emails are not affected/);
+  assert.match(sw(off, 'call_alert').more, /No call is lost: when you turn it back on, the calls that came meanwhile reach you as one “earlier calls” note\./);
+  assert.match(sw(off, 'call_alert').more, /The calls themselves, their recordings and the Calls page are not affected\./);
 });
 
 test('Stop everything names every PC job as not stopped (review r2 Codex C1), and lists none of them as stopped', () => {
   const html = stopAllPage({ me: OWNER, on: ['dana_enabled'] });
-  assert.match(html, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts, listing intake and the Sellbird cold emails off one by one on the Team page, under “On your PC”; the others cannot be switched from the dashboard yet\./);
+  assert.match(html, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts, listing intake, the Sellbird cold emails and the call alert off one by one on the Team page, under “On your PC”; the phone line’s AI cannot be switched from the dashboard yet\./);
   for (const job of ['listing intake', 'Sellbird cold emails', 'call alert', 'phone line’s AI']) assert.match(html, new RegExp(job), job);
   assert.doesNotMatch(html.split('Not stopped from here')[0], /Instagram|intake|Sellbird/, 'not in the list of what is turned off');
   for (const key of PC_ROWS_SHOWN) assert.equal(Object.hasOwn(STOP_ALL_LABELS, key), false, key);

@@ -11,10 +11,11 @@ each PC job reads its own file. Installing the mirror changes nothing by itself:
 | `post_tiktok`, `post_linkedin` | `scripts/social/browser-publish.mjs` | same, before the ledger or any browser step |
 | `intake_enabled` (Team page row since 16 Dec 2026) | `services/intake` (`bona-intake`) | no new job starts; queued work is kept; a running publish finishes; what the owner sends is kept and handled on resume (paged back to the pause cursor); one group reply per pause |
 | `cold_email_enabled` (Team page row since 16 Dec 2026) | Sellbird `sb_daily.py` `prepare` and `auto`, Bona home only | no new list and no automatic send; replies are still watched; a list sent by hand through Hermes still goes; also off while Sellbird's own `data/auto-off` exists |
+| `call_alert` (Team page row since 16 Dec 2026) | `~/bona-line` `call_alert.py` (`bona-line-call-alert.timer`, every minute) | no WhatsApp call note to the owner; every call stays pending (none is dropped, its audio stays); Kuma stays up with "paused"; when it is on again, the calls that waited go out as one "earlier calls" note |
 
 A dry run (`--dry-run`) is never stopped by a switch: it posts nothing.
 
-The other keys (`phone_*`, `call_alert`) are mirrored to files too, but no job reads them yet.
+The other keys (`phone_*`) are mirrored to files too, but no job reads them yet.
 
 ## Files
 

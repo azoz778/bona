@@ -4232,7 +4232,7 @@ test('B4 the link token never reaches a log line, even when a link request fails
 
 /* ---------------- Phase 2 step 1: the PC switches on the Team page ---------------- */
 
-const PC_SHOWN = ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled'];
+const PC_SHOWN = ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert'];
 
 test('PC switches: owner-only, one per post, audited by key and value; a key without a row, the number and the report are refused', async () => {
   await withTeamRoutes(async ({ team, audit, owner, postForm, login }) => {
@@ -4254,7 +4254,7 @@ test('PC switches: owner-only, one per post, audited by key and value; a key wit
       assert.equal(team.getSetting(key), '0', key);
     }
     // No row yet (their jobs do not obey a switch in this step), the number, and the mirror's report: never through this form.
-    for (const key of ['phone_ai_enabled', 'phone_voice_eleven', 'call_alert', 'phone_ai_minutes_day', 'pc_switch_report']) {
+    for (const key of ['phone_ai_enabled', 'phone_voice_eleven', 'phone_ai_minutes_day', 'pc_switch_report']) {
       const before = team.getSetting(key);
       const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: key === 'phone_ai_minutes_day' ? '60' : '0' }, { cookie });
       assert.equal(res.headers.get('location'), '/dashboard/team/switches?error=bad_setting', key);
@@ -4296,7 +4296,7 @@ test('PC switches: Stop everything leaves them alone and names them as not stopp
     team.setSetting('dana_enabled', '1', { by: owner.user_id });
     const cookie = await login(OWNER_PHONE);
     const page = await (await get('/dashboard/team/stop-all', { cookie })).text();
-    assert.match(page, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts, listing intake and the Sellbird cold emails off one by one on the Team page, under “On your PC”; the others cannot be switched from the dashboard yet\./);
+    assert.match(page, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts, listing intake, the Sellbird cold emails and the call alert off one by one on the Team page, under “On your PC”; the phone line’s AI cannot be switched from the dashboard yet\./);
     const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
     assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=stopped');
     for (const key of PC_SHOWN) assert.equal(team.getSetting(key), '1', `${key} unchanged`);
