@@ -1124,7 +1124,7 @@ test('PC keys: ten keys, today\'s defaults, the number written one way, none in 
   }
   for (const ok of ['', '1', '60', '999', '1000', '1399', '1400', '1439', '1440']) assert.ok(SETTINGS_ALLOWED.phone_ai_minutes_day.test(ok), ok);
   for (const bad of ['0', '01', '1441', '1500', '9999', '-1', '1.5', '1e3', ' 5', '5 ', '5\n', 'abc', '10000']) assert.ok(!SETTINGS_ALLOWED.phone_ai_minutes_day.test(bad), bad);
-  assert.deepEqual(PC_ROWS_SHOWN, ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled']);
+  assert.deepEqual(PC_ROWS_SHOWN, ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled']);
   for (const k of PC_ROWS_SHOWN) assert.ok(PC_KEYS.includes(k), k);
 });
 

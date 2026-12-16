@@ -134,10 +134,11 @@ export const PC_KEYS = Object.freeze([
 ]);
 /**
  * The keys with a row on the Team page ("On your PC"): only a job that obeys its switch gets one, so a later change adds
- * one key here (call_alert once its job is installed, cold_email_enabled after Sellbird's change, the phone rows in step 2).
- * intake_enabled joined on 16 Dec 2026, once bona-intake ran the new code from its own checkout (PR 166).
+ * one key here (call_alert once its job is installed, the phone rows in step 2).
+ * intake_enabled joined on 16 Dec 2026, once bona-intake ran the new code from its own checkout (PR 166);
+ * cold_email_enabled the same day, once Sellbird's switch check was in its live tools folder.
  */
-export const PC_ROWS_SHOWN = Object.freeze(['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled']);
+export const PC_ROWS_SHOWN = Object.freeze(['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled']);
 /** The most a spend counter holds (COUNT: 15 digits of micro-USD). */
 const MAX_SPEND_MICRO = 999_999_999_999_999;
 /**
