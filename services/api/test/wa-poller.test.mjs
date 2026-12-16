@@ -2589,7 +2589,8 @@ test('(u) an alert that throws is logged and changes nothing about the tick', as
   assert.equal(tally.stored, 1);
   const line = h.logs.find((l) => l.evt === 'poll.alert_failed');
   assert.equal(line.level, 'warn');
-  assert.doesNotMatch(JSON.stringify(line), /966|boom/);
+  // The subscriber digits, not a bare 966: the line carries the random lead id (8 hex), which can hold "966" by chance.
+  assert.doesNotMatch(JSON.stringify(line), /500000000|boom/);
   h.cleanup();
 });
 
@@ -2651,7 +2652,8 @@ test('(u) a check hook that throws is a warn line and changes nothing', async ()
   assert.equal(h.leads()[0].inbox_state, 'unsure');
   const line = h.logs.find((l) => l.evt === 'poll.alert_failed');
   assert.equal(line.level, 'warn');
-  assert.doesNotMatch(JSON.stringify(line), /966|boom/);
+  // The subscriber digits, not a bare 966: the line carries the random lead id (8 hex), which can hold "966" by chance.
+  assert.doesNotMatch(JSON.stringify(line), /500000009|boom/);
   h.cleanup();
 });
 
