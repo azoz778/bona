@@ -1,0 +1,9 @@
+[Unit]
+Description=Bona switch mirror every 60 s
+[Timer]
+OnBootSec=30s
+OnUnitActiveSec=60s
+AccuracySec=5s
+Unit=bona-switch-mirror.service
+[Install]
+WantedBy=timers.target

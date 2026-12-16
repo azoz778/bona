@@ -1528,3 +1528,39 @@ test('2026-11-16: the toast\'s post is not passed over for another list post tha
   const t = fakeSession({ ev: (e, cur) => (e.includes('flatMap') && !cur.includes('/feed/update/') ? [{ key: P, text: LI_1115_LIST }, { key: Q, text: LI_1115_LIST }] : null) });
   assert.equal(await linkedinConfirm(t, '145349037', [], { ...LI_1115_SUB, timeoutMs: 30, every: 0, settleMs: 0 }), `https://www.linkedin.com/feed/update/urn:li:${Q}/`);
 });
+
+// ------------------------------------------------------------------ dashboard switch (Bona controls Phase 2, S3)
+test('run: a channel whose switch is off exits "paused by switch" before the ledger, the catalogue and any browser step', async () => {
+  for (const [channel, key, at] of [['tiktok', 'post_tiktok', NOW], ['linkedin', 'post_linkedin', new Date('2026-10-21T06:30:00Z')]]) {
+    const sb = sandbox(), { d, calls } = deps();
+    fs.mkdirSync(path.join(sb.data, 'switches'), { recursive: true });
+    fs.writeFileSync(path.join(sb.data, 'switches', key), '0\n');
+    let asked = 0;
+    d.catalogue = async () => { asked++; throw new Error('must not be asked'); };
+    const lines = [];
+    const r = await run(channel, { env: sb.env, root: sb.root, now: at, clock: () => at, log: l => lines.push(l) }, d);
+    assert.equal(r.status, 'paused');
+    assert.equal(asked, 0);
+    assert.deepEqual(calls, []);
+    assert.equal(fs.existsSync(path.join(sb.data, channel, 'published.jsonl')), false, 'no ledger line is written');
+    assert.ok(lines.some(l => /paused by switch/.test(l)));
+  }
+});
+test('run: the other channel keeps posting while one is paused; a missing or "1" file is on', async () => {
+  const sb = sandbox(), { d } = deps();
+  fs.mkdirSync(path.join(sb.data, 'switches'), { recursive: true });
+  fs.writeFileSync(path.join(sb.data, 'switches', 'post_linkedin'), '0\n');
+  fs.writeFileSync(path.join(sb.data, 'switches', 'post_tiktok'), '1\n');
+  assert.equal((await run('tiktok', { env: sb.env, root: sb.root, now: NOW, clock: () => NOW, log: quiet, kind: 'property' }, d)).status, 'published');
+});
+test('run: a dry run is not stopped by the switch (it posts nothing)', async () => {
+  const sb = sandbox(), { d } = deps();
+  fs.mkdirSync(path.join(sb.data, 'switches'), { recursive: true });
+  fs.writeFileSync(path.join(sb.data, 'switches', 'post_tiktok'), '0\n');
+  assert.equal((await run('tiktok', { dry: true, env: sb.env, root: sb.root, now: NOW, clock: () => NOW, log: quiet, kind: 'property' }, d)).status, 'dry-run-filled');
+});
+test('browserBeat: a paused run is up inside the window, so the monitor stays green', () => {
+  const at = t => new Date(`2026-11-08T${t}:00+03:00`);
+  assert.deepEqual(CLI.browserBeat('tiktok', { result: { status: 'paused' }, now: at('22:45'), end: at('22:46') }), { status: 'up', msg: 'paused by switch' });
+  assert.deepEqual(CLI.browserBeat('linkedin', { result: { status: 'paused' }, now: at('10:30'), end: at('10:30') }), { status: 'up', msg: 'paused by switch' });
+});

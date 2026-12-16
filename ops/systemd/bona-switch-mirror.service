@@ -1,0 +1,35 @@
+; Bona controls Phase 2 (S2): mirror the dashboard switches onto this PC. Fired by
+; bona-switch-mirror.timer every 60 s. One run: GET /v1/switches, write ~/bona-data/switches/<key>
+; (temp + rename), POST /v1/switches/applied. Any error keeps the files as they are.
+; Install notes: docs/switch-mirror.md. Nothing here is a secret: the token and the API address
+; live in ~/.secrets/bona-switches.env (mode 600, not in git).
+[Unit]
+Description=Bona switch mirror (dashboard switches to files on this PC)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/bona-publish
+Environment=NODE_ENV=production
+Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.19.0/bin:/usr/local/bin:/usr/bin:/bin
+; BONA_API_BASE, BONA_SWITCHES_TOKEN, optional BONA_SWITCHES_KUMA_PUSH_URL. No "-" prefix: a missing
+; file must fail the unit loudly (the Kuma monitor then goes down after 3 minutes).
+EnvironmentFile=%h/.secrets/bona-switches.env
+ExecStart=/usr/bin/env node scripts/switch-mirror.mjs
+TimeoutStartSec=45s
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ProtectControlGroups=true
+ProtectKernelTunables=true
+RestrictSUIDSGID=true
+LockPersonality=true
+; It writes only the switches folder (install creates it: ReadWritePaths needs it to exist).
+; The local off-files (~/bona-line/OFF ...) are only looked at, never written.
+ReadWritePaths=%h/bona-data/switches
+MemoryMax=128M
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=bona-switch-mirror

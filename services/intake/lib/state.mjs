@@ -20,6 +20,7 @@ const EMPTY = () => ({
                 //   because the clip usually parks afterwards and only asks about itself much later)
   lastError: null,
   lastPublishedAt: null,
+  pause: null,  // while the dashboard pauses intake: { since: epoch seconds (paged back to on resume), notified: [group jids told once] }
 });
 
 const MAX_SEEN = 2000;
@@ -159,6 +160,11 @@ export function createState(file) {
       if (n) save();
       return n;
     },
+    // ---- the dashboard pause (lib/pause.mjs) ----------------------------
+    /** Open a pause record; a second call keeps the first cursor. */
+    startPause(since) { if (!data.pause) { data.pause = { since, notified: [] }; save(); } },
+    markPauseNotified(jid) { if (data.pause && !data.pause.notified.includes(jid)) { data.pause.notified.push(jid); save(); } },
+    endPause() { if (data.pause) { data.pause = null; save(); } },
     setError(err) { data.lastError = err ? { message: String(err), at: new Date().toISOString() } : null; save(); },
 
     // ---- durable PDF jobs -------------------------------------------------

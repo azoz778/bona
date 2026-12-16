@@ -660,3 +660,11 @@ services/intake/
   test/                 node --test 'services/intake/test/*.test.mjs'
 services/deploy/bona-intake.service
 ```
+
+## Dashboard pause
+
+The Team page switch `intake_enabled` (mirrored to `~/bona-data/switches/intake_enabled`, see `docs/switch-mirror.md`)
+pauses intake. While paused nothing new starts: no poll, no queue drain, no start-up replay. Queued work is kept, a job
+already running finishes. What the owner sends is not marked seen; on resume each group is paged back to the pause cursor
+(`pause.since` in the state file, a few minutes before the pause was noticed) and handled in order. When he sends a file, a clip
+or a command during the pause, the group gets one reply per pause: "Intake is paused on the dashboard".

@@ -26,6 +26,7 @@ import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
 import { ROOT, ksaNow } from './lib/daily-pack.mjs';
 import { dataDir } from './lib/ledger.mjs';
+import { isOn } from '../lib/pc-switch.mjs';
 import { heartbeatFor, pushHeartbeat } from './lib/heartbeat.mjs';
 import { fingerprint, eligibility, policyRules, PAD_FIT } from './lib/property-daily.mjs';
 import { catalogue, photos as downloadReviewedPhotos, MEDIA_FALLBACK_CANDIDATES } from './property-publish.mjs';
@@ -152,6 +153,8 @@ export async function run(channel, opts = {}, deps = null) {
   const shots = shotsOpt ?? path.join(data, channel, 'shots');
   const win = inWindow(channel, now);
   if (!win.ok && !anyTime) { log(`${channel}: ${win.why}; nothing to do`); return { status: 'not-due' }; }
+  // Dashboard switch: off means no post, before the ledger or any browser step. A dry run posts nothing, so it goes on.
+  if (!dry && !renderOnly && !isOn(`post_${channel}`, { env })) { log(`${channel}: paused by switch; nothing posted`); return { status: 'paused' }; }
 
   const operation = async () => {
     const { rows: events, truncated } = readLedgerStrict(ledger);
@@ -277,6 +280,7 @@ export function browserBeat(channel, { result = null, error = null, now = new Da
   const status = result?.status ?? null, uncertain = Boolean(error?.uncertain);
   if (uncertain || status === 'published' || status === 'already-published') return heartbeatFor({ status, error, now, uncertain });
   if (!inWindow(channel, now).ok) return null;
+  if (status === 'paused') return heartbeatFor({ status, now });
   const start = ksaNow(now), fin = ksaNow(end);
   return heartbeatFor({ status, error, now, last: fin.date !== start.date || fin.time >= c.lastRun });
 }

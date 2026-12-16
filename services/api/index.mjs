@@ -84,6 +84,7 @@ import { createBrain, defaultKeyFile, readKey } from './lib/brain.mjs';
 import { createWebCalls } from './lib/webcall.mjs';
 import { createCalls } from './lib/calls.mjs';
 import { createCallUpload } from './lib/calls-upload.mjs';
+import { createSwitches } from './lib/switches.mjs';
 import { createInquiriesRead } from './lib/inquiries-read.mjs';
 import { createMinutes } from './lib/webcall-minutes.mjs';
 import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
@@ -760,6 +761,11 @@ export function createApp(options = {}) {
   const calls = options.calls ?? createCalls({ db, dataDir: cfg.dataDir, now: clock, log, audioEarlyMs: AUDIO_EARLY_MS });
   const callUpload = createCallUpload({
     calls, secret: cfg.callsUploadSecret, limiter: createLimiter({ capacity: 120, perMs: perMin }), now: clock, log,
+  });
+  // The PC mirror's two routes (lib/switches.mjs): off unless BONA_SWITCHES_TOKEN is set (32+ characters).
+  const pcSwitches = createSwitches({
+    team, token: cfg.switchesToken, limiter: createLimiter({ capacity: 60, perMs: perMin }),
+    authLimiter: createLimiter({ capacity: 10, perMs: perMin }), log,
   });
   // The owner's Claude Duet reads new inquiries (owner decision E2, 14 Dec 2026; lib/inquiries-read.mjs): read only,
   // signed like the call upload with its own key, off without BONA_INQUIRY_READ_SECRET, only for the owner's account.
@@ -2002,6 +2008,9 @@ export function createApp(options = {}) {
     }
     const p = url.pathname.replace(/\/+$/, '') || '/';
     const ip = clientIp(req, { trustedProxies: cfg.trustedProxies });
+
+    // The PC mirror's routes, ahead of the preflight: machine routes with no CORS at all, an OPTIONS included.
+    if (pcSwitches.owns(p)) return pcSwitches.handle({ req, res, p, ip });
 
     if (req.method === 'OPTIONS') {
       res.writeHead(204, { ...cors, 'Cache-Control': 'no-store' });

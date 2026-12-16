@@ -52,7 +52,7 @@ import { callsPage, callDetailPage, leadCallsPanel, CALLS_PAGE } from './render-
 import { SHOWS as CALL_SHOWS } from '../calls.mjs';
 import { propertyPath } from '../inventory.mjs';
 import fs from 'node:fs';
-import { TeamError, isExcludedLead, STOP_ALL_KEYS } from '../team.mjs';
+import { TeamError, isExcludedLead, STOP_ALL_KEYS, PC_ROWS_SHOWN } from '../team.mjs';
 import { effectiveStops } from '../spend-limits.mjs';
 import { createOrMergeLead } from '../leads.mjs';
 import { normalisePhone } from '../phone.mjs';
@@ -111,6 +111,11 @@ export const GO_LIVE_SWITCHES = ['own_inbox', 'owner_as_client', 'calendar_booki
  * by its own module when it acts. They ship in the state each feature ran in on 11 Dec. Later phases add the PC jobs'.
  */
 export const CONTROL_SWITCHES = ['web_chat_enabled', 'ad_data_enabled', 'telegram_handoff', 'daily_summary'];
+/**
+ * The PC jobs' switches that have a row (Phase 2 step 1, team.mjs PC_ROWS_SHOWN): owner-only like the rest. The PC mirror
+ * reads them over GET /v1/switches and reports back (lib/switches.mjs); the Team page says what it confirmed.
+ */
+export const PC_SWITCHES = PC_ROWS_SHOWN;
 /** The built-in error classes a hook failure may be named by: their names are never data. */
 const ERROR_CLASSES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError', 'AbortError', 'TimeoutError']);
 /**
@@ -1405,7 +1410,9 @@ export function createDashboardRoutes({
       // Since when the AI service has not answered (the `brain_out` marker): its own banner.
       brainOut: team.brainOutSince(),
       // The go-live switches (DESIGN §5.1), each read fail-closed: only an exact '1' is on.
-      switches: Object.fromEntries(GO_LIVE_SWITCHES.map((k) => [k, team.isOn(k)])),
+      switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES].map((k) => [k, team.isOn(k)])),
+      // What the PC mirror last confirmed for each PC key (lib/switches.mjs): shown under its row, on the Switches tab only.
+      pc: tab === 'switches' ? team.pcStatuses(PC_SWITCHES) : {},
       // The Bona controls (2026-12-11), read fail-closed like the go-live switches.
       controls: Object.fromEntries(CONTROL_SWITCHES.map((k) => [k, team.isOn(k)])),
       // The Telegram hand-off needs its env too (lib/telegram-handoff.mjs); the page says when it is missing.
@@ -1761,7 +1768,7 @@ export function createDashboardRoutes({
    * (`brain_out`, `owner_summary_day`, `mail_from_ok`, …) are not here, so the form can never
    * set one; code and, later, their own audited actions do.
    */
-  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES];
+  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_SWITCHES];
 
   function saveSetting(ctx) {
     const { fields, me } = ctx;

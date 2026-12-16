@@ -76,11 +76,21 @@ export function stopAllPage({ me, on = [], off = [], tests = 0 }) {
     : '';
   const body = `${items}
 ${already}<p class="sub">Not changed: website forms (leads are still saved), Sending, notes to your WhatsApp and the 08:00 summary, the Telegram hand-off, and replies the team sends by hand.</p>
-<p class="sub">The jobs on your PC, such as the phone line’s AI and social posts, are not stopped from here yet.</p>
+<p class="sub">Not stopped from here: all the jobs on your PC. That is the social posts (Instagram, Facebook, TikTok, LinkedIn), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI. Turn the four social posts off one by one on the Team page, under “On your PC”; the others cannot be switched from the dashboard yet.</p>
 <p class="sub">Afterwards, turn things back on one by one on the Team page.</p>
 ${post('/v1/admin/stop-all', 'Yes, stop everything', { confirm: 'stop' })} <a href="/dashboard/team/switches">Cancel</a>`;
   // The bar's title is the page's one title (P1 2026-12-13): no second <h1> in the body.
   return layout({ title: 'Stop everything?', active: '/dashboard/team', me, body });
+}
+
+/** What the PC mirror last confirmed for one key (team.pcStatuses), as the line under its row: the time is the owner's clock. */
+export function pcLine(status) {
+  const known = status && typeof status === 'object' ? status : {};
+  const clock = isInstant(known.at) ? new Date(known.at + TZ_OFFSET_MS).toISOString().slice(11, 16) : null;
+  let line = 'PC not confirmed yet';
+  if (known.state === 'confirmed' && clock) line = `PC confirmed at ${clock}`;
+  else if (known.state === 'waiting') line = 'waiting for the PC';
+  return known.localOff === true ? `${line}; also stopped on the PC (local file)` : line;
 }
 
 /** `dateTime` writes UTC; shifted by Riyadh's fixed +03:00 it reads as the owner's clock. */
@@ -179,6 +189,8 @@ export function opsPanel(ops) {
 ${rows.length ? scrollTable('<th>What</th><th>Count</th>', rows, '') : '<p class="sub">No counts yet.</p>'}`;
 }
 
+/** The Team page's group for the jobs on the owner's PC. */
+const PC_GROUP = 'On your PC';
 /**
  * Every Team-page switch (2026-12-13 spec §1.2), in the Switches tab's order: its group, its name, one short line per
  * state that says what happens now (the row), and the long text per state (under "more"; today's texts, moved without
@@ -305,6 +317,26 @@ export const SWITCH_ROWS = Object.freeze([
       off: 'No morning summary; your other notes still come.',
     },
   },
+  // The jobs on the owner's PC (Phase 2 step 1): the PC mirror reads these over GET /v1/switches (lib/switches.mjs) about
+  // once a minute. A row is here only when its job obeys it (team.mjs PC_ROWS_SHOWN); the line under it says what the PC confirmed.
+  ...[['post_instagram', 'Instagram posts', 'Instagram'], ['post_facebook', 'Facebook posts', 'Facebook']].map(([key, title, name]) => ({
+    group: PC_GROUP, key, title,
+    on: `Scheduled posts go out to ${name}.`,
+    off: `No post goes out to ${name}.`,
+    more: {
+      on: `The daily publisher on your PC posts to ${name} on its schedule. It checks this switch before each post.`,
+      off: `The daily publisher on your PC skips ${name} until you turn this on. It checks this switch before each post, so a change reaches it within about a minute. Posts to the other platforms are not affected.`,
+    },
+  })),
+  ...[['post_tiktok', 'TikTok posts', 'TikTok'], ['post_linkedin', 'LinkedIn posts', 'LinkedIn']].map(([key, title, name]) => ({
+    group: PC_GROUP, key, title,
+    on: `Scheduled posts go out to ${name}.`,
+    off: `No post goes out to ${name}.`,
+    more: {
+      on: `The browser publisher on your PC posts to ${name} on its schedule. It checks this switch before each post.`,
+      off: `The browser publisher on your PC skips ${name} until you turn this on. It checks this switch before each post, so a change reaches it within about a minute. Posts to the other platforms are not affected.`,
+    },
+  })),
   {
     group: 'Email (not built yet)', key: 'email_replies', title: 'Email replies', pending: true,
     on: 'Does nothing yet: email is being built.',
@@ -479,7 +511,7 @@ function tabStrip(tab, checks) {
  * hand-off's env. `who` maps a switch key to team.changedBy's answer (whoLine), and `warnings` lists
  * controlWarnings' lines, drawn in a box at the top of the Switches tab. `ops` is the injected `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
  */
-export function teamPage({ me, tab = 'switches', users = [], never = [], passkeys = {}, sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaSeen = '', danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, fundsOut = null, brainOut = null, switches = {}, controls = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, signin = {}, history = null, ok = null, error = null }) {
+export function teamPage({ me, tab = 'switches', users = [], never = [], passkeys = {}, sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaSeen = '', danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, fundsOut = null, brainOut = null, switches = {}, controls = {}, pc = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, signin = {}, history = null, ok = null, error = null }) {
   const current = typeof tab === 'string' && TAB_KEYS.includes(tab) ? tab : 'switches';
   const checks = Array.isArray(warnings) ? warnings : [];
   // Fails closed like the setting itself: only a real `true` from team.repliesEnabled() is on.
@@ -568,7 +600,11 @@ export function teamPage({ me, tab = 'switches', users = [], never = [], passkey
     const extra = def.key === 'dana_enabled' && !isOn && danaStopped === true
       ? `<div class="sub" style="margin:.2rem 0 .5rem">${post('/v1/admin/settings', 'Back to test chats only', { dana_enabled: '0', dana_seen: typeof danaSeen === 'string' ? danaSeen : '' })}</div>`
       : '';
-    return { def, html: switchRow(def, { isOn, line, more, who: whoOf(def.key), extra }) };
+    // The jobs on the PC: what the mirror last confirmed (team.pcStatuses; routes.mjs passes it as `pc`), under the row.
+    const pcExtra = def.group === PC_GROUP && !extra
+      ? `<div class="sub pcl" style="margin:.1rem 0 .5rem;margin-inline-start:64px;font-size:12.5px">${esc(pcLine(pc && typeof pc === 'object' ? pc[def.key] : null))}</div>`
+      : extra;
+    return { def, html: switchRow(def, { isOn, line, more, who: whoOf(def.key), extra: pcExtra }) };
   });
   const groups = [];
   for (const { def, html } of rows) {
@@ -576,7 +612,8 @@ export function teamPage({ me, tab = 'switches', users = [], never = [], passkey
     if (last && last.name === def.group) last.rows.push(html);
     else groups.push({ name: def.group, rows: [html] });
   }
-  const switchList = groups.map((g) => `<h2 class="swg">${esc(g.name)}</h2>\n${g.rows.join('\n')}`).join('\n');
+  const GROUP_NOTES = { [PC_GROUP]: 'These reach jobs on your PC through a link the PC checks about once a minute. A job is also off while its own local stop file is there; the dashboard cannot remove that file.' };
+  const switchList = groups.map((g) => `<h2 class="swg">${esc(g.name)}</h2>\n${Object.hasOwn(GROUP_NOTES, g.name) ? `<p class="sub">${esc(GROUP_NOTES[g.name])}</p>\n` : ''}${g.rows.join('\n')}`).join('\n');
 
   const top = `${fundsBanner(fundsOut, { brainOut, nameless: true })}${flash}
 <p style="margin:10px 0 14px"><a href="/dashboard/team/stop-all" style="display:inline-block;padding:.55rem 1rem;border-radius:8px;background:#b42318;color:#fff;font-weight:600;text-decoration:none">Stop everything</a> <span class="sub">Turns the automatic switches off at once; the next page lists them first.</span></p>

@@ -13,6 +13,7 @@ export const continueToPack = result => result?.status === 'skipped-no-eligible-
  * What Uptime Kuma should hear about this run: { status: 'up'|'down', msg } or null (say nothing).
  * Up on any confirmed publication. Down only from 22:30 to 22:59 Riyadh (the last two
  * Instagram/Facebook timer runs) when the day still has no post, so earlier retries stay quiet.
+ * A run paused by its dashboard switch (`paused`) is up too.
  * Callers that know better pass `last` (true: this was the day's last run → down; false → quiet)
  * instead of the clock window, and `uncertain` (a post that may have gone out and blocks the channel
  * until a human settles it) is down at any time: no later retry can clear it. Dry runs never report.
@@ -20,6 +21,8 @@ export const continueToPack = result => result?.status === 'skipped-no-eligible-
 export function heartbeatFor({ status = null, error = null, now = new Date(), dry = false, uncertain = false, last = null } = {}) {
   if (dry) return null;
   if (PUBLISHED.has(status)) return { status: 'up', msg: status };
+  // Paused from the dashboard on purpose: the monitor stays green, at any time of day.
+  if (status === 'paused') return { status: 'up', msg: 'paused by switch' };
   const why = error ? (error.message ?? String(error)) : (status ?? 'no publication');
   const down = { status: 'down', msg: String(why).replace(/EAA[A-Za-z0-9]+/g, '[redacted]').slice(0, 200) };
   if (uncertain) return down;

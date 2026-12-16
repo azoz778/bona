@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import crypto from 'node:crypto';
 import { openDb, SCHEMA_VERSION } from '../lib/db.mjs';
-import { createTeam, SETTINGS_DEFAULTS, SETTINGS_ALLOWED, SWITCH_KEYS, STOP_ALL_KEYS, TeamError, isTeamLid, learnTeamLid, isExcludedLead } from '../lib/team.mjs';
+import { createTeam, SETTINGS_DEFAULTS, SETTINGS_ALLOWED, SWITCH_KEYS, STOP_ALL_KEYS, PC_KEYS, PC_ROWS_SHOWN, TeamError, isTeamLid, learnTeamLid, isExcludedLead } from '../lib/team.mjs';
 import { createAudit, AUDIT_ACTIONS } from '../lib/audit.mjs';
 import { jidsOf } from '../lib/wa-poller.mjs';
 import { createPasskeys } from '../lib/dashboard/passkeys.mjs';
@@ -1105,4 +1105,114 @@ test('ensureOwner reactivating an inactive owner row drops his passkeys; an acti
   team.ensureOwner({ phone: '966500000071' });
   assert.equal(team.getUser(owner.user_id).active, 1);
   assert.equal(pk.count(owner.user_id), 0, 'reactivated by ensureOwner: no passkey left');
+});
+
+/* ---------------- Phase 2 step 1: the keys the PC mirror serves (switch API) ---------------- */
+
+const PC_DEFAULTS = {
+  phone_ai_enabled: '1', phone_voice_eleven: '0', post_instagram: '1', post_facebook: '1', post_tiktok: '1', post_linkedin: '1',
+  cold_email_enabled: '1', intake_enabled: '1', call_alert: '1', phone_ai_minutes_day: '',
+};
+
+test('PC keys: ten keys, today\'s defaults, the number written one way, none in Stop everything', () => {
+  assert.deepEqual([...PC_KEYS].sort(), Object.keys(PC_DEFAULTS).sort());
+  for (const [key, dflt] of Object.entries(PC_DEFAULTS)) {
+    assert.equal(SETTINGS_DEFAULTS[key], dflt, `${key} default`);
+    assert.ok(SETTINGS_ALLOWED[key], `${key} has an allow-list entry`);
+    assert.ok(!STOP_ALL_KEYS.includes(key), `${key} is not in Stop everything`);
+    assert.equal(SWITCH_KEYS.includes(key), key !== 'phone_ai_minutes_day', `${key} switch or number`);
+  }
+  for (const ok of ['', '1', '60', '999', '1000', '1399', '1400', '1439', '1440']) assert.ok(SETTINGS_ALLOWED.phone_ai_minutes_day.test(ok), ok);
+  for (const bad of ['0', '01', '1441', '1500', '9999', '-1', '1.5', '1e3', ' 5', '5 ', '5\n', 'abc', '10000']) assert.ok(!SETTINGS_ALLOWED.phone_ai_minutes_day.test(bad), bad);
+  assert.deepEqual(PC_ROWS_SHOWN, ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin']);
+  for (const k of PC_ROWS_SHOWN) assert.ok(PC_KEYS.includes(k), k);
+});
+
+test('PC switches: only an exact 0 or 1 is stored; a damaged row is served as off, never as on', () => {
+  const { s, team } = teamHarness();
+  for (const key of PC_KEYS.filter((k) => k !== 'phone_ai_minutes_day')) {
+    for (const bad of ['', 'yes', 'on', 'true', '2', ' 1', '1 ']) assert.equal(codeOf(() => team.setSetting(key, bad)), 'bad_setting_value', `${key} ${JSON.stringify(bad)}`);
+  }
+  assert.equal(codeOf(() => team.setSetting('phone_ai_minutes_day', '0')), 'bad_setting_value');
+  team.setSetting('post_tiktok', '0');
+  assert.equal(team.pcSwitches().switches.post_tiktok, '0');
+  s.db.prepare("UPDATE settings SET value = 'garbage' WHERE key = 'post_tiktok'").run();
+  assert.equal(team.pcSwitches().switches.post_tiktok, '0', 'damaged row: off');
+  s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('post_facebook', '', 5, NULL)").run();
+  assert.equal(team.pcSwitches().switches.post_facebook, '0', 'an empty row is not on');
+  s.close();
+});
+
+test('pcSwitches serves all ten keys and a revision that moves with any change', () => {
+  const { s, team, tick } = teamHarness();
+  const first = team.pcSwitches();
+  assert.deepEqual(first.switches, PC_DEFAULTS);
+  assert.equal(first.revision, '0', 'nothing stored yet');
+  tick(1000);
+  team.setSetting('post_instagram', '0');
+  const second = team.pcSwitches();
+  assert.match(second.revision, /^\d+$/);
+  assert.notEqual(second.revision, first.revision);
+  assert.equal(second.switches.post_instagram, '0');
+  tick(1000);
+  team.setSetting('phone_ai_minutes_day', '60');
+  const third = team.pcSwitches();
+  assert.notEqual(third.revision, second.revision);
+  assert.equal(third.switches.phone_ai_minutes_day, '60');
+  tick(1000);
+  team.setSetting('sending_enabled', '0');
+  assert.equal(team.pcSwitches().revision, third.revision, 'a key that is not one of the ten does not move it');
+  s.close();
+});
+
+test('the PC report: one fixed row, strict shape, nothing else stored', () => {
+  const { s, team, tick } = teamHarness();
+  assert.equal(team.pcReport(), null);
+  const bad = [
+    null, [], 'x', {}, { revision: 5, applied: {}, local_off: [] }, { revision: 'abc', applied: {}, local_off: [] },
+    { revision: '1', applied: { nope: '1' }, local_off: [] }, { revision: '1', applied: { post_instagram: '2' }, local_off: [] },
+    { revision: '1', applied: { post_instagram: 1 }, local_off: [] }, { revision: '1', applied: { phone_ai_minutes_day: '0' }, local_off: [] },
+    { revision: '1', applied: [], local_off: [] }, { revision: '1', applied: {}, local_off: 'post_instagram' },
+    { revision: '1', applied: {}, local_off: ['nope'] }, { revision: '1', applied: {}, local_off: ['post_instagram', 'post_instagram'] },
+    { revision: '1', applied: {}, local_off: [], extra: 1 }, { revision: '1', applied: {} },
+  ];
+  for (const b of bad) assert.equal(codeOf(() => team.savePcReport(b)), 'bad_report', JSON.stringify(b));
+  assert.equal(team.pcReport(), null, 'a refused report stores nothing');
+  tick(5000);
+  team.savePcReport({ revision: '17', applied: { post_instagram: '1', phone_ai_minutes_day: '' }, local_off: ['phone_ai_enabled'] });
+  assert.deepEqual(team.pcReport(), { at: NOW + 5000, revision: '17', applied: { post_instagram: '1', phone_ai_minutes_day: '' }, local_off: ['phone_ai_enabled'] });
+  assert.equal(s.db.prepare("SELECT COUNT(*) AS n FROM settings WHERE key LIKE 'pc_%'").get().n, 1);
+  assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM users').get().n, 0, 'no person row');
+  tick(5000);
+  team.savePcReport({ revision: '18', applied: {}, local_off: [] });
+  assert.equal(team.pcReport().revision, '18', 'the next report replaces it');
+  s.db.prepare("UPDATE settings SET value = '{not json' WHERE key = 'pc_switch_report'").run();
+  assert.equal(team.pcReport(), null, 'a damaged row reads as no report');
+  s.close();
+});
+
+test('pcStatuses: confirmed only when the report holds the current value and is newer than its last change', () => {
+  const { s, team, tick } = teamHarness();
+  const keys = ['post_instagram', 'post_facebook', 'intake_enabled'];
+  const none = team.pcStatuses(keys);
+  for (const k of keys) assert.deepEqual(none[k], { state: 'none', at: null, localOff: false }, k);
+  tick(1000);
+  team.setSetting('post_facebook', '0');
+  tick(1000);
+  team.savePcReport({ revision: '1', applied: { post_instagram: '1', post_facebook: '1', intake_enabled: '1' }, local_off: ['intake_enabled'] });
+  const st = team.pcStatuses(keys);
+  assert.deepEqual(st.post_instagram, { state: 'confirmed', at: NOW + 2000, localOff: false }, 'never changed: the report counts');
+  assert.deepEqual(st.post_facebook, { state: 'waiting', at: null, localOff: false }, 'the PC wrote the old value');
+  assert.deepEqual(st.intake_enabled, { state: 'confirmed', at: NOW + 2000, localOff: true });
+  tick(1000);
+  team.setSetting('post_instagram', '0');
+  assert.equal(team.pcStatuses(keys).post_instagram.state, 'waiting', 'changed after the report');
+  tick(1000);
+  team.savePcReport({ revision: '2', applied: { post_instagram: '0', post_facebook: '0' }, local_off: [] });
+  const after = team.pcStatuses(keys);
+  assert.equal(after.post_instagram.state, 'confirmed');
+  assert.equal(after.post_facebook.state, 'confirmed');
+  assert.equal(after.intake_enabled.state, 'waiting', 'a key the report does not carry is not confirmed');
+  assert.equal(after.intake_enabled.localOff, false);
+  s.close();
 });

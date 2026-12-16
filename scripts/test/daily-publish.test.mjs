@@ -23,3 +23,28 @@ test("BONA_DATA starting with ~ is the home directory for alerts, heartbeat and 
   assert.deepEqual(fs.readdirSync(cwd),[]);
  }finally{fs.rmSync(home,{recursive:true,force:true});fs.rmSync(cwd,{recursive:true,force:true})}
 });
+test("a channel whose dashboard switch is off exits 0 with 'paused by switch' before any post, alert or network call",()=>{
+ const scratchDir=path.join(path.resolve(import.meta.dirname,"..",".."),".scratch");fs.mkdirSync(scratchDir,{recursive:true});const base=fs.mkdtempSync(path.join(scratchDir,"daily-pause-"));
+ try{
+  for(const channel of ["instagram","facebook"]){
+   const data=path.join(base,channel);fs.mkdirSync(path.join(data,"switches"),{recursive:true});
+   fs.writeFileSync(path.join(data,"switches","post_"+channel),"0\n");
+   // No META_ACCESS_TOKEN and no systemctl access needed: the run must stop before either is looked at.
+   const r=spawnSync(process.execPath,[path.join(ROOT,"scripts/social/daily-publish.mjs"),channel],{cwd:base,encoding:"utf8",env:{PATH:process.env.PATH,HOME:base,BONA_DATA:data}});
+   assert.equal(r.status,0,r.stderr);
+   assert.match(r.stdout,/paused by switch/);
+   assert.equal(fs.existsSync(path.join(data,"daily/alerts.jsonl")),false);
+   assert.equal(fs.existsSync(path.join(data,"ig/published.jsonl")),false);
+   assert.equal(fs.existsSync(path.join(data,"fb/published.jsonl")),false);
+  }
+ }finally{fs.rmSync(base,{recursive:true,force:true})}
+});
+test("the other channel's switch does not pause this one (a dry run still reaches its slot check)",()=>{
+ const scratchDir=path.join(path.resolve(import.meta.dirname,"..",".."),".scratch");fs.mkdirSync(scratchDir,{recursive:true});const base=fs.mkdtempSync(path.join(scratchDir,"daily-pause-"));
+ try{
+  fs.mkdirSync(path.join(base,"data/switches"),{recursive:true});
+  fs.writeFileSync(path.join(base,"data/switches/post_facebook"),"0\n");
+  const r=spawnSync(process.execPath,[path.join(ROOT,"scripts/social/daily-publish.mjs"),"instagram","--dry-run"],{cwd:base,encoding:"utf8",env:{PATH:process.env.PATH,HOME:base,BONA_DATA:path.join(base,"data"),BONA_DAILY_TEST_NOW:"2026-10-06T07:00:00Z"}});
+  assert.equal(r.status,0,r.stderr);assert.doesNotMatch(r.stdout,/paused by switch/);
+ }finally{fs.rmSync(base,{recursive:true,force:true})}
+});

@@ -4226,3 +4226,77 @@ test('B4 the link token never reaches a log line, even when a link request fails
     assert.ok(logs.some((l) => l.evt === 'dash.origin_rejected' && l.path === '/dashboard/login/link/:token'));
   });
 });
+
+/* ---------------- Phase 2 step 1: the PC switches on the Team page ---------------- */
+
+const PC_SHOWN = ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin'];
+
+test('PC switches: owner-only, one per post, audited by key and value; a key without a row, the number and the report are refused', async () => {
+  await withTeamRoutes(async ({ team, audit, owner, postForm, login }) => {
+    const staff = await login('0500000001');
+    for (const key of PC_SHOWN) {
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: '0' }, { cookie: staff });
+      assert.equal(res.status, 403, key);
+      assert.equal(team.getSetting(key), '1', key);
+    }
+    const cookie = await login(OWNER_PHONE);
+    for (const key of PC_SHOWN) {
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: '0' }, { cookie });
+      assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting', key);
+      assert.equal(team.getSetting(key), '0', key);
+      const row = audit.recent(1)[0];
+      assert.deepEqual([row.user_id, row.action, row.target, row.meta], [owner.user_id, 'setting', key, { value: '0' }], key);
+      const bad = await postForm('/v1/admin/settings', { _dash: '1', [key]: 'off' }, { cookie });
+      assert.equal(bad.headers.get('location'), '/dashboard/team/switches?error=bad_setting_value', key);
+      assert.equal(team.getSetting(key), '0', key);
+    }
+    // No row yet (their jobs do not obey a switch in this step), the number, and the mirror's report: never through this form.
+    for (const key of ['intake_enabled', 'phone_ai_enabled', 'phone_voice_eleven', 'cold_email_enabled', 'call_alert', 'phone_ai_minutes_day', 'pc_switch_report']) {
+      const before = team.getSetting(key);
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: key === 'phone_ai_minutes_day' ? '60' : '0' }, { cookie });
+      assert.equal(res.headers.get('location'), '/dashboard/team/switches?error=bad_setting', key);
+      assert.equal(team.getSetting(key), before, key);
+    }
+    assert.equal(team.pcReport(), null);
+  });
+});
+
+test('PC switches: the Team page draws each row with what the PC confirmed, and the owner\'s change waits until the PC reports', async () => {
+  await withTeamRoutes(async ({ team, owner, postForm, login, get }) => {
+    const cookie = await login(OWNER_PHONE);
+    const lineOf = (html, key) => new RegExp(`id="sw-${key}">[\\s\\S]*?<div class="sub pcl"[^>]*>([^<]*)</div>`).exec(html)?.[1];
+    let html = await (await get('/dashboard/team/switches', { cookie })).text();
+    for (const key of PC_SHOWN) assert.equal(lineOf(html, key), 'PC not confirmed yet', key);
+    assert.match(html, /<h2 class="swg">On your PC<\/h2>/);
+    assert.doesNotMatch(await (await get('/dashboard/team/people', { cookie })).text(), /On your PC/, 'the Switches tab only');
+    // The PC reports the current values, then the owner turns Instagram off.
+    team.savePcReport({ revision: team.pcSwitches().revision, applied: Object.fromEntries(PC_SHOWN.map((k) => [k, '1'])), local_off: ['post_linkedin'] });
+    html = await (await get('/dashboard/team/switches', { cookie })).text();
+    assert.match(lineOf(html, 'post_instagram'), /^PC confirmed at \d\d:\d\d$/);
+    assert.match(lineOf(html, 'post_linkedin'), /^PC confirmed at \d\d:\d\d; also stopped on the PC \(local file\)$/);
+    await new Promise((r) => setTimeout(r, 5));
+    await postForm('/v1/admin/settings', { _dash: '1', post_instagram: '0' }, { cookie });
+    html = await (await get('/dashboard/team/switches', { cookie })).text();
+    assert.equal(lineOf(html, 'post_instagram'), 'waiting for the PC');
+    assert.match(lineOf(html, 'post_facebook'), /^PC confirmed at/);
+    assert.match(html, new RegExp(`id="sw-post_instagram">[\\s\\S]*?aria-checked="false"`));
+    await new Promise((r) => setTimeout(r, 5));
+    team.savePcReport({ revision: team.pcSwitches().revision, applied: { ...Object.fromEntries(PC_SHOWN.map((k) => [k, '1'])), post_instagram: '0' }, local_off: [] });
+    html = await (await get('/dashboard/team/switches', { cookie })).text();
+    assert.match(lineOf(html, 'post_instagram'), /^PC confirmed at/);
+    assert.equal(owner.role, 'owner');
+  });
+});
+
+test('PC switches: Stop everything leaves them alone and names them as not stopped from here yet', async () => {
+  await withTeamRoutes(async ({ team, audit, owner, postForm, login, get }) => {
+    team.setSetting('dana_enabled', '1', { by: owner.user_id });
+    const cookie = await login(OWNER_PHONE);
+    const page = await (await get('/dashboard/team/stop-all', { cookie })).text();
+    assert.match(page, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts off one by one on the Team page, under “On your PC”; the others cannot be switched from the dashboard yet\./);
+    const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
+    assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=stopped');
+    for (const key of PC_SHOWN) assert.equal(team.getSetting(key), '1', `${key} unchanged`);
+    assert.ok(!audit.recent(1)[0].meta.off.some((k) => PC_SHOWN.includes(k)));
+  });
+});

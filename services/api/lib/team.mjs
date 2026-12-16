@@ -51,6 +51,13 @@ export const SETTINGS_DEFAULTS = {
   owner_summary_day: '', mail_cursor: '', mail_since: '', mail_from_ok: '', dana_month_alerted: '',
   brain_out: '', brain_usd_day: '', brain_usd_month: '', brain_month_alerted: '', owner_command_ts: '', greeting_seen: '',
   brain_day_stop_usd: '', brain_month_stop_usd: '',
+  // The PC jobs' switches (2026-12-15 Phase 2): the PC mirror reads them over GET /v1/switches (lib/switches.mjs). Each
+  // ships as the job ran before, so a deploy changes nothing: the phone AI answers, posts go out, intake runs, call
+  // notes come, cold email goes; the recorded-message voice (ElevenLabs) stays off. The minutes number: '' = no limit.
+  phone_ai_enabled: '1', phone_voice_eleven: '0', post_instagram: '1', post_facebook: '1', post_tiktok: '1', post_linkedin: '1',
+  cold_email_enabled: '1', intake_enabled: '1', call_alert: '1', phone_ai_minutes_day: '',
+  // The mirror's last report (savePcReport): one fixed row, never a person. Not a switch, and the Team page's form cannot post it.
+  pc_switch_report: '',
 };
 /**
  * A stored instant: `''` (none) or a whole ms timestamp. The Retell funds watch
@@ -102,6 +109,12 @@ export const SETTINGS_ALLOWED = {
   // which also refuses a value above the ceiling.
   brain_day_stop_usd: /^(?:|0|[1-9]\d{0,5})$/,
   brain_month_stop_usd: /^(?:|0|[1-9]\d{0,5})$/,
+  phone_ai_enabled: SWITCH, phone_voice_eleven: SWITCH, post_instagram: SWITCH, post_facebook: SWITCH, post_tiktok: SWITCH,
+  post_linkedin: SWITCH, cold_email_enabled: SWITCH, intake_enabled: SWITCH, call_alert: SWITCH,
+  // Whole minutes a day, 1 to 1440, written the one way; '' = no limit.
+  phone_ai_minutes_day: /^(?:|[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)$/,
+  // What the mirror reported (JSON, see savePcReport): the shape only; the writer and the reader check each entry.
+  pc_switch_report: /^(?:|\{"revision":"\d{1,20}","applied":\{[^{}]{0,1500}\},"local_off":\[[^\[\]]{0,600}\]\})$/,
 };
 /** The owner's on/off switches: each one is '0' or '1' and nothing else, and fails closed. */
 export const SWITCH_KEYS = Object.keys(SETTINGS_ALLOWED).filter((k) => SETTINGS_ALLOWED[k] === SWITCH);
@@ -111,6 +124,19 @@ export const SWITCH_KEYS = Object.keys(SETTINGS_ALLOWED).filter((k) => SETTINGS_
  * leads are still saved, the owner is still told, the team can still answer by hand). Phases 2-3 add their keys.
  */
 export const STOP_ALL_KEYS = Object.freeze(['dana_enabled', 'reach_enabled', 'calendar_booking', 'web_chat_enabled', 'ad_data_enabled', 'email_replies']);
+/**
+ * The ten keys the PC mirror serves (GET /v1/switches): nine switches and the phone minutes number. None is in
+ * STOP_ALL_KEYS: a key joins it only after its job is verified to obey it live (Phase 2 plan, rules under §2).
+ */
+export const PC_KEYS = Object.freeze([
+  'phone_ai_enabled', 'phone_voice_eleven', 'post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin',
+  'cold_email_enabled', 'intake_enabled', 'call_alert', 'phone_ai_minutes_day',
+]);
+/**
+ * The keys with a row on the Team page ("On your PC"): only a job that obeys its switch gets one, so a later change adds
+ * one key here (intake_enabled once bona-intake runs the new code and is restarted, call_alert once its job is installed, cold_email_enabled after Sellbird's change, the phone rows in step 2).
+ */
+export const PC_ROWS_SHOWN = Object.freeze(['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin']);
 /** The most a spend counter holds (COUNT: 15 digits of micro-USD). */
 const MAX_SPEND_MICRO = 999_999_999_999_999;
 /**
@@ -565,7 +591,76 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
     return typeof v === 'string' && /^\d{1,16}$/.test(v) && Number.isSafeInteger(n) && n > 0 && n <= MAX_INSTANT_MS ? n : null;
   }
 
+  /**
+   * The ten PC keys for the mirror: each value as stored, else its default; a switch that is damaged reads '0' (the PC
+   * reads anything but '1' as off), the number '' (its default). `revision` is the newest `updated` of the stored
+   * rows, as digits ('0' while none is stored), so it moves whenever one of the ten is written.
+   */
+  function pcSwitches() {
+    const rows = prep(`SELECT key, value, updated FROM settings WHERE key IN (${PC_KEYS.map(() => '?').join(',')})`).all(...PC_KEYS);
+    const stored = new Map(rows.map((r) => [r.key, r]));
+    let newest = 0;
+    const switches = {};
+    for (const key of PC_KEYS) {
+      const row = stored.get(key);
+      const at = Number(row?.updated);
+      if (Number.isSafeInteger(at) && at > newest) newest = at;
+      const allowed = SETTINGS_ALLOWED[key];
+      const value = row ? String(row.value ?? '') : SETTINGS_DEFAULTS[key];
+      switches[key] = allowed.test ? (allowed.test(value) ? value : SETTINGS_DEFAULTS[key]) : (allowed.includes(value) ? value : '0');
+    }
+    return { revision: String(newest), switches };
+  }
+  /**
+   * Keeps the mirror's report in the ONE row `pc_switch_report` (never a person, never audited as one). Strict: exactly
+   * { revision, applied, local_off }, a digits revision, `applied` a plain object of known PC keys with values their
+   * allow-list takes, `local_off` a list of known PC keys without repeats. Anything else: TeamError bad_report, nothing stored.
+   * The row's `updated` is the time received.
+   */
+  function savePcReport(report) {
+    const isObj = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
+    const bad = () => new TeamError('bad_report');
+    if (!isObj(report) || Object.keys(report).sort().join() !== 'applied,local_off,revision') throw bad();
+    const { revision, applied, local_off: localOff } = report;
+    if (typeof revision !== 'string' || !/^\d{1,20}$/.test(revision) || !isObj(applied) || !Array.isArray(localOff)) throw bad();
+    for (const [key, value] of Object.entries(applied)) {
+      const allowed = SETTINGS_ALLOWED[key];
+      if (!PC_KEYS.includes(key) || typeof value !== 'string' || !(allowed.test ? allowed.test(value) : allowed.includes(value))) throw bad();
+    }
+    if (localOff.length > PC_KEYS.length || new Set(localOff).size !== localOff.length || !localOff.every((k) => PC_KEYS.includes(k))) throw bad();
+    setSetting('pc_switch_report', JSON.stringify({ revision, applied, local_off: localOff }), { by: 'pc-mirror' });
+  }
+  /** The last report with the time it was received, or null (none yet, or a row that does not read back as a report). */
+  function pcReport() {
+    try {
+      const row = prep('SELECT value, updated FROM settings WHERE key = ?').get('pc_switch_report');
+      const at = Number(row?.updated);
+      if (!row || !row.value || !Number.isSafeInteger(at) || at <= 0) return null;
+      const v = JSON.parse(row.value);
+      if (!SETTINGS_ALLOWED.pc_switch_report.test(row.value)) return null;
+      return { at, revision: v.revision, applied: v.applied, local_off: v.local_off };
+    } catch { return null; }
+  }
+  /**
+   * What the Team page says per PC key: 'none' (no report yet), 'confirmed' (the report's value equals the current one
+   * and it came after the key's last change; `at` is when), or 'waiting'; `localOff` when the report saw its local stop file.
+   */
+  function pcStatuses(keys) {
+    const report = pcReport();
+    const now_ = pcSwitches().switches;
+    const out = {};
+    for (const key of keys) {
+      if (!report) { out[key] = { state: 'none', at: null, localOff: false }; continue; }
+      const changed = Number(prep('SELECT updated FROM settings WHERE key = ?').get(key)?.updated);
+      const lastChange = Number.isSafeInteger(changed) && changed > 0 ? changed : 0;
+      const ok = Object.hasOwn(report.applied, key) && report.applied[key] === now_[key] && report.at > lastChange;
+      out[key] = { state: ok ? 'confirmed' : 'waiting', at: ok ? report.at : null, localOff: report.local_off.includes(key) };
+    }
+    return out;
+  }
+
   return {
+    pcSwitches, savePcReport, pcReport, pcStatuses,
     ensureOwner, getUser, getUserByPhone, listUsers, addUser, deactivateUser, reactivateUser, setRole, touchLogin,
     addNever, removeNever, listNever, isExcludedPhone, exceptLid,
     getSetting, setSetting, setSettingWith, addBrainSpend, stopAll, sendingEnabled, repliesEnabled, danaEnabled,

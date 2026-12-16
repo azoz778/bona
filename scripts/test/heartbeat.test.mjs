@@ -92,3 +92,7 @@ test('heartbeatFor: `last` and `uncertain` from callers that know better (browse
   assert.equal(heartbeatFor({ status: 'skipped', now: at('22:30') }).status, 'down');
   assert.equal(heartbeatFor({ status: 'skipped', now: at('23:00') }), null);
 });
+test('a run paused by its dashboard switch is up (never down), at any time of day', () => {
+  for (const t of ['20:31', '22:45', '23:30']) assert.deepEqual(heartbeatFor({ status: 'paused', now: at(t) }), { status: 'up', msg: 'paused by switch' });
+  assert.equal(heartbeatFor({ status: 'paused', now: at('22:45'), dry: true }), null);
+});

@@ -10,6 +10,7 @@ import {verifyPack,dueToday,ksaNow,verifyPublic,facebookState,ROOT} from "./lib/
 import {withLock,pageToken,publishEntry,appendLedger,captionFromEntry,filesFor} from "./lib/facebook.mjs";
 import {continueToPack,heartbeatFor,pushHeartbeat} from "./lib/heartbeat.mjs";
 import {dataDir} from "./lib/ledger.mjs";
+import {isOn} from "../lib/pc-switch.mjs";
 const channel=process.argv[2],dry=process.argv.includes("--dry-run");
 if(!["instagram","facebook"].includes(channel))throw new Error("Choose instagram or facebook");
 const data=dataDir(process.env),dir=path.join(data,"daily");
@@ -19,6 +20,8 @@ const beat=(status,error=null)=>pushHeartbeat(channel,heartbeatFor({status,error
 function record(file,obj){const fd=fs.openSync(file,"a",0o600);try{fs.writeSync(fd,JSON.stringify({...obj,at:new Date().toISOString()})+"\n");fs.fsyncSync(fd)}finally{fs.closeSync(fd)}}
 function rows(file){if(!fs.existsSync(file))return [];return fs.readFileSync(file,"utf8").trim().split("\n").filter(Boolean).map(x=>JSON.parse(x))}
 try{
+ // Dashboard switch (a dry run posts nothing, so it is not stopped): off means no post, a green heartbeat.
+ if(!dry&&!isOn("post_"+channel,{env:process.env})){console.log(`Daily ${channel}: paused by switch; nothing posted`);await beat("paused");process.exit(0)}
  if(fs.existsSync(path.join(ROOT,"marketing/daily/property-policy.json"))){
   const {propertyDaily}=await import("./property-publish.mjs");
   const result=await propertyDaily(channel,{dry,now});

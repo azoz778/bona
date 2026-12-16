@@ -12,6 +12,9 @@ export const ANNOUNCE = [
   'Send `help` for the commands.',
 ].join('\n');
 
+/** One reply per pause and group, when the owner sends something while intake is paused on the dashboard. */
+export const INTAKE_PAUSED = '⏸️ Intake is paused on the dashboard. What you send now is kept and handled when it is switched back on.';
+
 export const READING = 'Reading the brochure…';
 export const READING_VIDEO = 'Adding the video…';
 

@@ -30,10 +30,13 @@ import { assertCleanTree, gitCommitPush, gitPull, rebuild, resetTree, waitForLiv
 import { STOP_GRACE_MS, waitForIdle } from './lib/shutdown.mjs';
 import { createState } from './lib/state.mjs';
 import { seedGroups, pollableGroups, scanDue, waitingConfigured, NO_GROUP_RESCAN_MS } from './lib/groups.mjs';
+import { createPauseGate, fetchSince, hasActionable, intakeSwitchOn } from './lib/pause.mjs';
 
 const cfg = loadConfig();
 const state = createState(cfg.statePath);
 const evo = createEvolutionClient({ baseUrl: cfg.evolutionUrl, apiKey: cfg.evolutionKey, instance: cfg.instance });
+// The dashboard switch `intake_enabled` (lib/pause.mjs): off = no new job starts, nothing is lost.
+const gate = createPauseGate({ state, switchOn: () => intakeSwitchOn(cfg) });
 
 let groups = [];          // [{ id, subject }]
 let stopping = false;
@@ -118,8 +121,12 @@ function isPdf(doc) {
   return doc.mimetype === 'application/pdf' || /\.pdf$/i.test(doc.fileName || '') || /\.pdf$/i.test(doc.title || '');
 }
 
-async function pollGroup(group) {
-  const { records } = await evo.findMessages(group.id, { pageSize: 30 });
+async function pollGroup(group, { since = null } = {}) {
+  // After a pause: page back to the pause cursor, so a brochure sent while paused is not lost
+  // even when more than one page of messages came in meanwhile.
+  const records = since === null
+    ? (await evo.findMessages(group.id, { pageSize: 30 })).records
+    : await fetchSince(evo, group.id, since);
   // Oldest first, so a brochure's job exists before the clip sent seconds after it is
   // handled. A record with no usable timestamp keeps the API's own order, reversed —
   // Evolution is newest-first — instead of the old `Number(x || 0)` comparator, which
@@ -273,6 +280,21 @@ function requeueWaitingVideos() {
   }
 }
 
+/**
+ * While paused: do not touch anything the owner sent (it is not marked seen, so the catch-up on
+ * resume finds it). Only tell each group, once per pause, when he sent something that waits.
+ */
+async function peekWhilePaused() {
+  for (const g of groups) {
+    if (gate.notified(g.id)) continue;
+    const { records } = await evo.findMessages(g.id, { pageSize: 30 });
+    if (!hasActionable(records, { ownerJid: cfg.ownerJid, hasSeen: state.hasSeen })) continue;
+    try { await sendReply(g.id, msg.INTAKE_PAUSED); } catch (err) { log.error('wa.reply_failed', { to: g.id, error: err.message }); continue; }
+    gate.markNotified(g.id);
+    log.info('intake.pause_notified', { jid: g.id });
+  }
+}
+
 // ---------------------------------------------------------------- queue
 function enqueue(job) {
   queue.push(job);
@@ -288,6 +310,7 @@ async function drain() {
   working = true;
   try {
     while (queue.length && !stopping) {
+      if (gate.paused()) break; // paused on the dashboard: queued work stays, a running job already finished
       const job = queue.shift();
       const jobId = job.record?.key?.id;
       currentJobId = jobId;
@@ -921,11 +944,20 @@ async function main() {
         }
         lastScan = Date.now();
       }
-      for (const g of groups) await pollGroup(g);
-      requeueWaitingVideos();
-      replayPendingJobs(state.pendingJobs({
-        retriesOnly: true, activeIds: [currentJobId, ...queue.map((q) => q.record?.key?.id)],
-      }));
+      if (gate.paused()) {
+        if (gate.since() === null) log.info('intake.paused', { queued: queue.length, working });
+        gate.enter();
+        await peekWhilePaused();
+      } else {
+        const since = gate.since();
+        for (const g of groups) await pollGroup(g, { since });
+        if (since !== null && groups.length) { gate.leave(); log.info('intake.resumed', { queued: queue.length }); }
+        requeueWaitingVideos();
+        replayPendingJobs(state.pendingJobs({
+          retriesOnly: true, activeIds: [currentJobId, ...queue.map((q) => q.record?.key?.id)],
+        }));
+        if (queue.length && !working) drain(); // work kept through a pause starts again here
+      }
     } catch (err) {
       log.error('poll.failed', { error: err.message });
       state.setError(err.message);
