@@ -40,3 +40,5 @@ jobs:
       - run: node scripts/og/gen-llms.mjs
       - run: npm run build
       - run: npm run test:dist
+      # The check site.yml runs before it publishes (W009 files, file sizes), so a pull request fails before the merge.
+      - run: node scripts/ci/check-dist.mjs dist

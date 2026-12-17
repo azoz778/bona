@@ -1,0 +1,107 @@
+# The website, built on our own CI (owner, 16 Dec 2026: our own CI builds the site, so no build time on GitHub's
+# machines). Design: DESIGN D3 + D4 of r7/own-ci (16 Dec), changed by DESIGN-v5 (17 Dec, the owner's choice "Copy job").
+# The build is the build job of .github/workflows/deploy.yml, step for step. The result goes to the branch gh-pages of
+# azoz778/bona on OUR Git server as one new commit (scripts/ci/publish-pages-branch.mjs, with the job's own token). The
+# copy job on the main PC (HomeLab-Plan git-server/github-copy, copy.conf line `bona gh-pages`) copies that branch to
+# GitHub with the owner's sign-in, as it copies main; GitHub Pages serves it from there once the owner switches Pages to
+# that branch. This job holds no credential for GitHub and writes nothing there.
+# SHADOW MODE until then: deploy.yml still builds and serves the site; this job builds, pushes gh-pages and proves the
+# push (verify-live.mjs: on our Git server, then on GitHub within 15 minutes), with no IndexNow and no Kuma push. The
+# repo variable BONA_SITE_MODE=apex (set after the switch) makes verify-live poll the real address, and turns IndexNow
+# and the Kuma push on.
+# scripts/test/site-workflow.test.mjs pins this file: a change here needs the same change there.
+name: site
+on:
+  push:
+    branches: [main]          # no paths filter: every change to main builds and publishes
+  schedule:
+    - cron: '0 3 * * *'       # UTC (Forgejo's default) = 06:00 Riyadh: refresh the listings from TK and rebuild
+  workflow_dispatch:
+# Forgejo 15 ignores this block (models/perm/access/repo_permission.go): the job token can write to this repo whatever
+# it says, and the runner puts it into the environment of every step (GITHUB_TOKEN, FORGEJO_TOKEN), as in ci.yml today.
+# Do not rely on it as a limit. It says write because the publish step pushes gh-pages of this repo with that token: a
+# Forgejo that honours the block one day must not turn the publish red. (It cannot push main: main is protected.)
+permissions:
+  contents: write
+jobs:
+  site:
+    runs-on: ci
+    # The build (16 to 20 minutes measured) + the longest verify (20 minutes in apex mode) + 20 minutes to spare, so
+    # verify-live's own timeout ends a slow run (red, Kuma down) before the job limit cancels it (no Kuma step then).
+    timeout-minutes: 60
+    steps:
+      - uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0                 # full history: publish-pages-branch.mjs checks the live build is an ancestor
+          persist-credentials: false
+      - uses: https://github.com/actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci
+      # The unit suites, on the tree as committed (before the TK sync below edits listings.json), as in deploy.yml.
+      - name: Unit tests (site scripts + social publishers)
+        run: npm test
+      - name: Unit tests (WhatsApp intake)
+        run: node --test services/intake/test/*.test.mjs
+      # Fatal on purpose (owner decision 6 Dec 2026, PR #108: "Stop the deploy"): a failed read of TK's list stops the
+      # job here, nothing is built or published, and the live site stays as it was. No || and no continue-on-error.
+      - name: Sync listings from TK (a failed read stops the run)
+        run: node scripts/sync-listings.mjs
+      - run: node scripts/curate/validate.mjs
+      - run: node scripts/og/gen-llms.mjs
+      - run: npm run build
+      - run: npm run test:dist
+      # {"sha":"<commit>","build":"<run id>-<8 random hex>"}: what verify-live compares and publish-pages-branch reads.
+      - name: build.json of this run
+        run: node scripts/ci/write-build-json.mjs dist ${{ forgejo.sha }} ${{ forgejo.run_id }}
+      - name: Check dist (W009 files, file sizes, total size)
+        run: node scripts/ci/check-dist.mjs dist
+      # PUBLISH, the same text on the 6 steps below: a push or a run by hand on refs/heads/main, or the daily schedule.
+      # Forgejo 15 gives a scheduled run the short ref main (handleSchedules stores the default branch's name), Forgejo 16
+      # and later the full ref refs/heads/main; both count for schedule (the short one for schedule only), so the daily
+      # run keeps publishing after a server upgrade. Any other event (a pull request, a future trigger) does not publish.
+      # Forgejo compares these strings without regard to case (a branch Main would pass), so the guard checks the same
+      # four pairs case-sensitively before it asks the server, then proves the commit is the head of main.
+      - name: Guard (this commit is the head of main on our Git server now)
+        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
+        env:                             # explicit, although the runner sets the token in every step anyway
+          FORGEJO_SERVER_URL: ${{ forgejo.server_url }}
+          FORGEJO_REPOSITORY: ${{ forgejo.repository }}
+          FORGEJO_TOKEN: ${{ forgejo.token }}
+          FORGEJO_EVENT_NAME: ${{ forgejo.event_name }}
+          FORGEJO_REF: ${{ forgejo.ref }}
+        run: node scripts/ci/publish-guard.mjs ${{ forgejo.sha }}
+      # The only step that writes the built site: to gh-pages on our Git server, with the job's own token (as a header in
+      # git config from the environment, never on a command line or on disk; scripts/ci/pages-git.mjs). The script checks
+      # that the job runs for azoz778/bona on https://huawei.tail41aaa6.ts.net. No stored secret goes to git.
+      - name: Publish dist to gh-pages on our Git server (the copy job takes it to GitHub)
+        id: publish
+        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
+        env:
+          FORGEJO_SERVER_URL: ${{ forgejo.server_url }}
+          FORGEJO_REPOSITORY: ${{ forgejo.repository }}
+          FORGEJO_TOKEN: ${{ forgejo.token }}
+        run: node scripts/ci/publish-pages-branch.mjs dist ${{ forgejo.event_name }} ${{ forgejo.run_id }}
+      - name: Verify the publish (shadow - gh-pages on our Git server, then on GitHub within 15 minutes; apex - the live build.json within 20)
+        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
+        env:
+          FORGEJO_SERVER_URL: ${{ forgejo.server_url }}
+          FORGEJO_REPOSITORY: ${{ forgejo.repository }}
+          FORGEJO_TOKEN: ${{ forgejo.token }}
+          BONA_SITE_MODE: ${{ vars.BONA_SITE_MODE }}
+          BONA_SITE_PUSHED_COMMIT: ${{ steps.publish.outputs.commit }}
+        run: node scripts/ci/verify-live.mjs dist
+      - name: IndexNow ping (non-fatal, apex mode only)
+        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main')) && vars.BONA_SITE_MODE == 'apex'
+        run: node scripts/indexnow.mjs --dir dist || true
+      - name: Kuma up (apex mode only)
+        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main')) && vars.BONA_SITE_MODE == 'apex'
+        env:
+          BONA_SITE_KUMA_PUSH_URL: ${{ secrets.BONA_SITE_KUMA_PUSH_URL }}
+        run: node scripts/ci/kuma-push.mjs up ${{ forgejo.sha }} ${{ forgejo.run_id }}
+      - name: Kuma down (a failed run, apex mode only)
+        if: failure() && (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main')) && vars.BONA_SITE_MODE == 'apex'
+        env:
+          BONA_SITE_KUMA_PUSH_URL: ${{ secrets.BONA_SITE_KUMA_PUSH_URL }}
+        run: node scripts/ci/kuma-push.mjs down ${{ forgejo.sha }} ${{ forgejo.run_id }}
