@@ -1,0 +1,23 @@
+<!DOCTYPE html><html lang="en" data-astro-cid-xxipohl3><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="robots" content="noindex, follow"><title>Bona</title><link rel="canonical" href="https://bona-real-estate.com/"><meta http-equiv="refresh" content="0; url=/?utm_source=instagram&amp;utm_medium=bio"><link rel="stylesheet" href="/_astro/ig.CavuXgWl.css"></head><body data-astro-cid-xxipohl3><p class="mark" data-astro-cid-xxipohl3>BONA</p><p class="msg" data-astro-cid-xxipohl3>Taking you to bona-real-estate.com…</p><p data-astro-cid-xxipohl3><a href="/?utm_source=instagram&amp;utm_medium=bio" data-fallback data-astro-cid-xxipohl3>Continue &rarr;</a></p><script>
+      (function () {
+        try {
+          var DEST = '/';
+          var DEFAULTS = { utm_source: 'instagram', utm_medium: 'bio' };
+          // Carry through anything the visitor arrived with; only fill what is missing,
+          // so /ig/?utm_campaign=eid keeps its campaign and a real utm_source is never
+          // clobbered by the default.
+          var q = new URLSearchParams(location.search);
+          for (var k in DEFAULTS) {
+            if (Object.prototype.hasOwnProperty.call(DEFAULTS, k) && !q.get(k)) q.set(k, DEFAULTS[k]);
+          }
+          var href = DEST + '?' + q.toString() + location.hash;
+          var a = document.querySelector('a[data-fallback]');
+          if (a) a.setAttribute('href', href);
+          // replace(), not assign(): Back must return to Instagram, not to this page,
+          // which would immediately redirect forward again and trap the visitor.
+          location.replace(href);
+        } catch (e) {
+          /* the <meta refresh> above is still in force, so a failure here is not fatal */
+        }
+      })();
+    </script></body></html>
