@@ -1,6 +1,8 @@
 // scripts/ci/check-dist.mjs: the last check on dist/ before it is published (site.yml) or merged (ci.yml).
 // A file of the withdrawn listing BONA-W009 (by the SHA-256 of its bytes, scripts/ci/w009-denied-sha256.txt), a file
 // GitHub warns about or refuses (50 MiB, 100 MiB), or a site over the GitHub Pages size limit (1 GB) stops the run.
+// So does an entry named .git, .gitattributes or .gitignore at any depth (file or folder), and a dist/CNAME that is not
+// a regular file of exactly the site's domain (GitHub Pages takes the custom domain from it with every publish).
 // The tests use made-up bytes and their own digests; no W009 file and no W009 digest appears here.
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -9,7 +11,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ROOT } from '../ci/validate-baseline.mjs';
-import { DENIED_FILE, DENIED_COUNT, MAX_FILE_BYTES, MAX_TOTAL_BYTES, readDenied, listFiles, checkDist, main } from '../ci/check-dist.mjs';
+import { DENIED_FILE, DENIED_COUNT, MAX_FILE_BYTES, MAX_TOTAL_BYTES, SITE_DOMAIN, readDenied, listFiles, cnameProblem, checkDist, main } from '../ci/check-dist.mjs';
 
 const MiB = 1024 * 1024;
 const hex = (n) => n.toString(16).padStart(64, '0');
@@ -17,9 +19,12 @@ const sha256 = (content) => createHash('sha256').update(content).digest('hex');
 const list = (ids) => `${ids.join('\n')}\n`;
 const twenty = Array.from({ length: 20 }, (_, i) => hex(i + 1));
 
-function site(files) {
+/** The dist/CNAME of a good build. site() writes it unless the test gives its own (cname: null = no CNAME at all). */
+const CNAME = `${SITE_DOMAIN}\n`;
+
+function site(files, { cname = CNAME } = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-check-dist-'));
-  for (const [rel, content] of Object.entries(files)) {
+  for (const [rel, content] of Object.entries(cname === null ? files : { CNAME: cname, ...files })) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
     fs.writeFileSync(path.join(dir, rel), content);
   }
@@ -66,7 +71,7 @@ test('checkDist: a clean site passes; the summary names the file count and the l
   try {
     const r = checkDist(dir, { denied: readDenied(list([...twenty, hex(99)])) });
     assert.deepEqual(r.problems, []);
-    assert.equal(r.files, 5, 'dot files count too');
+    assert.equal(r.files, 6, 'dot files and CNAME count too');
     assert.equal(r.largest.path, 'ar/index.html');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
@@ -125,18 +130,19 @@ test('checkDist: a file of 50 MiB or more is red (GitHub warns at 50 MiB and ref
 
 test('checkDist: a site of the total limit or more is red', () => {
   const dir = site({ 'a.bin': 'x'.repeat(60), 'b.bin': 'y'.repeat(40) });
+  const all = 100 + Buffer.byteLength(CNAME);
   try {
     const denied = readDenied(list([...twenty, hex(99)]));
-    assert.deepEqual(checkDist(dir, { denied, maxTotal: 101 }).problems, []);
-    const r = checkDist(dir, { denied, maxTotal: 100 });
+    assert.deepEqual(checkDist(dir, { denied, maxTotal: all + 1 }).problems, []);
+    const r = checkDist(dir, { denied, maxTotal: all });
     assert.equal(r.problems.length, 1);
-    assert.match(r.problems[0], /100 bytes in all/);
+    assert.match(r.problems[0], new RegExp(`^dist: ${all} bytes in all`));
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('checkDist: an empty dist or a symlink in it is red', () => {
   const denied = readDenied(list([...twenty, hex(99)]));
-  const empty = site({});
+  const empty = site({}, { cname: null });
   const link = site({ 'index.html': 'ok' });
   try {
     assert.match(checkDist(empty, { denied }).problems.join('\n'), /no files/);
@@ -174,6 +180,117 @@ test('checkDist: a .gitattributes or a .gitignore anywhere in dist is red (git a
   }
 });
 
+test('checkDist: a FOLDER named .gitattributes or .gitignore is red too, at the top and nested, and is not walked into', () => {
+  const denied = readDenied(list([...twenty, hex(99)]));
+  for (const name of ['.gitattributes', '.gitignore']) {
+    for (const where of ['', 'nested/']) {
+      const dir = site({ 'index.html': 'ok', [`${where}${name}/asset.txt`]: 'x' });
+      try {
+        const r = checkDist(dir, { denied });
+        assert.equal(r.problems.length, 1, `${where}${name}/: ${r.problems.join('\n')}`);
+        assert.match(r.problems[0], new RegExp(`^"${where.replace(/\//g, '\\/')}\\${name}": .*git stores`));
+        assert.equal(r.files, 2, `${where}${name}/: the files in it are not counted (index.html, CNAME)`);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+  }
+});
+
+test('checkDist: an entry named .git is red at any depth, a folder, a file or a dangling symlink (git add -A would leave it out or store a gitlink)', () => {
+  const denied = readDenied(list([...twenty, hex(99)]));
+  for (const where of ['', 'listings/x/']) {
+    for (const kind of ['folder', 'file', 'symlink']) {
+      const dir = site({ 'index.html': 'ok', [`${where}page.html`]: 'ok' });
+      const dotgit = path.join(dir, where, '.git');
+      try {
+        if (kind === 'folder') {
+          fs.mkdirSync(dotgit);
+          fs.writeFileSync(path.join(dotgit, 'HEAD'), 'ref: refs/heads/main\n');
+        } else if (kind === 'file') fs.writeFileSync(dotgit, 'gitdir: ../elsewhere.git\n');
+        else fs.symlinkSync('nothing-here', dotgit);
+        const r = checkDist(dir, { denied });
+        assert.equal(r.problems.length, 1, `${where}.git ${kind}: ${r.problems.join('\n')}`);
+        assert.match(r.problems[0], new RegExp(`^"${where.replace(/\//g, '\\/')}\\.git": dist holds a \\.git entry`), `${where}.git ${kind}`);
+      } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+    }
+  }
+});
+
+test('the site domain is bona-real-estate.com, and the repo\'s own public/CNAME passes the check (the build copies it to dist)', () => {
+  assert.equal(SITE_DOMAIN, 'bona-real-estate.com');
+  assert.equal(cnameProblem(path.join(ROOT, 'public')), null);
+});
+
+test('checkDist: dist/CNAME of the domain with one line end, \\n or \\r\\n, or with none (as GitHub writes it) passes', () => {
+  const denied = readDenied(list([...twenty, hex(99)]));
+  for (const cname of [`${SITE_DOMAIN}\n`, `${SITE_DOMAIN}\r\n`, SITE_DOMAIN]) {
+    const dir = site({ 'index.html': 'ok' }, { cname });
+    try {
+      assert.deepEqual(checkDist(dir, { denied }).problems, [], JSON.stringify(cname));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('checkDist: no dist/CNAME is red (GitHub Pages would take the site off its domain)', () => {
+  const dir = site({ 'index.html': 'ok' }, { cname: null });
+  try {
+    const r = checkDist(dir, { denied: readDenied(list([...twenty, hex(99)])) });
+    assert.equal(r.problems.length, 1, r.problems.join('\n'));
+    assert.match(r.problems[0], /^"CNAME": missing; dist\/CNAME must be a regular file of the one line "bona-real-estate\.com"/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('checkDist: a dist/CNAME that is a folder or a symlink (even to a right file) is red', () => {
+  const denied = readDenied(list([...twenty, hex(99)]));
+  const folder = site({ 'index.html': 'ok', 'CNAME/index.html': CNAME }, { cname: null });
+  const link = site({ 'index.html': 'ok', 'real-cname': CNAME }, { cname: null });
+  try {
+    fs.symlinkSync('real-cname', path.join(link, 'CNAME'));
+    for (const dir of [folder, link]) {
+      const r = checkDist(dir, { denied });
+      const p = r.problems.filter((x) => x.startsWith('"CNAME": '));
+      assert.equal(p.length, dir === link ? 2 : 1, r.problems.join('\n'));
+      assert.ok(p.some((x) => x.startsWith('"CNAME": not a regular file')), r.problems.join('\n'));
+    }
+  } finally { for (const d of [folder, link]) fs.rmSync(d, { recursive: true, force: true }); }
+});
+
+test('checkDist: a dist/CNAME of any other content is red: another domain, a second line, www., upper case, a space, a BOM', () => {
+  const denied = readDenied(list([...twenty, hex(99)]));
+  const wrong = [
+    'bona.sa\n', `${SITE_DOMAIN}\nwww.${SITE_DOMAIN}\n`, `${SITE_DOMAIN}\n\n`, `${SITE_DOMAIN}\r\n\r\n`, `www.${SITE_DOMAIN}\n`,
+    `${SITE_DOMAIN.toUpperCase()}\n`, ` ${SITE_DOMAIN}\n`, `${SITE_DOMAIN} \n`, `${SITE_DOMAIN}\r`, `﻿${SITE_DOMAIN}\n`, '',
+  ];
+  for (const cname of wrong) {
+    const dir = site({ 'index.html': 'ok' }, { cname });
+    try {
+      const r = checkDist(dir, { denied });
+      assert.equal(r.problems.length, 1, `${JSON.stringify(cname)}: ${r.problems.join('\n')}`);
+      assert.ok(r.problems[0].startsWith(`"CNAME": wrong content (${Buffer.byteLength(cname)} bytes), ${JSON.stringify(cname)}; `), r.problems[0]);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+});
+
+test('cnameProblem: a wrong dist/CNAME shows at most its first 100 characters, JSON-escaped, on one line', () => {
+  const long = `${'é'.repeat(99)}"\n${'x'.repeat(5000)}`;
+  const dir = site({}, { cname: long });
+  try {
+    const p = cnameProblem(dir);
+    assert.ok(!p.includes('\n'), p);
+    assert.ok(p.startsWith(`"CNAME": wrong content (${Buffer.byteLength(long)} bytes), the first 100 characters ${JSON.stringify(`${'é'.repeat(99)}"`)}; `), p);
+    assert.ok(!p.includes('x'.repeat(2)), 'nothing after the 100th character');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('main: a wrong dist/CNAME is exit 1 and names the problem', () => {
+  const dir = site({ 'index.html': 'ok' }, { cname: 'example.com\n' });
+  try {
+    const r = io();
+    assert.equal(main([dir], r.io), 1);
+    assert.match(r.err.join('\n'), /check-dist: "CNAME": wrong content \(12 bytes\), "example\.com\\n"; /);
+    assert.match(r.err.join('\n'), /RED, 1 problem/);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('main: the summary names the largest file JSON-escaped, so a line break in its name cannot add a line to the log', () => {
   const dir = site({ 'index.html': 'ok', 'a\nb.bin': 'x'.repeat(100) });
   try {
@@ -188,7 +305,14 @@ test('main: the summary names the largest file JSON-escaped, so a line break in 
 test('listFiles: every file under the folder, sorted, with forward slashes, dot files and folders included', () => {
   const dir = site({ 'b.txt': '', '.well-known/x.txt': '', 'a/c.txt': '' });
   try {
-    assert.deepEqual(listFiles(dir).map((f) => f.rel), ['.well-known/x.txt', 'a/c.txt', 'b.txt']);
+    assert.deepEqual(listFiles(dir).map((f) => f.rel), ['.well-known/x.txt', 'CNAME', 'a/c.txt', 'b.txt']);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('listFiles: a folder named .git, .gitattributes or .gitignore is one entry, not a plain file, and is not walked into', () => {
+  const dir = site({ 'a/.git/config': '', '.gitignore/x.txt': '', 'b/.gitattributes/c/d.txt': '', 'e.txt': '' });
+  try {
+    assert.deepEqual(listFiles(dir).map((f) => [f.rel, f.plain]), [['.gitignore', false], ['CNAME', true], ['a/.git', false], ['b/.gitattributes', false], ['e.txt', true]]);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -197,7 +321,7 @@ test('main: exit 0 and one summary line on a clean site; exit 1 with every probl
   try {
     const good = io();
     assert.equal(main([dir], good.io), 0, good.err.join('\n'));
-    assert.match(good.out.join('\n'), /check-dist: 1 file\(s\), .*none of the 21 W009 files/);
+    assert.match(good.out.join('\n'), /check-dist: 2 file\(s\), .*none of the 21 W009 files/);
     const badList = path.join(dir, '..', `${path.basename(dir)}-list.txt`);
     fs.writeFileSync(badList, list(twenty));
     const red = io();

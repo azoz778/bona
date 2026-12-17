@@ -26,7 +26,15 @@
      2 dns       apex A ×4 + AAAA ×4 → GitHub Pages (DNS-only), www CNAME azoz778.github.io (DNS-only),
                  <api label> CNAME <tunnel-id>.cfargotunnel.com (proxied); tunnel id from ~/.cloudflared/bona.yml
      3 repo      src/data/site.json (url, futureDomain, concierge.apiBase), public/CNAME, astro.config.mjs site,
-                 public/robots.txt, services/api/lib/cors.mjs DEFAULT_ORIGINS (+ https://<domain>, https://www.<domain>)
+                 public/robots.txt, services/api/lib/cors.mjs DEFAULT_ORIGINS (+ https://<domain>, https://www.<domain>).
+                 A domain move FIRST changes, by hand (this script does not), SITE_DOMAIN in scripts/ci/check-dist.mjs
+                 (the CNAME pin) and its test scripts/test/check-dist.test.mjs (it asserts the old domain and lists
+                 bona.sa as a wrong value), together with these edits, in one pull request that is green and merged
+                 BEFORE step 4 (pages); without them that pull request is red (CI and the site job). So: --only
+                 zone,dns,repo,tunnel (step 5 reads the old api host from site.json before step 3 edits it; then
+                 systemctl --user restart cloudflared-bona and check https://<api host>/health); that pull request
+                 (the tail's "commit + push"); then --skip dns,repo,tunnel (step 1 runs again, read-only: step 6
+                 needs its zone id).
      4 pages     gh api PUT repos/azoz778/bona/pages cname=<domain>; poll https_certificate.state; then https_enforced=true
      5 tunnel    ~/.cloudflared/bona.yml ingress hostname → <api host> (old host kept as a second entry);
                  cloudflared tunnel route dns --overwrite-dns bona <api host>

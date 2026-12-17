@@ -55,7 +55,7 @@ export const STEPS = [
   { id: 'smoke', scope: 'concierge+intake', title: 'Offline smoke: concierge HTTP routes and intake parsers (scripts/ci/smoke-paths.mjs)', cmd: () => ['node', 'scripts/ci/smoke-paths.mjs'], ci: null },
   { id: 'build', scope: 'website', title: 'Astro build (npm run build)', cmd: () => [NPM, 'run', 'build'], build: true, ci: 'npm run build' },
   { id: 'dist-tests', scope: 'website', title: 'Built-site tests (test/*.test.mjs on dist/)', cmd: () => ['node', '--test', ...testFiles('test')], build: true, ci: 'npm run test:dist' },
-  { id: 'check-dist', scope: 'website', title: 'The check before a publish: W009 files, file and site sizes (scripts/ci/check-dist.mjs)', cmd: () => ['node', 'scripts/ci/check-dist.mjs', 'dist'], build: true, ci: 'node scripts/ci/check-dist.mjs dist' },
+  { id: 'check-dist', scope: 'website', title: 'The check before a publish: W009 files, file and site sizes, git names, CNAME (scripts/ci/check-dist.mjs)', cmd: () => ['node', 'scripts/ci/check-dist.mjs', 'dist'], build: true, ci: 'node scripts/ci/check-dist.mjs dist' },
   { id: 'smoke-dist', scope: 'website', title: 'Offline smoke: the built pages (scripts/ci/smoke-paths.mjs --dist)', cmd: () => ['node', 'scripts/ci/smoke-paths.mjs', '--dist'], build: true, ci: null },
 ];
 
