@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { ROOT, ksaNow } from './lib/daily-pack.mjs';
-import { ACCOUNT, SITE, sha256, fingerprint, eligibility, chooseProperty, dayState, entryFor, policyRules, unsettled, pickFrames, recentDuplicate, DEDUPE_DAYS, PAD_FIT } from './lib/property-daily.mjs';
+import { ACCOUNT, SITE, sha256, fingerprint, eligibility, chooseProperty, dayState, entryFor, policyRules, unsettled, pickFrames, recentDuplicate, DEDUPE_DAYS, PAD_FIT, isPostingDay, riyadhDayName } from './lib/property-daily.mjs';
 import { withLock, whoami, pageToken, publishEntry, appendLedger, refusal, captionFromEntry } from './lib/facebook.mjs';
 import { createGraph, checkCaption } from './lib/graph.mjs';
 import { run as publishInstagram, indexLedger, composeCaption, hasLicencePlaceholder, decide, normaliseEntry } from './publish.mjs';
@@ -128,7 +128,8 @@ export async function photos(review,dir,dry,fetchImpl=fetch,{sources=false,retri
   }
   return out;
 }
-async function identity(channel,env,fetchImpl=fetch) {
+/** The account check every Meta run makes first (read-only): the token's Instagram account or Facebook Page must be Bona's own. */
+export async function identity(channel,env,fetchImpl=fetch) {
   if(!env.META_ACCESS_TOKEN)throw new Error('Existing Meta credential unavailable');
   if(channel==='instagram') {
     if(env.IG_BUSINESS_ID!==ACCOUNT.instagram)throw new Error('Instagram account mismatch');
@@ -143,7 +144,7 @@ async function identity(channel,env,fetchImpl=fetch) {
   }
 }
 /** True when both legacy publisher timers are disabled, masked or absent, and not running. A failed systemctl call counts as not disabled. */
-function legacyTimersOff() {
+export function legacyTimersOff() {
   return ['bona-ig-publish.timer','bona-fb-publish.timer'].every(name=>{
     const enabled=String(spawnSync('systemctl',['--user','is-enabled',name],{encoding:'utf8'}).stdout??'').trim();
     const active=String(spawnSync('systemctl',['--user','is-active',name],{encoding:'utf8'}).stdout??'').trim();
@@ -168,6 +169,16 @@ export async function propertyDaily(channel,{dry=false,now=new Date(),root=ROOT,
   // The Instagram ledger exactly as publish.mjs run() resolves it (~ expanded, absolute), so every
   // read here, the not-sent proof included, sees the file run() appends to.
   const igLedger=resolveLedgerPath(path.join(data,'ig/published.jsonl'));
+  // Property days (policy `days`; owner 2026-12-08: Sun, Tue, Thu). An off day stops here, before the lock, the
+  // catalogue or any network call, and writes nothing; the heartbeat reports it up (lib/heartbeat.mjs). It still
+  // READS the journal and the Instagram ledger: an unsettled earlier post keeps failing (alert, 22:30 down) on an
+  // off day too, instead of an `off-day` up that would clear the incident before anyone reconciled it.
+  if(!isPostingDay(rules,now)){
+    const history=rows(journal);
+    if(unsettled(history,channel))throw new Error('Earlier property publication remains uncertain; reconcile it before retrying (not a property day; nothing was posted)');
+    if(channel==='instagram')assertNoPendingInstagram(rows(igLedger));
+    console.log(`Not a property day (Riyadh ${riyadhDayName(now)}); no post`);return {status:'off-day'};
+  }
   const operation=async()=>{
     const history=rows(journal),state=dayState(history,channel,date);
     const legacy=legacyDayState(channel==='instagram'?rows(igLedger):[...rows(path.join(dir,'facebook.jsonl')),...rows(path.join(data,'fb/published.jsonl'))],date);

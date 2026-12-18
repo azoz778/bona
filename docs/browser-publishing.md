@@ -1,14 +1,16 @@
 # Daily TikTok and LinkedIn posts (browser publisher)
 
-One TikTok video a day and one LinkedIn Page post each working day, fully automatic, posted
-through Bona's own Windows Chrome (CDP `:9230`), which is logged in to both accounts. Owner decision
-2026-10-20: same approved Saudi property register as Instagram/Facebook (under the 2026-10-05
-ad-licence waiver), no per-post approval. Since 2026-10-21 a property every day, with
-licence-free education only when no property is eligible.
+One TikTok video and one LinkedIn Page post on each property day (Sunday, Tuesday and Thursday
+since 2026-12-08), fully automatic, posted through Bona's own Windows Chrome (CDP `:9230`), which
+is logged in to both accounts. Owner decision 2026-10-20: same approved Saudi property register as
+Instagram/Facebook (under the 2026-10-05 ad-licence waiver), no per-post approval. Since
+2026-10-21 a property on every posting day, with licence-free education only when no property is
+eligible. Owner decision 2026-12-08: property posts three a week on every channel (the property
+policy's `days`); videos will take Mon, Wed and Sat; Friday rests.
 
 | | TikTok `@bonarealestatesa` | LinkedIn Page "Bona \| بونا" (company 145349037) |
 |---|---|---|
-| When (Riyadh) | daily 21:45, retries 22:15, 22:45 (window 21:30–23:30, after Isha) | Sun–Thu 09:30, retries 10:00, 10:30 (window 09:00–12:00) |
+| When (Riyadh) | Sun, Tue, Thu 21:45, retries 22:15, 22:45 (window 21:30–23:30, after Isha); the timer fires daily | Sun, Tue, Thu 09:30, retries 10:00, 10:30 (window 09:00–12:00); the timer fires Sun–Thu |
 | Media | a 9:16 silent reel rendered for TikTok | its own JPEGs (never the Instagram/Facebook files) |
 | Caption | Arabic-led, one short English line, hashtags incl. `#عقارات_جدة #جدة #بونا` (≤ 2,200) | English-led, Arabic title and advertiser line, ≤ 5 hashtags (≤ 3,000) |
 | Ledger | `~/bona-data/tiktok/published.jsonl` | `~/bona-data/linkedin/published.jsonl` |
@@ -49,10 +51,16 @@ Push monitors "Bona daily post — tiktok" and "Bona daily post — linkedin" (n
 `~/bona-data/daily/heartbeat-<channel>.url` (0600, never logged). Each live run reports
 (`browserBeat()` in `browser-publish.mjs`, same rules as `heartbeatFor()`):
 
-- **up** on a publication or "already published today" (also from an `--any-time` run);
+- **up** on a publication or "already published today" (also from an `--any-time` run), and on
+  every run of a day with nothing due (`off-day`: TikTok Fri; LinkedIn Mon, Wed; `video-manual`: a
+  video day on a channel taken out of the video policy's `autoPublish`) — unless the channel is blocked: while an earlier post is uncertain or the ledger ends
+  in a torn record, an off-day run fails `uncertain` exactly as a property-day run does and
+  reports **down**, so an open incident is not cleared before it is settled. A failure that only
+  a posting attempt can see (a logged-out browser) shows on the next property day;
 - **down at once** while the channel is blocked by an `uncertain` post (no retry can clear it; also
   from an `--any-time` run);
-- **down when the day's last run has no post**: a run that ENDED at or after the last timer time
+- **down when the day's last run has no post** (also a video day with no approved video,
+  `skipped-no-approved-video`): a run that ENDED at or after the last timer time
   (`CHANNELS.<channel>.lastRun`: TikTok 22:45, LinkedIn 10:30 — the timers' last `OnCalendar`, a test
   keeps them equal). A run still going at that time absorbs the timer's start, so it is the last
   one; a missed earlier run caught up late (`Persistent=true`) that ends before it is not;
@@ -69,12 +77,33 @@ both channels sat blocked for 18 days with the alerts only in `<channel>/alerts.
 
 ## What gets posted
 
-`scripts/social/browser-publish.mjs <tiktok|linkedin>` picks one item per channel per day
-(`lib/browser-daily.mjs`):
+`scripts/social/browser-publish.mjs <tiktok|linkedin>` picks one item per channel per property
+day (`lib/browser-daily.mjs`), and on TikTok one approved voiced video per video day:
 
-- **Property every day** (owner, 2026-10-21: "posting properties all the time"; until then property
-  on odd days and education on even days). Education is only the fallback when no property is
-  eligible; if neither has anything, the run records `skipped-nothing-eligible` once and exits 0.
+- **Video days** (Mon, Wed, Sat: `marketing/video/policy.json` `days`; PR-3a,
+  `docs/video-publishing.md`). TikTok is in the video policy's `autoPublish`, so it posts the oldest
+  approved video not yet posted on TikTok. It reads no catalogue and renders nothing: the approved
+  MP4 is uploaded byte for byte (the work copy and the staged copy are hash-checked). The caption is
+  the approved one: the Arabic title line leads, then the Arabic and English blocks, then the tags,
+  at most 2,200 characters. The Arabic title is the binding evidence. The confirmation polls Studio
+  for up to 10 minutes (property: 6). The ledger line has `kind:"video"`, `itemId` and `mp4Sha256`.
+  With no usable approved video the run records `skipped-no-approved-video` once and exits 0. A
+  channel taken out of `autoPublish` returns `video-manual` on a video day, through the same
+  unlocked check as an off day. `--kind video --any-time` posts a video by hand on any day.
+
+- **Property days only** (owner, 2026-12-08). The property policy's `days` (`["sun","tue","thu"]`)
+  holds here too. On any other day that is not a video day a run stops right after the window check and one unlocked
+  read of the ledger, before the lock and the catalogue, logs
+  `<channel>: not a property day (Riyadh Mon); no post` and returns `off-day`; there is no
+  education fallback that day. If that read shows the channel blocked (an `uncertain` post, or a
+  torn last record) the run takes the lock and does exactly what a property-day run does: a torn
+  tail gets its repair marker, and the run fails `uncertain` with the usual alert, so the
+  reconciliation below applies unchanged; it still never reaches the catalogue. LinkedIn also keeps its own
+  Sun–Thu rule, so it posts Sun, Tue and Thu. `--any-time` ignores the day as it ignores the window.
+- **Property on every posting day** (owner, 2026-10-21: "posting properties all the time"; until
+  then property on odd days and education on even days). Education is only the fallback when no
+  property is eligible; if neither has anything, the run records `skipped-nothing-eligible` once
+  and exits 0.
 - **Property:** the live `social-catalogue.json` and `marketing/daily/property-reviews.json`
   through the same `chooseProperty()` / `eligibility()` as the Instagram/Facebook daily posts:
   fingerprinted listing facts, the advertiser fingerprint, approved frames, the review's
@@ -226,7 +255,8 @@ Screenshots of every stage land in `~/bona-data/<channel>/shots/`; failures also
 
 ## Ledger and the `uncertain` block
 
-One JSON line per event, `{channel, date, id: "bona-<channel>-<date>", kind, itemId, listingId?, status, url?, at}`:
+One JSON line per event, `{channel, date, id: "bona-<channel>-<date>", kind, itemId, listingId?, mp4Sha256?, status, url?, at}`
+(`kind` is `property`, `education` or `video`):
 
 | status | meaning | next run |
 |---|---|---|
@@ -235,14 +265,24 @@ One JSON line per event, `{channel, date, id: "bona-<channel>-<date>", kind, ite
 | `uncertain` | Post was clicked but the post was not seen within the confirmation window | **blocks the channel**, every later day too |
 | `confirmed-not-published` | failed before any click reached Post (button disabled/vanished), or a human settled an uncertain one | retries |
 | `skipped-nothing-eligible` | nothing to post today | — |
+| `skipped-no-approved-video` | a video day with no usable approved video (`refused` lists the reasons) | — |
 
 The ledger is read strictly: any line that is not a JSON record stops every run ("line N is not a
 ledger record") until it is fixed by hand — a corrupt audit trail never reads as "nothing
 published". The one exception is a final line with no newline (a crash mid-write): the run
 newline-terminates it, appends `{"status":"uncertain","reason":"truncated final ledger line repaired"}`
-for today and stops; settle that day as below.
+for the day of THAT run (an off day too) and stops; a dry or render-only run reports the torn
+tail and leaves it as it is. The marker's `id`/`date` are the repairing run's, which can differ
+from the attempt that was cut off: settle the marker AND every earlier `intent`/`uncertain` entry
+still open (step 2 records a live post against the original attempt's `id` and `date`; step 3
+settles each remaining id), or the channel stays blocked.
 
-**To unblock `uncertain`** (exit 2, `systemctl --user --failed` shows it):
+**To unblock `uncertain`** (exit 2, `systemctl --user --failed` shows it). Run every step in the
+same shell; `L` is the channel's ledger:
+
+```bash
+L=~/bona-data/tiktok/published.jsonl     # or ~/bona-data/linkedin/published.jsonl
+```
 
 1. Look at the account: TikTok Studio → Posts (`https://www.tiktok.com/tiktokstudio/content`) or
    the LinkedIn Page → Page posts. Check the screenshots in `~/bona-data/<channel>/shots/`. Bona
@@ -254,17 +294,37 @@ for today and stops; settle that day as below.
    visit. A round visits the admin list and then the public page and waits 15 s; rounds repeat
    until the 4-minute confirm timeout, so one run can leave many visits, often to the same post.
    Settle with one only after it
-   shows the Page as author, today's full caption with the listing id, and an id time after the run
-   started (`id >> 22` = epoch ms).
-2. If the post **is live**, append the URL so it is never posted again:
+   shows the Page as author, the full caption of the attempt being settled (its listing id; for a
+   video its Arabic title), and an
+   id time after that attempt's run started (`id >> 22` = epoch ms).
+   Then make the file safe to append to. Never add a bare newline after a torn record: that turns
+   it into a malformed middle line, which stops every run. If the last line has no newline, check
+   whether it is a complete record, by the publisher's own rule: a JSON object with a string
+   `status` (valid JSON alone is not enough: `{"channel":"tiktok"}` or `null` is not a record, and a
+   newline after it would make it a malformed middle line). If it is not (a torn tail), add the same
+   repair marker the publisher writes, which the strict reader accepts after a torn line, and settle
+   the marker's id too (one line per open id, below):
    ```bash
-   echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","kind":"property","itemId":"BONA-001","listingId":"BONA-001","status":"published","url":"https://www.tiktok.com/@bonarealestatesa/video/…","manual":true,"at":"'$(date -u +%FT%TZ)'"}' >> ~/bona-data/tiktok/published.jsonl
+   if [ -n "$(tail -c1 "$L")" ]; then
+     if tail -n1 "$L" | node -e 'const r=JSON.parse(require("fs").readFileSync(0,"utf8")); process.exit(r && typeof r==="object" && typeof r.status==="string" ? 0 : 1)' 2>/dev/null
+     then echo >> "$L"   # a complete record, only its newline is missing
+     else D=$(TZ=Asia/Riyadh date +%F); C=$(basename "$(dirname "$L")")
+          printf '\n{"channel":"%s","date":"%s","id":"bona-%s-%s","status":"uncertain","reason":"truncated final ledger line repaired","manual":true}\n' "$C" "$D" "$C" "$D" >> "$L"
+     fi
+   fi
    ```
-3. If it is **not** live (and no half-posted draft is processing), append:
+2. If the post **is live**, append the URL against the original attempt's `id` and `date`, so it is
+   never posted again (a video: `"kind":"video","itemId":"v-…"` and no `listingId`):
    ```bash
-   echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","status":"confirmed-not-published","evidence":"checked Studio by hand","at":"'$(date -u +%FT%TZ)'"}' >> ~/bona-data/tiktok/published.jsonl
+   echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","kind":"property","itemId":"BONA-001","listingId":"BONA-001","status":"published","url":"https://www.tiktok.com/@bonarealestatesa/video/…","manual":true,"at":"'$(date -u +%FT%TZ)'"}' >> "$L"
    ```
-   The next tick (inside the window) posts again. Use the same `id` and `date` as the blocking line.
+3. For every other open id (the attempt if it is **not** live, and no half-posted draft is
+   processing; any repair marker), append:
+   ```bash
+   echo '{"channel":"tiktok","date":"2026-10-21","id":"bona-tiktok-2026-10-21","status":"confirmed-not-published","evidence":"checked Studio by hand","at":"'$(date -u +%FT%TZ)'"}' >> "$L"
+   ```
+   Use the same `id` and `date` as each blocking line (one line per open id). The next tick inside
+   the window on a property day posts again; on an off day it reports `off-day`.
 
 ## Voyager fields relied on
 
@@ -301,7 +361,13 @@ If the refusal came after `intent` (the pre-click checks), the ledger also gets
 `{"status":"confirmed-not-published","evidence":"failed before Post was clicked: …"}` and the next
 tick retries; before `intent` nothing is written to the ledger at all. Only `status:"uncertain"`
 alerts (exit 2) need the reconciliation above. A busy lock exits 75 from the unit's `flock` (or
-`another run holds …` from a hand run) and writes nothing.
+`another run holds …` from a hand run) and writes nothing. That happens before Node starts, on any
+day, so such a run reports nothing to Uptime Kuma, an off day included. Off-day runs end in
+milliseconds, so only a hand run (dry or `--any-time`) can be holding the lock then; the channel's
+next timer run reports instead (both channels have three a day: TikTok 21:45, 22:15, 22:45;
+LinkedIn 09:30, 10:00, 10:30), and the monitor's interval (TikTok 26 h, LinkedIn 76 h) is the
+backstop. A hand run that holds the lock across all three ticks of a day silences that day, as it
+always could on any day. Do not hold the lock across a day's timer times by hand.
 
 ## Failure modes
 
@@ -363,9 +429,9 @@ node scripts/social/browser-publish.mjs linkedin --dry-run --any-time --kind edu
 node scripts/social/browser-publish.mjs tiktok                               # live (inside the window)
 ```
 
-`--dry-run` writes nothing to the ledger. `--any-time` ignores the window (a live run with it
-posts now). `--kind property|education` forces a kind (no fallback). `BONA_DATA` moves the data
-directory; `BONA_CDP_URL`, `BONA_UPLOAD_DIR_WSL` / `BONA_UPLOAD_DIR_WIN` override the browser
+`--dry-run` writes nothing to the ledger. `--any-time` ignores the window and the property days
+(a live run with it posts now). `--kind property|education` forces a kind (no fallback).
+`BONA_DATA` moves the data directory; `BONA_CDP_URL`, `BONA_UPLOAD_DIR_WSL` / `BONA_UPLOAD_DIR_WIN` override the browser
 endpoint and the staging folder (defaults: Bona's own Chrome `http://localhost:9230`, started by
 `ops/systemd/bona-chrome.sh` of the same checkout).
 

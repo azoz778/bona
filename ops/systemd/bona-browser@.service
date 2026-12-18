@@ -23,7 +23,8 @@ ExecStartPre=/usr/bin/timeout 600 /usr/bin/env bash %h/bona-publish/ops/systemd/
 # inherited by node (BONA_LOCK_FD=9), which verifies it; the kernel frees it when the run ends or
 # is killed. Exit 75 = another run (live or dry) holds it.
 ExecStart=/usr/bin/env bash -c 'mkdir -p "$(dirname "$1")" && exec 9>>"$1" && /usr/bin/flock -n -E 75 9 && BONA_LOCK_FD=9 exec node scripts/social/browser-publish.mjs "$2"' bona-browser %h/bona-data/%i/.publish.lock %i
-# Render (make-reel ~2 min on a loaded box), upload, then up to ~6 min of confirmation polling.
+# Render (make-reel ~2 min on a loaded box), upload, then up to ~6 min of confirmation polling
+# (10 min for a voiced video, VIDEO_CONFIRM_MS; no render then). 40 min covers both.
 TimeoutStartSec=40min
 TimeoutStopSec=3min
 NoNewPrivileges=true

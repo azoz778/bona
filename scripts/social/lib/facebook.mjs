@@ -135,14 +135,18 @@ export async function postLink({ fetch, pageToken: tok, pageId, link, message })
   return { postId: r.id };
 }
 
-/** One MP4 as a Page video (single-request upload — the queue's clips are a few MB). */
-export async function postVideo({ fetch, pageToken: tok, pageId, file, description = '', title = '' }) {
-  const size = fs.statSync(file).size;
-  if (size > VIDEO_MAX_BYTES) throw new Error(`${path.basename(file)} is ${Math.round(size / 1048576)} MB — over the ${VIDEO_MAX_BYTES / 1048576} MB single-request limit; use the resumable upload`);
+/**
+ * One MP4 as a Page video (single-request upload — the queue's clips are a few MB). `bytes` (with a
+ * `name`) sends bytes the caller already read and verified instead of reading `file` again here.
+ */
+export async function postVideo({ fetch, pageToken: tok, pageId, file, bytes = null, name = null, description = '', title = '' }) {
+  const size = bytes ? bytes.length : fs.statSync(file).size;
+  const label = name ?? path.basename(file);
+  if (size > VIDEO_MAX_BYTES) throw new Error(`${label} is ${Math.round(size / 1048576)} MB — over the ${VIDEO_MAX_BYTES / 1048576} MB single-request limit; use the resumable upload`);
   const r = await graph({
     fetch, token: tok, method: 'POST', pathname: `${pageId}/videos`,
     params: { ...(description ? { description } : {}), ...(title ? { title } : {}) },
-    files: { source: readFile(file) }, timeoutMs: 600_000,
+    files: { source: bytes ? { buffer: bytes, name: label, type: 'video/mp4' } : readFile(file) }, timeoutMs: 600_000,
   });
   return { videoId: r.id };
 }
