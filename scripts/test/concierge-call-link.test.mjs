@@ -68,6 +68,17 @@ test('call.ts is a plain WebRTC call to Bona’s API: audio only, no data channe
   assert.match(call, /statusOf\(err\) === 503 \? 'busy' : 'failed'/);
 });
 
+test('call.ts waits longer for /v1/call/start than the API waits on OpenAI (review 148 #1)', () => {
+  const call = read(`${CONCIERGE_DIR}call.ts`);
+  const page = Number(call.match(/^const START_TIMEOUT_MS = (\d+);/m)?.[1]);
+  const api = Number(read('services/api/lib/webcall.mjs').match(/^export const START_TIMEOUT_MS = ([\d_]+);/m)?.[1]?.replace(/_/g, ''));
+  assert.equal(page, 20000);
+  assert.ok(Number.isFinite(api) && api > 0, 'the API\'s OpenAI timeout was found');
+  // A page that gave up first left a call at OpenAI that greeted nobody (it had no callId to end it with).
+  assert.ok(page >= api + 5000, `the page waits ${page} ms, the API ${api} ms`);
+  assert.match(call, /'\/v1\/call\/start', \{[^}]*\}, START_TIMEOUT_MS\)/);
+});
+
 test('call.ts ends the call when the audio path is lost: failed (or closed) at once, disconnected after a 5 s grace (review r1 #1)', () => {
   const call = read(`${CONCIERGE_DIR}call.ts`);
   assert.match(call, /const DISCONNECT_GRACE_MS = 5000;/);
@@ -226,9 +237,38 @@ test('call.ts + client.ts (13 Dec): a call that ended while the screen was off s
   assert.match(method(call, 'onConnection'), /if \(document\.visibilityState === 'hidden' && !this\.hiddenAt\) this\.hiddenAt = Date\.now\(\);/);
   assert.match(method(call, 'startPolling'), /if \(ctx\?\.ended === true\) \{ if \(ctx\.listings !== undefined\) this\.state\.cards = cards; this\.finish\('ended', null, false\); return; \}/);
   const client = read(`${CONCIERGE_DIR}client.ts`);
-  assert.match(method(client, 'afterCall'), /dataset\[s\.endedHidden \? 'endedHidden' : 'ended'\]/);
+  assert.match(method(client, 'afterCall'), /this\.endNotes\[s\.endedHidden \? 'endedHidden' : 'ended'\]/);
   assert.match(method(client, 'paintCall'), /s\.status === 'ended' && s\.endedHidden \? 'endedHidden' : s\.status/);
   assert.match(read(`${CONCIERGE_DIR}Concierge.astro`), /data-ended-hidden=\{t\(ui\.conciergeTalkEndedHidden, locale\)\}/);
+});
+
+test('client.ts (review 148 #8): a call that ends during an in-site page swap still leaves its "Call ended" note', () => {
+  const client = read(`${CONCIERGE_DIR}client.ts`);
+  // The notes are read from the call view at bind, so afterCall needs no bound page (between astro:before-swap and
+  // astro:page-load the root is null and every this.q() is null).
+  assert.match(method(client, 'bind'), /const status = this\.q\('\[data-cg-call-status\]'\);\n\s*this\.endNotes = \{ ended: status\?\.dataset\.ended, endedHidden: status\?\.dataset\.endedHidden \};/);
+  const after = method(client, 'afterCall');
+  assert.match(after, /const ended = this\.endNotes\[/);
+  assert.doesNotMatch(after, /this\.q\('\[data-cg-call-status\]'\)/, 'not read from the page, which may be mid-swap');
+  // push() keeps the note and the cards in the stored chat even with no log on the page; the next bind shows them.
+  assert.match(method(client, 'push'), /this\.chat\.items\.push\(item\);\n\s*this\.persistChat\(\);/);
+  const panel = read(`${CONCIERGE_DIR}Concierge.astro`);
+  assert.match(panel, /data-cg-call-status[\s\S]*?data-ended=\{t\(ui\.conciergeTalkEnded, locale\)\}/);
+});
+
+test('client.ts (review 148 #9): the live region is written after the call view is shown, so "Connecting…" is read out', () => {
+  const client = read(`${CONCIERGE_DIR}client.ts`);
+  assert.match(client, /const ANNOUNCE_DELAY_MS = (\d+);/);
+  assert.ok(Number(client.match(/const ANNOUNCE_DELAY_MS = (\d+);/)[1]) >= 100, 'long enough for the accessibility tree to have the region');
+  // startTalk unhides the view (applyView) and starts the call in one task; the first status is painted in that task.
+  assert.match(method(client, 'startTalk'), /this\.applyView\(\);[\s\S]*this\.call\.start\(/);
+  const paint = method(client, 'paintCall');
+  const write = paint.match(/if \(announce && say !== this\.announced\) \{[\s\S]*?\n    \}\n/)?.[0] ?? '';
+  assert.ok(write, 'the live region block');
+  assert.match(write, /this\.announceTimer = window\.setTimeout\(\(\) => \{[\s\S]*region\.textContent = say;[\s\S]*\}, ANNOUNCE_DELAY_MS\);/);
+  assert.match(write, /if \(this\.announceTimer\) window\.clearTimeout\(this\.announceTimer\);/, 'a newer state replaces one still waiting');
+  assert.doesNotMatch(write, /\bannounce\.textContent =/, 'never written in the task that unhid it');
+  assert.match(method(client, 'dispose'), /window\.clearTimeout\(this\.announceTimer\)/);
 });
 
 test('site.json: the talk button is on (concierge.webCall), the API decides when it shows', () => {

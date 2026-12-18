@@ -62,6 +62,8 @@ const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.ma
 const BACK_AFTER_MS = 1500;
 /** The browser's microphone question still open after this long: the status line asks the visitor to allow it. */
 const PERMISSION_HINT_MS = 2000;
+/** The call's live region is written this long after a change of state (review 148 #9): see paintCall. */
+const ANNOUNCE_DELAY_MS = 150;
 /** A touch screen: focusing the chat's text box there opens the keyboard over the chat. */
 const touchScreen = () => window.matchMedia('(pointer: coarse)').matches;
 const isSheet = () => window.matchMedia('(max-width: 639px)').matches;
@@ -92,10 +94,14 @@ class Concierge {
   /** The call state the last render saw: the end of a call is acted on once. */
   private seen: CallStatus = 'idle';
   private announced = '';
+  private announceTimer = 0;
   private ticker = 0;
   private backTimer = 0;
   private permissionTimer = 0;
   private permissionHint = false;
+  /** The call view's "Call ended" notes, read at bind: a call can end during an in-site page swap, while no page is
+      bound and the markup they live in is gone (review 148 #8). */
+  private endNotes: { ended?: string; endedHidden?: string } = {};
   private busy = false;
   /** Counts conversations: "New conversation" starts the next one, and work begun for an older one never writes into it. */
   private epoch = 0;
@@ -117,6 +123,8 @@ class Concierge {
     try { this.cfg = JSON.parse(root.dataset.config || '{}') as ConciergeConfig; } catch { return; }
     if (!this.cfg?.enabled) return;
     this.cfg.apiBase = resolveApiBase(this.cfg.apiBase);
+    const status = this.q('[data-cg-call-status]');
+    this.endNotes = { ended: status?.dataset.ended, endedHidden: status?.dataset.endedHidden };
 
     const on = <K extends keyof HTMLElementEventMap>(target: EventTarget | null, type: K, fn: (e: HTMLElementEventMap[K]) => void, opts?: AddEventListenerOptions) => {
       if (!target) return;
@@ -568,7 +576,7 @@ class Concierge {
   private afterCall() {
     const s = this.call.state;
     if (s.status === 'ended' && s.startedAt) {
-      const ended = this.q('[data-cg-call-status]')?.dataset[s.endedHidden ? 'endedHidden' : 'ended'];
+      const ended = this.endNotes[s.endedHidden ? 'endedHidden' : 'ended'];
       if (ended) this.push({ t: 'note', text: ended });
       for (const card of s.cards) this.push({ t: 'card', card });
     }
@@ -644,7 +652,15 @@ class Concierge {
     const announce = this.q('[data-cg-call-announce]');
     if (announce && say !== this.announced) {
       this.announced = say;
-      announce.textContent = say;
+      // On a later task, not this one (review 148 #9): the call view, and this live region in it, is unhidden in the same
+      // task as the first status ("Connecting…"), and screen readers skip a change to a region that has only just
+      // appeared. A newer state replaces one still waiting.
+      if (this.announceTimer) window.clearTimeout(this.announceTimer);
+      this.announceTimer = window.setTimeout(() => {
+        this.announceTimer = 0;
+        const region = this.q('[data-cg-call-announce]');
+        if (region) region.textContent = say;
+      }, ANNOUNCE_DELAY_MS);
     }
 
     const actions = this.q('[data-cg-call-actions]');
@@ -702,6 +718,8 @@ class Concierge {
     this.clearBack();
     this.stopTicker();
     this.call.dispose();
+    // After the call's own end, whose last paint queues one more announcement.
+    if (this.announceTimer) { window.clearTimeout(this.announceTimer); this.announceTimer = 0; }
   }
 }
 

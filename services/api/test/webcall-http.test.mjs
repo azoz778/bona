@@ -298,6 +298,33 @@ test('end to end: the real runner with the brain\'s call prompt, a fake OpenAI a
   });
 });
 
+test('the Team page\'s Website AI chat switch off (web_chat_enabled 0): /v1/call/status says switched_off, no call starts; on again, available', async () => {
+  const openai = [];
+  const fetchImpl = async (url) => { openai.push(String(url)); throw new Error(`no network in tests: ${String(url).slice(0, 40)}`); };
+  const config = { webCall: true, webCallMaxS: 300, webCallMaxLive: 3, webCallMinPerDay: 120, webCallModel: 'gpt-realtime-2.1', webCallVoice: 'marin', webCallEffort: 'none' };
+  await withCalls({ realBrain: true, config, options: { WebSocketImpl: FakeWS }, fetchImpl }, async ({ app, call, logs, budget }) => {
+    // Stop everything (or the switch itself) turns it off; the real lib/webcall.mjs reads it through index.mjs.
+    app.team.setSetting('web_chat_enabled', '0', { by: 'system' });
+    const sockets = FakeWS.all.length;
+    // The page's GET, and the POST form the chat pipeline serves.
+    for (const st of [await call('/v1/call/status'), await call('/v1/call/status', {})]) {
+      assert.equal(st.status, 200);
+      assert.deepEqual(await st.json(), { available: false }, 'the reason stays on the server');
+    }
+    assert.deepEqual(logs.filter((e) => e.evt === 'webcall.status').map((e) => e.why), ['switched_off']);
+    const start = await call('/v1/call/start', { sdp: OFFER, locale: 'en', page: '/' });
+    assert.equal(start.status, 503);
+    assert.deepEqual(await start.json(), { error: 'not_available' });
+    assert.equal(budget.counters().calls, 0, 'the day\'s unit is given back');
+    assert.deepEqual(openai, [], 'OpenAI is never asked');
+    assert.equal(FakeWS.all.length, sockets, 'and no sideband opens');
+    // On again: the same rig answers yes, so it was the switch.
+    app.team.setSetting('web_chat_enabled', '1', { by: 'system' });
+    assert.deepEqual(await (await call('/v1/call/status')).json(), { available: true });
+    assert.deepEqual(logs.filter((e) => e.evt === 'webcall.status').map((e) => e.why), ['switched_off', null]);
+  });
+});
+
 test('shutdown (app.drain, review r1 #1) waits for the live calls\' hang-ups, bounded, and no new call starts meanwhile', async () => {
   let releaseHangup;
   const hangGate = new Promise((resolve) => { releaseHangup = resolve; });

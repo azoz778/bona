@@ -319,7 +319,12 @@ export function createWebCalls({
     send(call, { type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: WRAP_UP }] } });
     requestResponse(call);
   }
-  const flushWrap = (call) => { if (call.wrapPending && !busy(call)) wrapUp(call); };
+  /** The call is free again: first the reply to tool outputs that had to wait, then a wrap-up that had to wait. */
+  function flushPending(call) {
+    if (busy(call)) return;
+    if (call.replyPending) { call.replyPending = false; requestResponse(call); return; }
+    if (call.wrapPending) wrapUp(call);
+  }
 
   async function runTools(call, items) {
     call.toolsRunning += 1;
@@ -331,6 +336,11 @@ export function createWebCalls({
     } finally {
       call.toolsRunning -= 1;
     }
+    // The visitor spoke while the tools ran (a "hello?" during a slow create_lead) and server VAD started a response, or
+    // other tools still run: OpenAI would refuse this response.create, and nobody would answer the outputs until the
+    // visitor spoke again (review 148 #3). The reply goes once the call is free (flushPending).
+    if (busy(call)) { call.replyPending = true; return; }
+    call.replyPending = false;
     requestResponse(call);
   }
 
@@ -339,8 +349,9 @@ export function createWebCalls({
     addTokens(call.tokens, tokensOf(response?.usage));
     const items = response?.status === 'completed' && Array.isArray(response.output)
       ? response.output.filter((x) => x && typeof x === 'object' && x.type === 'function_call') : [];
+    // The new tools' reply covers the outputs of earlier ones that waited too (they are in the conversation already).
     if (items.length) runTools(call, items).catch(() => {});
-    else flushWrap(call);
+    else flushPending(call);
   }
 
   /**
@@ -397,7 +408,7 @@ export function createWebCalls({
         call.requested = false;
         // The greeting never started: nothing to wait for.
         if (call.greetId === null) listen(call, 'greeting_refused');
-        flushWrap(call);
+        flushPending(call);
         break;
       default: break;
     }
@@ -513,7 +524,7 @@ export function createWebCalls({
       startedAt: now(), timers: [], watch: null, ws: null, opened: false, ended: false,
       // What the API sent, for the tamper guard: the instructions and the sorted tool names (never logged).
       sent: { instructions: prompt, tools: session.tools.map((t) => t.name).sort() }, echoLogged: false,
-      responding: false, requested: false, toolsRunning: 0, wrapPending: false,
+      responding: false, requested: false, toolsRunning: 0, wrapPending: false, replyPending: false,
       // The greeting (listen): its response id once created, when its audio started playing, and listening on yet.
       greetId: null, greetAudioAt: null, listening: false,
       transcript: [], chars: 0, tokens: zeroTokens(),

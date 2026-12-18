@@ -929,6 +929,10 @@ test('an event the taxonomy does not know, or that only the server may write, is
     const server = await postEvent(call, sampleEvent({ event: 'lead_created' }));
     assert.equal(server.status, 400);
     assert.deepEqual(await server.json(), { error: 'bad_event', reason: 'server_only' });
+    // Review 148 #10: the website voice call's start event is the server's too (POST /v1/call/start writes it).
+    const webcall = await postEvent(call, sampleEvent({ event: 'concierge_webcall_start' }));
+    assert.equal(webcall.status, 400);
+    assert.deepEqual(await webcall.json(), { error: 'bad_event', reason: 'server_only' });
     assert.equal((await postEvent(call, sampleEvent({ anon_id: 'nope' }))).status, 400);
     assert.equal((await postEvent(call, '{not json')).status, 400);
     assert.equal((await postEvent(call, '[1,2]')).status, 400);

@@ -315,7 +315,7 @@ A *touch* is `{ ts, landing, referrer, utm_source, utm_medium, utm_campaign,
 utm_content, utm_term, utm_id, click_ids: { fbclid, gclid, … } }`. Browser event
 names: `page_view listing_view gallery_open tour_open video_play brochure_download
 whatsapp_click call_click form_submit consent_update concierge_open`. The server-only
-names `concierge_chat_start concierge_call_start lead_created lead_stage` are refused
+names `concierge_chat_start concierge_call_start concierge_webcall_start lead_created lead_stage` are refused
 from a browser. Shapes: `anon_id` 32 hex, `session_id` `[a-z0-9-]{6,24}`, `ref`
 `[A-HJ-NP-Z2-9]{5,6}`, `event_id` `[a-z0-9-]{8,40}`, `listing_id` `BONA-W?\d{3}`;
 strings are capped at 300 characters, `props` at 2 KB, the body at 8 KB; unknown keys

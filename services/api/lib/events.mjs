@@ -16,8 +16,8 @@ export const EVENT_NAMES = [
   'whatsapp_click', 'call_click', 'form_submit', 'consent_update', 'concierge_open', 'map_click', 'enquiry_open',
 ];
 
-/** What only this server writes. A browser sending one of these is refused. */
-export const SERVER_EVENT_NAMES = ['concierge_chat_start', 'concierge_call_start', 'lead_created', 'lead_stage'];
+/** What only this server writes. A browser sending one of these is refused (concierge_webcall_start: review 148 #10). */
+export const SERVER_EVENT_NAMES = ['concierge_chat_start', 'concierge_call_start', 'concierge_webcall_start', 'lead_created', 'lead_stage'];
 
 /** Where a WhatsApp click is re-sent from the server (see lib/fanout.mjs for the mapping). */
 export const CLICK_FANOUT = ['meta', 'ga4', 'snap', 'tiktok'];

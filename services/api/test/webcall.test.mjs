@@ -523,6 +523,63 @@ test('a wrap-up due while tools run waits for the response the tool outputs star
   assert.deepEqual(gw.sent.slice(-2), [{ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: WRAP_UP }] } }, { type: 'response.create' }]);
 });
 
+test('review 148 #3: tool outputs that come while server VAD runs a response get their reply after that response.done, once', async () => {
+  const releases = [];
+  const h = harness({ toolsRun: () => new Promise((resolve) => { releases.push(resolve); }) });
+  await startOne(h);
+  const ws = h.sockets[0];
+  openIdle(ws);
+  respond(ws, [fcItem('create_lead', 'fc_1', '{"name":"Test"}')]);
+  await flush();
+  // A "hello?" during the slow create_lead: server VAD starts a response.
+  ws.emit('response.created', { response: { id: 'resp_vad', status: 'in_progress' } });
+  releases[0]('{"ok":true}');
+  await flush();
+  assert.deepEqual(ws.sent.map((m) => m.type), ['conversation.item.create'], 'the output, but no response.create into the active response');
+  ws.emit('response.done', { response: { id: 'resp_vad', status: 'completed', output: [] } });
+  assert.deepEqual(ws.sent.slice(1), [{ type: 'response.create' }], 'the reply goes once the VAD response is done');
+  respond(ws, []);
+  assert.equal(ws.sent.length, 2, 'and only once');
+
+  // The VAD response calls a tool of its own: one reply, after the last tools, covers both outputs.
+  const g = harness({ toolsRun: () => new Promise((resolve) => { releases.push(resolve); }) });
+  await startOne(g);
+  const gw = g.sockets[0];
+  openIdle(gw);
+  const at = releases.length;
+  respond(gw, [fcItem('create_lead', 'fc_a')]);
+  await flush();
+  gw.emit('response.created', { response: { id: 'resp_vad', status: 'in_progress' } });
+  releases[at]('{"ok":true}');
+  await flush();
+  gw.emit('response.done', { response: { id: 'resp_vad', status: 'completed', output: [fcItem('search_properties', 'fc_b')] } });
+  await flush();
+  assert.deepEqual(gw.sent.map((m) => (m.type === 'conversation.item.create' ? m.item.call_id : m.type)), ['fc_a'], 'waits for the second tool');
+  releases[at + 1]('{"count":0}');
+  await flush();
+  assert.deepEqual(gw.sent.map((m) => (m.type === 'conversation.item.create' ? m.item.call_id : m.type)), ['fc_a', 'fc_b', 'response.create']);
+
+  // The 4:30 wrap-up waits too: the reply goes first, the wrap-up after the reply's own response. An error event while
+  // the VAD response still runs sends nothing early.
+  const w = harness({ toolsRun: () => new Promise((resolve) => { releases.push(resolve); }) });
+  await startOne(w);
+  const ww = w.sockets[0];
+  openIdle(ww);
+  const at2 = releases.length;
+  respond(ww, [fcItem('create_lead', 'fc_w')]);
+  await flush();
+  w.fire(270_000);
+  ww.emit('response.created', { response: { id: 'resp_vad', status: 'in_progress' } });
+  releases[at2]('{"ok":true}');
+  await flush();
+  ww.emit('error', { error: { type: 'invalid_request_error', code: 'some_other_error' } });
+  assert.deepEqual(ww.sent.map((m) => m.type), ['conversation.item.create'], 'a response still runs: nothing yet');
+  ww.emit('response.done', { response: { id: 'resp_vad', status: 'completed', output: [] } });
+  assert.deepEqual(ww.sent.slice(1), [{ type: 'response.create' }], 'the reply first');
+  respond(ww, []);
+  assert.deepEqual(ww.sent.slice(2), [{ type: 'conversation.item.create', item: { type: 'message', role: 'system', content: [{ type: 'input_text', text: WRAP_UP }] } }, { type: 'response.create' }], 'then the wrap-up');
+});
+
 /* 9 */
 test('end(): once per call: hang up with the key, close the sideband, mark the store ended, settle the minutes, log; unknown or ended ids are false', async () => {
   const h = harness();

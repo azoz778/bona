@@ -32,7 +32,10 @@ export interface CallState {
 }
 
 const ICE_WAIT_MS = 3000;          // the offer goes out once ICE gathering is complete, or after this long
-const START_TIMEOUT_MS = 15000;    // /v1/call/start waits on OpenAI
+// /v1/call/start waits on OpenAI for up to 15 s (services/api/lib/webcall.mjs START_TIMEOUT_MS). The page waits longer
+// (review 148 #1): when the page gave up at the same 15 s, a slow answer left a call at OpenAI that greeted nobody and
+// held a slot until the API's abandoned-page timer ended it (the page had no callId to end it with).
+const START_TIMEOUT_MS = 20000;
 const CONNECT_TIMEOUT_MS = 15000;  // the answer is set, but no audio by then: give up
 const POLL_MS = 2000;
 const METER_MS = 120;
