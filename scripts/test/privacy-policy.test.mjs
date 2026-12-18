@@ -1144,14 +1144,51 @@ test('Changes: the website voice call is flagged for 30 days, after the 11 Decem
     const lines = changes.body[locale].filter((p) => p.startsWith(`${writtenDate(WEBCALL_RELEASED, locale)}:`));
     assert.deepEqual(lines, [TEXT[locale]], `${locale}: one 12 December line`);
     // The 13 Dec 2026 recordings line (the Calls page) came after it; it stays just before that one.
-    assert.equal(changes.body[locale].at(-2), TEXT[locale], `${locale}: the 12 December line comes before the 13 December one`);
+    const i = changes.body[locale].indexOf(TEXT[locale]);
+    assert.ok(changes.body[locale][i + 1]?.startsWith(locale === 'en' ? '13 December 2026:' : '13 ديسمبر 2026:'), `${locale}: the 12 December line comes before the 13 December one`);
   }
   assert.equal(section('ai-concierge').heading.en, 'The AI concierge');
   assert.equal(section('ai-concierge').heading.ar, 'الكونسيرج الذكي');
 });
 
-test('Changes: the 13 December 2026 line says recordings are kept a year (90 days for earlier calls) and comes last', () => {
+test('Changes: the 13 December 2026 line says recordings are kept a year (90 days for earlier calls); only later lines follow it', () => {
   const changes = section('changes');
-  assert.match(changes.body.en.at(-1), /^13 December 2026: recordings of calls to Bona’s phone line are now kept for up to one year instead of 90 days/);
-  assert.match(changes.body.ar.at(-1), /^13 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنة واحدة/);
+  // The 19 December 2026 line (the old planning page) is the only one after it (the planning-page test below).
+  const at = (locale, prefix) => changes.body[locale].findIndex((p) => p.startsWith(prefix));
+  const en = at('en', '13 December 2026:'), ar = at('ar', '13 ديسمبر 2026:');
+  assert.match(changes.body.en[en], /^13 December 2026: recordings of calls to Bona’s phone line are now kept for up to one year instead of 90 days/);
+  assert.match(changes.body.ar[ar], /^13 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنة واحدة/);
+  assert.equal(en, ar, 'at the same place in both languages');
+  assert.deepEqual(changes.body.en.slice(en + 1).map((p) => p.slice(0, 17)), ['19 December 2026:']);
+});
+
+// The old static planning page (/dashboard/ on the public website): the owner decided on 11 Dec 2026 ("Delete it"); it
+// goes with the merge of this change on 19 Dec 2026, so the Changes line carries that date and comes last. The policy
+// no longer says that planning notes sit in a staff member's browser. The staff dashboard (the API's,
+// behind sign-in) is unchanged. A dated Changes line says so for the 30 days the page promises.
+const PLANNING_PAGE_TEXT = {
+  en: '19 December 2026: we removed an old planning page from the website; the staff dashboard is unchanged.',
+  ar: '19 ديسمبر 2026: أزلنا من الموقع صفحة تخطيط قديمة؛ أما لوحة الموظفين فلم تتغيّر.',
+};
+const PLANNING_PAGE_REMOVED = '2026-12-19';
+const PLANNING_PAGE_FLAG_UNTIL = plusDays(PLANNING_PAGE_REMOVED, 30);
+
+test('the internal-dashboard section no longer mentions the old static planning page', () => {
+  const s = section('internal-dashboard');
+  assert.ok(!body(s, 'en').includes('static planning'), body(s, 'en'));
+  assert.doesNotMatch(body(s, 'en'), /planning|browser/i);
+  assert.doesNotMatch(body(s, 'ar'), /التخطيط|المتصفح/);
+  assert.ok(s.body.ar.length === s.body.en.length);
+  // The staff dashboard itself is still described, in both languages.
+  assert.equal(body(s, 'en'), 'Bona uses a staff dashboard backed by the enquiry database. Authorised staff can view and update lead and campaign records stored on our service.');
+  assert.equal(body(s, 'ar'), 'تستخدم بونا لوحة للموظفين مرتبطة بقاعدة بيانات الاستفسارات. ويمكن للموظفين المخوّلين عرض سجلات العملاء والحملات المحفوظة في خدمتنا وتحديثها.');
+  for (const locale of ['en', 'ar']) {
+    const lines = section('changes').body[locale].filter((x) => x === PLANNING_PAGE_TEXT[locale]);
+    assert.ok(lines.length <= 1, `${locale}: the planning-page Changes line once`);
+    if (today() < PLANNING_PAGE_FLAG_UNTIL) {
+      assert.equal(lines.length, 1, `${locale}: the planning-page Changes line stays until ${PLANNING_PAGE_FLAG_UNTIL}`);
+      assert.equal(section('changes').body[locale].at(-1), PLANNING_PAGE_TEXT[locale], `${locale}: the planning-page line is the latest, so it comes last`);
+    }
+  }
+  assert.ok(policy.updated >= PLANNING_PAGE_REMOVED, 'the page date moves with the planning-page line');
 });

@@ -22,7 +22,7 @@ const nav = [
 const isCurrent = (item: typeof nav[number]) => path === item.href;
 const wa = waLink(site.whatsapp.wa, t(ui.formGreeting, locale));
 
-/* Language switch: only link to the mirrored route if that route file actually exists (404, dashboard etc. are single-locale). */
+/* Language switch: only link to the mirrored route if that route file actually exists (404 etc. are single-locale). */
 const routeFiles = Object.keys(import.meta.glob('/src/pages/**/*.astro'));
 function routeExists(p: string): boolean {
   const segs = p.replace(/^\/|\/$/g, '').split('/').filter(Boolean);

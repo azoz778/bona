@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 /* verify-integrations — probes every marketing / tracking integration Bona depends on and
-   writes the result into src/data/integrations.json (the dashboard's Integrations board).
+   writes the result into src/data/integrations.json (the integrations board; the old static /dashboard/ page
+   that showed it was removed on 2026-12-11).
 
      node scripts/marketing/verify-integrations.mjs             # probe, print, update the board
      node scripts/marketing/verify-integrations.mjs --dry-run   # no network, no file write: show what would be checked
@@ -283,8 +284,8 @@ export async function checkEvolution({ env, probe: send = probe }) {
   // and it is the owner's to fix when there is no key at all.
   if (res.status >= 200 && res.status < 300) {
     const v = res.json?.version ? ` v${res.json.version}` : '';
-    // Set or not, never the name: the board is the public /dashboard/ (src/data/integrations.json),
-    // and the instance name says whose WhatsApp it is (2026-11-19).
+    // Set or not, never the name: the board (src/data/integrations.json) is committed to the site repo and was
+    // shown on the public /dashboard/ until 2026-12-11, and the instance name says whose WhatsApp it is (2026-11-19).
     return row('evolution', 'live', `Evolution API answers HTTP ${res.status}${v} at ${base}; instance ${present(env.BONA_WA_INSTANCE) ? 'set' : '(unset)'}`, { secrets: [key] });
   }
   if (res.status === 401 || res.status === 403) {

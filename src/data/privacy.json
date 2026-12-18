@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-13",
+  "updated": "2026-12-19",
   "title": {
     "en": "Privacy policy",
     "ar": "سياسة الخصوصية"
@@ -232,10 +232,10 @@
       },
       "body": {
         "en": [
-          "Bona uses a staff dashboard backed by the enquiry database. Authorised staff can view and update lead and campaign records stored on our service. The older static planning dashboard stores some planning notes locally in the staff member’s browser; this does not mean all Bona records are browser-only."
+          "Bona uses a staff dashboard backed by the enquiry database. Authorised staff can view and update lead and campaign records stored on our service."
         ],
         "ar": [
-          "تستخدم بونا لوحة للموظفين مرتبطة بقاعدة بيانات الاستفسارات. ويمكن للموظفين المخوّلين عرض سجلات العملاء والحملات المحفوظة في خدمتنا وتحديثها. وتحتفظ لوحة التخطيط الثابتة الأقدم ببعض ملاحظات التخطيط محلياً في متصفح الموظف؛ ولا يعني ذلك أن جميع سجلات بونا محفوظة في المتصفح وحده."
+          "تستخدم بونا لوحة للموظفين مرتبطة بقاعدة بيانات الاستفسارات. ويمكن للموظفين المخوّلين عرض سجلات العملاء والحملات المحفوظة في خدمتنا وتحديثها."
         ]
       }
     },
@@ -322,7 +322,8 @@
           "11 December 2026: our website chat now uses the same AI assistant and AI provider (OpenAI) as WhatsApp, instead of Retell, and the website’s voice-call button was replaced by a link to call Bona’s phone line.",
           "11 December 2026: the AI phone assistant’s voice can now be produced by ElevenLabs, through an account held by another business that the owner of Bona works with; while Bona uses ElevenLabs for the assistant’s voice, the text of the assistant’s replies is sent to ElevenLabs to generate that voice, and your own voice is not.",
           "12 December 2026: you can now talk to our AI assistant by voice in the website chat; see “The AI concierge”.",
-          "13 December 2026: recordings of calls to Bona’s phone line are now kept for up to one year instead of 90 days (recordings of calls made before 14 December 2026 are still deleted after 90 days), and call transcripts and details for up to five years; the owner of Bona and authorised team members see each call, with its recording and transcript, in Bona’s private dashboard."
+          "13 December 2026: recordings of calls to Bona’s phone line are now kept for up to one year instead of 90 days (recordings of calls made before 14 December 2026 are still deleted after 90 days), and call transcripts and details for up to five years; the owner of Bona and authorised team members see each call, with its recording and transcript, in Bona’s private dashboard.",
+          "19 December 2026: we removed an old planning page from the website; the staff dashboard is unchanged."
         ],
         "ar": [
           "سنحدّث هذه الصفحة عند تغيّر ممارساتنا، مثلاً إذا فعّلنا أدوات التحليل أو غيّرنا طريقة تعاملنا مع بياناتك. ويُبيّن التاريخ في أعلى الصفحة الإصدار الحالي. وسنشير إلى التغييرات الجوهرية في هذه الصفحة لمدة ثلاثين يوماً.",
@@ -332,7 +333,8 @@
           "11 ديسمبر 2026: أصبحت مساعدة بونا الذكية نفسها، بمزوّد الذكاء الاصطناعي نفسه (OpenAI) كما في واتساب، هي التي تردّ في محادثة الموقع بدلاً من Retell، وأصبح في الموقع رابطٌ للاتصال بخط بونا الهاتفي مكان زرّ المكالمة الصوتية.",
           "11 ديسمبر 2026: أصبح بالإمكان أن تُنتج ElevenLabs صوت المساعدة الهاتفية بالذكاء الاصطناعي، عبر حساب تملكه جهة تجارية أخرى يتعامل معها مالك بونا؛ وما دامت بونا تستخدم ElevenLabs لصوت المساعدة، يُرسل إليها نصّ ردود المساعدة لإنتاج هذا الصوت، ولا يُرسل إليها صوتك أنت.",
           "12 ديسمبر 2026: أصبح بإمكانك أن تتحدث صوتياً إلى مساعدتنا الذكية في محادثة الموقع؛ انظر قسم «الكونسيرج الذكي».",
-          "13 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنة واحدة بدلاً من تسعين يوماً (وتُحذف تسجيلات المكالمات التي جرت قبل 14 ديسمبر 2026 بعد تسعين يوماً كما كان)، ونصوص المكالمات وبياناتها مدةً أقصاها خمس سنوات؛ ويطّلع مالك بونا وأعضاء الفريق المخوّلون على كل مكالمة وتسجيلها ونصها في لوحة بونا الخاصة."
+          "13 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنة واحدة بدلاً من تسعين يوماً (وتُحذف تسجيلات المكالمات التي جرت قبل 14 ديسمبر 2026 بعد تسعين يوماً كما كان)، ونصوص المكالمات وبياناتها مدةً أقصاها خمس سنوات؛ ويطّلع مالك بونا وأعضاء الفريق المخوّلون على كل مكالمة وتسجيلها ونصها في لوحة بونا الخاصة.",
+          "19 ديسمبر 2026: أزلنا من الموقع صفحة تخطيط قديمة؛ أما لوحة الموظفين فلم تتغيّر."
         ]
       }
     }

@@ -27,7 +27,7 @@ function* files(dir, ext) {
   }
 }
 const pages = [...files(dist, '.html')].map((file) => ({ route: '/' + path.relative(dist, file), html: readFileSync(file, 'utf8') }));
-// Pages built on the site layout (Base.astro) are the ones with the cookie sheet; the dashboard and redirects are not.
+// Pages built on the site layout (Base.astro) are the ones with the cookie sheet; redirects are not.
 const sitePages = pages.filter((p) => p.html.includes('data-consent'));
 const css = [...files(dist, '.css')].map((f) => readFileSync(f, 'utf8')).join('\n');
 

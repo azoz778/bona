@@ -6,7 +6,7 @@
     "owner": "agent",
     "action": "Live production site; deploy through GitHub Actions and verify after each merge.",
     "link": "https://bona-real-estate.com/",
-    "detail": "Astro static site on GitHub Pages; bilingual property, FAQ, privacy, contact, tour and dashboard routes.",
+    "detail": "Astro static site on GitHub Pages; bilingual property, FAQ, privacy, contact and tour routes.",
     "checkedAt": "2026-09-22T13:49:22.728Z"
   },
   {

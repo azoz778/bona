@@ -171,7 +171,7 @@ export function editorialImage(index = 0, pick = 1, list: Listing[] = listings):
 
 export const kinds: Kind[] = ['house', 'apartment', 'land', 'building'];
 import kindMapJson from '../data/kind-map.json';
-/** Single type→kind map shared with seo.ts, the dashboard and the curate scripts (src/data/kind-map.json). */
+/** Single type→kind map shared with seo.ts and the curate scripts (src/data/kind-map.json). */
 export const kindByType: Record<string, Kind> = kindMapJson as Record<string, Kind>;
 /** Section of a listing. Uses `kind` when present and valid, else derives it from `type` (schema rule). */
 export function kindOf(l: Pick<Listing, 'kind' | 'type'>): Kind {

@@ -9,8 +9,7 @@
        alt text, `adLicenceRequired`, a stable `id` and a KSA `time`;
      * its images are already PUBLIC HTTPS URLs (the site's own media and the media host), which
        is what the Graph API needs. queue.json points at locally rendered PNG/JPEG files under
-       marketing/queue/ that are not hosted anywhere, and this script must not upload anything;
-     * the dashboard reads the same file, so what the owner sees is what goes out.
+       marketing/queue/ that are not hosted anywhere, and this script must not upload anything.
    `--source` can point at another file (queue.json's shape is understood too) but its assets
    would have to be hosted first.
 

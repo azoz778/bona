@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 /* Generates the Instagram launch kit + 30-day calendar from src/data/listings.json:
-     src/data/content-calendar.json   (machine-readable; dashboard reads it)
+     src/data/content-calendar.json   (machine-readable; scripts/social reads it)
      marketing/content-calendar.md    (human table)
      marketing/launch-posts.md        (9 launch-day grid posts, EN+AR, image URLs, alt text, hashtags)
      marketing/captions/*.txt         (ready for scripts/instagram-post.mjs --caption-file)

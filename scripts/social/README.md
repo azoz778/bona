@@ -234,14 +234,13 @@ calendar says is due, writes what happened to a ledger, and exits. No token live
 ### What it reads, and why that file
 
 The source of truth is **`src/data/content-calendar.json`**, written by
-`scripts/og/gen-social.mjs` — *not* `marketing/queue/queue.json`. Three reasons:
+`scripts/og/gen-social.mjs` — *not* `marketing/queue/queue.json`. Two reasons:
 
 - it is the Instagram calendar: one entry per post with the AR+EN caption, hashtags, alt text,
   `adLicenceRequired`, a stable `id` and a KSA `time`;
 - its images are already **public HTTPS URLs** (the site's own `/listings/…` files and the media
   host). `queue.json` points at locally rendered files under `marketing/queue/` that are not
-  hosted anywhere, and the publisher never uploads anything;
-- the dashboard (`/dashboard`) reads the same file, so what the owner sees is what goes out.
+  hosted anywhere, and the publisher never uploads anything.
 
 `--source` accepts another file (it understands `queue.json`'s shape too), but those assets
 would have to be hosted first.
