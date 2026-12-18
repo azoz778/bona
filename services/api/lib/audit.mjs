@@ -24,6 +24,8 @@ export const AUDIT_ACTIONS = [
   'reply_sent', 'inbox_move', 'inbox_out', 'inbox_add', 'handler', 'dana_chat',
   // The owner's delete on the Calls page (2026-12-13): target the call id, meta the scope and counts, never a number.
   'call_delete',
+  // The Call button (2026-12-18 design §4.2): target the lead or call id, meta how and the last 4 digits only, never a number.
+  'dial',
 ];
 
 export function createAudit(store, { now = () => Date.now(), log = () => {} } = {}) {

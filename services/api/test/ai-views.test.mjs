@@ -46,11 +46,11 @@ const views = (s) => s.db.prepare("SELECT name, sql FROM sqlite_master WHERE typ
 const columnsOf = (s, view) => s.db.prepare(`PRAGMA table_info(${view})`).all().map((c) => c.name);
 const rowsOf = (s, view, where = '', ...args) => s.db.prepare(`SELECT * FROM ${view} ${where}`).all(...args).map((r) => ({ ...r }));
 
-test('v14: the ai_ views are exactly the agreed set, on a file the migrations built', () => {
+test('v15: the ai_ views are exactly the agreed set, on a file the migrations built', () => {
   const { s, done } = tempDb();
   try {
-    assert.equal(SCHEMA_VERSION, 14);
-    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 14);
+    assert.equal(SCHEMA_VERSION, 15);
+    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 15);
     assert.deepEqual(views(s).map((v) => v.name), EXPECTED_VIEWS);
   } finally { done(); }
 });
@@ -219,7 +219,7 @@ test('ai_events_daily counts by Riyadh day, with no visitor in it', () => {
   } finally { done(); }
 });
 
-test('a v13 file upgrades to v14 with its rows, and mcp_action_log takes one row per request_id', () => {
+test('a v13 file upgrades to the current version with its rows, and mcp_action_log takes one row per request_id', () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-ai-views-'));
   const file = path.join(dir, 'bona.db');
   try {
@@ -229,7 +229,7 @@ test('a v13 file upgrades to v14 with its rows, and mcp_action_log takes one row
     raw.close();
     const s = openDb(file);
     try {
-      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 14);
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, SCHEMA_VERSION);
       assert.deepEqual(rowsOf(s, 'ai_leads').map((r) => [r.lead_id, r.waiting]), [['OLD-1', 1]]);
       const ins = s.db.prepare("INSERT INTO mcp_action_log (id, request_id, action, actor, ok, created) VALUES (?, 'r-1', 'lead.note', 'claude:owner', 1, ?)");
       ins.run('M-1', NOW);
@@ -279,4 +279,26 @@ test('a chat the owner threw out shows no text: Not a client, a never-list numbe
     assert.ok(!text().includes('"TOO-OLD"'), 'older than retention: hidden');
     assert.ok(text().includes('NOT-TOO-OLD'));
   } finally { done(); }
+});
+
+test('v15: a v14 file gets the Call button switch (phone_dial) in ai_switches, off by default, and keeps every other row', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-ai-views-'));
+  const file = path.join(dir, 'bona.db');
+  try {
+    const raw = new DatabaseSync(file);
+    migrate(raw, { upTo: 14 });
+    assert.equal(raw.prepare("SELECT COUNT(*) AS n FROM ai_switches WHERE key = 'phone_dial'").get().n, 0, 'a genuine v14 file');
+    raw.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('mcp_writes', '1', ?, 'USR-1')").run(NOW);
+    raw.close();
+    const s = openDb(file);
+    try {
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 15);
+      const rows = Object.fromEntries(rowsOf(s, 'ai_switches').map((r) => [r.key, r]));
+      assert.deepEqual(Object.keys(rows).sort(), [...SWITCH_KEYS].sort());
+      assert.deepEqual([rows.phone_dial.is_on, rows.phone_dial.default_on, rows.phone_dial.changed_by], [0, 0, null]);
+      assert.deepEqual([rows.mcp_writes.is_on, rows.mcp_writes.changed_by], [1, 'person'], 'the other rows read as before');
+      s.db.prepare("INSERT INTO settings (key, value, updated, updated_by) VALUES ('phone_dial', '1', ?, 'USR-1')").run(NOW);
+      assert.equal(rowsOf(s, 'ai_switches', "WHERE key = 'phone_dial'")[0].is_on, 1);
+    } finally { s.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

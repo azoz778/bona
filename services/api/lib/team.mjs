@@ -56,6 +56,9 @@ export const SETTINGS_DEFAULTS = {
   // notes come, cold email goes; the recorded-message voice (ElevenLabs) stays off. The minutes number: '' = no limit.
   phone_ai_enabled: '1', phone_voice_eleven: '0', post_instagram: '1', post_facebook: '1', post_tiktok: '1', post_linkedin: '1',
   cold_email_enabled: '1', intake_enabled: '1', call_alert: '1', phone_ai_minutes_day: '',
+  // The Call button (2026-12-18 design D5, lib/dial.mjs): a new feature, so it ships OFF. The API checks it before every
+  // dial ticket, and the PC phone line reads its mirrored file before every dial (a missing file is OFF there).
+  phone_dial: '0',
   // The owner's Claude app (2026-12-16 MCP spec §3, lib/mcp-action.mjs): Claude may change leads (`mcp_writes`) and send a
   // WhatsApp reply to an inbox client (`mcp_sends`, which needs `mcp_writes` too). Both ship off; Stop everything turns them off.
   mcp_writes: '0', mcp_sends: '0',
@@ -113,7 +116,7 @@ export const SETTINGS_ALLOWED = {
   brain_day_stop_usd: /^(?:|0|[1-9]\d{0,5})$/,
   brain_month_stop_usd: /^(?:|0|[1-9]\d{0,5})$/,
   phone_ai_enabled: SWITCH, phone_voice_eleven: SWITCH, post_instagram: SWITCH, post_facebook: SWITCH, post_tiktok: SWITCH,
-  post_linkedin: SWITCH, cold_email_enabled: SWITCH, intake_enabled: SWITCH, call_alert: SWITCH,
+  post_linkedin: SWITCH, cold_email_enabled: SWITCH, intake_enabled: SWITCH, call_alert: SWITCH, phone_dial: SWITCH,
   // Whole minutes a day, 1 to 1440, written the one way; '' = no limit.
   phone_ai_minutes_day: /^(?:|[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)$/,
   mcp_writes: SWITCH, mcp_sends: SWITCH,
@@ -127,26 +130,31 @@ export const SWITCH_KEYS = Object.keys(SETTINGS_ALLOWED).filter((k) => SETTINGS_
  * It leaves Sending, Replies, Notes, the daily summary, the Telegram hand-off and forms alone (owner decision 11 Dec:
  * leads are still saved, the owner is still told, the team can still answer by hand). Phases 2-3 add their keys. The Claude
  * app's two switches joined on 16 Dec 2026 (MCP spec §3): Stop everything stops Claude's changes and messages too.
+ * The Call button (`phone_dial`, 18 Dec 2026) is the one PC key here: it ships '0' and the API itself checks it before
+ * every dial ticket (no ticket, no call), so it obeys Stop everything at once, before any live check of the PC side.
  */
 export const STOP_ALL_KEYS = Object.freeze([
   'dana_enabled', 'reach_enabled', 'calendar_booking', 'web_chat_enabled', 'ad_data_enabled', 'email_replies', 'mcp_writes', 'mcp_sends',
+  'phone_dial',
 ]);
 /**
- * The ten keys the PC mirror serves (GET /v1/switches): nine switches and the phone minutes number. None is in
- * STOP_ALL_KEYS: a key joins it only after its job is verified to obey it live (Phase 2 plan, rules under §2).
+ * The eleven keys the PC mirror serves (GET /v1/switches): ten switches and the phone minutes number. Only phone_dial is
+ * in STOP_ALL_KEYS: any other key joins it only after its job is verified to obey it live (Phase 2 plan, rules under
+ * §2); phone_dial is checked by this API before each dial ticket, so it needs no live check to obey it.
  */
 export const PC_KEYS = Object.freeze([
   'phone_ai_enabled', 'phone_voice_eleven', 'post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin',
-  'cold_email_enabled', 'intake_enabled', 'call_alert', 'phone_ai_minutes_day',
+  'cold_email_enabled', 'intake_enabled', 'call_alert', 'phone_ai_minutes_day', 'phone_dial',
 ]);
 /**
  * The keys with a row on the Team page ("On your PC"): only a job that obeys its switch gets one, so a later change adds
  * one key here (the phone rows in step 2).
  * intake_enabled joined on 16 Dec 2026, once bona-intake ran the new code from its own checkout (PR 166);
  * cold_email_enabled the same day, once Sellbird's switch check was in its live tools folder; call_alert the same day,
- * once ~/bona-line ran call_alert.py with its switch check (8a4cd4a, bona-line-call-alert.timer).
+ * once ~/bona-line ran call_alert.py with its switch check (8a4cd4a, bona-line-call-alert.timer). phone_dial (the Call
+ * button, 18 Dec 2026) has its row from the start: the API obeys it itself (no ticket while it is off), and it ships off.
  */
-export const PC_ROWS_SHOWN = Object.freeze(['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert']);
+export const PC_ROWS_SHOWN = Object.freeze(['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert', 'phone_dial']);
 /** The most a spend counter holds (COUNT: 15 digits of micro-USD). */
 const MAX_SPEND_MICRO = 999_999_999_999_999;
 /**
@@ -602,9 +610,9 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
   }
 
   /**
-   * The ten PC keys for the mirror: each value as stored, else its default; a switch that is damaged reads '0' (the PC
+   * The eleven PC keys for the mirror: each value as stored, else its default; a switch that is damaged reads '0' (the PC
    * reads anything but '1' as off), the number '' (its default). `revision` is the newest `updated` of the stored
-   * rows, as digits ('0' while none is stored), so it moves whenever one of the ten is written.
+   * rows, as digits ('0' while none is stored), so it moves whenever one of the eleven is written.
    */
   function pcSwitches() {
     const rows = prep(`SELECT key, value, updated FROM settings WHERE key IN (${PC_KEYS.map(() => '?').join(',')})`).all(...PC_KEYS);

@@ -20,6 +20,8 @@ import { createTeam } from '../lib/team.mjs';
 import { createAudit } from '../lib/audit.mjs';
 import { createInboxStore } from '../lib/inbox/store.mjs';
 import { addTask, tasksForLead, bookViewing } from '../lib/lead-tasks.mjs';
+import crypto from 'node:crypto';
+import { createCalls } from '../lib/calls.mjs';
 
 const TOKEN = 'a'.repeat(32);
 const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.azoz.uk' });
@@ -4232,26 +4234,29 @@ test('B4 the link token never reaches a log line, even when a link request fails
 
 /* ---------------- Phase 2 step 1: the PC switches on the Team page ---------------- */
 
-const PC_SHOWN = ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert'];
+const PC_SHOWN = ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert', 'phone_dial'];
+/** The Call button ships off (2026-12-18); every other PC job ships on. */
+const PC_DEFAULT = (key) => (key === 'phone_dial' ? '0' : '1');
+const PC_FLIP = (key) => (PC_DEFAULT(key) === '1' ? '0' : '1');
 
 test('PC switches: owner-only, one per post, audited by key and value; a key without a row, the number and the report are refused', async () => {
   await withTeamRoutes(async ({ team, audit, owner, postForm, login }) => {
     const staff = await login('0500000001');
     for (const key of PC_SHOWN) {
-      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: '0' }, { cookie: staff });
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: PC_FLIP(key) }, { cookie: staff });
       assert.equal(res.status, 403, key);
-      assert.equal(team.getSetting(key), '1', key);
+      assert.equal(team.getSetting(key), PC_DEFAULT(key), key);
     }
     const cookie = await login(OWNER_PHONE);
     for (const key of PC_SHOWN) {
-      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: '0' }, { cookie });
+      const res = await postForm('/v1/admin/settings', { _dash: '1', [key]: PC_FLIP(key) }, { cookie });
       assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=setting', key);
-      assert.equal(team.getSetting(key), '0', key);
+      assert.equal(team.getSetting(key), PC_FLIP(key), key);
       const row = audit.recent(1)[0];
-      assert.deepEqual([row.user_id, row.action, row.target, row.meta], [owner.user_id, 'setting', key, { value: '0' }], key);
+      assert.deepEqual([row.user_id, row.action, row.target, row.meta], [owner.user_id, 'setting', key, { value: PC_FLIP(key) }], key);
       const bad = await postForm('/v1/admin/settings', { _dash: '1', [key]: 'off' }, { cookie });
       assert.equal(bad.headers.get('location'), '/dashboard/team/switches?error=bad_setting_value', key);
-      assert.equal(team.getSetting(key), '0', key);
+      assert.equal(team.getSetting(key), PC_FLIP(key), key);
     }
     // No row yet (their jobs do not obey a switch in this step), the number, and the mirror's report: never through this form.
     for (const key of ['phone_ai_enabled', 'phone_voice_eleven', 'phone_ai_minutes_day', 'pc_switch_report']) {
@@ -4291,15 +4296,266 @@ test('PC switches: the Team page draws each row with what the PC confirmed, and 
   });
 });
 
-test('PC switches: Stop everything leaves them alone and names them as not stopped from here yet', async () => {
+test('PC switches: Stop everything turns the Call button off, leaves the other PC jobs alone and names them as not stopped from here yet', async () => {
   await withTeamRoutes(async ({ team, audit, owner, postForm, login, get }) => {
     team.setSetting('dana_enabled', '1', { by: owner.user_id });
+    team.setSetting('phone_dial', '1', { by: owner.user_id });
     const cookie = await login(OWNER_PHONE);
     const page = await (await get('/dashboard/team/stop-all', { cookie })).text();
-    assert.match(page, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts, listing intake, the Sellbird cold emails and the call alert off one by one on the Team page, under “On your PC”; the phone line’s AI cannot be switched from the dashboard yet\./);
+    assert.match(page.split('Not stopped from here')[0], /Calls from the dashboard/);
+    assert.match(page, /Not stopped from here: the other jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts, listing intake, the Sellbird cold emails and the call alert off one by one on the Team page, under “On your PC”; the phone line’s AI cannot be switched from the dashboard yet\./);
     const res = await postForm('/v1/admin/stop-all', { _dash: '1', confirm: 'stop' }, { cookie });
     assert.equal(res.headers.get('location'), '/dashboard/team/switches?ok=stopped');
-    for (const key of PC_SHOWN) assert.equal(team.getSetting(key), '1', `${key} unchanged`);
-    assert.ok(!audit.recent(1)[0].meta.off.some((k) => PC_SHOWN.includes(k)));
+    const others = PC_SHOWN.filter((k) => k !== 'phone_dial');
+    for (const key of others) assert.equal(team.getSetting(key), '1', `${key} unchanged`);
+    assert.equal(team.getSetting('phone_dial'), '0', 'the Call button is off');
+    assert.ok(!audit.recent(1)[0].meta.off.some((k) => others.includes(k)));
+    assert.ok(audit.recent(1)[0].meta.off.includes('phone_dial'));
   });
+});
+
+/* ---------------- The Call button (2026-12-18 design §4.2): POST /v1/admin/dial ---------------- */
+
+const DIAL_KEY = 'k'.repeat(40); // made up, never a real key
+const DIAL_LEAD = 'LEAD-20261218-dial0001';
+const DIAL_DIGITS = '966500000041';
+/** The ticket's body as the desk would read it, after checking the signature with the key on our own. */
+function dialTicketOf(url, key = DIAL_KEY) {
+  const m = /^https:\/\/[^/]+\/#call=(dial1\.([A-Za-z0-9_-]+)\.([A-Za-z0-9_-]{43}))$/.exec(url);
+  assert.ok(m, `a desk URL with the ticket in the fragment: ${url}`);
+  const sig = crypto.createHmac('sha256', key).update(`dial1\n${m[2]}`).digest('base64url');
+  assert.equal(m[3], sig, 'signed with the key');
+  return JSON.parse(Buffer.from(m[2], 'base64url').toString('utf8'));
+}
+/** A phone call record from the PC (made-up numbers). */
+const phoneRecord = (over = {}) => ({
+  schema: 'bona-call-record/1', call_id: 'bona-20261218-101500-aa00b1', caller: '+966500000042',
+  started_at: '2026-12-18T10:15:00+03:00', ended_at: '2026-12-18T10:16:00+03:00', duration_s: 60, end_reason: 'goodbye',
+  details: { name: 'Caller Test' }, audio: { status: 'missing' }, ...over,
+});
+
+async function withDial(fn, { key = DIAL_KEY, on = true, limits = null, deskOrigin = null } = {}) {
+  let t = Date.now();
+  const clock = { now: () => t, tick: (ms) => { t += ms; } };
+  let calls = null;
+  await withTeamRoutes(async (ctx) => {
+    if (on) ctx.team.setSetting('phone_dial', '1', { by: ctx.owner.user_id });
+    const dial = (body, { cookie, headers = {}, raw = null, type = 'application/json' } = {}) => fetch(`${ctx.base}/v1/admin/dial`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'Content-Type': type, 'X-Bona-Dash': '1', ...(cookie ? { Cookie: cookie } : {}), ...headers },
+      body: raw ?? JSON.stringify(body),
+    });
+    await fn({ ...ctx, calls, clock, dial });
+  }, ({ db }) => {
+    calls = createCalls({ db, now: clock.now });
+    return {
+      cfg: { publicApi: 'https://bona-api.azoz.uk', dashCookieDays: 30, maxBodyBytes: 16 * 1024, dialKey: key, ...(deskOrigin ? { deskOrigin } : {}) },
+      calls, now: clock.now, ...(limits ? { dialLimits: limits } : {}),
+    };
+  });
+}
+
+test('dial: off (the default switch, or no key) answers 404 off for the owner, before any lookup', async () => {
+  await withDial(async ({ db, login, dial }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
+    const cookie = await login(OWNER_PHONE);
+    for (const body of [{ lead_id: DIAL_LEAD }, { lead_id: 'LEAD-nope' }, {}]) {
+      const res = await dial(body, { cookie });
+      assert.equal(res.status, 404, JSON.stringify(body));
+      assert.deepEqual(await res.json(), { ok: false, error: 'off' });
+    }
+  }, { on: false });
+  await withDial(async ({ db, login, dial }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
+    const res = await dial({ lead_id: DIAL_LEAD }, { cookie: await login(OWNER_PHONE) });
+    assert.equal(res.status, 404);
+    assert.deepEqual(await res.json(), { ok: false, error: 'off' }, 'switch on, no key: off');
+  }, { key: null });
+});
+
+test('dial: owner only, signed in, our origin, and the X-Bona-Dash header on a JSON body (a form or a _dash field is not enough)', async () => {
+  await withDial(async ({ db, login, dial, audit }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
+    assert.equal((await dial({ lead_id: DIAL_LEAD })).status, 401, 'signed out');
+    const staff = await login(STAFF_PHONE);
+    const st = await dial({ lead_id: DIAL_LEAD }, { cookie: staff });
+    assert.equal(st.status, 403);
+    assert.deepEqual(await st.json(), { error: 'owner_only' });
+    const cookie = await login(OWNER_PHONE);
+    const foreign = await dial({ lead_id: DIAL_LEAD }, { cookie, headers: { Origin: 'https://evil.example' } });
+    assert.equal(foreign.status, 403);
+    assert.equal((await foreign.json()).error, 'forbidden_origin');
+    const noMarker = await dial({ lead_id: DIAL_LEAD }, { cookie, headers: { 'X-Bona-Dash': '' } });
+    assert.equal(noMarker.status, 403);
+    const fieldOnly = await dial({ lead_id: DIAL_LEAD, _dash: '1' }, { cookie, headers: { 'X-Bona-Dash': '' } });
+    assert.equal(fieldOnly.status, 403, 'the _dash field alone is not the header');
+    assert.equal((await fieldOnly.json()).error, 'forbidden');
+    const form = await dial(null, { cookie, type: 'application/x-www-form-urlencoded', raw: new URLSearchParams({ _dash: '1', lead_id: DIAL_LEAD }).toString() });
+    assert.equal(form.status, 403, 'a form post (what another site could send) never gets a ticket');
+    const formHeader = await dial(null, { cookie, type: 'application/x-www-form-urlencoded', raw: new URLSearchParams({ lead_id: DIAL_LEAD }).toString() });
+    assert.equal(formHeader.status, 403, 'a form body, even with the header');
+    assert.equal(audit.recent(50).filter((r) => r.action === 'dial').length, 0, 'nothing refused is audited as a dial');
+  });
+});
+
+test('dial: a lead\'s own stored phone becomes a signed 2-minute ticket for the desk page, in the URL fragment', async () => {
+  await withDial(async ({ db, login, dial, owner, clock }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: '‮Abu Test\u0007 with a very long name that goes on past forty' });
+    const cookie = await login(OWNER_PHONE);
+    const res = await dial({ lead_id: DIAL_LEAD, number: '966500000099', to: '+966500000099' }, { cookie });
+    assert.equal(res.status, 200);
+    assertLocked(res);
+    const json = await res.json();
+    assert.deepEqual(Object.keys(json).sort(), ['ok', 'url']);
+    assert.equal(json.ok, true);
+    assert.ok(json.url.startsWith('https://call.bona-real-estate.com/#call=dial1.'), json.url);
+    const tk = dialTicketOf(json.url);
+    assert.equal(tk.v, 1);
+    assert.equal(tk.n, '+966500000041', 'the lead\'s number, never the one in the body');
+    assert.equal(tk.l, DIAL_LEAD);
+    assert.equal(tk.nm, 'Abu Test with a very long name that goes');
+    assert.equal(tk.u, owner.user_id);
+    assert.equal(tk.e, Math.floor(clock.now() / 1000) + 120);
+    assert.match(tk.j, /^[0-9a-f]{32}$/);
+    const again = dialTicketOf((await (await dial({ lead_id: DIAL_LEAD }, { cookie })).json()).url);
+    assert.notEqual(again.j, tk.j, 'a new nonce each time');
+  });
+});
+
+test('dial: BONA_DESK_ORIGIN names the desk page the ticket goes to', async () => {
+  await withDial(async ({ db, login, dial }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
+    const json = await (await dial({ lead_id: DIAL_LEAD }, { cookie: await login(OWNER_PHONE) })).json();
+    assert.ok(json.url.startsWith('https://desk.example.test/#call=dial1.'), json.url);
+  }, { deskOrigin: 'https://desk.example.test' });
+});
+
+test('dial: a phone call\'s caller, with the lead of that number when there is one; a web or hidden-number call has no number', async () => {
+  await withDial(async ({ db, login, dial, calls }) => {
+    assert.equal(calls.upsertPhone(phoneRecord()).ok, true);
+    assert.equal(calls.upsertPhone(phoneRecord({ call_id: 'bona-20261218-101600-aa00b2', caller: 'hidden' })).ok, true);
+    assert.equal(calls.upsertPhone(phoneRecord({ call_id: 'bona-20261218-101700-aa00b3', caller: '+966500000043' })).ok, true);
+    assert.equal(calls.upsertPhone(phoneRecord({ call_id: 'bona-20261218-101800-aa00b4', caller: '+971500000044' })).ok, true);
+    calls.addWeb({ callId: 'rtc_dialtest1', startedAt: Date.now(), seconds: 30, locale: 'en' });
+    seedLead(db, { id: 'LEAD-20261218-dial0043', phone: '966500000043', name: 'Lead Of Caller' });
+    const cookie = await login(OWNER_PHONE);
+    const noLead = dialTicketOf((await (await dial({ call_id: 'bona-20261218-101500-aa00b1' }, { cookie })).json()).url);
+    assert.deepEqual([noLead.n, noLead.l, noLead.nm], ['+966500000042', '', 'Caller Test']);
+    const withLead = dialTicketOf((await (await dial({ call_id: 'bona-20261218-101700-aa00b3' }, { cookie })).json()).url);
+    assert.deepEqual([withLead.n, withLead.l, withLead.nm], ['+966500000043', 'LEAD-20261218-dial0043', 'Lead Of Caller']);
+    for (const id of ['bona-20261218-101600-aa00b2', 'rtc_dialtest1', 'bona-20261218-101800-aa00b4']) {
+      const res = await dial({ call_id: id }, { cookie });
+      assert.equal(res.status, 409, id);
+      assert.deepEqual(await res.json(), { ok: false, error: 'no_number' }, id);
+    }
+  });
+});
+
+test('dial: unknown ids are 404, a number Bona\'s line may not call is 409, a body without exactly one id is 400', async () => {
+  await withDial(async ({ db, login, dial }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
+    seedLead(db, { id: 'LEAD-20261218-dial0800', phone: '966800123456', name: 'Toll Free' });
+    seedLead(db, { id: 'LEAD-20261218-dialintl', phone: '447700900123', name: 'Abroad' });
+    seedLead(db, { id: 'LEAD-20261218-dialnone', phone: null, name: 'No Phone' });
+    const cookie = await login(OWNER_PHONE);
+    const is = async (body, status, error) => {
+      const res = await dial(body, { cookie });
+      assert.equal(res.status, status, JSON.stringify(body));
+      assert.deepEqual(await res.json(), { ok: false, error }, JSON.stringify(body));
+    };
+    await is({ lead_id: 'LEAD-20261218-nothere' }, 404, 'not_found');
+    await is({ call_id: 'bona-20261218-000000-000000' }, 404, 'not_found');
+    for (const id of ['LEAD-20261218-dial0800', 'LEAD-20261218-dialintl', 'LEAD-20261218-dialnone']) await is({ lead_id: id }, 409, 'no_number');
+    // A landline kept in the domestic form (normalisePhone leaves it as typed) is called in its +966 form (review r1, Codex C3).
+    seedLead(db, { id: 'LEAD-20261218-dialland', phone: '0110000001', name: 'Landline' });
+    const land = await dial({ lead_id: 'LEAD-20261218-dialland' }, { cookie });
+    assert.equal(land.status, 200);
+    assert.equal(dialTicketOf((await land.json()).url).n, '+966110000001');
+    for (const body of [{}, { lead_id: DIAL_LEAD, call_id: 'bona-20261218-101500-aa00b1' }, { lead_id: 42 }, { lead_id: '' },
+      { lead_id: '../x' }, { call_id: ['x'] }, { number: DIAL_DIGITS }]) await is(body, 400, 'bad_request');
+    const notJson = await dial(null, { cookie, raw: '{"lead_id":' });
+    assert.equal(notJson.status, 400);
+  });
+});
+
+test('dial: 3 tickets per owner in 5 minutes; a refused lookup spends none; the owner\'s limit comes back with time', async () => {
+  await withDial(async ({ db, login, dial, clock }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
+    const cookie = await login(OWNER_PHONE);
+    for (let i = 0; i < 4; i += 1) assert.equal((await dial({ lead_id: 'LEAD-20261218-nothere' }, { cookie })).status, 404);
+    for (let i = 0; i < 3; i += 1) assert.equal((await dial({ lead_id: DIAL_LEAD }, { cookie })).status, 200, `ticket ${i + 1}`);
+    const fourth = await dial({ lead_id: DIAL_LEAD }, { cookie });
+    assert.equal(fourth.status, 429);
+    assert.deepEqual(await fourth.json(), { ok: false, error: 'too_many' });
+    assert.match(fourth.headers.get('retry-after') ?? '', /^\d+$/);
+    clock.tick(5 * 60_000);
+    assert.equal((await dial({ lead_id: DIAL_LEAD }, { cookie })).status, 200, 'five minutes later');
+  });
+});
+
+test('dial: the whole dashboard\'s hourly limit holds across owners, and its refusal spends no owner\'s tokens', async () => {
+  await withDial(async ({ db, team, login, dial, clock }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
+    team.addUser({ name: 'Second Owner', phone: '966500000031', role: 'owner' });
+    const a = await login(OWNER_PHONE);
+    const b = await login('966500000031');
+    for (let i = 0; i < 3; i += 1) assert.equal((await dial({ lead_id: DIAL_LEAD }, { cookie: a })).status, 200);
+    assert.equal((await dial({ lead_id: DIAL_LEAD }, { cookie: b })).status, 200, 'the fourth of the hour');
+    const over = await dial({ lead_id: DIAL_LEAD }, { cookie: b });
+    assert.equal(over.status, 429, 'the hour is full');
+    assert.deepEqual(await over.json(), { ok: false, error: 'too_many' });
+    // One token back in the hour (one per 15 min at 4 an hour; 16 so float rounding cannot fall short); B's own bucket still has two.
+    clock.tick(16 * 60_000);
+    assert.equal((await dial({ lead_id: DIAL_LEAD }, { cookie: b })).status, 200);
+  }, { limits: { perUser: { capacity: 3, perMs: 5 * 60_000 }, total: { capacity: 4, perMs: 60 * 60_000 } } });
+});
+
+test('dial: one audit row per ticket with the last 4 digits only; the full number is in no audit row and no log line', async () => {
+  await withDial(async ({ db, login, dial, audit, logs, owner, calls }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
+    assert.equal(calls.upsertPhone(phoneRecord()).ok, true);
+    const cookie = await login(OWNER_PHONE);
+    assert.equal((await dial({ lead_id: DIAL_LEAD }, { cookie })).status, 200);
+    assert.equal((await dial({ call_id: 'bona-20261218-101500-aa00b1' }, { cookie })).status, 200);
+    const rows = audit.recent(50).filter((r) => r.action === 'dial');
+    assert.equal(rows.length, 2);
+    assert.deepEqual(rows.map((r) => [r.user_id, r.target, r.meta]).reverse(), [
+      [owner.user_id, DIAL_LEAD, { via: 'lead', lead_id: DIAL_LEAD, last4: '0041' }],
+      [owner.user_id, 'bona-20261218-101500-aa00b1', { via: 'call', lead_id: null, last4: '0042' }],
+    ]);
+    const everything = JSON.stringify(audit.recent(500)) + JSON.stringify(logs);
+    for (const full of ['966500000041', '500000041', '966500000042', '500000042']) assert.ok(!everything.includes(full), full);
+    assert.ok(!everything.includes('dial1.'), 'no ticket in a log or audit row');
+    assert.ok(!everything.includes(DIAL_KEY), 'never the key');
+  });
+});
+
+test('dial pages: the owner sees Call on the lead page and Call back on the call page only while the switch is on and the key is set', async () => {
+  const BTN = /<button type="button" class="btn dial" data-dial="(lead|call)" data-dial-id="([^"]+)" hidden>([^<]+)<\/button>/g;
+  const pages = async ({ get, login, db, calls, team }) => {
+    seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test', inboxState: 'in' });
+    assert.equal(calls.upsertPhone(phoneRecord()).ok, true);
+    const owner = await login(OWNER_PHONE);
+    const staff = await login(STAFF_PHONE);
+    const read = async (p, cookie) => {
+      const res = await get(p, { cookie });
+      assert.equal(res.status, 200, p);
+      assertLocked(res);
+      const html = await res.text();
+      assert.ok(onlyOurScript(html), `${p}: no inline script`);
+      return [...html.matchAll(BTN)].map((m) => [m[1], m[2], m[3]]);
+    };
+    return {
+      owner: [await read(`/dashboard/leads/${DIAL_LEAD}`, owner), await read('/dashboard/calls/bona-20261218-101500-aa00b1', owner)],
+      staff: [await read(`/dashboard/leads/${DIAL_LEAD}`, staff), await read('/dashboard/calls/bona-20261218-101500-aa00b1', staff)],
+      team,
+    };
+  };
+  await withDial(async (ctx) => {
+    const seen = await pages(ctx);
+    assert.deepEqual(seen.owner, [[['lead', DIAL_LEAD, 'Call']], [['call', 'bona-20261218-101500-aa00b1', 'Call back']]]);
+    assert.deepEqual(seen.staff, [[], []], 'staff never');
+  });
+  await withDial(async (ctx) => assert.deepEqual((await pages(ctx)).owner, [[], []], 'switch off'), { on: false });
+  await withDial(async (ctx) => assert.deepEqual((await pages(ctx)).owner, [[], []], 'no key'), { key: null });
 });

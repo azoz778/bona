@@ -1,6 +1,6 @@
 /**
  * The PC mirror's two routes (Phase 2 step 1, docs/superpowers/specs/2026-12-11-bona-controls-design.md):
- *   GET  /v1/switches          -> 200 { ok, revision, switches: { <the ten PC keys>: value } }
+ *   GET  /v1/switches          -> 200 { ok, revision, switches: { <the eleven PC keys>: value } }
  *   POST /v1/switches/applied  { revision, applied: { key: value }, local_off: [key] } -> 200 { ok: true }
  * The mirror on the owner's PC reads the switches here and reports what it wrote and which local stop files it saw.
  * Off (404, nothing read) unless BONA_SWITCHES_TOKEN is set and at least 32 characters. Authorised by

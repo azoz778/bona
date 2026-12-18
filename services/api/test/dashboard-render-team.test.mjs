@@ -475,7 +475,7 @@ const GROUP_ORDER = [
   ['Bona Reach', ['reach_enabled']],
   ['Back office', ['telegram_handoff', 'daily_summary']],
   ['Claude app', ['mcp_writes', 'mcp_sends']],
-  ['On your PC', ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert']],
+  ['On your PC', ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert', 'phone_dial']],
   ['Email (not built yet)', ['email_replies', 'owner_mail_copy']],
 ];
 const ALL_KEYS = GROUP_ORDER.flatMap(([, keys]) => keys);
@@ -497,12 +497,12 @@ function sw(html, key) {
 /** The visible one-line text of a row. */
 const lineOf = (row) => /<span class="sub">([^<]*)<\/span>/.exec(row)?.[1] ?? '';
 
-test('Team v2 switches: one row per switch, 24 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
+test('Team v2 switches: one row per switch, 25 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
   assert.deepEqual([...SWITCH_ROWS.map((r) => r.key)].sort(), ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_ROWS_SHOWN, ...MCP_SWITCHES].sort(),
     'exactly the switches the settings route accepts');
   for (const on of [true, false]) {
     const html = teamPage({ me: OWNER, users: [OWNER], ...allState(on) });
-    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 24);
+    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 25);
     for (const key of ALL_KEYS) {
       const { row, more } = sw(html, key);
       assert.equal((row.match(/role="switch"/g) ?? []).length, 1, key);
@@ -884,7 +884,8 @@ test('On your PC: a row for each shown PC key only, in its own group, with the n
   assert.deepEqual(SWITCH_ROWS.filter((r) => r.group === 'On your PC').map((r) => r.key), [...PC_ROWS_SHOWN]);
   assert.deepEqual([...PC_SWITCHES], [...PC_ROWS_SHOWN]);
   for (const key of PC_KEYS.filter((k) => !PC_ROWS_SHOWN.includes(k))) assert.ok(!SWITCH_ROWS.some((r) => r.key === key), `${key} has no row yet`);
-  for (const key of PC_ROWS_SHOWN) assert.ok(!STOP_ALL_KEYS.includes(key), `${key} is not in Stop everything`);
+  // The Call button is the one PC row in Stop everything: it ships off and the API checks it before each dial ticket.
+  for (const key of PC_ROWS_SHOWN) assert.equal(STOP_ALL_KEYS.includes(key), key === 'phone_dial', `${key} in Stop everything`);
   const html = teamPage({ me: OWNER, users: [OWNER], ...allState(true) });
   assert.equal((html.match(/<h2 class="swg">On your PC<\/h2>/g) ?? []).length, 1);
   assert.match(html, /<h2 class="swg">On your PC<\/h2>\n<p class="sub">These reach jobs on your PC through a link the PC checks about once a minute\./);
@@ -927,7 +928,7 @@ test('On your PC: the toggle follows the state (fails closed), and the off text 
   for (const key of PC_ROWS_SHOWN) {
     assert.match(sw(off, key).row, /aria-checked="false"/, key);
     assert.match(sw(fuzzy, key).row, /aria-checked="false"/, key);
-    assert.match(sw(off, key).more, /skips|starts no new job|makes no new list|sends you nothing/, key);
+    assert.match(sw(off, key).more, /skips|starts no new job|makes no new list|sends you nothing|places no outgoing call/, key);
   }
   assert.match(sw(off, 'post_tiktok').more, /Posts to the other platforms are not affected/);
   assert.match(sw(off, 'intake_enabled').more, /kept and handled when you turn it back on/);
@@ -936,12 +937,31 @@ test('On your PC: the toggle follows the state (fails closed), and the off text 
   assert.match(sw(off, 'call_alert').more, /The calls themselves, their recordings and the Calls page are not affected\./);
 });
 
-test('Stop everything names every PC job as not stopped (review r2 Codex C1), and lists none of them as stopped', () => {
+test('Stop everything names every other PC job as not stopped (review r2 Codex C1), and lists none of them as stopped', () => {
   const html = stopAllPage({ me: OWNER, on: ['dana_enabled'] });
-  assert.match(html, /Not stopped from here: all the jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts, listing intake, the Sellbird cold emails and the call alert off one by one on the Team page, under “On your PC”; the phone line’s AI cannot be switched from the dashboard yet\./);
+  assert.match(html, /Not stopped from here: the other jobs on your PC. That is the social posts \(Instagram, Facebook, TikTok, LinkedIn\), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI\. Turn the four social posts, listing intake, the Sellbird cold emails and the call alert off one by one on the Team page, under “On your PC”; the phone line’s AI cannot be switched from the dashboard yet\./);
   for (const job of ['listing intake', 'Sellbird cold emails', 'call alert', 'phone line’s AI']) assert.match(html, new RegExp(job), job);
   assert.doesNotMatch(html.split('Not stopped from here')[0], /Instagram|intake|Sellbird/, 'not in the list of what is turned off');
-  for (const key of PC_ROWS_SHOWN) assert.equal(Object.hasOwn(STOP_ALL_LABELS, key), false, key);
+  for (const key of PC_ROWS_SHOWN) assert.equal(Object.hasOwn(STOP_ALL_LABELS, key), key === 'phone_dial', key);
+});
+
+test('Call from the dashboard (phone_dial): a small switch under On your PC, off by default, in Stop everything', () => {
+  const row = SWITCH_ROWS.find((r) => r.key === 'phone_dial');
+  assert.equal(row.group, 'On your PC');
+  assert.equal(row.title, 'Call from the dashboard');
+  assert.equal(row.on, 'Call buttons ring leads from Bona’s SIM; you talk on Bona’s phone page.');
+  assert.equal(BIG_SWITCHES.includes('phone_dial'), false, 'one tap');
+  const off = teamPage({ me: OWNER, users: [OWNER], ...allState(false) });
+  const on = teamPage({ me: OWNER, users: [OWNER], ...allState(true) });
+  assert.match(sw(off, 'phone_dial').row, /aria-checked="false"/);
+  assert.match(sw(off, 'phone_dial').row, /<input type="hidden" name="phone_dial" value="1">/);
+  assert.match(sw(on, 'phone_dial').row, /<input type="hidden" name="phone_dial" value="0">/);
+  assert.match(sw(off, 'phone_dial').more, /no Call button/i);
+  assert.match(sw(off, 'phone_dial').more, /Incoming calls to Bona are not affected/);
+  assert.match(sw(on, 'phone_dial').more, /Stop everything turns this off/);
+  assert.equal(typeof STOP_ALL_LABELS.phone_dial, 'string');
+  const stop = stopAllPage({ me: OWNER, on: ['phone_dial'] });
+  assert.match(stop.split('Not stopped from here')[0], new RegExp(STOP_ALL_LABELS.phone_dial.replace(/[()]/g, '\\$&')));
 });
 
 test('Claude app: two small switches in their own group, posted to the settings route, both in Stop everything', () => {

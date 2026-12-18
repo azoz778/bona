@@ -12,16 +12,21 @@ each PC job reads its own file. Installing the mirror changes nothing by itself:
 | `intake_enabled` (Team page row since 16 Dec 2026) | `services/intake` (`bona-intake`) | no new job starts; queued work is kept; a running publish finishes; what the owner sends is kept and handled on resume (paged back to the pause cursor); one group reply per pause |
 | `cold_email_enabled` (Team page row since 16 Dec 2026) | Sellbird `sb_daily.py` `prepare` and `auto`, Bona home only | no new list and no automatic send; replies are still watched; a list sent by hand through Hermes still goes; also off while Sellbird's own `data/auto-off` exists |
 | `call_alert` (Team page row since 16 Dec 2026) | `~/bona-line` `call_alert.py` (`bona-line-call-alert.timer`, every minute) | no WhatsApp call note to the owner; every call stays pending (none is dropped, its audio stays); Kuma stays up with "paused"; when it is on again, the calls that waited go out as one "earlier calls" note |
+| `phone_dial` (the Call button, 18 Dec 2026; ships OFF, in Stop everything) | the bona-api itself (no dial ticket while it is off) and `~/bona-line` `bona_dial.switch_on` (the desk, before every dial) | no Call button on the dashboard, no ticket, and the PC places no outgoing call; incoming calls are not affected. **A missing file is OFF** (a new feature): the PC reads at most 64 bytes, strips whitespace, ON only for `1`. Also off while `~/bona-line/OFF.bonadial` (or the line's `OFF`, `OFF.tk`, `OFF.bonadesk`) exists |
 
 A dry run (`--dry-run`) is never stopped by a switch: it posts nothing.
 
-The other keys (`phone_*`) are mirrored to files too, but no job reads them yet.
+The other phone keys (`phone_ai_enabled`, `phone_voice_eleven`, `phone_ai_minutes_day`) are mirrored to files too, but no job reads them yet.
+
+**An API that does not know `phone_dial` yet** (this checkout follows main and may update before the API's deploy): the
+mirror writes `phone_dial` as `0` and leaves it out of its report (such an API refuses a report that names a key it does
+not know). Only `phone_dial` may be missing: an answer without any other key is still refused whole and every file kept.
 
 ## Files
 
 - Folder: `~/bona-data/switches/<key>` (tests: `BONA_SWITCHES_DIR`). Content: the value and a newline.
-- Reading rule, for every job (Node: `scripts/lib/pc-switch.mjs`): file missing = ON; content (trimmed) `1` = ON;
-  anything else, or a read error other than "not found" = OFF. A job is also OFF while its own old local off-file exists
+- Reading rule, for every job (Node: `scripts/lib/pc-switch.mjs`): file missing = ON (except `phone_dial`: missing = OFF);
+  content (trimmed) `1` = ON; anything else, or a read error other than "not found" = OFF. A job is also OFF while its own old local off-file exists
   (`~/bona-line/OFF` for the phone AI; Sellbird's `data/auto-off`). The mirror never writes those; it only reports them.
 
 ## Install (by the owner or the lead, later; nothing here is installed yet)

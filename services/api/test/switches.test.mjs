@@ -60,7 +60,7 @@ test('off: no token, or one under 32 characters, answers 404 on both routes, eve
   }
 });
 
-test('GET: 401 without or with a wrong token (checked first), then the ten keys and a revision', async () => {
+test('GET: 401 without or with a wrong token (checked first), then the eleven keys and a revision', async () => {
   await withSwitches({}, async ({ get, team, tick }) => {
     assert.equal((await get({})).status, 401);
     assert.equal((await get(auth('w'.repeat(40)))).status, 401);
@@ -76,6 +76,7 @@ test('GET: 401 without or with a wrong token (checked first), then the ten keys 
     assert.deepEqual(Object.keys(body.switches).sort(), [...PC_KEYS].sort());
     assert.equal(body.switches.post_instagram, '1');
     assert.equal(body.switches.phone_ai_minutes_day, '');
+    assert.equal(body.switches.phone_dial, '0', 'the Call button ships off');
     assert.deepEqual(Object.keys(body).sort(), ['ok', 'revision', 'switches'], 'nothing else: no client data');
     tick(1000);
     team.setSetting('post_instagram', '0');

@@ -26,7 +26,9 @@
  * v13 it holds the team's sign-in emails, linked Google / Zoho / Microsoft accounts (provider, subject, the email shown
  * at link time), their known devices (a cookie's hash and a label) and 90 days of sign-in history (never logged). Since v14
  * it holds the `ai_*` views the owner's Claude app reads (through the bridge, the file opened read-only) and the log of the
- * actions Claude took (`mcp_action_log`: ids, codes and results, never a message's text).
+ * actions Claude took (`mcp_action_log`: ids, codes and results, never a message's text). Since v15 (the Call button,
+ * 2026-12-18) a call says whether it was to Bona or placed by Bona (`calls.direction`), and `ai_switches` lists
+ * `phone_dial` too.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -34,7 +36,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 14;
+export const SCHEMA_VERSION = 15;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -73,6 +75,17 @@ const AI_SWITCH_DEFAULTS = [
   ['phone_ai_enabled', '1'], ['phone_voice_eleven', '0'], ['post_instagram', '1'], ['post_facebook', '1'], ['post_tiktok', '1'],
   ['post_linkedin', '1'], ['cold_email_enabled', '1'], ['intake_enabled', '1'], ['call_alert', '1'], ['mcp_writes', '0'], ['mcp_sends', '0'],
 ];
+/** v15 (the Call button, 2026-12-18 design D5): the switch `phone_dial` joins, off by default. */
+const AI_SWITCH_DEFAULTS_V15 = [...AI_SWITCH_DEFAULTS, ['phone_dial', '0']];
+/** The `ai_switches` view over a list of [key, default]: v14 created it, v15 recreates it with one switch more. */
+const aiSwitchesView = (defaults) => `
+        WITH defaults(key, default_value) AS (VALUES ${defaults.map(([k, v]) => `('${k}', '${v}')`).join(', ')})
+        SELECT d.key, CASE WHEN COALESCE(s.value, d.default_value) = '1' THEN 1 ELSE 0 END AS is_on,
+          CASE WHEN d.default_value = '1' THEN 1 ELSE 0 END AS default_on,
+          s.updated AS changed, ${isoOf('s.updated')} AS changed_at,
+          CASE WHEN s.key IS NULL THEN NULL WHEN COALESCE(s.updated_by, '') = '' THEN 'unknown' WHEN s.updated_by = 'system' THEN 'system'
+            WHEN s.updated_by LIKE 'stop-all:%' THEN 'stop-all' ELSE 'person' END AS changed_by
+        FROM defaults d LEFT JOIN settings s ON s.key = d.key`;
 /** The dashboard's waiting rule (WAITING_WHERE below) on a lead row aliased `l`. */
 const AI_WAITING = "(l.first_reply_ts IS NULL AND (l.stage IS NULL OR l.stage NOT IN ('won','lost')))";
 /** lib/inbox/store.mjs RETENTION_MS (5 years; not imported: the inbox store imports this file). A test pins it. */
@@ -765,14 +778,7 @@ const MIGRATIONS = [
           ${['planned', 'skipped', 'vetoed', 'expired', 'sending', 'sent', 'failed', 'uncertain', 'declined', 'opted_out'].map(reachCount).join(', ')}
         FROM reach_days d;
 
-      CREATE VIEW IF NOT EXISTS ai_switches AS
-        WITH defaults(key, default_value) AS (VALUES ${AI_SWITCH_DEFAULTS.map(([k, v]) => `('${k}', '${v}')`).join(', ')})
-        SELECT d.key, CASE WHEN COALESCE(s.value, d.default_value) = '1' THEN 1 ELSE 0 END AS is_on,
-          CASE WHEN d.default_value = '1' THEN 1 ELSE 0 END AS default_on,
-          s.updated AS changed, ${isoOf('s.updated')} AS changed_at,
-          CASE WHEN s.key IS NULL THEN NULL WHEN COALESCE(s.updated_by, '') = '' THEN 'unknown' WHEN s.updated_by = 'system' THEN 'system'
-            WHEN s.updated_by LIKE 'stop-all:%' THEN 'stop-all' ELSE 'person' END AS changed_by
-        FROM defaults d LEFT JOIN settings s ON s.key = d.key;
+      CREATE VIEW IF NOT EXISTS ai_switches AS${aiSwitchesView(AI_SWITCH_DEFAULTS)};
 
       CREATE VIEW IF NOT EXISTS ai_owner_notes AS
         SELECT n.note_id, n.kind, n.lead_id, n.due_ts, ${isoOf('n.due_ts')} AS due_at, n.status,
@@ -785,6 +791,20 @@ const MIGRATIONS = [
       CREATE VIEW IF NOT EXISTS ai_mcp_actions AS
         SELECT a.id, a.request_id, a.action, a.actor, a.lead_id, a.ok, a.error, a.created, ${isoOf('a.created')} AS created_at
         FROM mcp_action_log a;
+    `,
+  },
+  {
+    version: 15,
+    // The Call button (2026-12-18 design, docs/superpowers/specs/2026-12-18-bona-call-button-design.md §4.5).
+    // `calls.direction`: 'inbound' (every call so far, and every call the PC sends without the key) or 'outbound' (a
+    // call the owner placed from the dashboard); the CHECK keeps any other word out. `ai_calls` lists its columns by
+    // name and is left as it is. `ai_switches` names every switch, so the new one (`phone_dial`, off by default) needs
+    // the view again: dropped and created in this one step. Additive: the v14 code opens a v15 file (migrate() skips
+    // every step at or below user_version; its inserts leave the column to its default) and the view only gains a row.
+    sql: `
+      ALTER TABLE calls ADD COLUMN direction TEXT NOT NULL DEFAULT 'inbound' CHECK (direction IN ('inbound', 'outbound'));
+      DROP VIEW IF EXISTS ai_switches;
+      CREATE VIEW ai_switches AS${aiSwitchesView(AI_SWITCH_DEFAULTS_V15)};
     `,
   },
 ];

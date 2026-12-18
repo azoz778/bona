@@ -124,12 +124,15 @@ export function parsePhoneRecord(rec) {
   const sent = AUDIO_STATUSES.has(rec.audio?.status) ? rec.audio.status : 'missing';
   const declined = sent === 'declined' || details.recording_declined;
   const endReason = text(rec.end_reason, 40) || 'unknown';
+  // The Call button (2026-12-18 design §4.5): a call the owner placed says so exactly; anything else is a call to Bona.
+  const direction = rec.direction === 'outbound' ? 'outbound' : 'inbound';
   return {
     ok: true,
     declined,
     row: {
-      call_id: callId, kind: 'phone', started, ended, seconds, caller_e164: caller, end_reason: endReason,
-      missed: endReason === 'missed' ? 1 : 0, language: text(rec.language, 20) || null, lead_id: null,
+      call_id: callId, kind: 'phone', direction, started, ended, seconds, caller_e164: caller, end_reason: endReason,
+      // Missed = a call to Bona nobody answered; a call we placed that was not answered is not one.
+      missed: direction === 'inbound' && endReason === 'missed' ? 1 : 0, language: text(rec.language, 20) || null, lead_id: null,
       summary: typeof rec.summary === 'string' ? rec.summary.slice(0, 3000) : null,
       turns: JSON.stringify(turns), details: JSON.stringify(details), listings: JSON.stringify(listings), page: null,
       audio_status: declined ? 'declined' : sent,
@@ -212,14 +215,15 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
       if (old?.audio_file && (declined || expired)) drop = old.audio_file;
       const audioStatus = declined ? 'declined' : expired ? 'expired' : stored ? 'stored' : row.audio_status;
       q(`INSERT INTO calls (call_id, kind, started, ended, seconds, caller_e164, end_reason, missed, language, lead_id, summary,
-           turns, details, listings, page, audio_status, received)
-         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+           turns, details, listings, page, audio_status, received, direction)
+         VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
          ON CONFLICT(call_id) DO UPDATE SET started = excluded.started, ended = excluded.ended, seconds = excluded.seconds,
            caller_e164 = excluded.caller_e164, end_reason = excluded.end_reason, missed = excluded.missed,
            language = excluded.language, summary = excluded.summary, turns = excluded.turns, details = excluded.details,
-           listings = excluded.listings, audio_status = excluded.audio_status, received = excluded.received`)
+           listings = excluded.listings, audio_status = excluded.audio_status, received = excluded.received,
+           direction = excluded.direction`)
         .run(row.call_id, 'phone', row.started, row.ended, row.seconds, row.caller_e164, row.end_reason, row.missed,
-          row.language, null, row.summary, row.turns, row.details, row.listings, null, audioStatus, now());
+          row.language, null, row.summary, row.turns, row.details, row.listings, null, audioStatus, now(), row.direction);
       if (drop) q('UPDATE calls SET audio_file = NULL, audio_bytes = NULL, audio_sha256 = NULL, audio_at = NULL WHERE call_id = ?').run(row.call_id);
       return { ok: true, audio: stored ? 'stored' : audioStatus === 'ok' ? 'wanted' : 'none', created: !old };
     });
@@ -316,7 +320,7 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
   function list({ show = 'all', limit = 50, offset = 0 } = {}) {
     const n = Math.trunc(Math.max(1, Math.min(200, Number(limit) || 50)));
     const skip = Math.trunc(Math.max(0, Number(offset) || 0));
-    return q(`SELECT call_id, kind, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
+    return q(`SELECT call_id, kind, direction, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
         audio_file IS NOT NULL AS has_audio FROM calls ${where(SHOWS.includes(show) ? show : 'all')} ORDER BY started DESC, call_id DESC LIMIT ? OFFSET ?`)
       .all(n, skip).map(withAudio);
   }
@@ -336,7 +340,7 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
   /** A lead's calls (its own web calls, and the calls from its number), newest first. */
   function forLead(lead, { limit = 50 } = {}) {
     if (!lead?.lead_id) return [];
-    return q(`SELECT call_id, kind, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
+    return q(`SELECT call_id, kind, direction, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
         audio_file IS NOT NULL AS has_audio FROM calls WHERE lead_id = ? OR (caller_e164 IS NOT NULL AND caller_e164 = ?)
         ORDER BY started DESC LIMIT ?`).all(lead.lead_id, lead.phone_e164 ?? null, limit).map(withAudio);
   }

@@ -23,6 +23,10 @@
  *   4. Face ID / fingerprint. Where the browser can make a passkey, it shows the Desk's offer
  *      and the Setup page's add button; a tap registers a passkey for the signed-in person
  *      (/v1/admin/passkeys/options, then /v1/admin/passkeys) and opens Setup.
+ *   5. The Call button (owner only, while "Call from the dashboard" is on). A tap posts the
+ *      lead's or call's id (never a number) to /v1/admin/dial and opens Bona's phone page with
+ *      the 2-minute ticket the server returns in its fragment; the button is locked 5 s after
+ *      each tap, and a refusal is said in words under it.
  *
  * No inline code anywhere (the CSP allows only this file), no HTML built from strings,
  * nothing stored in the browser. Every write carries X-Bona-Dash: 1, like every dashboard write.
@@ -369,4 +373,56 @@
       b.addEventListener('click', addPasskey);
     });
   }
+
+  /* ---------------- the Call button (2026-12-18 design §4.2) ---------------- */
+
+  // The server draws the buttons hidden, only for the owner while calling is on; each carries `data-dial` ("lead" or
+  // "call") and the id. The server looks the number up itself. Only an https address whose fragment is `#call=dial1.`
+  // is ever followed: Bona's phone page, which needs its own sign-in on this device and checks the ticket again.
+  var DIAL_LOCK_MS = 5000;
+  var DIAL_URL = /^https:\/\/[A-Za-z0-9.-]+(?::\d{1,5})?\/#call=dial1\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+$/;
+  var DIAL_WORDS = {
+    off: 'Calling from the dashboard is off.',
+    too_many: 'Too many calls. Wait a few minutes.',
+    no_number: 'No number that Bona\u2019s line can call.',
+  };
+  var DIAL_FAILED = 'Could not start the call.';
+  var dialKind = function (b) { return b && typeof b.getAttribute === 'function' ? b.getAttribute('data-dial') : null; };
+  var dialAll = document.querySelectorAll ? document.querySelectorAll('[data-dial]') : [];
+  Array.prototype.filter.call(dialAll || [], function (b) {
+    var k = dialKind(b);
+    return (k === 'lead' || k === 'call') && typeof b.addEventListener === 'function';
+  }).forEach(function (btn) {
+    var busy = false;
+    var msg = btn.parentNode && typeof btn.parentNode.querySelector === 'function' ? btn.parentNode.querySelector('[data-dial-msg]') : null;
+    var say = function (text) {
+      if (!msg) return;
+      msg.textContent = text;
+      msg.hidden = !text;
+    };
+    btn.hidden = false;
+    btn.addEventListener('click', async function () {
+      if (busy) return;
+      busy = true;
+      btn.disabled = true;
+      setTimeout(function () { busy = false; btn.disabled = false; }, DIAL_LOCK_MS);
+      say('');
+      var id = String(btn.getAttribute('data-dial-id') || '');
+      var body = dialKind(btn) === 'lead' ? { lead_id: id } : { call_id: id };
+      var words = DIAL_FAILED;
+      try {
+        var res = await post('/v1/admin/dial', body);
+        var j = null;
+        try { j = await res.json(); } catch (e) { j = null; }
+        if (res.ok && j && j.ok === true && typeof j.url === 'string' && DIAL_URL.test(j.url)) {
+          location.assign(j.url);
+          return;
+        }
+        if (j && typeof j.error === 'string' && Object.prototype.hasOwnProperty.call(DIAL_WORDS, j.error)) words = DIAL_WORDS[j.error];
+      } catch (err) {
+        // Offline or refused: the same words.
+      }
+      say(words);
+    });
+  });
 }());

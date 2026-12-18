@@ -21,7 +21,8 @@
  *      form cannot set one, and a `fetch` that does needs a preflight this API never
  *      answers for). The form field half is **not** a CSRF token — anyone can copy a
  *      hidden field — it is there so one code path serves both callers, and so a write
- *      that arrives without it is visibly not from one of our pages.
+ *      that arrives without it is visibly not from one of our pages. The Call button's
+ *      `POST /v1/admin/dial` takes the header half only, on a JSON body (dialStart).
  *   3. `Origin` and `Referer`, when the browser states them, must be this API's own.
  *      Enforced on every `/v1/admin` request and on every dashboard write — but not on
  *      a dashboard page GET, because following a link from the site to the login is a
@@ -49,7 +50,8 @@ import { teamPage, controlWarnings, stopAllPage, confirmSwitchPage, SWITCH_ROWS,
 import { inboxPage, unsurePage, threadPage, INBOX_OK } from './render-inbox.mjs';
 import { ASSETS } from './assets.mjs';
 import { callsPage, callDetailPage, leadCallsPanel, CALLS_PAGE } from './render-calls.mjs';
-import { SHOWS as CALL_SHOWS } from '../calls.mjs';
+import { SHOWS as CALL_SHOWS, CALL_ID_RE } from '../calls.mjs';
+import { dialNumber, mintDialTicket, dialUrl, last4, DIAL_LIMITS, DESK_ORIGIN_DEFAULT } from '../dial.mjs';
 import { propertyPath } from '../inventory.mjs';
 import fs from 'node:fs';
 import { TeamError, isExcludedLead, STOP_ALL_KEYS, PC_ROWS_SHOWN } from '../team.mjs';
@@ -381,6 +383,8 @@ export function createDashboardRoutes({
   // and for tests and the local run only, the fetch and the provider table the sign-in providers use.
   sendAlert = null, fetchImpl = globalThis.fetch, oidcProviders = null,
   calls = null,
+  // The Call button's limits (lib/dial.mjs DIAL_LIMITS); replaceable for the tests only, like `now`.
+  dialLimits = DIAL_LIMITS,
 } = {}) {
   const statistics = stats ?? createStats({ db, now });
   const accounts = tiktokAccounts ?? createTiktokAccounts({ cfg, now });
@@ -440,6 +444,9 @@ export function createDashboardRoutes({
     wait: createLimiter({ capacity: 400, perMs: 10 * 60_000, now }),
     // Passkey sign-in (spec §3.3): its options and its verify, 20 each per address in 10 minutes.
     passkey: createLimiter({ capacity: 20, perMs: 10 * 60_000, now }),
+    // The Call button (2026-12-18 design D6): dial tickets per owner and for the whole dashboard. In memory (accepted).
+    dialUser: createLimiter({ ...dialLimits.perUser, now }),
+    dialAll: createLimiter({ ...dialLimits.total, now }),
   };
 
   /* -------------------- seams for the modules other tasks build -------------------- */
@@ -1212,6 +1219,7 @@ export function createDashboardRoutes({
       notifications: enquiryNotifications(db, leadId),
       chatHidden: viaHidden(lead),
       callsHtml: calls ? leadCallsPanel(calls.forLead(lead)) : '',
+      canDial: ownerSees(me) && dialOn(),
       saved: saved === 'stage' || saved === 'note' || saved === 'task' ? saved : null,
       error: knownError(error),
       now: now(),
@@ -1262,6 +1270,7 @@ export function createDashboardRoutes({
     if (!call) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'No call with that id.', me }));
     return sendHtml(res, 200, callDetailPage({
       call, lead: leadOfCall(me, call), homes: homesOf(call), me, error: url.searchParams.get('error') ? 'failed' : null,
+      canDial: ownerSees(me) && dialOn(),
     }));
   }
 
@@ -1313,6 +1322,66 @@ export function createDashboardRoutes({
     audit?.record({ userId: me.user_id, action: 'call_delete', target: callId, meta: { scope, calls: out.calls, recordings: out.recordings, left: out.left ?? 0 } });
     const back2 = out.left ? `/dashboard/calls?ok=deleted&left=${out.left}` : '/dashboard/calls?ok=deleted';
     return answer(res, { form, back: back2, status: 200, payload: { ok: true, calls: out.calls, recordings: out.recordings, left: out.left ?? 0 } });
+  }
+
+  /* -------------------- the Call button (2026-12-18 design §4.2) -------------------- */
+
+  /** On only with the switch on AND a dial key (config: 32+ characters, distinct from every other setting). */
+  const dialOn = () => Boolean(cfg.dialKey) && team.isOn('phone_dial');
+  const DIAL_ID = /^[A-Za-z0-9_-]{1,64}$/;
+  /**
+   * `POST /v1/admin/dial` `{ lead_id }` or `{ call_id }` (exactly one), owner only (OWNER_WRITES), our origin, and the
+   * `X-Bona-Dash: 1` HEADER on a JSON body: the `_dash` form field is not enough here, since a form is what another site
+   * could post. The number is always the one this server holds (the lead's phone, or the phone call's caller), never one
+   * from the body, and only a Saudi mobile or 011-017 landline (dial.mjs). -> 200 `{ ok, url }`: Bona's phone page with a
+   * 2-minute signed ticket in the fragment, so no server log and no Referer sees it. 404 `off` (switch off or no key),
+   * 404 `not_found`, 409 `no_number`, 429 `too_many`, 400 `bad_request`. The limits are only spent on a ticket: a refused
+   * lookup spends nothing, and both buckets are asked before either is charged. Audited with the last 4 digits only.
+   */
+  function dialStart({ req, res, fields, form, me }) {
+    const no = (status, error, extra) => sendJson(res, status, { ok: false, error }, extra);
+    if (form || String(req.headers['x-bona-dash'] ?? '').split(',')[0].trim() !== '1') {
+      log({ level: 'warn', evt: 'dash.marker_missing', path: '/v1/admin/dial' });
+      return sendJson(res, 403, { ok: false, error: 'forbidden', message: 'X-Bona-Dash: 1 is required on a JSON request' });
+    }
+    if (!dialOn()) return no(404, 'off');
+    const hasLead = Object.hasOwn(fields, 'lead_id');
+    const hasCall = Object.hasOwn(fields, 'call_id');
+    if (hasLead === hasCall) return no(400, 'bad_request');
+    const id = hasLead ? fields.lead_id : fields.call_id;
+    if (typeof id !== 'string' || !(hasLead ? DIAL_ID.test(id) : CALL_ID_RE.test(id))) return no(400, 'bad_request');
+    let number = null;
+    let lead = null;
+    let label = '';
+    if (hasLead) {
+      lead = leadFor(me, id);
+      if (!lead) return no(404, 'not_found');
+      number = dialNumber(lead.phone_e164);
+      label = lead.name ?? '';
+    } else {
+      const call = calls ? calls.get(id) : null;
+      if (!call) return no(404, 'not_found');
+      // A website call has no number; a hidden-number call stores none.
+      number = call.kind === 'phone' ? dialNumber(call.caller_e164) : null;
+      lead = number ? leadOfCall(me, call) : null;
+      label = lead?.name ?? (typeof call.details?.name === 'string' ? call.details.name : '');
+    }
+    if (!number) return no(409, 'no_number');
+    const userKey = `dial:${me.user_id}`;
+    const mine = limiters.dialUser.peek(userKey);
+    const all = limiters.dialAll.peek('dial');
+    if (!mine.ok || !all.ok) {
+      log({ level: 'warn', evt: 'dash.dial_limited', which: mine.ok ? 'hour' : 'owner' });
+      return no(429, 'too_many', { 'Retry-After': String(Math.max(mine.retryAfterS, all.retryAfterS)) });
+    }
+    limiters.dialUser.take(userKey);
+    limiters.dialAll.take('dial');
+    const ticket = mintDialTicket({ number, leadId: lead?.lead_id ?? '', label, userId: me.user_id, key: cfg.dialKey,
+      now: Math.floor(now() / 1000) });
+    const meta = { via: hasLead ? 'lead' : 'call', lead_id: lead?.lead_id ?? null, last4: last4(number) };
+    audit?.record({ userId: me.user_id, action: 'dial', target: id, meta });
+    log({ evt: 'dash.dial', ...meta });
+    return sendJson(res, 200, { ok: true, url: dialUrl(cfg.deskOrigin || DESK_ORIGIN_DEFAULT, ticket) });
   }
 
   const listings = ({ res, me }) => sendHtml(res, 200, listingsPage({ rows: listingRows(), me }));
@@ -2656,7 +2725,8 @@ export function createDashboardRoutes({
   const OWNER_INBOX_WRITES = new Set(['move', 'out']);
   /** The owner's decisions on a real-estate chat to check (D17): his alone. */
   const ADMIN_CANDIDATE = /^\/v1\/admin\/inbox\/candidates\/([A-Za-z0-9_-]{1,64})\/(move|dismiss)$/;
-  const OWNER_WRITES = new Set(['/v1/admin/team', '/v1/admin/never', '/v1/admin/never/remove', '/v1/admin/settings', '/v1/admin/stop-all', '/v1/admin/limits', '/v1/admin/inbox/add']);
+  const OWNER_WRITES = new Set(['/v1/admin/team', '/v1/admin/never', '/v1/admin/never/remove', '/v1/admin/settings', '/v1/admin/stop-all', '/v1/admin/limits', '/v1/admin/inbox/add',
+    '/v1/admin/dial']);
   /** A member's own device's alerts (P3-5): anyone on the team, their own subscriptions only. */
   const PUSH_WRITES = new Set(['/v1/admin/push/subscribe', '/v1/admin/push/unsubscribe']);
   /** Passkeys (spec §3.2, §3.4): anyone on the team adds their own; removing another's is the owner's (passkeyWrite). */
@@ -2863,6 +2933,7 @@ export function createDashboardRoutes({
     if (p === '/v1/admin/settings') return saveSetting(ctx);
     if (p === '/v1/admin/stop-all') return stopAllPost(ctx);
     if (p === '/v1/admin/limits') return saveLimit(ctx);
+    if (p === '/v1/admin/dial') return dialStart({ ...ctx, req });
     return sendJson(res, 404, { error: 'not_found' });
   }
 

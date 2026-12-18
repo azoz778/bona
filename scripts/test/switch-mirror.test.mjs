@@ -10,7 +10,7 @@ import { SWITCH_KEYS } from '../lib/pc-switch.mjs';
 const here = path.dirname(fileURLToPath(import.meta.url));
 const scratch = path.join(here, '..', '..', '.scratch');
 const TOKEN = 'T'.repeat(40); // made-up test token, never a real one
-const ALL = { phone_ai_enabled: '1', phone_voice_eleven: '0', phone_ai_minutes_day: '', post_instagram: '1', post_facebook: '0', post_tiktok: '1', post_linkedin: '1', cold_email_enabled: '1', intake_enabled: '1', call_alert: '1' };
+const ALL = { phone_ai_enabled: '1', phone_voice_eleven: '0', phone_ai_minutes_day: '', post_instagram: '1', post_facebook: '0', post_tiktok: '1', post_linkedin: '1', cold_email_enabled: '1', intake_enabled: '1', call_alert: '1', phone_dial: '1' };
 
 /** A fake bona-api on 127.0.0.1: records every request, answers from `plan`. */
 async function fake(plan = {}) {
@@ -71,6 +71,9 @@ test('an unauthorised, failing or garbled GET keeps the old files and posts noth
     (send) => send(200, { ok: true, revision: '1', switches: { ...ALL, phone_ai_minutes_day: '09' } }),
     (send) => send(200, { ok: true, revision: '1', switches: { ...ALL, phone_ai_minutes_day: '1441' } }),
     (send) => { const { call_alert, ...rest } = ALL; send(200, { ok: true, revision: '1', switches: rest }); },
+    (send) => send(200, { ok: true, revision: '1', switches: { ...ALL, phone_dial: 'maybe' } }),
+    (send) => send(200, { ok: true, revision: '1', switches: { ...ALL, phone_dial: '' } }),
+    (send) => send(200, { ok: true, revision: '1', switches: { ...ALL, phone_dial: null } }),
     (send) => send(200, { ok: false, revision: '1', switches: ALL }),
     (send) => send(200, { ok: true, switches: ALL })]) {
     const s = setup(); const f = await fake({ get });
@@ -82,6 +85,34 @@ test('an unauthorised, failing or garbled GET keeps the old files and posts noth
       assert.equal(fs.readFileSync(path.join(s.dir, 'post_instagram'), 'utf8'), '0\n');
       assert.deepEqual(fs.readdirSync(s.dir), ['post_instagram']);
       assert.equal(f.seen.filter((x) => x.method === 'POST').length, 0);
+    } finally { await f.close(); s.done(); }
+  }
+});
+test('an API that has not deployed the Call button yet (no phone_dial in its answer): phone_dial is written as 0, the rest as usual, and the report leaves it out', async () => {
+  const { phone_dial: _, ...old } = ALL;
+  const s = setup(); const f = await fake({ get: (send) => send(200, { ok: true, revision: '1734250000', switches: old }) });
+  try {
+    fs.mkdirSync(s.dir, { recursive: true });
+    fs.writeFileSync(path.join(s.dir, 'phone_dial'), '1\n');
+    const r = await runMirror({ env: s.env(f.base), ...quiet });
+    assert.equal(r.ok, true);
+    assert.equal(fs.readFileSync(path.join(s.dir, 'phone_dial'), 'utf8'), '0\n', 'missing from the answer = off');
+    for (const k of Object.keys(old)) assert.equal(fs.readFileSync(path.join(s.dir, k), 'utf8'), `${old[k]}\n`, k);
+    const body = JSON.parse(f.seen.find((x) => x.method === 'POST').body);
+    // An API without the key refuses a report that names it (team.savePcReport): the report carries only what it served.
+    assert.deepEqual(body.applied, old);
+    assert.equal(Object.hasOwn(body.applied, 'phone_dial'), false);
+  } finally { await f.close(); s.done(); }
+});
+test('only phone_dial may be missing: an answer without any other key is still refused whole', async () => {
+  for (const key of Object.keys(ALL).filter((k) => k !== 'phone_dial')) {
+    const { [key]: _, ...rest } = ALL;
+    const s = setup(); const f = await fake({ get: (send) => send(200, { ok: true, revision: '1', switches: rest }) });
+    try {
+      const r = await runMirror({ env: s.env(f.base), ...quiet });
+      assert.equal(r.ok, false, key);
+      assert.equal(fs.existsSync(path.join(s.dir, 'phone_dial')), false, `${key}: nothing written`);
+      assert.equal(f.seen.filter((x) => x.method === 'POST').length, 0, key);
     } finally { await f.close(); s.done(); }
   }
 });

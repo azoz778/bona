@@ -9,9 +9,24 @@ const here = path.dirname(fileURLToPath(import.meta.url));
 const scratch = path.join(here, '..', '..', '.scratch');
 const tmp = () => { fs.mkdirSync(scratch, { recursive: true }); return fs.mkdtempSync(path.join(scratch, 'pcsw-')); };
 
-test('the ten known keys', () => {
-  assert.equal(SWITCH_KEYS.length, 10);
-  for (const k of ['phone_ai_enabled', 'post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'cold_email_enabled', 'intake_enabled', 'call_alert', 'phone_voice_eleven', 'phone_ai_minutes_day']) assert.ok(SWITCH_KEYS.includes(k));
+test('the eleven known keys', () => {
+  assert.equal(SWITCH_KEYS.length, 11);
+  for (const k of ['phone_ai_enabled', 'post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'cold_email_enabled', 'intake_enabled', 'call_alert', 'phone_voice_eleven', 'phone_ai_minutes_day', 'phone_dial']) assert.ok(SWITCH_KEYS.includes(k));
+});
+test('the Call button (phone_dial): a missing file is OFF, unlike the other jobs; only "1" is on', () => {
+  const dir = tmp();
+  try {
+    const env = { BONA_SWITCHES_DIR: dir };
+    assert.equal(readSwitchFile(dir, 'phone_dial').state, 'missing');
+    assert.equal(isOn('phone_dial', { env }), false, 'missing = off');
+    const put = (v) => fs.writeFileSync(path.join(dir, 'phone_dial'), v);
+    put('1\n'); assert.equal(isOn('phone_dial', { env }), true);
+    for (const v of ['0\n', '', 'yes', '01', '\n']) { put(v); assert.equal(isOn('phone_dial', { env }), false, JSON.stringify(v)); }
+    put('1\n');
+    const off = path.join(dir, 'OFF.bonadial');
+    fs.writeFileSync(off, '');
+    assert.equal(isOn('phone_dial', { env, localOff: [off] }), false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 test('the folder: BONA_SWITCHES_DIR, else BONA_DATA/switches, else ~/bona-data/switches', () => {
   assert.equal(switchesDir({ BONA_SWITCHES_DIR: '/x/s' }), '/x/s');

@@ -302,3 +302,38 @@ test('website voice call: off by default, only an exact 1 is on; limits default 
   assert.equal(r.webCall, true, 'redacted() says whether it is on (not a secret)');
   assert.deepEqual([r.webCallMinPerDay, r.webCallMaxS, r.webCallMaxLive, r.webCallModel], [30, 180, 2, 'gpt-realtime-2.1']);
 });
+
+// The Call button (2026-12-18 design 4.1): BONA_DIAL_KEY signs the dial tickets Bona's desk on the PC checks.
+test('BONA_DIAL_KEY: 32+ characters and no other env value = the key; else null, with a reason and never the value', () => {
+  const key = 'd'.repeat(32);
+  assert.equal(cfgOf({ BONA_DIAL_KEY: key }).dialKey, key);
+  assert.equal(cfgOf({ BONA_DIAL_KEY: key }).dialKeyProblem, null);
+  assert.equal(cfgOf({}).dialKey, null, 'unset = off');
+  assert.equal(cfgOf({}).dialKeyProblem, null, 'unset is the normal off state, no warning');
+  assert.equal(cfgOf({ BONA_DIAL_KEY: '' }).dialKey, null);
+  assert.equal(cfgOf({ BONA_DIAL_KEY: 'd'.repeat(31) }).dialKey, null);
+  assert.equal(cfgOf({ BONA_DIAL_KEY: 'd'.repeat(31) }).dialKeyProblem, 'short');
+  for (const other of ['BONA_CALLS_UPLOAD_SECRET', 'BONA_SWITCHES_TOKEN', 'BONA_INQUIRY_READ_SECRET', 'BONA_TOOL_TOKEN', 'BONA_VAPID_PRIVATE']) {
+    const cfg = cfgOf({ BONA_DIAL_KEY: key, [other]: key });
+    assert.equal(cfg.dialKey, null, `the same value as ${other} is refused`);
+    assert.equal(cfg.dialKeyProblem, 'reused', other);
+  }
+  assert.equal(cfgOf({ BONA_DIAL_KEY: key, BONA_SWITCHES_TOKEN: 'e'.repeat(32) }).dialKey, key, 'a different token is fine');
+  const r = redacted(cfgOf({ BONA_DIAL_KEY: key }));
+  assert.equal(r.dialKey, true);
+  assert.equal(r.dialKeyProblem, null);
+  assert.equal(redacted(cfgOf({ BONA_DIAL_KEY: 'd'.repeat(31) })).dialKeyProblem, 'short');
+  assert.equal(redacted(cfgOf({})).dialKey, false);
+  assert.doesNotMatch(JSON.stringify(redacted(cfgOf({ BONA_DIAL_KEY: key }))), /dddd/);
+});
+
+test('BONA_DESK_ORIGIN: Bona\'s phone page; an https origin only, anything else is the default', () => {
+  assert.equal(cfgOf({}).deskOrigin, 'https://call.bona-real-estate.com');
+  assert.equal(cfgOf({ BONA_DESK_ORIGIN: 'https://desk.example.test' }).deskOrigin, 'https://desk.example.test');
+  assert.equal(cfgOf({ BONA_DESK_ORIGIN: 'https://desk.example.test/' }).deskOrigin, 'https://desk.example.test');
+  for (const bad of ['http://desk.example.test', 'javascript:alert(1)', 'https://desk.example.test/path', 'https://desk.example.test/?q=1',
+    'https://desk.example.test/#x', 'https://user@desk.example.test', 'not a url', '']) {
+    assert.equal(cfgOf({ BONA_DESK_ORIGIN: bad }).deskOrigin, 'https://call.bona-real-estate.com', bad);
+  }
+  assert.equal(redacted(cfgOf({})).deskOrigin, 'https://call.bona-real-estate.com', 'not a secret');
+});

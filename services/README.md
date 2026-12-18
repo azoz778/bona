@@ -204,6 +204,33 @@ The owner's Claude app reads and changes Bona through the bridge on hermes-vps (
     words).
   - **Off at once:** the Team page switch, or Stop everything; for good, unset the env var and restart.
 
+### The Call button (`BONA_DIAL_KEY`, 18 Dec 2026)
+
+The owner calls a lead (or calls back a phone call) from Bona's SIM on the Fold and talks on Bona's phone page
+(https://call.bona-real-estate.com, served from the owner's PC). Design: `docs/superpowers/specs/2026-12-18-bona-call-button-design.md`;
+code here: `lib/dial.mjs` (the number rule and the ticket), `POST /v1/admin/dial` (`lib/dashboard/routes.mjs` dialStart),
+the buttons (`render.mjs` dialButton, `render-calls.mjs`, `assets/app.js`). The PC side (the desk page, the dial) is in
+the bona-line repo. Voice never passes through this server.
+- **Route:** `POST /v1/admin/dial` with `{"lead_id"}` or `{"call_id"}` (exactly one), owner only, our origin, the
+  `X-Bona-Dash: 1` header on a JSON body. The number is the server's own (the lead's phone, the phone call's caller),
+  a Saudi mobile or an 011-017 landline only. Answers `{"ok":true,"url":"<BONA_DESK_ORIGIN>/#call=dial1...."}`: a
+  ticket valid 120 s, signed with `BONA_DIAL_KEY`, in the URL fragment (no server log or Referer sees it). 404 `off`,
+  404 `not_found`, 409 `no_number`, 429 `too_many` (3 per owner per 5 minutes, 20 per hour in all; in memory).
+  Audit action `dial`: the lead or call id and the last 4 digits, never the number.
+- **Switch:** `phone_dial` (Team page, "On your PC", "Call from the dashboard"): ships OFF, in Stop everything, read
+  here before every ticket and mirrored to the PC (`docs/switch-mirror.md`; a missing file is OFF there).
+- **Hand step (once, before the owner turns the switch on; the code is safe to deploy without it):** make one random key
+  of at least 32 characters (e.g. `openssl rand -base64 48`, straight into the files, never printed), distinct from every
+  other secret, and write it as `BONA_DIAL_KEY=<key>` to `~/.secrets/bona-vps.env` on the VPS and to
+  `~/.secrets/bona-desk.env` on the PC (both 0600; the PC's is read by `bona-desk.service` only). Then the vault sync
+  (`secrets-vault.py sync`), `sudo systemctl restart bona-api` on the VPS and a restart of `bona-desk` on the PC while
+  no call is up. Unset, shorter than 32 or equal to another setting's value = the route answers 404 `off` (a set key that is
+  refused logs `dial.key_refused` with the reason, never the value).
+- **Off:** the Team page switch or Stop everything stops new Call buttons and tickets at once; a phone page that already
+  holds a ticket follows within about a minute (the PC's switch mirror) and never past the ticket's 2 minutes.
+  `touch ~/bona-line/OFF.bonadial` on the PC stops every dial at once. For good: remove the key line from both files
+  and restart both services (review r1, Codex C4).
+
 ### The website voice call (`BONA_WEB_CALL=1`, 12 Dec 2026)
 
 A visitor taps "Talk to our AI now" in the chat panel and talks to Bona's AI by voice in the browser. Design:
@@ -499,6 +526,8 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_SITE` | `https://bona-real-estate.com` | used to absolutise image and page URLs |
 | `BONA_PUBLIC_API` | `https://api.bona-real-estate.com` | baked into the Retell tool URLs |
 | `BONA_TOOL_TOKEN` | *(generated)* | 32 hex; gates `/v1/tools/*` and the webhook |
+| `BONA_DIAL_KEY` | unset | the Call button's ticket key (32+ characters, distinct from every other setting; also in the PC's `~/.secrets/bona-desk.env`); unset = `POST /v1/admin/dial` answers 404 `off` |
+| `BONA_DESK_ORIGIN` | `https://call.bona-real-estate.com` | Bona's phone page, where a dial ticket is sent; an https origin only, anything else is the default |
 | `BONA_ALLOW_QUERY_TOKEN` | `0` | `1` also accepts `?token=` on `/v1/tools/*` (the webhook always does) |
 | `BONA_TRUSTED_PROXY` | — | comma separated; addresses allowed to set `CF-Connecting-IP` |
 | `BONA_DATA` | `~/bona-data` | `bona.db`, `leads.jsonl`, `calls.jsonl`, `chats.jsonl`, `published-listings.json` |

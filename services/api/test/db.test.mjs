@@ -1419,9 +1419,11 @@ test('v13: a v12 file (main\'s Calls page step) opens as v13 with the seven sign
     const after = dumpTables(a.db);
     assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V14_TABLES.includes(name)).sort(), V13_TABLES, 'seven new tables, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
+      // v15 (the Call button) adds calls.direction, 'inbound' on every older row.
+      const added = name === 'auth_sessions' ? V13_SESSION_COLUMNS : name === 'calls' ? ['direction'] : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v12 row is unchanged`);
+      if (name === 'calls') assert.ok(after.calls.every((r) => r.direction === 'inbound'), 'calls: every older row is inbound');
     }
     const sids = after.auth_sessions.map((r) => r.sid);
     assert.ok(sids.every((sid) => /^[0-9a-f]{24}$/.test(sid)), 'every older session has a sid');
@@ -1476,4 +1478,43 @@ test('v13: createAuthSession stores how and where, a fresh sid each time and las
   } finally {
     s.close();
   }
+});
+
+/* ---------------- v15: the Call button (2026-12-18 design §4.5) ---------------- */
+
+test('v15: calls.direction is inbound by default and takes only inbound or outbound', () => {
+  const s = openDb(':memory:');
+  try {
+    assert.equal(SCHEMA_VERSION, 15);
+    const col = s.db.prepare('PRAGMA table_info(calls)').all().find((c) => c.name === 'direction');
+    assert.ok(col, 'the column exists');
+    assert.equal(col.notnull, 1);
+    assert.equal(col.dflt_value, "'inbound'");
+    const ins = s.db.prepare("INSERT INTO calls (call_id, kind, started, seconds, missed, received) VALUES (?, 'phone', 1, 0, 0, 1)");
+    ins.run('bona-20261218-000001-000001');
+    assert.equal(s.db.prepare("SELECT direction FROM calls WHERE call_id = 'bona-20261218-000001-000001'").get().direction, 'inbound');
+    const set = s.db.prepare('UPDATE calls SET direction = ? WHERE call_id = ?');
+    set.run('outbound', 'bona-20261218-000001-000001');
+    for (const bad of ['Outbound', 'sideways', '', null]) assert.throws(() => set.run(bad, 'bona-20261218-000001-000001'), /CHECK|NOT NULL/, String(bad));
+  } finally { s.close(); }
+});
+
+test('v15: a v14 file gets the column with every old call inbound, and its rows untouched', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-v15-'));
+  const file = path.join(dir, 'bona.db');
+  try {
+    const raw = new DatabaseSync(file);
+    migrate(raw, { upTo: 14 });
+    assert.equal(raw.prepare('PRAGMA table_info(calls)').all().some((c) => c.name === 'direction'), false, 'a genuine v14 file');
+    raw.prepare("INSERT INTO calls (call_id, kind, started, seconds, caller_e164, end_reason, missed, received) VALUES ('bona-20261217-120000-abcdef', 'phone', 5, 30, '966500000077', 'goodbye', 0, 6)").run();
+    raw.close();
+    const s = openDb(file);
+    try {
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 15);
+      assert.deepEqual({ ...s.db.prepare('SELECT call_id, caller_e164, end_reason, seconds, direction FROM calls').get() },
+        { call_id: 'bona-20261217-120000-abcdef', caller_e164: '966500000077', end_reason: 'goodbye', seconds: 30, direction: 'inbound' });
+      // The ai_ views still read (SQLite refuses a column change that breaks one).
+      assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM ai_calls').get().n, 1);
+    } finally { s.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

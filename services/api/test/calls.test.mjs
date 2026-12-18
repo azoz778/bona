@@ -962,3 +962,38 @@ test('upload cut-off (review r2 Codex C12): inside the early window a record wan
     fs.rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/* ---------------- The Call button (2026-12-18 design §4.5): outbound calls ---------------- */
+
+test('outbound: the record\'s direction is stored only when it says exactly "outbound"; anything else is inbound', () => {
+  assert.equal(parsePhoneRecord(record({ direction: 'outbound' })).row.direction, 'outbound');
+  for (const direction of ['inbound', 'Outbound', 'OUTBOUND', 'out', '', null, undefined, 1, ['outbound']]) {
+    assert.equal(parsePhoneRecord(record({ direction })).row.direction, 'inbound', JSON.stringify(direction));
+  }
+  const { direction: _, ...noKey } = record();
+  assert.equal(parsePhoneRecord(noKey).row.direction, 'inbound', 'no key at all');
+  // An unanswered call we placed is not a missed call (the "Missed" list is calls to Bona nobody answered).
+  assert.equal(parsePhoneRecord(record({ direction: 'outbound', end_reason: 'missed' })).row.missed, 0);
+  assert.equal(parsePhoneRecord(record({ end_reason: 'missed' })).row.missed, 1, 'an inbound missed call is as before');
+});
+
+test('outbound: stored and read back with its direction; a resend keeps the recording; old inbound records unchanged', () => withStore(({ calls }) => {
+  const out = record({ call_id: 'bona-20261218-101500-aa00b1', direction: 'outbound', caller: '+966500000042', end_reason: 'customer hung up',
+    staff: { user: 'u1', name: 'Owner', spans: [] }, summary: 'Outbound call, 1 min 00 s, Arabic, ended: customer hung up.' });
+  assert.equal(calls.upsertPhone(out).ok, true);
+  assert.equal(calls.upsertPhone(record()).ok, true);
+  assert.equal(calls.get('bona-20261218-101500-aa00b1').direction, 'outbound');
+  assert.equal(calls.get('bona-20261213-182051-ee74ea').direction, 'inbound');
+  assert.deepEqual(calls.list({ show: 'all' }).map((c) => [c.call_id, c.direction]).sort(), [
+    ['bona-20261213-182051-ee74ea', 'inbound'], ['bona-20261218-101500-aa00b1', 'outbound']]);
+  assert.equal(calls.forLead({ lead_id: 'LEAD-x', phone_e164: '966500000042' })[0].direction, 'outbound');
+  assert.ok(calls.storeAudio('bona-20261218-101500-aa00b1', MP3).ok);
+  assert.equal(calls.upsertPhone(out).ok, true, 'a resend');
+  const again = calls.get('bona-20261218-101500-aa00b1');
+  assert.deepEqual([again.direction, again.has_audio, again.audio_status], ['outbound', true, 'stored']);
+  // A resend that (wrongly) drops the key goes back to inbound: the record is the truth, as for every other field.
+  assert.equal(calls.upsertPhone({ ...out, direction: undefined }).ok, true);
+  assert.equal(calls.get('bona-20261218-101500-aa00b1').direction, 'inbound');
+  calls.addWeb({ callId: 'rtc_dialtest1', startedAt: T0, seconds: 30, locale: 'en' });
+  assert.equal(calls.get('rtc_dialtest1').direction, 'inbound', 'a website call is a call to Bona');
+}));

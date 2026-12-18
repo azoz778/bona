@@ -2239,6 +2239,8 @@ if (isMain) {
   app.publishedListings?.start();
   app.server.listen(app.cfg.port, app.cfg.host, () => {
     jsonLog('info', { evt: 'listening', ...redacted(app.cfg) });
+    // A BONA_DIAL_KEY that is set but refused (too short, or the value of another setting): the Call button stays off.
+    if (app.cfg.dialKeyProblem) jsonLog('warn', { evt: 'dial.key_refused', why: app.cfg.dialKeyProblem });
   });
   const shutdown = async (signal) => {
     jsonLog('info', { evt: 'shutdown', signal });

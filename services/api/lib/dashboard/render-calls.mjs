@@ -4,7 +4,7 @@
  * the team sees it (owner, 13 Dec 2026); deleting is the owner's. Arabic and English text is shown with dir="auto".
  * Times are Jeddah time.
  */
-import { esc, layout, maskPhone, fullPhone, postButton } from './render.mjs';
+import { esc, layout, maskPhone, fullPhone, postButton, dialButton, mayDial } from './render.mjs';
 import { westernDigits } from '../phone.mjs';
 
 export const RIYADH_MS = 3 * 3_600_000;
@@ -30,8 +30,15 @@ const REASON = {
   'owner took over': 'Owner took over', limit: 'Time limit', 'service restart': 'Line restarted', failed: 'Failed', missed: 'Missed',
   silence: 'Silent caller', visitor: 'Visitor ended it', closed: 'Connection closed', abandoned: 'Page left open',
   shutdown: 'Server restart', tamper: 'Stopped (bad data)', sideband_failed: 'Could not connect',
+  // A call Bona placed (the Call button, 2026-12-18): the reasons only an outgoing call ends with.
+  'no answer': 'No answer', 'not connected': 'Not connected', 'customer hung up': 'They hung up',
+  // A call the owner ends from Bona's phone page (also a desk-answered call): review r1, Claude C3.
+  'staff hung up': 'Hung up by us',
 };
 export const reasonLabel = (r) => REASON[r] ?? (r ? String(r) : '—');
+
+/** An outgoing call that never reached the person: its seconds are the ring time, not a talk (review r1, Claude C2). */
+const UNANSWERED_OUT = new Set(['no answer', 'not connected']);
 
 const KIND = { phone: 'Phone', web: 'Website' };
 const AUDIO_NOTE = {
@@ -57,6 +64,10 @@ export const personOnCall = (staff) => {
   const name = String(staff?.name ?? '').replace(BIDI_CONTROLS, '').trim();
   return `<bdi>${esc(name || 'A team member')}</bdi>: ${staff?.took_over ? 'took over from the AI' : 'answered the call'}`;
 };
+/** "Called by" on a call Bona placed: the name only, in its <bdi>, with the same controls dropped. */
+export const calledBy = (staff) => `<bdi>${esc(String(staff?.name ?? '').replace(BIDI_CONTROLS, '').trim() || 'A team member')}</bdi>`;
+/** A call Bona placed (the Call button): the record said so exactly (lib/calls.mjs). Every other call is to Bona. */
+const isOutbound = (call) => call?.direction === 'outbound';
 
 /** The lead a call shows, as the viewer may see it: `{ lead_id, name }` or null. */
 const leadCell = (lead) => (lead
@@ -84,9 +95,12 @@ function firstWords(s, n = 120) {
 /** One row of the list. `lead` is the lead the viewer may open, or null; undefined leaves the lead out (the lead page). */
 export function callRow(call, lead) {
   const href = `/dashboard/calls/${encodeURIComponent(call.call_id)}`;
-  const who = call.kind === 'web' ? 'Website visitor' : call.caller_e164 ? maskPhone(call.caller_e164) : 'Hidden number';
+  const out = isOutbound(call);
+  const number = call.caller_e164 ? maskPhone(call.caller_e164) : 'Hidden number';
+  const who = call.kind === 'web' ? 'Website visitor' : out ? `To ${number}` : number;
   const tags = [
     `<span class="pl">${esc(KIND[call.kind] ?? call.kind)}</span>`,
+    out ? '<span class="pl">Outbound</span>' : '',
     call.missed ? '<span class="pl hot">Missed</span>' : '',
     call.has_audio ? '<span class="pl gold">Recording</span>' : '',
   ].join('');
@@ -118,7 +132,7 @@ export function callsPage({ rows = [], show = 'all', page = 1, total = 0, me = n
     actions: `<div class="seg">${seg}</div>`,
     me,
     body: `${banner}
-<p class="sub">Every call to Bona: the phone line (with its recording, unless the caller declined) and the website's "Talk to our AI" calls (text only). Recordings are kept for one year (90 days for a call before 14 Dec 2026).</p>
+<p class="sub">Every call to and from Bona: the phone line (with its recording, unless the caller declined), the calls you place with the Call button, and the website's "Talk to our AI" calls (text only). Recordings are kept for one year (90 days for a call before 14 Dec 2026).</p>
 ${rows.length ? `<div class="card">${rows.map(({ call, lead }) => callRow(call, lead)).join('')}</div>` : '<p class="muted">No calls yet.</p>'}
 ${nav}`,
   });
@@ -135,14 +149,17 @@ const DETAIL_LABEL = [['name', 'Name'], ['need', 'Wants'], ['property_type', 'Ty
 
 /**
  * One call. `lead` is the lead the viewer may open (or null); `homes` the listings asked about or found
- * (`{ id, title, url }`, url may be null).
+ * (`{ id, title, url }`, url may be null). `canDial`: the route's word that calling is on (the Call button, D14); the
+ * owner then gets "Call back" next to a phone call's caller when Bona's line may call that number.
  */
-export function callDetailPage({ call, lead = null, homes = [], me = null, error = null }) {
+export function callDetailPage({ call, lead = null, homes = [], me = null, error = null, canDial = false }) {
   const owner = me?.role === 'owner';
   const field = (k, v) => `<dt>${esc(k)}</dt><dd dir="auto">${v}</dd>`;
   const plain = (v) => esc(v ?? '—');
   const id = encodeURIComponent(call.call_id);
+  const out = isOutbound(call);
   const caller = call.kind === 'web' ? 'Website visitor' : call.caller_e164 ? fullPhone(call.caller_e164) : 'Hidden number';
+  const dial = call.kind === 'phone' && mayDial(me, canDial, call.caller_e164) ? ` ${dialButton('call', call.call_id, out ? 'Call again' : 'Call back')}` : '';
   const details = call.details ?? {};
   const saved = DETAIL_LABEL.filter(([k]) => details[k]).map(([k, label]) => field(label, plain(details[k]))).join('');
   const audio = call.has_audio
@@ -160,19 +177,19 @@ export function callDetailPage({ call, lead = null, homes = [], me = null, error
     title: `Call ${jeddahTime(call.started)}`,
     active: '/dashboard/calls',
     me,
-    body: `<h1>${esc(KIND[call.kind] ?? 'Call')} call · ${esc(jeddahTime(call.started))}</h1>
+    body: `<h1>${out ? 'Outbound phone' : esc(KIND[call.kind] ?? 'Call')} call · ${esc(jeddahTime(call.started))}</h1>
 <p class="sub">${esc(call.call_id)} · Jeddah time</p>
 ${error ? '<div class="err">That did not work. Try again.</div>' : ''}
 <div class="grid">
   <div class="card"><h3>Call</h3><dl class="fields">
-    ${field('Caller', plain(caller))}
+    ${field(out ? 'Number called' : 'Caller', `${plain(caller)}${dial}`)}
     ${field('Lead', leadCell(lead))}
-    ${field('Length', plain(call.missed ? 'Not answered' : duration(call.seconds)))}
+    ${field('Length', plain(call.missed || (out && UNANSWERED_OUT.has(call.end_reason)) ? 'Not answered' : duration(call.seconds)))}
     ${field('How it ended', plain(reasonLabel(call.end_reason)))}
     ${field('Language', plain(call.language))}
     ${call.page ? field('Page', plain(call.page)) : ''}
     ${details.paused ? field('Line', 'Paused at the time') : ''}
-    ${details.staff ? field('Person on the call', personOnCall(details.staff)) : ''}
+    ${out ? field('Called by', calledBy(details.staff)) : details.staff ? field('Person on the call', personOnCall(details.staff)) : ''}
   </dl></div>
   <div class="card"><h3>Saved by the AI</h3>${call.kind === 'web'
     ? (details.lead_saved ? `<p>Saved as a lead${lead ? `: ${leadCell(lead)}` : ' (open it from Leads).'}</p>` : '<p class="muted">Nothing saved.</p>')

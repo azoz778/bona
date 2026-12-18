@@ -1111,21 +1111,49 @@ test('ensureOwner reactivating an inactive owner row drops his passkeys; an acti
 
 const PC_DEFAULTS = {
   phone_ai_enabled: '1', phone_voice_eleven: '0', post_instagram: '1', post_facebook: '1', post_tiktok: '1', post_linkedin: '1',
-  cold_email_enabled: '1', intake_enabled: '1', call_alert: '1', phone_ai_minutes_day: '',
+  cold_email_enabled: '1', intake_enabled: '1', call_alert: '1', phone_ai_minutes_day: '', phone_dial: '0',
 };
 
-test('PC keys: ten keys, today\'s defaults, the number written one way, none in Stop everything', () => {
+test('PC keys: eleven keys, today\'s defaults, the number written one way, only the Call button in Stop everything', () => {
   assert.deepEqual([...PC_KEYS].sort(), Object.keys(PC_DEFAULTS).sort());
   for (const [key, dflt] of Object.entries(PC_DEFAULTS)) {
     assert.equal(SETTINGS_DEFAULTS[key], dflt, `${key} default`);
     assert.ok(SETTINGS_ALLOWED[key], `${key} has an allow-list entry`);
-    assert.ok(!STOP_ALL_KEYS.includes(key), `${key} is not in Stop everything`);
+    // phone_dial ships off and the API checks it before every dial ticket, so Stop everything reaches it at once.
+    assert.equal(STOP_ALL_KEYS.includes(key), key === 'phone_dial', `${key} in Stop everything`);
     assert.equal(SWITCH_KEYS.includes(key), key !== 'phone_ai_minutes_day', `${key} switch or number`);
   }
   for (const ok of ['', '1', '60', '999', '1000', '1399', '1400', '1439', '1440']) assert.ok(SETTINGS_ALLOWED.phone_ai_minutes_day.test(ok), ok);
   for (const bad of ['0', '01', '1441', '1500', '9999', '-1', '1.5', '1e3', ' 5', '5 ', '5\n', 'abc', '10000']) assert.ok(!SETTINGS_ALLOWED.phone_ai_minutes_day.test(bad), bad);
-  assert.deepEqual(PC_ROWS_SHOWN, ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert']);
+  assert.deepEqual(PC_ROWS_SHOWN, ['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert', 'phone_dial']);
   for (const k of PC_ROWS_SHOWN) assert.ok(PC_KEYS.includes(k), k);
+});
+
+test('the Call button switch (phone_dial) ships off, takes only 0 or 1, is served to the PC, and Stop everything turns it off', () => {
+  const { s, team } = teamHarness();
+  const owner = team.ensureOwner({ phone: '0500000010', name: 'Owner' });
+  assert.equal(SETTINGS_DEFAULTS.phone_dial, '0');
+  assert.ok(SWITCH_KEYS.includes('phone_dial'));
+  assert.equal(team.isOn('phone_dial'), false, 'off until the owner turns it on');
+  assert.equal(team.pcSwitches().switches.phone_dial, '0');
+  for (const bad of ['', 'yes', 'on', '2', ' 1', '1 ', '1\n']) assert.equal(codeOf(() => team.setSetting('phone_dial', bad)), 'bad_setting_value', JSON.stringify(bad));
+  // Already off: Stop everything does not rewrite it, and never turns anything on.
+  assert.deepEqual(team.stopAll({ by: owner.user_id }).filter((k) => k === 'phone_dial'), []);
+  assert.equal(team.getSetting('phone_dial'), '0');
+  team.setSetting('phone_dial', '1', { by: owner.user_id });
+  assert.equal(team.isOn('phone_dial'), true);
+  assert.equal(team.pcSwitches().switches.phone_dial, '1');
+  assert.ok(team.stopAll({ by: owner.user_id }).includes('phone_dial'));
+  assert.equal(team.isOn('phone_dial'), false);
+  assert.equal(team.changedBy('phone_dial')?.by, 'stop-all');
+  // There is no "start again": a second Stop everything leaves it off and writes nothing.
+  assert.deepEqual(team.stopAll({ by: owner.user_id }).filter((k) => k === 'phone_dial'), []);
+  assert.equal(team.getSetting('phone_dial'), '0');
+  // A damaged row is served to the PC as off.
+  s.db.prepare("UPDATE settings SET value = 'garbage' WHERE key = 'phone_dial'").run();
+  assert.equal(team.pcSwitches().switches.phone_dial, '0');
+  assert.equal(team.isOn('phone_dial'), false);
+  s.close();
 });
 
 test('PC switches: only an exact 0 or 1 is stored; a damaged row is served as off, never as on', () => {
@@ -1143,7 +1171,7 @@ test('PC switches: only an exact 0 or 1 is stored; a damaged row is served as of
   s.close();
 });
 
-test('pcSwitches serves all ten keys and a revision that moves with any change', () => {
+test('pcSwitches serves all eleven keys and a revision that moves with any change', () => {
   const { s, team, tick } = teamHarness();
   const first = team.pcSwitches();
   assert.deepEqual(first.switches, PC_DEFAULTS);
@@ -1161,7 +1189,7 @@ test('pcSwitches serves all ten keys and a revision that moves with any change',
   assert.equal(third.switches.phone_ai_minutes_day, '60');
   tick(1000);
   team.setSetting('sending_enabled', '0');
-  assert.equal(team.pcSwitches().revision, third.revision, 'a key that is not one of the ten does not move it');
+  assert.equal(team.pcSwitches().revision, third.revision, 'a key that is not one of the eleven does not move it');
   s.close();
 });
 

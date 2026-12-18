@@ -13,6 +13,7 @@ import { resolveInventoryFile } from './inventory.mjs';
 import { parseTrustedProxies } from './ratelimit.mjs';
 import { MAX_CALLS_PER_DAY, MAX_CHATS_PER_DAY, MAX_TURNS_PER_SESSION } from './budget.mjs';
 import { normalisePhone } from './phone.mjs';
+import { DESK_ORIGIN_DEFAULT, KEY_MIN as DIAL_KEY_MIN } from './dial.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const IDS_FILE = path.resolve(HERE, '../retell/ids.json');
@@ -174,11 +175,36 @@ const signinProviders = (env) => Object.fromEntries(['google', 'zoho', 'microsof
   return [name, id && secret ? { clientId: id, clientSecret: secret } : null];
 }));
 
+/**
+ * The Call button's key (lib/dial.mjs, BONA_DIAL_KEY): the HMAC key Bona's desk on the PC (bona-line) checks every dial
+ * ticket with. 32+ characters, and never the value of any other setting: a key that can upload calls, read switches or
+ * answer the tools must not also sign a dial. -> { key, problem }: key null = POST /v1/admin/dial answers 404 'off';
+ * problem says why a key that IS set was refused ('short' or 'reused'), never the value. Unset is the normal off state.
+ */
+function dialKeyOf(env) {
+  const key = env.BONA_DIAL_KEY;
+  if (key == null || key === '') return { key: null, problem: null };
+  if (typeof key !== 'string' || key.length < DIAL_KEY_MIN) return { key: null, problem: 'short' };
+  const reused = Object.entries(env).some(([name, value]) => name !== 'BONA_DIAL_KEY' && value === key);
+  return reused ? { key: null, problem: 'reused' } : { key, problem: null };
+}
+
+/** Bona's phone page (the Call button opens it with the ticket in the fragment): an https origin only, else the default. */
+function deskOriginOf(raw) {
+  const s = String(raw ?? '').trim().replace(/\/+$/, '');
+  try {
+    const u = new URL(s);
+    if (u.protocol === 'https:' && !u.username && !u.password && u.origin === s) return s;
+  } catch { /* not a URL: the default */ }
+  return DESK_ORIGIN_DEFAULT;
+}
+
 export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir() } = {}) {
   const fromSite = siteDefaults();
   const siteUrl = String(env.BONA_SITE ?? fromSite.siteUrl ?? 'https://bona-real-estate.com').replace(/\/+$/, '');
   const publicApi = String(env.BONA_PUBLIC_API ?? fromSite.publicApi ?? 'https://api.bona-real-estate.com').replace(/\/+$/, '');
   const dataDir = env.BONA_DATA ?? path.join(home, 'bona-data');
+  const dial = dialKeyOf(env);
   return {
     port: Number(env.BONA_API_PORT ?? 4102),
     host: env.BONA_API_HOST ?? '127.0.0.1',
@@ -204,6 +230,10 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     switchesToken: env.BONA_SWITCHES_TOKEN ?? null,
     // The owner's Claude Duet reading new inquiries (lib/inquiries-read.mjs): its own HMAC key; unset = off.
     inquiryReadSecret: env.BONA_INQUIRY_READ_SECRET ?? null,
+    // The Call button (lib/dial.mjs): signs the dial tickets Bona's desk on the PC checks; null = the route answers 404.
+    dialKey: dial.key,
+    dialKeyProblem: dial.problem,
+    deskOrigin: deskOriginOf(env.BONA_DESK_ORIGIN),
     // The owner's Claude app (lib/mcp-action.mjs, POST /v1/mcp/action): the sha256 (64 hex) of the bridge's key, never
     // the key itself; unset or malformed = the route answers 404.
     mcpActionKeySha256: env.BONA_MCP_ACTION_KEY_SHA256 ?? null,
@@ -320,6 +350,8 @@ export function redacted(cfg) {
     inquiryRead: typeof cfg.inquiryReadSecret === 'string' && cfg.inquiryReadSecret.length >= 32
       && cfg.inquiryReadSecret !== cfg.callsUploadSecret,
     mcpAction: /^[0-9a-f]{64}$/i.test(String(cfg.mcpActionKeySha256 ?? '')),
+    // The Call button: whether its key is set and why a set key was refused; the desk page's origin is not a secret.
+    dialKey: Boolean(cfg.dialKey), dialKeyProblem: cfg.dialKeyProblem ?? null, deskOrigin: cfg.deskOrigin,
     trustedProxies: cfg.trustedProxies, chatAgentId: cfg.chatAgentId,
     voiceAgentId: cfg.voiceAgentId, waChatAgentId: cfg.waChatAgentId ?? null, version: cfg.version,
     maxChatsPerDay: cfg.maxChatsPerDay, maxCallsPerDay: cfg.maxCallsPerDay,

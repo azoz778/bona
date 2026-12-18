@@ -51,6 +51,7 @@ export const STOP_ALL_LABELS = Object.freeze({
   dana_enabled: 'The AI assistant on WhatsApp, chats under test included', reach_enabled: 'Bona Reach', calendar_booking: 'Viewing bookings',
   web_chat_enabled: 'Website AI chat', ad_data_enabled: 'Lead data to ad platforms', email_replies: 'Email replies',
   mcp_writes: 'Claude app: changes to leads', mcp_sends: 'Claude app: WhatsApp messages to clients',
+  phone_dial: 'Calls from the dashboard (the Call buttons)',
 });
 
 /**
@@ -77,7 +78,7 @@ export function stopAllPage({ me, on = [], off = [], tests = 0 }) {
     : '';
   const body = `${items}
 ${already}<p class="sub">Not changed: website forms (leads are still saved), Sending, notes to your WhatsApp and the 08:00 summary, the Telegram hand-off, and replies the team sends by hand.</p>
-<p class="sub">Not stopped from here: all the jobs on your PC. That is the social posts (Instagram, Facebook, TikTok, LinkedIn), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI. Turn the four social posts, listing intake, the Sellbird cold emails and the call alert off one by one on the Team page, under “On your PC”; the phone line’s AI cannot be switched from the dashboard yet.</p>
+<p class="sub">Not stopped from here: the other jobs on your PC. That is the social posts (Instagram, Facebook, TikTok, LinkedIn), listing intake, the Sellbird cold emails, the call alert to you and the phone line’s AI. Turn the four social posts, listing intake, the Sellbird cold emails and the call alert off one by one on the Team page, under “On your PC”; the phone line’s AI cannot be switched from the dashboard yet.</p>
 <p class="sub">Afterwards, turn things back on one by one on the Team page.</p>
 ${post('/v1/admin/stop-all', 'Yes, stop everything', { confirm: 'stop' })} <a href="/dashboard/team/switches">Cancel</a>`;
   // The bar's title is the page's one title (P1 2026-12-13): no second <h1> in the body.
@@ -382,6 +383,17 @@ export const SWITCH_ROWS = Object.freeze([
     more: {
       on: 'The call alert on your PC sends one note to your WhatsApp for each call on the Bona line, about a minute after the call ends. It checks this switch every minute.',
       off: 'The call alert on your PC sends you nothing until you turn this on. No call is lost: when you turn it back on, the calls that came meanwhile reach you as one “earlier calls” note. The calls themselves, their recordings and the Calls page are not affected. A change reaches it within one to two minutes.',
+    },
+  },
+  // The Call button (2026-12-18 design D5): read by this API before every dial ticket, and by the PC phone line before
+  // every dial (its mirrored file; a missing file is off there). Ships off; Stop everything turns it off.
+  {
+    group: PC_GROUP, key: 'phone_dial', title: 'Call from the dashboard',
+    on: 'Call buttons ring leads from Bona’s SIM; you talk on Bona’s phone page.',
+    off: 'No Call button on leads or calls; Bona’s line places no outgoing call.',
+    more: {
+      on: 'You see a Call button on a lead’s page and a Call back button on a phone call’s page (only you, the owner). It opens Bona’s phone page with the person’s name and number; you tap Call there, the phone on your PC rings the number from Bona’s SIM, and you talk in the browser. It works on a device where you opened your Bona phone link. The call is recorded and shows on the Calls page as Outbound. Stop everything turns this off.',
+      off: 'The dashboard shows no Call button and gives out no call, and the phone line on your PC places no outgoing call. Incoming calls to Bona are not affected. A change reaches the PC within about a minute.',
     },
   },
   {

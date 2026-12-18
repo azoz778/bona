@@ -24,6 +24,12 @@ const validValue = (key, v) => (key === NUMBER_KEY
   ? typeof v === 'string' && (v === '' || (/^[1-9]\d{0,3}$/.test(v) && Number(v) <= 1440))
   : v === '0' || v === '1');
 const validRevision = (r) => typeof r === 'string' && /^[0-9A-Za-z._-]{1,64}$/.test(r);
+/**
+ * Keys an answer may lack, and the value written for them then. Only phone_dial (the Call button, 2026-12-18): this
+ * checkout (~/bona-publish) follows main and may update before the API's deploy, and an API without the key must not
+ * freeze every PC switch. Missing = '0' (the feature ships off). Every other key missing still refuses the whole answer.
+ */
+const OPTIONAL = Object.freeze({ phone_dial: '0' });
 
 /** Keys that have an existing local off-file, and where it is. Only keys that have one appear. */
 export function localOffFiles(env = process.env) {
@@ -88,15 +94,16 @@ export async function runMirror({ env = process.env, fetchImpl = fetch, kuma = n
   if (!base) { log('switch-mirror: BONA_API_BASE missing or not https; nothing done'); return { ok: false }; }
   if (token.length < 32) { log('switch-mirror: token missing or too short; nothing done'); return { ok: false }; }
   const headers = { authorization: `Bearer ${token}` };
-  let revision, switches;
+  let revision, switches, served;
   try {
     const res = await fetchImpl(`${base}/v1/switches`, { headers, redirect: 'error', signal: AbortSignal.timeout(10_000) });
     if (!res.ok) { log(`switch-mirror: GET failed (http ${res.status}); files kept`); return { ok: false }; }
     const json = await res.json();
     if (json?.ok !== true || !validRevision(json.revision) || !json.switches || typeof json.switches !== 'object') throw new Error('shape');
-    for (const key of SWITCH_KEYS) if (!validValue(key, json.switches[key])) throw new Error('value');
+    served = SWITCH_KEYS.filter((k) => !(Object.hasOwn(OPTIONAL, k) && !Object.hasOwn(json.switches, k)));
+    for (const key of served) if (!validValue(key, json.switches[key])) throw new Error('value');
     revision = json.revision;
-    switches = Object.fromEntries(SWITCH_KEYS.map((k) => [k, json.switches[k]]));
+    switches = Object.fromEntries(SWITCH_KEYS.map((k) => [k, served.includes(k) ? json.switches[k] : OPTIONAL[k]]));
   } catch (e) {
     log(`switch-mirror: GET ${e?.message === 'shape' || e?.message === 'value' ? 'answer not valid' : 'failed (network)'}; files kept`);
     return { ok: false };
@@ -108,7 +115,8 @@ export async function runMirror({ env = process.env, fetchImpl = fetch, kuma = n
   try {
     const res = await fetchImpl(`${base}/v1/switches/applied`, {
       method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, redirect: 'error',
-      body: JSON.stringify({ revision, applied: switches, local_off: localOff }), signal: AbortSignal.timeout(10_000),
+      // `applied` names only the keys the answer carried: an API that does not know a key refuses a report naming it.
+      body: JSON.stringify({ revision, applied: Object.fromEntries(served.map((k) => [k, switches[k]])), local_off: localOff }), signal: AbortSignal.timeout(10_000),
     });
     if (!res.ok) { log(`switch-mirror: report refused (http ${res.status}); files kept`); return { ok: false, changed }; }
   } catch { log('switch-mirror: report failed (network); files kept'); return { ok: false, changed }; }

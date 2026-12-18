@@ -19,6 +19,7 @@
 import { leadTasksPanel, taskQueue } from './render-tasks.mjs';
 import { STAGES } from '../db.mjs';
 import { TZ_OFFSET_MS } from './stats.mjs';
+import { dialNumber } from '../dial.mjs';
 
 /** Everything that reaches HTML goes through here. No exceptions, no "this one is a number". */
 export function esc(value) {
@@ -835,6 +836,19 @@ export const postButton = (action, label, fields = {}) =>
   '<input type="hidden" name="_dash" value="1">' +
   Object.entries(fields).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('') +
   `<button type="submit">${esc(label)}</button></form>`;
+
+/**
+ * The Call button (2026-12-18 design D14, §4.2): `kind` 'lead' or 'call' and that row's id, never a number (the server
+ * looks the number up itself). Drawn hidden: app.js shows it when it binds the tap, so a page without the script has no
+ * button that does nothing. The span after it is where app.js says why a tap did not start a call.
+ */
+export function dialButton(kind, id, label = 'Call') {
+  if (kind !== 'lead' && kind !== 'call') return '';
+  return `<button type="button" class="btn dial" data-dial="${kind}" data-dial-id="${esc(id)}" hidden>${esc(label)}</button>`
+    + '<span class="sub" data-dial-msg role="status" hidden></span>';
+}
+/** Draw it? Only for the owner, only while the route says calling is on (`canDial === true`), only for a number Bona's line may call. */
+export const mayDial = (me, canDial, digits) => me?.role === 'owner' && canDial === true && dialNumber(digits) !== null;
 
 /* ------------------------------------------------------------------ */
 /* Login                                                               */
@@ -1662,7 +1676,7 @@ function inboxLabel(lead, owner, chatHidden = false) {
  * `chatHidden`: the rollback guard holds this lead's chat out of the inbox (routes.mjs `viaHidden`,
  * DESIGN §13.2), so there is no "Open chat" and the inbox line says why.
  */
-export function leadDetailPage({ lead, journey, tasks = [], notifications = [], saved = null, error = null, now = Date.now(), me = null, chatHidden = false, callsHtml = '' }) {
+export function leadDetailPage({ lead, journey, tasks = [], notifications = [], saved = null, error = null, now = Date.now(), me = null, chatHidden = false, callsHtml = '', canDial = false }) {
   const field = (k, v) => `<dt>${esc(k)}</dt><dd dir="auto">${esc(v ?? '—')}</dd>`;
   const owner = me?.role === 'owner';
   const state = lead.inbox_state ?? null;
@@ -1693,7 +1707,9 @@ export function leadDetailPage({ lead, journey, tasks = [], notifications = [], 
 ${banner}
 <div class="grid">
   <div class="card"><h3>Contact</h3><dl class="fields">
-    ${field('Phone', fullPhone(lead.phone_e164))}
+    ${mayDial(me, canDial, lead.phone_e164)
+    ? `<dt>Phone</dt><dd dir="auto">${esc(fullPhone(lead.phone_e164))} ${dialButton('lead', lead.lead_id)}</dd>`
+    : field('Phone', fullPhone(lead.phone_e164))}
     ${field('WhatsApp', lead.wa_jid ?? lead.wa_lid)}
     ${field('Language', lead.language)}
     ${field('Channel', lead.channel)}
