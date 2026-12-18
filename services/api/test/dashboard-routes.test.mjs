@@ -4452,7 +4452,7 @@ test('dial: a phone call\'s caller, with the lead of that number when there is o
 });
 
 test('dial: unknown ids are 404, a number Bona\'s line may not call is 409, a body without exactly one id is 400', async () => {
-  await withDial(async ({ db, login, dial }) => {
+  await withDial(async ({ db, login, dial, calls }) => {
     seedLead(db, { id: DIAL_LEAD, phone: DIAL_DIGITS, name: 'Dial Test' });
     seedLead(db, { id: 'LEAD-20261218-dial0800', phone: '966800123456', name: 'Toll Free' });
     seedLead(db, { id: 'LEAD-20261218-dialintl', phone: '447700900123', name: 'Abroad' });
@@ -4464,6 +4464,13 @@ test('dial: unknown ids are 404, a number Bona\'s line may not call is 409, a bo
       assert.deepEqual(await res.json(), { ok: false, error }, JSON.stringify(body));
     };
     await is({ lead_id: 'LEAD-20261218-nothere' }, 404, 'not_found');
+    // A call from a landline finds the lead kept in the domestic form, for "Call back" too (PR 179 review r2).
+    seedLead(db, { id: 'LEAD-20261218-dialland2', phone: '0120000002', name: 'Landline Two' });
+    assert.equal(calls.upsertPhone(phoneRecord({ call_id: 'bona-20261218-121500-aa00b3', caller: '+966120000002' })).ok, true);
+    const back = await dial({ call_id: 'bona-20261218-121500-aa00b3' }, { cookie });
+    assert.equal(back.status, 200);
+    const t = dialTicketOf((await back.json()).url);
+    assert.deepEqual([t.n, t.l, t.nm], ['+966120000002', 'LEAD-20261218-dialland2', 'Landline Two']);
     await is({ call_id: 'bona-20261218-000000-000000' }, 404, 'not_found');
     for (const id of ['LEAD-20261218-dial0800', 'LEAD-20261218-dialintl', 'LEAD-20261218-dialnone']) await is({ lead_id: id }, 409, 'no_number');
     // A landline kept in the domestic form (normalisePhone leaves it as typed) is called in its +966 form (review r1, Codex C3).

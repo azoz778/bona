@@ -12,7 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
-import { normalisePhone } from './phone.mjs';
+import { normalisePhone, phoneForms } from './phone.mjs';
 import { RETENTION_MS } from './inbox/store.mjs';
 
 export const CALL_RECORD_SCHEMA = 'bona-call-record/1';
@@ -340,9 +340,12 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
   /** A lead's calls (its own web calls, and the calls from its number), newest first. */
   function forLead(lead, { limit = 50 } = {}) {
     if (!lead?.lead_id) return [];
+    // A landline lead kept in the domestic form also matches the 966 form the phone line records (lib/phone.mjs phoneForms).
+    const forms = phoneForms(lead.phone_e164);
+    const byNumber = forms.length ? ` OR caller_e164 IN (${forms.map(() => '?').join(', ')})` : '';
     return q(`SELECT call_id, kind, direction, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
-        audio_file IS NOT NULL AS has_audio FROM calls WHERE lead_id = ? OR (caller_e164 IS NOT NULL AND caller_e164 = ?)
-        ORDER BY started DESC LIMIT ?`).all(lead.lead_id, lead.phone_e164 ?? null, limit).map(withAudio);
+        audio_file IS NOT NULL AS has_audio FROM calls WHERE lead_id = ?${byNumber}
+        ORDER BY started DESC LIMIT ?`).all(lead.lead_id, ...forms, limit).map(withAudio);
   }
 
   /** The stored recording of a call: `{ file, bytes }`, or null (none, its file is gone, or it is past its limit). */

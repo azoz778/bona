@@ -52,6 +52,7 @@ import { ASSETS } from './assets.mjs';
 import { callsPage, callDetailPage, leadCallsPanel, CALLS_PAGE } from './render-calls.mjs';
 import { SHOWS as CALL_SHOWS, CALL_ID_RE } from '../calls.mjs';
 import { dialNumber, mintDialTicket, dialUrl, last4, DIAL_LIMITS, DESK_ORIGIN_DEFAULT } from '../dial.mjs';
+import { phoneForms } from '../phone.mjs';
 import { propertyPath } from '../inventory.mjs';
 import fs from 'node:fs';
 import { TeamError, isExcludedLead, STOP_ALL_KEYS, PC_ROWS_SHOWN } from '../team.mjs';
@@ -1231,7 +1232,9 @@ export function createDashboardRoutes({
 
   /** The lead a call shows, as `me` may see it: the website call's own lead, else the lead with the caller's number. */
   function leadOfCall(me, call) {
-    const lead = call.lead_id ? db.getLead(call.lead_id) : call.caller_e164 ? db.getLeadByPhone(call.caller_e164) : null;
+    // A caller from a landline also finds a lead kept in the domestic form (lib/phone.mjs phoneForms).
+    const lead = call.lead_id ? db.getLead(call.lead_id)
+      : phoneForms(call.caller_e164).reduce((found, form) => found ?? db.getLeadByPhone(form), null);
     return lead ? leadFor(me, lead.lead_id) : null;
   }
 

@@ -34,11 +34,15 @@ const REASON = {
   'no answer': 'No answer', 'not connected': 'Not connected', 'customer hung up': 'They hung up',
   // A call the owner ends from Bona's phone page (also a desk-answered call): review r1, Claude C3.
   'staff hung up': 'Hung up by us',
+  // A dial the PC refused at its last check, after the switch or a pause file changed (Part A review r2, Claude N3).
+  off: 'Dialling was off',
 };
 export const reasonLabel = (r) => REASON[r] ?? (r ? String(r) : '—');
 
 /** An outgoing call that never reached the person: its seconds are the ring time, not a talk (review r1, Claude C2). */
 const UNANSWERED_OUT = new Set(['no answer', 'not connected']);
+/** Missed (inbound), or an outgoing call that never reached the person: the list row and the call page say the same. */
+const notAnswered = (call) => Boolean(call.missed) || (isOutbound(call) && UNANSWERED_OUT.has(call.end_reason));
 
 const KIND = { phone: 'Phone', web: 'Website' };
 const AUDIO_NOTE = {
@@ -108,7 +112,7 @@ export function callRow(call, lead) {
   <span class="av2" aria-hidden="true"><span>${call.kind === 'web' ? 'W' : call.missed ? '!' : 'P'}</span></span>
   <div>
     <div class="l1"><span class="nm"><a href="${esc(href)}">${esc(jeddahTime(call.started))}</a></span>${tags}</div>
-    <div class="l2"><span class="tel">${esc(who)}</span><span>·</span><span>${esc(call.missed ? 'Not answered' : duration(call.seconds))}</span><span>·</span><span>${esc(reasonLabel(call.end_reason))}</span>${lead === undefined ? '' : `<span>·</span><span>Lead: ${leadCell(lead)}</span>`}</div>
+    <div class="l2"><span class="tel">${esc(who)}</span><span>·</span><span>${esc(notAnswered(call) ? 'Not answered' : duration(call.seconds))}</span><span>·</span><span>${esc(reasonLabel(call.end_reason))}</span>${lead === undefined ? '' : `<span>·</span><span>Lead: ${leadCell(lead)}</span>`}</div>
     ${call.summary && !call.missed ? `<div class="l2"><span dir="auto">${esc(firstWords(call.summary))}</span></div>` : ''}
   </div>
   <div class="acts"><a class="ib" href="${esc(href)}" aria-label="Open call"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none"/></svg></a></div>
@@ -184,7 +188,7 @@ ${error ? '<div class="err">That did not work. Try again.</div>' : ''}
   <div class="card"><h3>Call</h3><dl class="fields">
     ${field(out ? 'Number called' : 'Caller', `${plain(caller)}${dial}`)}
     ${field('Lead', leadCell(lead))}
-    ${field('Length', plain(call.missed || (out && UNANSWERED_OUT.has(call.end_reason)) ? 'Not answered' : duration(call.seconds)))}
+    ${field('Length', plain(notAnswered(call) ? 'Not answered' : duration(call.seconds)))}
     ${field('How it ended', plain(reasonLabel(call.end_reason)))}
     ${field('Language', plain(call.language))}
     ${call.page ? field('Page', plain(call.page)) : ''}

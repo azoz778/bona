@@ -36,3 +36,19 @@ export function normalisePhone(raw) {
   if (digits.length < 8 || digits.length > 15) return null;
   return digits;
 }
+
+/**
+ * The stored spellings one number can have, for matching a call to a lead. normalisePhone adds 966 to mobiles only,
+ * so a Saudi landline from a form stays as typed ('0110000001') while the phone line records it with 966
+ * ('966110000001'): such a landline matches in both forms. Every other number matches only as stored.
+ * @param {unknown} digits stored digits (no '+')
+ * @returns {string[]} the stored form first; [] for nothing
+ */
+export function phoneForms(digits) {
+  if (typeof digits !== 'string' || !digits) return [];
+  let m = /^0(1[1-7]\d{7})$/.exec(digits);
+  if (m) return [digits, `966${m[1]}`];
+  m = /^966(1[1-7]\d{7})$/.exec(digits);
+  if (m) return [digits, `0${m[1]}`];
+  return [digits];
+}

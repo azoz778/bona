@@ -987,6 +987,10 @@ test('outbound: stored and read back with its direction; a resend keeps the reco
   assert.deepEqual(calls.list({ show: 'all' }).map((c) => [c.call_id, c.direction]).sort(), [
     ['bona-20261213-182051-ee74ea', 'inbound'], ['bona-20261218-101500-aa00b1', 'outbound']]);
   assert.equal(calls.forLead({ lead_id: 'LEAD-x', phone_e164: '966500000042' })[0].direction, 'outbound');
+  // A landline lead kept in the domestic form sees the calls the PC records in the 966 form (PR 179 review r2).
+  calls.upsertPhone(record({ call_id: 'bona-20261218-111500-aa00b2', direction: 'outbound', caller: '+966110000001', end_reason: 'customer hung up' }));
+  assert.deepEqual(calls.forLead({ lead_id: 'LEAD-land', phone_e164: '0110000001' }).map((c) => c.call_id), ['bona-20261218-111500-aa00b2']);
+  assert.deepEqual(calls.forLead({ lead_id: 'LEAD-land', phone_e164: '0120000001' }), [], 'another landline: none');
   assert.ok(calls.storeAudio('bona-20261218-101500-aa00b1', MP3).ok);
   assert.equal(calls.upsertPhone(out).ok, true, 'a resend');
   const again = calls.get('bona-20261218-101500-aa00b1');

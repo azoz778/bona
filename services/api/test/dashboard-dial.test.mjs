@@ -203,6 +203,14 @@ test('Calls list: an outbound call has its chip and says who was called; an inbo
   assert.match(callsPage({ rows: [{ call: OUT, lead: null }], total: 1, me: OWNER }), /Every call to and from Bona:/);
 });
 
+test('Calls list: an outbound call nobody answered says "Not answered", as its page does (PR 179 review r2)', () => {
+  for (const end_reason of ['no answer', 'not connected']) {
+    assert.match(callRow({ ...OUT, seconds: 38, end_reason }, null), /<span>Not answered<\/span>/, end_reason);
+  }
+  assert.doesNotMatch(callRow({ ...OUT, seconds: 38 }, null), /Not answered/, 'a talk shows its length');
+  assert.doesNotMatch(callRow({ ...CALL, seconds: 38, end_reason: 'no answer' }, null), /Not answered/, 'inbound: as before');
+});
+
 test('Call page: an outbound call says "Number called" and "Called by", with the recording as for any answered phone call', () => {
   const html = callDetailPage({ call: OUT, me: OWNER, canDial: true });
   assert.match(html, /<h1>Outbound phone call · /);
@@ -226,6 +234,7 @@ test('reasons an outbound call ends with read as words', () => {
   assert.equal(reasonLabel('customer hung up'), 'They hung up');
   assert.equal(reasonLabel('goodbye'), 'Ended with goodbyes', 'the old ones as before');
   assert.equal(reasonLabel('staff hung up'), 'Hung up by us', 'review r1, Claude C3');
+  assert.equal(reasonLabel('off'), 'Dialling was off', 'a dial the PC refused at the last check (Part A review r2, Claude N3)');
 });
 
 test('Call page: an outbound call nobody answered says "Not answered", not its ring time (review r1, Claude C2)', () => {
