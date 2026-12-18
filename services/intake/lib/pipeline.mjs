@@ -40,6 +40,7 @@ import {
   writeInboxListing,
 } from './listing.mjs';
 import { log } from './log.mjs';
+import { saysRoof } from '../../../scripts/curate/rooms.mjs';
 import { checkPlanImages } from './plan-check.mjs';
 import { ABROAD_CURRENCIES, alignHeadline, checkModelPrices, countryCurrency, homeCurrency, isFigure, modelPriceCurrency } from './model-prices.mjs';
 import { extractPdf, renderPdfPages } from './pdf.mjs';
@@ -771,7 +772,11 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   // ranking step has just said in its own words that the candidates it refused are collages
   // and text pages — which is the same finding, arrived at by reading them. Crop and ask
   // once more, but only when the run would otherwise be rejected for want of photographs.
-  let picks = orderedPicks(ai.images, { maxImages: cfg.maxImages });
+  // A photo the model calls `roof_terrace` keeps "Roof terrace" only when the brochure's text or the caption says roof
+  // (rooms.mjs saysRoof); otherwise it is published as a plain "Terrace". A brochure with no text layer and no such
+  // caption therefore gets "Terrace", which is never wrong.
+  const roofSaid = saysRoof([extraction.text, ...(extraction.pageText ?? []), caption.text]);
+  let picks = orderedPicks(ai.images, { maxImages: cfg.maxImages, roofSaid });
   if (!enrich && picks.length < cfg.minImages && !cropped && composites.pages.length
       && modelFlagsComposites(ai.images, composites.indices)) {
     cropped = await runCrop('the ranking step called the page-sized candidates collages');
@@ -785,7 +790,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
       if (ai.reject) throw new RejectError(ai.rejectReason || 'not a publishable property brochure', 'ai');
       const withdrawnAgain = withdrawnInAnswer(ai.listing, report.sha256, withdrawals);
       if (withdrawnAgain) throw new RejectError(withdrawnNotice(withdrawnAgain), 'withdrawn');
-      picks = orderedPicks(ai.images, { maxImages: cfg.maxImages });
+      picks = orderedPicks(ai.images, { maxImages: cfg.maxImages, roofSaid });
     }
   }
 

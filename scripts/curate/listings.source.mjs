@@ -3,6 +3,9 @@
 // or the corresponding TK property page. Prices are TK asking prices; nothing is estimated.
 // images: [galleryIndex, roomKey] — index within the gallery folder (scripts/tk-gallery-data.json order).
 // An entry may override the folder with { folder, i, room }.
+// `roof_terrace` ("Roof terrace"): every terrace below was published under that label while `terrace` still meant it
+// (until 14 Dec 2026; `terrace` is now a plain "Terrace"). They keep it, so the live alt text does not change, until the
+// owner decides which of them really are on the roof; the others then become `terrace` and build.mjs is re-run.
 
 const SA = { en: 'Saudi Arabia', ar: 'المملكة العربية السعودية' };
 const JEDDAH = { en: 'Jeddah', ar: 'جدة' };
@@ -128,7 +131,7 @@ export const LISTINGS = [
     price: { amount: 7150000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: 5, baths: 8, areaSqm: 640, plotSqm: 375, yearBuilt: null, floors: 3 },
     folder: 'ultra-modern-luxury-villa-al-khalidiyah',
-    images: [[16, 'facade_night'], [25, 'pool_night'], [8, 'pool'], [2, 'entrance'], [74, 'hall'], [78, 'living'], [82, 'kitchen'], [96, 'staircase'], [45, 'bathroom'], [88, 'terrace']],
+    images: [[16, 'facade_night'], [25, 'pool_night'], [8, 'pool'], [2, 'entrance'], [74, 'hall'], [78, 'living'], [82, 'kitchen'], [96, 'staircase'], [45, 'bathroom'], [88, 'roof_terrace']],
     description: {
       en: [
         'A newly built contemporary villa in Al Khalidiyah, a few steps from Sari Street and Prince Sultan Road. Behind a restrained façade, the house is organised around a private pool with tiered water features and an outdoor seating area, visible from the two open-plan lounges and the fully fitted kitchen on the ground floor.',
@@ -154,7 +157,7 @@ export const LISTINGS = [
     price: { amount: 7400000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: 3, baths: 8, areaSqm: 850, plotSqm: 375, yearBuilt: null, floors: 4 },
     folder: 'modren-villa-al-zahra',
-    images: [[27, 'pool'], [34, 'exterior'], [0, 'pool'], [5, 'entrance'], [38, 'living'], [11, 'kitchen'], [12, 'dining'], [36, 'staircase'], [23, 'bathroom'], [26, 'terrace']],
+    images: [[27, 'pool'], [34, 'exterior'], [0, 'pool'], [5, 'entrance'], [38, 'living'], [11, 'kitchen'], [12, 'dining'], [36, 'staircase'], [23, 'bathroom'], [26, 'roof_terrace']],
     description: {
       en: [
         'A modern villa in Al Zahra, positioned behind Stars Avenue and a few steps from King Road, Sari Street and Prince Sultan Road. The house spans 850 square metres of built area on a 375-square-metre plot, over three floors and a basement, with an outdoor pool and waterfall and an elevator connecting every level.',
@@ -180,7 +183,7 @@ export const LISTINGS = [
     price: { amount: 5499000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: 4, baths: 7, areaSqm: 600, plotSqm: 407, yearBuilt: null, floors: 3 },
     folder: 'luxury-modren-villa-al-mohamadyah-jeddah',
-    images: [[8, 'pool'], [46, 'pool_night'], [6, 'exterior'], [21, 'living'], [38, 'view'], [17, 'living'], [22, 'staircase'], [35, 'bathroom'], [42, 'terrace'], [43, 'skyline']],
+    images: [[8, 'pool'], [46, 'pool_night'], [6, 'exterior'], [21, 'living'], [38, 'view'], [17, 'living'], [22, 'staircase'], [35, 'bathroom'], [42, 'roof_terrace'], [43, 'skyline']],
     description: {
       en: [
         'A modern villa in Al Mohammadiyah with direct access to King Road and Prince Sultan Road. The house offers 600 square metres of built space on a 407-square-metre plot, with a private pool, a small garden, a one-car garage, an elevator, ducted air conditioning and smart-home controls.',
@@ -280,7 +283,7 @@ export const LISTINGS = [
     price: { amount: 2900000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: 5, baths: 7, areaSqm: 550, plotSqm: 383, yearBuilt: null, floors: 3 },
     folder: 'modren-villa-north-obhur',
-    images: [[39, 'exterior'], [51, 'facade_night'], [4, 'pool'], [11, 'entrance'], [7, 'living'], [8, 'staircase'], [25, 'view'], [23, 'bathroom'], [34, 'terrace']],
+    images: [[39, 'exterior'], [51, 'facade_night'], [4, 'pool'], [11, 'entrance'], [7, 'living'], [8, 'staircase'], [25, 'view'], [23, 'bathroom'], [34, 'roof_terrace']],
     description: {
       en: [
         'A villa in the Al Lulu district of Obhur, a short walk from the Corniche and the Red Sea shore. The house offers 550 square metres of built space on a 383-square-metre plot, with marble floors, a marble staircase with glass balustrades, ceilings of around three metres, an elevator and parking for two cars.',
@@ -306,7 +309,7 @@ export const LISTINGS = [
     price: { amount: 3150000, currency: 'SAR', from: true, period: null, onRequest: false },
     specs: { beds: 6, baths: 8, areaSqm: 300, plotSqm: null, yearBuilt: null, floors: 3 },
     folder: 'modern-villas-for-sale-in-al-bandar-north-obhur',
-    images: [[20, 'pool'], [44, 'pool_night'], [1, 'entrance'], [2, 'courtyard'], [19, 'living'], [15, 'staircase'], [11, 'living'], [23, 'bedroom'], [26, 'bathroom'], [36, 'terrace']],
+    images: [[20, 'pool'], [44, 'pool_night'], [1, 'entrance'], [2, 'courtyard'], [19, 'living'], [15, 'staircase'], [11, 'living'], [23, 'bedroom'], [26, 'bathroom'], [36, 'roof_terrace']],
     description: {
       en: [
         'A collection of contemporary villas in Al Bandar, North Obhur, each with six master bedrooms and eight bathrooms on a 300-square-metre footprint. Every villa has a private pool and an elevator, with the latest home technology throughout.',
@@ -380,7 +383,7 @@ export const LISTINGS = [
     price: { amount: 1450000, currency: 'SAR', from: true, period: null, onRequest: false },
     specs: { beds: 3, baths: null, areaSqm: 200, plotSqm: null, yearBuilt: null, floors: null },
     folder: 'al-zahrah-apartment',
-    images: [[21, 'facade_night'], [10, 'exterior'], [11, 'lobby'], [25, 'living'], [14, 'view'], [12, 'living'], [18, 'view'], [4, 'bathroom'], [19, 'terrace']],
+    images: [[21, 'facade_night'], [10, 'exterior'], [11, 'lobby'], [25, 'living'], [14, 'view'], [12, 'living'], [18, 'view'], [4, 'bathroom'], [19, 'roof_terrace']],
     virtualTourUrl: 'https://my.matterport.com/show/?m=dRurtVJ1zhh&brand=0',
     description: {
       en: [
@@ -431,7 +434,7 @@ export const LISTINGS = [
     price: { amount: 4600000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: 5, baths: 7, areaSqm: 420, plotSqm: null, yearBuilt: null, floors: 3 },
     folder: 'villa-al-khalidiyah',
-    images: [[102, 'facade_night'], [96, 'pool'], [85, 'exterior'], [17, 'living'], [66, 'hall'], [60, 'living'], [64, 'kitchen'], [33, 'bedroom'], [42, 'bathroom'], [5, 'terrace']],
+    images: [[102, 'facade_night'], [96, 'pool'], [85, 'exterior'], [17, 'living'], [66, 'hall'], [60, 'living'], [64, 'kitchen'], [33, 'bedroom'], [42, 'bathroom'], [5, 'roof_terrace']],
     description: {
       en: [
         'A villa of 420 square metres directly opposite a park on Prince Sultan Street, a few steps from Sari Road in Al Khalidiyah. The house has two entrances, indoor parking for two cars, a pool with front and rear gardens, a large upper terrace and marble flooring throughout.',
@@ -636,7 +639,7 @@ export const LISTINGS = [
     specs: { beds: null, baths: 3, areaSqm: 136, plotSqm: null, yearBuilt: 2024, floors: null },
     project: KAYAN_PROJECT, // parent project page; units share its developer renders
     folder: 'kian-residence',
-    images: [[17, 'exterior'], [13, 'facade_night'], [16, 'lobby'], [0, 'living'], [2, 'kitchen'], [3, 'living'], [10, 'cafe'], [14, 'gym'], [11, 'terrace']],
+    images: [[17, 'exterior'], [13, 'facade_night'], [16, 'lobby'], [0, 'living'], [2, 'kitchen'], [3, 'living'], [10, 'cafe'], [14, 'gym'], [11, 'roof_terrace']],
     description: {
       en: [
         'Kayan Residence brings hotel-style living to Al Nahda, minutes from Jeddah\'s principal destinations. Apartments of about 136 square metres offer two to three bedrooms, three bathrooms, a large living room and a modern kitchen, each served by its own private elevator; individual units are listed separately with their exact layout and price.',
@@ -739,7 +742,7 @@ export const LISTINGS = [
     price: { amount: 120000000, currency: 'EUR', from: false, period: null, onRequest: false },
     specs: { beds: 12, baths: 16, areaSqm: 3000, plotSqm: 30000, yearBuilt: null, floors: 3 },
     folder: 'palais-venitien',
-    images: [[27, 'pool'], [1, 'pool_night'], [5, 'terrace'], [17, 'hall'], [14, 'living'], [15, 'dining'], [10, 'indoor_pool'], [13, 'winter_garden'], [21, 'cinema'], [2, 'aerial']],
+    images: [[27, 'pool'], [1, 'pool_night'], [5, 'roof_terrace'], [17, 'hall'], [14, 'living'], [15, 'dining'], [10, 'indoor_pool'], [13, 'winter_garden'], [21, 'cinema'], [2, 'aerial']],
     description: {
       en: [
         'Palais Vénitien is a palatial residence above Cannes, inspired by the architecture of Byzantium and Venice and looking out over the town and the Mediterranean. The interior spans more than 2,000 square metres of monumental columns and mouldings, within an estate of three hectares.',
@@ -817,7 +820,7 @@ export const LISTINGS = [
     price: { amount: 4000000, currency: 'SAR', from: true, period: null, onRequest: false },
     specs: { beds: 3, baths: null, areaSqm: null, plotSqm: null, yearBuilt: null, floors: null },
     folder: 'trump-golf-villas',
-    images: [[6, 'render'], { folder: 'aida', i: 2, room: 'pool' }, [5, 'pool'], [7, 'living'], [8, 'terrace'], [1, 'master'], [2, 'lounge'], [4, 'bar'], { folder: 'aida', i: 9, room: 'golf' }, [0, 'aerial']],
+    images: [[6, 'render'], { folder: 'aida', i: 2, room: 'pool' }, [5, 'pool'], [7, 'living'], [8, 'roof_terrace'], [1, 'master'], [2, 'lounge'], [4, 'bar'], { folder: 'aida', i: 9, room: 'golf' }, [0, 'aerial']],
     description: {
       en: [
         'The Trump Cliff Villas sit 130 metres above sea level beside the Trump International Hotel within AIDA, on the coast at Muscat. Each three-bedroom villa is delivered fully furnished with a private pool overlooking the sea, in 128 to 166 square metres.',
@@ -906,7 +909,7 @@ export const LISTINGS = [
     project: kianBuilding('113', AL_NUZHAH),
     unit: { floor: null, block: '113', unitRef: 'KIA-113A' },
     folder: 'kian-residence',
-    images: [[16, 'lobby'], [17, 'exterior'], [0, 'living'], [2, 'kitchen'], [6, 'bedroom'], [11, 'terrace'], [1, 'bathroom']],
+    images: [[16, 'lobby'], [17, 'exterior'], [0, 'living'], [2, 'kitchen'], [6, 'bedroom'], [11, 'roof_terrace'], [1, 'bathroom']],
     description: {
       en: [
         'A five-room apartment of 174 square metres in Building 113, Al Nuzhah, on a commercial street with shops and services on the doorstep. Three bedrooms and three bathrooms, completed in 2024 by Kian Al-Masiah.',
@@ -932,7 +935,7 @@ export const LISTINGS = [
     project: kianBuilding('113', AL_NUZHAH),
     unit: { floor: null, block: '113', unitRef: 'KIA-113B' },
     folder: 'kian-residence',
-    images: [[0, 'living'], [18, 'exterior'], [16, 'lobby'], [4, 'kitchen'], [5, 'bedroom'], [11, 'terrace'], [1, 'bathroom']],
+    images: [[0, 'living'], [18, 'exterior'], [16, 'lobby'], [4, 'kitchen'], [5, 'bedroom'], [11, 'roof_terrace'], [1, 'bathroom']],
     description: {
       en: [
         'The largest plan in Building 113, Al Nuzhah: 182 square metres over five rooms, with three bedrooms and three bathrooms, on a commercial street close to everyday shops and services. Completed in 2024 by Kian Al-Masiah.',
@@ -984,7 +987,7 @@ export const LISTINGS = [
     project: kianBuilding('114', AL_NUZHAH),
     unit: { floor: null, block: '114', unitRef: 'KIA-114B' },
     folder: 'kian-residence',
-    images: [[11, 'terrace'], [18, 'exterior'], [16, 'lobby'], [3, 'living'], [2, 'kitchen'], [8, 'bedroom'], [1, 'bathroom']],
+    images: [[11, 'roof_terrace'], [18, 'exterior'], [16, 'lobby'], [3, 'living'], [2, 'kitchen'], [8, 'bedroom'], [1, 'bathroom']],
     description: {
       en: [
         'A five-room apartment of 169 square metres at the rear of Building 114, Al Nuzhah, set back from the commercial street the building fronts, so the bedrooms sit on the quieter side. Three bedrooms and three bathrooms, completed in 2024 by Kian Al-Masiah.',
@@ -1036,7 +1039,7 @@ export const LISTINGS = [
     project: kianBuilding('117', AL_NUZHAH),
     unit: { floor: null, block: '117', unitRef: 'KIA-117B' },
     folder: 'kian-residence',
-    images: [[12, 'cafe'], [18, 'exterior'], [16, 'lobby'], [3, 'living'], [2, 'kitchen'], [5, 'bedroom'], [11, 'terrace'], [1, 'bathroom']],
+    images: [[12, 'cafe'], [18, 'exterior'], [16, 'lobby'], [3, 'living'], [2, 'kitchen'], [5, 'bedroom'], [11, 'roof_terrace'], [1, 'bathroom']],
     description: {
       en: [
         'A five-room apartment of 169 square metres at the rear of Building 117, Al Nuzhah, away from the commercial street on which the building stands. Three bedrooms and three bathrooms, completed in 2024 by Kian Al-Masiah.',
@@ -1137,7 +1140,7 @@ export const LISTINGS = [
     price: { amount: 4600000, currency: 'SAR', from: true, period: null, onRequest: false },
     specs: { beds: 5, baths: null, areaSqm: null, plotSqm: null, yearBuilt: null, floors: null },
     folder: 'neptune-interiors-by-mouawad',
-    images: [[2, 'exterior'], [3, 'terrace'], [0, 'render'], [1, 'aerial']],
+    images: [[2, 'exterior'], [3, 'roof_terrace'], [0, 'render'], [1, 'aerial']],
     description: {
       en: [
         'Neptune, Interiors by Mouawad is a villa community under construction in north Riyadh, with interiors by the jeweller Mouawad. Each villa has five bedrooms, in sizes from 300 to 420 square metres; the renders show roof terraces and covered parking.',
@@ -1161,7 +1164,7 @@ export const LISTINGS = [
     price: { amount: 1700000, currency: 'SAR', from: true, period: null, onRequest: false },
     specs: { beds: 1, baths: null, areaSqm: null, plotSqm: null, yearBuilt: null, floors: null },
     folder: 'trump-international-hotel-oman',
-    images: [[0, 'pool'], [13, 'pool_night'], [8, 'lobby'], [6, 'living'], [7, 'master'], [5, 'event_hall'], [1, 'lounge'], [4, 'terrace'], [3, 'bathroom'], [11, 'aerial']],
+    images: [[0, 'pool'], [13, 'pool_night'], [8, 'lobby'], [6, 'living'], [7, 'master'], [5, 'event_hall'], [1, 'lounge'], [4, 'roof_terrace'], [3, 'bathroom'], [11, 'aerial']],
     description: {
       en: [
         'Serviced residences within the Trump International Hotel at AIDA, on the cliffs above the sea at Muscat. Apartments range from 43 to 138 square metres with one to three bedrooms, delivered fully furnished.',

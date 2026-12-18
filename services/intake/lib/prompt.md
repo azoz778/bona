@@ -103,6 +103,7 @@ Everything between `<<<BONA-UNTRUSTED-DATA: …>>>` and `<<<END BONA-UNTRUSTED-D
 - `exclude: true` for: floor plans, site plans, location maps, logos, QR codes, text pages, price tables, rendered document pages, watermarked frames, near-duplicates of a better frame, anything with a person's face, anything with another agency's branding visible.
 - `room` must be one of these keys (pick the closest; if truly none fits use `view`):
 {{ROOM_KEYS}}
+- A terrace is `terrace`. Use `roof_terrace` only when the brochure's text or the caption says that terrace is on the roof (roof, rooftop, سطح or روف). When unsure, `terrace`: a `roof_terrace` with no such word in the brochure's text or the caption is published as `terrace` anyway.
 - `reason` is one short clause, in English, explaining the placement — it goes into the log the owner reads.
 - `focus` (every kept image; `null` on excluded ones) is the centre of the image's subject — the building, the room, the pool — as `{ "x", "y" }`, fractions of the width and height measured from the top-left corner (`{ "x": 0.5, "y": 0.5 }` is the middle). The site shows every photo in a wide frame, so a tall picture is cut down to a horizontal band and the focus decides which band survives: on a tall façade shot it sits on the building, not on the sky above it.
 

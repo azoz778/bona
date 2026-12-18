@@ -102,6 +102,10 @@ check('captions', lambda: [list(b.room_caption(*c)) for c in [
      'Test Heights Residences, Jeddah', 'مساكن تست هايتس، جدة', '', ''),
     ('Rooftop deck · Illustrative — Test Heights Residences, Jeddah', 'سطح · صورة توضيحية — مساكن تست هايتس، جدة',
      'Test Heights Residences, Jeddah', 'مساكن تست هايتس، جدة', '', ''),
+    ('Terrace — Test Heights Residences, Jeddah', 'التراس — مساكن تست هايتس، جدة',
+     'Test Heights Residences, Jeddah', 'مساكن تست هايتس، جدة', '', ''),
+    ('Roof terrace — Test Heights Residences, Jeddah', 'التراس العلوي — مساكن تست هايتس، جدة',
+     'Test Heights Residences, Jeddah', 'مساكن تست هايتس، جدة', '', ''),
 ]])
 
 def stale_work():
@@ -817,6 +821,8 @@ describe('brochure_pdf.py — the TK-system Bona brochure', { skip: !UV && 'uv n
         ['Gym', 'النادي الرياضي'],
         ['Gym', 'النادي الرياضي'],
         ['Rooftop deck', 'سطح'],
+        ['Terrace', 'التراس'],
+        ['Roof terrace', 'التراس العلوي'], // the alt text already published for every terrace before 14 Dec 2026
       ]);
     });
 

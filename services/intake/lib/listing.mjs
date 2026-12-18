@@ -2,7 +2,7 @@
 // src/data/LISTING-SCHEMA.md, and manage the inbox (scripts/curate/inbox/).
 import fs from 'node:fs';
 import path from 'node:path';
-import { ROOMS } from '../../../scripts/curate/rooms.mjs';
+import { ROOMS, terraceKey } from '../../../scripts/curate/rooms.mjs';
 import {
   FACT_LISTS, headlineFollowsModels, imageFocusProblems, INTAKE_ID_RE, isImageFocus as isFocus, isPublishable, licenceProblems, loadRegisterWithdrawals,
   LOCAL_LISTING_SRC, LOCAL_LISTING_THUMB, modelsProblems, subsidisedPriceProblems, videoEntryProblems, withdrawnAdvertising, withdrawnNotice,
@@ -611,15 +611,18 @@ export function enrichHeadline(existing, models, alignedPrice, { currencyMismatc
   };
 }
 
-/** Pick the images to publish from the model's ranking. */
-export function orderedPicks(aiImages, { maxImages = 10 } = {}) {
+/**
+ * Pick the images to publish from the model's ranking. An unknown room key becomes `view`; a `roof_terrace` stays one
+ * only when `roofSaid` (the brochure's text or the caption says roof, rooms.mjs saysRoof), else it is a `terrace`.
+ */
+export function orderedPicks(aiImages, { maxImages = 10, roofSaid = false } = {}) {
   return (aiImages || [])
     .filter((im) => im && !im.exclude && Number.isInteger(im.index))
     .map((im) => ({ ...im, rank: Number.isFinite(im.rank) ? im.rank : 99 }))
     .sort((a, b) => a.rank - b.rank || a.index - b.index)
     .slice(0, maxImages)
     .map((im, i) => ({
-      index: im.index, room: ROOMS[im.room] ? im.room : 'view', rank: i + 1, reason: im.reason ?? null,
+      index: im.index, room: ROOMS[im.room] ? terraceKey(im.room, roofSaid) : 'view', rank: i + 1, reason: im.reason ?? null,
       // Two decimals is a 1% step — finer than any crop can show. Anything malformed is dropped (= centred).
       focus: isFocus(im.focus) ? { x: Math.round(im.focus.x * 100) / 100, y: Math.round(im.focus.y * 100) / 100 } : null,
     }));

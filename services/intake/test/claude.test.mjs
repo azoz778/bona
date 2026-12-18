@@ -481,6 +481,14 @@ describe('buildPrompt', () => {
     assert.match(p, /No price in the caption/);
   });
 
+  it('tells the model a terrace is `terrace` unless the brochure or the caption says it is on the roof', () => {
+    const p = buildPrompt({ extraction, sheets, caption: {} });
+    assert.ok(ROOM_KEYS.includes('terrace') && ROOM_KEYS.includes('roof_terrace'));
+    assert.match(p, /`roof_terrace` only when the brochure's text or the caption says/);
+    assert.match(p, /roof, rooftop, سطح or روف/);
+    assert.match(p, /When unsure, `terrace`/);
+  });
+
   it('passes an explicit caption price straight through', () => {
     const p = buildPrompt({ extraction, sheets, caption: { text: 'SAR 4,500,000', price: { amount: 4500000, currency: 'SAR' } } });
     assert.match(p, /4500000 SAR/);

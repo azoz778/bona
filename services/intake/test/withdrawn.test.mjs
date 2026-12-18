@@ -400,3 +400,41 @@ describe('processPdf, end to end: a re-exported Elvira brochure (new bytes) is r
     } finally { r.cleanup(); }
   });
 });
+
+// ---------------------------------------------------------------- roof terrace, end to end
+// The same rig, for the alt-text vocabulary: the model may call a terrace `roof_terrace` ("Roof terrace" /
+// "التراس العلوي") only when the brochure's text or the caption says roof; otherwise the run publishes it as
+// `terrace` ("Terrace" / "التراس"). Until 14 Dec 2026 every terrace was published as "Roof terrace".
+describe('processPdf, end to end: "Roof terrace" only when the brochure or the caption says roof', { timeout: 600000 }, () => {
+  const roofAnswer = () => {
+    const a = modelAnswer({ title: ORDINARY, keep: [0, 1, 2, 3, 4, 5] });
+    a.images[5].room = 'roof_terrace';
+    return a;
+  };
+  const terraceOf = (report) => ({ room: report.picks[5].room, alt: report.listingPreview.images[5].alt });
+
+  it('no roof in the text or the caption: the model\'s `roof_terrace` is published as a plain terrace', async () => {
+    const r = await rig({ candidates: sixPhotos, listings: [roofAnswer()] });
+    try {
+      const report = await processPdf({ pdfPath: r.pdfPath, cfg: r.cfg, caption: {}, workDir: r.workDir, dryRun: true });
+      assert.equal(report.ok, true);
+      assert.deepEqual(terraceOf(report), { room: 'terrace', alt: { en: `Terrace — ${ORDINARY.en}`, ar: `التراس — ${ORDINARY.ar}` } });
+    } finally { r.cleanup(); }
+  });
+
+  it('the text layer says "rooftop terrace": it stays a roof terrace', async () => {
+    const r = await rig({ candidates: sixPhotos, listings: [roofAnswer()], text: `${TEXT} A rooftop terrace with sea views.` });
+    try {
+      const report = await processPdf({ pdfPath: r.pdfPath, cfg: r.cfg, caption: {}, workDir: r.workDir, dryRun: true });
+      assert.deepEqual(terraceOf(report), { room: 'roof_terrace', alt: { en: `Roof terrace — ${ORDINARY.en}`, ar: `التراس العلوي — ${ORDINARY.ar}` } });
+    } finally { r.cleanup(); }
+  });
+
+  it('only the caption says it (روف): that counts too', async () => {
+    const r = await rig({ candidates: sixPhotos, listings: [roofAnswer()] });
+    try {
+      const report = await processPdf({ pdfPath: r.pdfPath, cfg: r.cfg, caption: { text: 'فيلا مع روف' }, workDir: r.workDir, dryRun: true });
+      assert.equal(terraceOf(report).room, 'roof_terrace');
+    } finally { r.cleanup(); }
+  });
+});

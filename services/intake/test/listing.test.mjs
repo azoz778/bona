@@ -118,6 +118,29 @@ describe('orderedPicks', () => {
     const picks = orderedPicks([{ index: 0, room: 'not-a-room', rank: 1, exclude: false }]);
     assert.equal(picks[0].room, 'view');
   });
+  it('keeps `roof_terrace` only when the source says roof; otherwise, or when not told, it is a plain `terrace`', () => {
+    const ai = [
+      { index: 0, room: 'roof_terrace', rank: 1, exclude: false },
+      { index: 1, room: 'terrace', rank: 2, exclude: false },
+      { index: 2, room: 'rooftop_pool', rank: 3, exclude: false },
+    ];
+    assert.deepEqual(orderedPicks(ai).map((p) => p.room), ['terrace', 'terrace', 'rooftop_pool']);
+    assert.deepEqual(orderedPicks(ai, { roofSaid: false }).map((p) => p.room), ['terrace', 'terrace', 'rooftop_pool']);
+    assert.deepEqual(orderedPicks(ai, { roofSaid: true }).map((p) => p.room), ['roof_terrace', 'terrace', 'rooftop_pool']);
+  });
+  it('a terrace photo is labelled "Terrace" / "التراس"; a roof one "Roof terrace" / "التراس العلوي"', () => {
+    const ai = structuredClone(AI);
+    ai.images = [
+      { index: 0, room: 'terrace', rank: 1, exclude: false }, { index: 1, room: 'roof_terrace', rank: 2, exclude: false },
+      { index: 2, room: 'living', rank: 3, exclude: false }, { index: 3, room: 'kitchen', rank: 4, exclude: false },
+    ];
+    const slug = 'five-bedroom-villa-al-khalidiyah';
+    const l = buildListing({ ai, images: imagesFor(slug, orderedPicks(ai.images, { roofSaid: true })), slug, id: 'BONA-W007', repo: REPO, caption: {}, meta: {} });
+    assert.equal(l.images[0].alt.en, `Terrace — ${AI.listing.title.en}`);
+    assert.equal(l.images[0].alt.ar, `التراس — ${AI.listing.title.ar}`);
+    assert.equal(l.images[1].alt.en, `Roof terrace — ${AI.listing.title.en}`);
+    assert.equal(l.images[1].alt.ar, `التراس العلوي — ${AI.listing.title.ar}`);
+  });
   it('carries a valid focus point, rounded, and nothing else', () => {
     const picks = orderedPicks([
       { index: 0, room: 'exterior', rank: 1, exclude: false, focus: { x: 0.5, y: 0.8234 } },

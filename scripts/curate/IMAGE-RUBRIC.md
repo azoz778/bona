@@ -78,6 +78,8 @@ Rules that override the walk: 8–10 images per listing (minimum 4). The **first
 carry no bathroom, no floor plan, no text slide, no amenity shot**. Never two consecutive
 frames of the same room. Drop near-duplicates — same room, same angle, one stop apart — and
 keep only the best one. Every image gets its correct `room` key from `scripts/curate/rooms.mjs`.
+A terrace is `terrace` ("Terrace"); `roof_terrace` ("Roof terrace") only when the source says that terrace is on
+the roof (roof, rooftop, سطح, روف).
 
 ## 5. Special cases
 
