@@ -1,0 +1,62 @@
+{
+  "version": 1,
+  "id": "ad-bona-w022",
+  "kind": "listing-ad",
+  "listingId": "BONA-W022",
+  "look": "gallery-gold",
+  "scenes": {
+    "hook-tiktok": {
+      "type": "hook",
+      "shots": [{ "image": 3, "focus": [0.46, 0.6], "zoom": [1.02, 1.07] }],
+      "lines": ["فيلا على البحر", "حي اللؤلؤ، أبحر الشمالية"],
+      "say": "فيلا على البحر مباشرة، في حي اللؤلؤ بأبحر الشمالية."
+    },
+    "hook-reels": {
+      "type": "hook",
+      "shots": [{ "image": 4, "focus": [0.44, 0.58], "zoom": [1.02, 1.07] }],
+      "lines": ["على البحر مباشرة", "في حي اللؤلؤ بأبحر الشمالية"],
+      "say": "فيلا من دورين، على البحر مباشرة في أبحر الشمالية."
+    },
+    "pool": {
+      "type": "two",
+      "shots": [{ "image": 4, "focus": [0.5, 0.6] }, { "image": 1, "focus": [0.26, 0.36] }],
+      "lines": ["مسبح خاص", "بين المنزل والبحر"],
+      "say": "مسبح خاص، بين المنزل والبحر."
+    },
+    "pool-reels": {
+      "type": "two",
+      "shots": [{ "image": 1, "focus": [0.22, 0.36], "zoom": [1.03, 1.1] }],
+      "lines": ["مسبح خاص", "بين المنزل والبحر"],
+      "say": "مسبح خاص، بين المنزل والبحر."
+    },
+    "garden": {
+      "type": "two",
+      "shots": [{ "image": 5, "focus": [0.5, 0.62] }, { "image": 7, "focus": [0.5, 0.42] }],
+      "lines": ["حديقة منسقة بالنخيل", "وتطل على المرسى"],
+      "say": "حديقة منسقة بالنخيل، وإطلالة على المرسى."
+    },
+    "inside": {
+      "type": "two",
+      "shots": [{ "image": 9, "focus": [0.42, 0.54] }, { "image": 10, "focus": [0.66, 0.74] }],
+      "lines": ["الطابع المتوسطي", "أرضيات تيراكوتا|وجسور خشبية"],
+      "say": "تصميم داخلي بطابع متوسطي، وأرضيات من التيراكوتا."
+    },
+    "price-tiktok": {
+      "type": "price",
+      "shots": [{ "image": 2, "focus": [0.47, 0.47], "zoom": [1.0, 1.08] }],
+      "lines": ["شرفات وتراسات"],
+      "say": "بسعر {price}."
+    },
+    "price-reels": {
+      "type": "price",
+      "shots": [{ "image": 3, "focus": [0.58, 0.58], "zoom": [1.0, 1.08] }],
+      "lines": ["شرفات وتراسات"],
+      "say": "بسعر {price}."
+    }
+  },
+  "cuts": {
+    "tiktok": ["hook-tiktok", "pool", "garden", "inside", "price-tiktok"],
+    "reels": ["hook-reels", "pool-reels", "inside", "garden", "price-reels"]
+  },
+  "cta": { "say": "احجز معاينتك الآن على واتساب." }
+}

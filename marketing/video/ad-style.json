@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "note": "Style memory for Bona listing ads (/bona-ad). `looks` drive the render (make-ad.mjs reads them). `rules` are what the person writing an ad script follows; a rule is `accepted` only after the owner said yes to it. An owner comment on a video becomes a `suggested` rule with his words quoted; it is never applied until he accepts it. `abTest` records which look each posted ad used, so the looks can be compared once posting is on.",
+  "defaultLook": "gallery-gold",
+  "looks": {
+    "gallery-gold": {
+      "status": "preview",
+      "since": "2026-12-18",
+      "about": "The 10 Dec Trump Tower sample: the photograph fills the frame, a dark scrim only behind the words, ivory type, one champagne accent, slot-machine price, ivory end card with the ink logo.",
+      "colors": { "ink": "#0f1214", "ivory": "#f5f1ea", "accent": "#c8a96a", "accentText": "#e2c98f", "stone": "#6f6a62" },
+      "type": { "hook": 124, "t1": 104, "t2": 86, "body": 50, "small": 44, "price": 148, "cta": 80, "number": 68, "fine": 27 },
+      "copyBox": { "left": 120, "right": 872, "top": 392 },
+      "endTop": 360,
+      "fineMaxWidth": 556,
+      "scrimHeight": 1150,
+      "scrim": [0.74, 0.62, 0.34],
+      "voiceTempo": 1.1,
+      "music": { "file": "~/bona-data/video/music/bona-ad-bed-1.mp3", "volume": 0.14, "source": "ElevenLabs Music v2.5 via Higgsfield, job 3b47be88, 18 Dec 2026" }
+    }
+  },
+  "safeArea": { "bands": [{ "y": [288, 840], "x": [120, 888] }, { "y": [840, 1248], "x": [120, 780] }], "why": "Inside the TikTok, Reels and Shorts zones of HyperFrames check (TikTok: the like/comment/share rail takes x > 780 below y 840). make-ad runs `hyperframes check` and refuses a project with text outside them." },
+  "rules": [
+    { "id": "R1", "status": "accepted", "from": "owner 2026-12-10", "text": "Every video is an ad for Bona: one real listing, a hook in the first 2 seconds, the price, and a WhatsApp call to action. No tips or how-to talk as the main format." },
+    { "id": "R2", "status": "accepted", "from": "owner 2026-12-08/09", "text": "The voice is ElevenLabs Ali (eleven_multilingual_v2). No other voice engine." },
+    { "id": "R3", "status": "accepted", "from": "owner 2026-11-27", "text": "Real-looking pictures only: the listing's own photos or the developer's renders. Never AI-made rooms, never procedural 3D." },
+    { "id": "R4", "status": "accepted", "from": "REGA bylaw + owner 2026-10-05", "text": "The end card names the advertiser (Abdulaziz Zaidan, FAL 1100313556) and never says Bona is licensed. A listing's ad-licence number shows when it has one (owner waiver of 2026-10-05 for listings without)." },
+    { "id": "R5", "status": "accepted", "from": "PR 127 policy", "text": "The caption ends with the AI-voice line: «التعليق الصوتي مُولَّد آلياً.»" },
+    { "id": "R6", "status": "accepted", "from": "owner 2026-12-16", "text": "Two cuts per listing, TikTok and Instagram Reels, each opening on a different photo." }
+  ],
+  "abTest": {
+    "owner": "2026-12-16: \"Pick and preview and then do A/B testing with all the clients and see which ones usually perform best.\"",
+    "plan": "When posting is on: alternate looks across listings (never two looks on one listing in the same week), keep each posted ad's look id in the ad's render.json, and compare views, watch time and WhatsApp clicks per look after 6 ads per look.",
+    "candidates": ["gallery-gold", "khalidiyah-bold (11 Dec sample: logo on every shot, big white captions, dark end card; not built in make-ad yet)"],
+    "results": []
+  }
+}
