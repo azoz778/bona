@@ -306,9 +306,9 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-19): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
 
-## Listings (55 live)
+## Listings (56 live)
 
-Grouped by kind: Houses 18 · Apartments 28 · Land 9.
+Grouped by kind: Houses 18 · Apartments 29 · Land 9.
 
 ## Houses (18) — https://bona-real-estate.com/properties/houses/
 
@@ -826,7 +826,7 @@ Construction follows the Saudi Building Code, with porcelain flooring, washable 
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Malfa%20Jeddah%2C%20Saah%20Villa%2C%20Al-Wareef%20(BONA-W004).
 
-## Apartments (28) — https://bona-real-estate.com/properties/apartments/
+## Apartments (29) — https://bona-real-estate.com/properties/apartments/
 
 ### NOBAL 5, Al Rawdah — نوبال 5، الروضة
 - ID: BONA-014 (ref APT-030)
@@ -1451,6 +1451,36 @@ The project is built under the direct supervision of the Ministry of Housing, wi
 يُنفَّذ المشروع تحت إشراف مباشر من وزارة الإسكان، وتخضع جميع المواد المستخدمة لمطابقة مواصفات الهيئة السعودية للمواصفات والمقاييس. يُضمَن الهيكل الإنشائي والأنابيب الحرارية والعوازل المائية لمدة 10 سنوات لكل منها، بينما تُضمَن لوحات الكهرباء لمدة 20 عاماً. تشمل التشطيبات نوافذ زجاج مزدوج عازلة للحرارة، وعوازل حرارية للأسطح والجدران الخارجية، وسيراميك ورخام مطابقين للمواصفات السعودية.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Nuzul%20Khayala%20Residences%2C%20North%20Jeddah%20(BONA-W002).
+
+### One-Bedroom Apartment, Trump Tower Jeddah — شقة بغرفة نوم واحدة في برج ترامب جدة
+- ID: BONA-W027 (ref WA-20261219-AF3A5F)
+- URL: https://bona-real-estate.com/properties/one-bedroom-apartment-trump-tower-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/one-bedroom-apartment-trump-tower-jeddah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Shati, Corniche, Jeddah, Saudi Arabia (الشاطئ، الكورنيش، جدة)
+- Asking price: SAR 2,650,000
+- Project: Trump Tower Jeddah (برج ترامب جدة) · Developer: Dar Global
+- Unit: floor 34, unit TJ-34-3413
+- Specs: 1 bed, 1 bath, 102.1 m² built
+- Coordinates (approximate, district centre): 21.600939, 39.113731
+- Highlights: One bedroom with walk-in closet; 102.10 sqm sellable area; Two private terraces; Separate guest powder room; City view; Estimated completion December 2029
+- المميزات: غرفة نوم مع غرفة ملابس؛ مساحة قابلة للبيع 102.10 م²؛ تراسان خاصان؛ دورة مياه مستقلة للضيوف؛ إطلالة على المدينة؛ الإنجاز المتوقع ديسمبر 2029
+- Brochure: https://bona-real-estate.com/listings/one-bedroom-apartment-trump-tower-jeddah/brochure.pdf
+- Listed: 2026-12-19
+- Images: /listings/one-bedroom-apartment-trump-tower-jeddah/01.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/02.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/03.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/04.jpg
+
+A one-bedroom apartment in Trump Tower Jeddah, a residential tower now under construction in Jeddah. Unit TJ-34-3413 has a sellable area of 102.10 square metres and is listed with a city view. Completion is estimated for 31 December 2029. It is offered as a resale by its owner.
+
+The floor plan places an open living and dining room beside the kitchen, with a large terrace alongside the living area. The bedroom has its own walk-in closet and opens onto a second, smaller terrace. A full bathroom and a separate powder room serve the apartment.
+
+The developer's renderings show the tower's white façade, with curved fins wrapping every floor, and interiors designed around marble floors, warm timber and floor-to-ceiling glass. All images are the developer's renders of the project as a whole. The interiors are illustrative, and the sea outlook they show is not this unit's view, which faces the city.
+
+شقة بغرفة نوم واحدة في برج ترامب جدة، البرج السكني الذي يجري تشييده حالياً في مدينة جدة. تبلغ المساحة القابلة للبيع في الوحدة TJ-34-3413 ‏102.10 متراً مربعاً، وإطلالتها على المدينة. ويُقدَّر موعد الإنجاز في 31 ديسمبر 2029. والوحدة معروضة لإعادة البيع من مالكها.
+
+تتوسط المخطط صالة معيشة وطعام مفتوحة إلى جانب المطبخ، ويمتد بمحاذاتها تراس واسع. أما غرفة النوم فلها غرفة ملابس خاصة، وتنفتح على تراس ثانٍ أصغر. وتخدم الشقة دورة مياه كاملة إلى جانب دورة مياه مستقلة للضيوف.
+
+تُظهر الصور التصميمية الصادرة عن المطوّر واجهة البرج البيضاء بانحناءاتها التي تلتف حول كل طابق، والتصاميم الداخلية القائمة على أرضيات الرخام والخشب الدافئ والزجاج الممتد من الأرض إلى السقف. جميع الصور تصاميم توضيحية من المطوّر للمشروع ككل، والإطلالة البحرية الظاهرة في الصور الداخلية ليست إطلالة هذه الوحدة، فإطلالتها على المدينة.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20One-Bedroom%20Apartment%2C%20Trump%20Tower%20Jeddah%20(BONA-W027).
 
 ### Perla Apartments, Al Yaqoot, North Jeddah — شقق بيرلا، حي الياقوت، شمال جدة
 - ID: BONA-W025 (ref WA-20261129-ACB890)
