@@ -89,6 +89,8 @@ test('lint refuses what an ad must never carry', () => {
     [(s) => { s.scenes.garden.say = 'بأقل من مليون للمتر.'; }, /money outside the price scene/],
     [(s) => { s.scenes['price-tiktok'].say = 'بسعر {price} فقط بدل مليون.'; }, /money words besides/],
     [(s) => { s.scenes['<b>'] = clone(s.scenes.garden); }, /scene name is lowercase/],
+    [(s) => { s.scenes.cta = clone(s.scenes.garden); }, /not "cta"/],
+    [(s) => { s.scenes.garden.say = 'تدفع بالريال.'; }, /money outside the price scene/],
   ];
   for (const [mutate, re] of cases) {
     const s = clone(SCRIPT);
@@ -114,6 +116,8 @@ test('a "from" price is said as one', () => {
   const from = { ...L, price: { ...L.price, from: true } };
   assert.equal(spoken('بسعر {price}.', from), 'بسعر ابتداءً من أحد عشر مليون ريال.');
   assert.equal(spoken('تبدأ الأسعار من {price}.', from), 'تبدأ الأسعار من أحد عشر مليون ريال.');
+  assert.equal(spoken('بثمن {price}.', from), 'بثمن ابتداءً من أحد عشر مليون ريال.', 'a word ending in من is not "from"');
+  assert.equal(spoken('تبدأ من: {price}.', from), 'تبدأ من: أحد عشر مليون ريال.');
   assert.equal(spoken('بسعر {price}.', L), 'بسعر أحد عشر مليون ريال.');
   assert.equal(priceParts(from).label, 'ابتداءً من');
 });
@@ -128,11 +132,13 @@ test('layout gate: errors, safe zones and a cut-short report block; notes do not
   assert.match(layoutProblems({ layout: { findings: [], truncated: true } }).blocking.join(), /stopped early/);
   assert.deepEqual(layoutProblems({ layout: { findings: [] } }), { blocking: [], notes: [] });
   assert.match(layoutProblems(null).blocking.join(), /no check report/);
+  assert.match(layoutProblems({ ok: false, error: { message: 'browser crashed' } }).blocking.join(), /check failed: browser crashed/);
+  assert.match(layoutProblems({ ok: false, layout: { findings: [] } }).blocking.join(), /not ok/);
 });
 
 test('HyperFrames runs without our keys and without telemetry', () => {
   const e = hyperframesEnv({ ELEVENLABS_API_KEY: 'k', GH_TOKEN: 't', BONA_SECRET: 's', PATH: '/bin', HOME: '/h' });
-  assert.deepEqual(Object.keys(e).sort(), ['DO_NOT_TRACK', 'HOME', 'HYPERFRAMES_NO_TELEMETRY', 'PATH']);
+  assert.deepEqual(Object.keys(e).sort(), ['DO_NOT_TRACK', 'HOME', 'HYPERFRAMES_NO_TELEMETRY', 'HYPERFRAMES_NO_UPDATE_CHECK', 'PATH']);
 });
 
 test('timeline: voice sets the length, with floors per scene', () => {

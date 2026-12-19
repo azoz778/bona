@@ -1,1 +1,123 @@
-{}
+{
+  "v-ad-bona-w022-reels": {
+    "status": "approved",
+    "reviewer": "Owner, 19 Dec 2026 (via the orchestrator): the style of this ad is right, turn automatic video posting on. This Reels cut is the exact copy he was sent on 18 Dec 22:56.",
+    "reviewedAt": "2026-12-19T09:06:35.881Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "listingId": "BONA-W022",
+    "adId": "ad-bona-w022",
+    "cut": "reels",
+    "look": "gallery-gold",
+    "channels": [
+      "facebook",
+      "instagram"
+    ],
+    "listing": {
+      "slug": "seafront-villa-al-lulu-north-obhur",
+      "price": {
+        "amount": 11000000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا على البحر، حي اللؤلؤ، أبحر الشمالية",
+    "caption": {
+      "ar": "فيلا على البحر، حي اللؤلؤ، أبحر الشمالية\nحي اللؤلؤ، أبحر الشمالية، جدة\nعلى البحر مباشرة · مسبح خاص · حديقة منسقة بالنخيل\n\n11,000,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/seafront-villa-al-lulu-north-obhur/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#جدة",
+        "#عقارات_السعودية",
+        "#jeddahrealestate",
+        "#luxuryrealestate",
+        "#jeddah",
+        "#saudirealestate",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#أبحر",
+        "#ابحر_الشمالية",
+        "#obhur",
+        "#عقارات_الشاطئ",
+        "#واجهة_بحرية",
+        "#waterfrontliving",
+        "#بونا",
+        "#bona"
+      ]
+    },
+    "scriptSha256": "b2dc383024497e75a59de2a763e96ce0cd8923001f63d72b99d11981448cf0bf",
+    "captionSha256": "d3db6b9a53f8c2bec95f5cc6412b85bd88d88664a683cdd670bae1ad3ac0f67b",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Ali",
+      "voiceId": "MI88rOZjXbH22N8KHXUo",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "3c2c0ac440e8cf4725e3145154895d9aced38f55bc2cb574e8d97991a481f782",
+    "mp4Bytes": 16309746,
+    "durationSec": 26.4,
+    "property": null
+  },
+  "v-ad-bona-w022-tiktok": {
+    "status": "approved",
+    "reviewer": "Owner, 19 Dec 2026 (via the orchestrator): the style of this ad is right, turn automatic video posting on. This TikTok cut is the 18 Dec 23:08 re-render (same script and look as the copy he watched, after review fixes); every frame checked by the session that made it (Claude, asus-27).",
+    "reviewedAt": "2026-12-19T09:06:35.333Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "listingId": "BONA-W022",
+    "adId": "ad-bona-w022",
+    "cut": "tiktok",
+    "look": "gallery-gold",
+    "channels": [
+      "tiktok"
+    ],
+    "listing": {
+      "slug": "seafront-villa-al-lulu-north-obhur",
+      "price": {
+        "amount": 11000000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا على البحر، حي اللؤلؤ، أبحر الشمالية",
+    "caption": {
+      "ar": "فيلا على البحر، حي اللؤلؤ، أبحر الشمالية\nحي اللؤلؤ، أبحر الشمالية، جدة\nعلى البحر مباشرة · مسبح خاص · حديقة منسقة بالنخيل\n\n11,000,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/seafront-villa-al-lulu-north-obhur/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#جدة",
+        "#عقارات_السعودية",
+        "#jeddahrealestate",
+        "#luxuryrealestate",
+        "#jeddah",
+        "#saudirealestate",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#أبحر",
+        "#ابحر_الشمالية",
+        "#obhur",
+        "#عقارات_الشاطئ",
+        "#واجهة_بحرية",
+        "#waterfrontliving",
+        "#بونا",
+        "#bona"
+      ]
+    },
+    "scriptSha256": "b2dc383024497e75a59de2a763e96ce0cd8923001f63d72b99d11981448cf0bf",
+    "captionSha256": "d3db6b9a53f8c2bec95f5cc6412b85bd88d88664a683cdd670bae1ad3ac0f67b",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Ali",
+      "voiceId": "MI88rOZjXbH22N8KHXUo",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "b89ffc463e943d89a7c566edba6fb6cbb9f1964112279d39800e901d97f48420",
+    "mp4Bytes": 18155736,
+    "durationSec": 26.8,
+    "property": null
+  }
+}

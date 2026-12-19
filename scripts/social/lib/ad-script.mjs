@@ -23,8 +23,9 @@ import { REPO_ROOT } from './fonts.mjs';
 import { adLicence, isSaudi, loadListings } from './listing.mjs';
 import { priceWords, priceDigits, currencyLine } from './ad-words.mjs';
 
-export const AD_KIND = 'listing-ad';
-export const CUTS = Object.freeze(['tiktok', 'reels']);
+// The kind and the cuts are shared with the publishing path (lib/ad-approval.mjs imports nothing of the renderer).
+import { AD_KIND, CUTS } from './ad-approval.mjs';
+export { AD_KIND, CUTS };
 export const SCENE_TYPES = Object.freeze(['hook', 'two', 'price']);
 export const MAX_LINE_CHARS = 32;
 export const MIN_SECONDS = 15;
@@ -40,7 +41,7 @@ const BANNED_SAY = [
 // "Luxury" words only when the listing itself uses them (REGA: no claim the property cannot back).
 const LUXURY_RE = /(?<![\u0600-\u06FF])(?:[وفبكل]|لل)?(?:ال)?(?:فاخر|فاخرة|فخم|فخمة|فخامة)(?![\u0600-\u06FF])/u;
 // Money words belong to the price scene, where the price comes from the listing record ({price}).
-const MONEY_RE = /(?<![\u0600-\u06FF])(?:[وفبكل])?(?:ريال|ريالات|مليون|ملايين|مليار|دولار|يورو)(?![\u0600-\u06FF])/u;
+const MONEY_RE = /(?<![\u0600-\u06FF])(?:[وفبكل]|لل)?(?:ال)?(?:ريال|ريالات|مليون|ملايين|مليار|دولار|يورو|درهم)(?![\u0600-\u06FF])/u;
 
 /** Strip diacritics, tatweel and punctuation, collapse spaces: the form both sides are compared in. */
 export function norm(s) {
@@ -104,7 +105,7 @@ export function adScriptProblems(s, l) {
   const nImages = l.images?.length ?? 0;
   for (const [name, sc] of Object.entries(scenes)) {
     const at = `scene ${name}`;
-    if (!/^[a-z][a-z0-9-]{0,30}$/.test(name)) { p.push(`${at}: a scene name is lowercase letters, digits and -`); continue; }
+    if (!/^[a-z][a-z0-9-]{0,30}$/.test(name) || name === 'cta') { p.push(`${at}: a scene name is lowercase letters, digits and - (not "cta")`); continue; }
     if (!SCENE_TYPES.includes(sc?.type)) { p.push(`${at}: type must be one of ${SCENE_TYPES.join(', ')}`); continue; }
     if (!Array.isArray(sc.shots) || sc.shots.length < 1 || sc.shots.length > 2) p.push(`${at}: 1 or 2 shots`);
     for (const [i, sh] of (sc.shots ?? []).entries()) {
@@ -166,7 +167,7 @@ function claimProblems(say, at, l, price) {
 }
 
 // A "from" price is said as one: "... من {price}" stays, anything else gets "ابتداءً من" in front of the price.
-const FROM_BEFORE_RE = /(?:من|ابتداءً|ابتداء)\s*$/u;
+const FROM_BEFORE_RE = /(?<![\u0600-\u06FF])(?:من|ابتداءً|ابتداء)[\s:،]*$/u;
 /** The text the voice speaks for a scene: "{price}" -> the listing's price in words ("from" prices say so). */
 export const spoken = (say, l) => say.replace('{price}', (_m, at, all) =>
   (l.price?.from && !FROM_BEFORE_RE.test(all.slice(0, at)) ? 'ابتداءً من ' : '') + priceWords(l.price));

@@ -5,9 +5,11 @@ TikTok and Instagram Reels, each opening on a different photo. Owner rules behin
 must be ads (2026-12-10), ElevenLabs voice Ali (2026-12-09), real pictures only (2026-11-27),
 two cuts, then A/B testing of looks (2026-12-16).
 
-This PR renders ads and makes nothing public. Posting is OFF until the owner says the style is
-right. Then it goes through the video publisher of PR 127 (a follow-up PR adds the `listing-ad`
-kind to `videoEligibility()` and the Instagram Reels step).
+Posting is ON since 19 Dec 2026 (the owner: the style of the first ad, BONA-W022, is right). An ad
+goes out through the video publisher of PR 127 on video days (Mon, Wed, Sat): Facebook posts the
+oldest approved Reels cut at 20:30, TikTok the oldest approved TikTok cut at 21:45; Instagram waits for
+PR-3b (by hand). After the frame check, approve each cut with `approve-ad.mjs` and ship the record by
+PR: `docs/video-publishing.md`, "Listing ads". To turn it off: the same file, "Turn it off".
 
 ## Pieces
 
@@ -55,7 +57,7 @@ developer), and «التعليق الصوتي مُولَّد آلياً.».
 ## Render
 
 ```bash
-node scripts/social/make-ad.mjs --photos BONA-W022       # numbered photo sheet (whole photos) for picking shots
+run-capped node scripts/social/make-ad.mjs --photos BONA-W022   # numbered photo sheet (whole photos) for picking shots
 node scripts/social/make-ad.mjs --script ~/bona-data/video/ads/ad-<id>/script.json --dry-run   # lint + voice text
 run-capped node scripts/social/make-ad.mjs --script ~/bona-data/video/ads/ad-<id>/script.json  # both cuts
 # --cut tiktok|reels   --out DIR (not under /tmp)   --music FILE   --key-file FILE
@@ -88,5 +90,6 @@ with his words quoted. It is applied only after he says yes, and then it ships b
 
 ## Undo
 
-Nothing reads these files on a timer. To remove: revert the PR. Renders under
-`~/bona-data/video/ads/` can be deleted by hand.
+To stop posting: `docs/video-publishing.md`, "Turn it off". The renderer itself runs only by hand.
+Renders under `~/bona-data/video/ads/` and the approved copies under `~/bona-data/video/approved/`
+can be deleted by hand once no approval names them.

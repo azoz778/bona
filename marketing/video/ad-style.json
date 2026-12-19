@@ -4,8 +4,9 @@
   "defaultLook": "gallery-gold",
   "looks": {
     "gallery-gold": {
-      "status": "preview",
+      "status": "accepted",
       "since": "2026-12-18",
+      "acceptedBy": "owner 2026-12-19 (via the orchestrator): \"the style of the first Bona ad (seafront villa, BONA-W022) is RIGHT; turn ON automatic video posting\"",
       "about": "The 10 Dec Trump Tower sample: the photograph fills the frame, a dark scrim only behind the words, ivory type, one champagne accent, slot-machine price, ivory end card with the ink logo.",
       "colors": { "ink": "#0f1214", "ivory": "#f5f1ea", "accent": "#c8a96a", "accentText": "#e2c98f", "stone": "#6f6a62" },
       "type": { "hook": 124, "t1": 104, "t2": 86, "body": 50, "small": 44, "price": 148, "cta": 80, "number": 68, "fine": 27 },

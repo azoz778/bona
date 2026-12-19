@@ -24,7 +24,7 @@ do the ad without that part, and tell the requester in one line what you left ou
 2. **Pick a listing** from `src/data/listings.json`: available, fixed price, 4+ photos, no ad in the
    last 30 days (`ls ~/bona-data/video/ads/`). The tool refuses rent listings and listings with a
    `photoNote` (photos of another project).
-3. **Look at the photos:** `node scripts/social/make-ad.mjs --photos BONA-ID`, then Read the sheet it
+3. **Look at the photos:** `run-capped node scripts/social/make-ad.mjs --photos BONA-ID`, then Read the sheet it
    prints. The numbers on the sheet are the script's `image` values (**1-based**). Skip photos marked
    **AI** (the lint refuses them) and photos with **text, banners or logos baked in**: their words are
    claims the lint cannot check. Hook photo: sea, pool or facade beats a bathroom. The two cuts must
@@ -62,10 +62,14 @@ do the ad without that part, and tell the requester in one line what you left ou
     Set it to `accepted` only after he says yes, and ship it by PR.
 
 ## Posting
-OFF until the owner says the style is right. After that, posting goes through the bona video
-publisher (PR 127: video days Mon/Wed/Sat; it needs a `listing-ad` kind, a follow-up PR). The owner
-chose "fully auto" and A/B testing of looks (`abTest` in `ad-style.json`). Never post by hand from
-this skill.
+ON since 19 Dec 2026 (owner: the style is right). The bona video publisher posts approved ads on
+video days (Mon/Wed/Sat): Facebook the Reels cut at 20:30, TikTok the TikTok cut at 21:45; Instagram
+by hand until PR-3b. The owner chose "fully auto": after step 8, approve each cut yourself, naming
+what you checked and his word you rely on:
+`run-capped node scripts/social/approve-ad.mjs --ad ~/bona-data/video/ads/ad-<id> --cut tiktok --reviewer "<who, what>"`
+(then `--cut reels`). Commit the script as `marketing/video/ads/<listingId>.json` and the records in
+`marketing/video/approvals.json`, and ship them by PR. Turn it off: `docs/video-publishing.md`, "Turn
+it off". Never post by hand from this skill. A/B testing of looks: `abTest` in `ad-style.json`.
 
 ## Red flags: stop
 | Thought | Reality |

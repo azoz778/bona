@@ -38,7 +38,8 @@ test('policy: ElevenLabs only, mon/wed/sat, 90 days, broker phrase matches site.
   assert.deepEqual(policy.tts.allowed, ['elevenlabs']);
   assert.deepEqual(policy.days, ['mon', 'wed', 'sat']);
   assert.equal(policy.validDays, 90);
-  assert.deepEqual(policy.kinds, ['district-guide', 'buyer-answer']);
+  assert.deepEqual(policy.kinds, ['district-guide', 'buyer-answer', 'listing-ad']);
+  assert.deepEqual(policy.autoPublish, ['facebook', 'tiktok']); // ON since 19 Dec 2026 (owner: the ad style is right)
   assert.deepEqual(policyProblems(policy, site), []);
   assert.equal(policy.disclosure.ar, 'التعليق الصوتي مُولَّد آلياً.');
   assert.equal(policy.disclosure.en, 'AI-generated voice-over.');
@@ -56,7 +57,9 @@ test('the committed approvals register is well formed ({} is fine; a real approv
   const reg = loadApprovals();
   assert.ok(reg && typeof reg === 'object' && !Array.isArray(reg));
   for (const [id, rec] of Object.entries(reg)) assert.deepEqual(approvalRecordProblems(id, rec), [], id);
-  assert.deepEqual(Object.keys(reg).filter((id) => !fs.existsSync(path.join(REPO_ROOT, 'marketing/video/scripts', `${id}.json`))), []);
+  // A video's script is marketing/video/scripts/<id>.json; a listing ad's is marketing/video/ads/<listingId>.json.
+  const scriptOf = (id, rec) => rec.kind === 'listing-ad' ? path.join(REPO_ROOT, 'marketing/video/ads', `${rec.listingId}.json`) : path.join(REPO_ROOT, 'marketing/video/scripts', `${id}.json`);
+  assert.deepEqual(Object.entries(reg).filter(([id, rec]) => !fs.existsSync(scriptOf(id, rec))).map(([id]) => id), []);
   // the checker itself: {} passes, a hollow record does not
   assert.deepEqual(approvalRecordProblems('v-x', { status: 'pending' }).length > 3, true);
 });

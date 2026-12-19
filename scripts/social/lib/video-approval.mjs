@@ -12,6 +12,7 @@ import crypto from 'node:crypto';
 import { REPO_ROOT } from './repo-root.mjs';
 import { dataDir } from './ledger.mjs';
 import { sha256 } from './video-script.mjs';
+import { AD_KIND, adEligibility, adRecordProblems } from './ad-approval.mjs';
 import {
   KINDS, captionSha256, composeCaption, loadPolicy, loadScript, policyProblems, quoteProblems, scriptProblems, scriptSha256,
 } from './video-script.mjs';
@@ -128,6 +129,8 @@ const HEX64 = /^[0-9a-f]{64}$/;
 export function approvalRecordProblems(id, a) {
   const p = [];
   if (!a || typeof a !== 'object' || Array.isArray(a)) return [`${id}: record is not an object`];
+  // A listing ad (approve-ad.mjs) has its own record shape, bound to its listing.
+  if (a.kind === AD_KIND) return /^v-[a-z0-9-]+$/.test(id) ? adRecordProblems(id, a) : [`${id}: id must look like v-some-name`, ...adRecordProblems(id, a)];
   if (!/^v-[a-z0-9-]+$/.test(id)) p.push(`${id}: id must look like v-some-name`);
   if (a.status !== 'approved') p.push(`${id}: status must be "approved"`);
   if (!String(a.reviewer ?? '').trim()) p.push(`${id}: reviewer missing`);
@@ -146,7 +149,7 @@ export function approvalRecordProblems(id, a) {
 
 /**
  * Is this video usable now? Returns { ok, reasons: [{code, detail}] }; it names every reason
- * rather than stopping at the first. Codes: not_approved, script_missing, kind_unsupported,
+ * rather than stopping at the first (a listing ad: adEligibility() in lib/ad-approval.mjs). Codes: not_approved, script_missing, kind_unsupported,
  * script_invalid, quote_missing, script_changed, caption_changed, approval_expired,
  * mp4_missing, mp4_changed.
  */
@@ -155,6 +158,8 @@ export function videoEligibility(id, { approvals, root = REPO_ROOT, now = new Da
   const no = (code, detail = '') => reasons.push({ code, detail });
   const a = (approvals ?? loadApprovals(root))[id];
   if (!a || a.status !== 'approved') return { ok: false, reasons: [{ code: 'not_approved', detail: id }] };
+  // A listing ad is checked against its listing, its committed ad script and its own caption (lib/ad-approval.mjs).
+  if (a.kind === AD_KIND) return adEligibility(id, a, { root, now, approvedDir, policy });
 
   const file = path.join(root, 'marketing', 'video', 'scripts', `${id}.json`);
   let script = null;

@@ -130,9 +130,10 @@ also a video day. On a video day no channel posts a property.
 | Instagram | nothing: `video-manual`, heartbeat up. Post it by hand (below) until PR-3b | `bona-daily@instagram` |
 | LinkedIn | unchanged (Mon and Wed are off; Sat is not a LinkedIn day) | |
 
-Which channels post automatically is the policy's `autoPublish`. **It is OFF (`[]`) since the merge on
-18 Dec 2026:** no video is approved yet, and posting waits for the owner's yes on the video style, so
-every channel reports `video-manual` on a video day. ON = `["facebook","tiktok"]` by a reviewed PR. A
+Which channels post automatically is the policy's `autoPublish`. **It is ON (`["facebook","tiktok"]`)
+since 19 Dec 2026:** the owner said the style of the first listing ad (BONA-W022) is right and asked
+to turn automatic video posting on. It was OFF (`[]`) from the merge of PR-3a on 18 Dec 2026 until
+then. To turn it off, see "Turn it off" below. A
 channel in `channels` but not in `autoPublish` posts nothing on a video day and reports
 `video-manual`; a hand run with `--kind video` (even with `--any-time`) is refused on it. No `autoPublish` key means nothing is automatic. Only `facebook` and `tiktok` are
 accepted; anything else stops every run of every channel with "Invalid autoPublish".
@@ -219,6 +220,44 @@ before it with the same `id`. A published video line that names no video either 
 channel's video days (`uncertain`, "names no video") until its `itemId` is added, so the same video
 cannot go out twice. So does a line whose `itemId` differs from that intent's (both videos count as
 posted; correct the line).
+
+### Listing ads (kind `listing-ad`)
+
+A listing ad (`make-ad.mjs`, `docs/video-ads.md`) sells one live listing, so its approval is bound
+to that listing, which "walkthroughs are deferred" refuses for every other kind. Each cut is approved
+on its own with `approve-ad.mjs`, for the channels it is made for: the TikTok cut for TikTok, the
+Reels cut for Facebook (and Instagram, by hand until PR-3b).
+
+```
+node scripts/social/approve-ad.mjs --ad ~/bona-data/video/ads/ad-bona-w022 --cut tiktok \
+     --reviewer "<who checked every frame, and the owner's word it relies on>" [--mp4-sha256 <sha>]
+```
+
+The owner chose fully automatic approval (16 Dec 2026), so the session that made and checked the ad may
+approve it. approve-ad checks the render (MP4 bytes, the layout gate, the voice), that the committed
+`marketing/video/ads/<listingId>.json` is the script the cut was rendered from, the script lint against
+the listing as it is now, and that the caption is still what the listing gives. It copies the MP4 to
+`~/bona-data/video/approved/<mp4Sha256>.mp4`, checks that the publishers accept it, and writes the
+record (id `v-ad-<listing id>-<cut>`, valid `adValidDays` = 30 days) into `approvals.json`, which ships
+by PR like every approval.
+
+At every post the publisher checks the ad again (`lib/ad-approval.mjs`): the listing is still on the
+website, `available`, not rent, with no photo note, and with the same slug and price as approved; the
+committed script still hashes to the approved one; the approved MP4 still hashes to the approved bytes;
+and the approved Arabic caption still carries the advertiser line with the FAL number, the listing's
+link and price digits, and the AI-voice line last. A failing ad is passed over (`listing_unavailable`,
+`price_changed`, `listing_changed`, `listing_gone`, `script_changed`, `caption_unfit`, ...). The caption
+is posted as approved (Arabic, no English block), then the hashtags. A later edit of the listing's
+texts does not stop an approved ad: the lint ran when it was rendered and again when it was approved.
+
+### Turn it off
+
+- **At once** (no PR, both kinds of post): switch `post_facebook` or `post_tiktok` OFF on the Bona
+  dashboard. The channel then posts nothing on any day (`paused`, heartbeat up) until it is switched on.
+- **Videos only:** set `"autoPublish": []` in `marketing/video/policy.json` by a reviewed PR (or remove
+  one channel). Video days then report `video-manual`; property days are unchanged. Switch the
+  dashboard switch on again after that PR merges.
+- **One ad:** remove its record from `approvals.json` by a PR; the next one in the queue goes instead.
 
 ### Instagram by hand (until PR-3b)
 

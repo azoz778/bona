@@ -1,0 +1,177 @@
+// Listing ads on the video publishing path: approve-ad.mjs, the record shape, and the checks the
+// publishers run (checkVideo / pickVideo) for kind "listing-ad". Fixtures copy the committed BONA-W022
+// script and listing into a scratch repository root under the home directory (/tmp is RAM on the dev PC).
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { REPO_ROOT } from '../social/lib/fonts.mjs';
+import { scratchRoot } from './video-fixture.mjs';
+import { AD_KIND, CUT_CHANNELS, adApprovalId, adRecordProblems, adCaption } from '../social/lib/ad-approval.mjs';
+import { approvalRecordProblems } from '../social/lib/video-approval.mjs';
+import { checkVideo, pickVideo, videoRules } from '../social/lib/video-daily.mjs';
+import { loadPolicy } from '../social/lib/video-script.mjs';
+import { approveAd, parseArgs } from '../social/approve-ad.mjs';
+import { captionFor } from '../social/make-ad.mjs';
+import { hashtagsFor } from '../social/lib/listing.mjs';
+
+const BASE = scratchRoot('ad-approval');
+after(() => fs.rmSync(BASE, { recursive: true, force: true }));
+const sha = (x) => crypto.createHash('sha256').update(x).digest('hex');
+const LISTINGS = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'src/data/listings.json'), 'utf8'));
+const W022 = LISTINGS.find((l) => l.id === 'BONA-W022');
+const SCRIPT_TEXT = fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ads/BONA-W022.json'));
+const POLICY = loadPolicy(REPO_ROOT);
+const NOW = new Date('2026-12-19T17:40:00Z'); // Sat 20:40 Riyadh, a video day
+
+/** A scratch repository root (policy, site, listings, the W022 ad script, empty approvals) and a data folder. */
+function fixture({ listing = W022 } = {}) {
+  fs.mkdirSync(BASE, { recursive: true });
+  const dir = fs.mkdtempSync(path.join(BASE, 'fx-'));
+  const root = path.join(dir, 'repo'), data = path.join(dir, 'data');
+  const w = (rel, body) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); };
+  w('marketing/video/policy.json', fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/policy.json')));
+  w('marketing/video/approvals.json', '{}\n');
+  w('marketing/video/ads/BONA-W022.json', SCRIPT_TEXT);
+  w('src/data/site.json', fs.readFileSync(path.join(REPO_ROOT, 'src/data/site.json')));
+  w('src/data/listings.json', JSON.stringify(listing ? [listing] : []));
+  return { dir, root, data, approvedDir: path.join(data, 'video', 'approved') };
+}
+const setListing = (fx, l) => fs.writeFileSync(path.join(fx.root, 'src/data/listings.json'), JSON.stringify(l ? [l] : []));
+
+/** A make-ad cut folder for W022 with fake MP4 bytes, as make-ad.mjs writes it. */
+function cutFolder(fx, cut, { bytes = Buffer.from(`fake mp4 of the ${cut} cut`), render = {} } = {}) {
+  const ad = path.join(fx.dir, 'ads', 'ad-bona-w022'), d = path.join(ad, cut);
+  fs.mkdirSync(d, { recursive: true });
+  const caption = captionFor(W022);
+  fs.writeFileSync(path.join(d, 'video.mp4'), bytes);
+  fs.writeFileSync(path.join(d, 'caption.txt'), `${caption}\n`);
+  fs.writeFileSync(path.join(d, 'hashtags.txt'), `${hashtagsFor(W022).join(' ')}\n`);
+  fs.writeFileSync(path.join(d, 'render.json'), JSON.stringify({
+    version: 1, kind: AD_KIND, id: 'ad-bona-w022', cut, listingId: 'BONA-W022', look: 'gallery-gold',
+    scriptSha256: sha(SCRIPT_TEXT), captionSha256: sha(caption), mp4Sha256: sha(bytes), mp4Bytes: bytes.length, seconds: 26.8,
+    voice: { engine: 'elevenlabs', voiceName: 'Ali', voiceId: POLICY.tts.voiceId, model: POLICY.tts.model },
+    checks: { size1080x1920: true, h264: true, audio: true, length: true }, layoutCheck: { blocking: 0, notes: 2 }, ...render,
+  }));
+  return ad;
+}
+const approve = (fx, cut, extra = {}) => approveAd({ ad: cutFolder(fx, cut, extra.folder), cut, reviewer: 'Fixture reviewer', root: fx.root, approvedDir: fx.approvedDir, ...extra.o }, { now: new Date('2026-12-19T09:00:00Z') });
+const register = (fx) => JSON.parse(fs.readFileSync(path.join(fx.root, 'marketing/video/approvals.json'), 'utf8'));
+const check = (fx, id, channel, now = NOW) => checkVideo(id, { channel, approvals: register(fx), root: fx.root, now, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root) });
+const codes = (c) => c.reasons.map((r) => r.code);
+
+test('the policy posts listing ads on Facebook and TikTok (ON since 19 Dec 2026)', () => {
+  const r = videoRules(POLICY);
+  assert.ok(r.kinds.includes('listing-ad'));
+  assert.deepEqual([...r.autoPublish], ['facebook', 'tiktok']);
+  assert.throws(() => videoRules({ ...POLICY, kinds: ['walkthrough'] }), /Invalid kinds/);
+  assert.equal(adApprovalId('BONA-W022', 'tiktok'), 'v-ad-bona-w022-tiktok');
+  assert.deepEqual(CUT_CHANNELS, { tiktok: ['tiktok'], reels: ['facebook', 'instagram'] });
+});
+
+test('approve-ad: each cut gets a well-formed record for its own channels, and the publishers accept it', () => {
+  const fx = fixture();
+  const t = approve(fx, 'tiktok', { o: { channels: ['tiktok'] } });
+  const r = approve(fx, 'reels');
+  assert.equal(t.id, 'v-ad-bona-w022-tiktok');
+  assert.deepEqual(t.approval.channels, ['tiktok']);
+  assert.deepEqual(r.approval.channels, ['facebook', 'instagram']);
+  assert.equal(t.approval.validDays, 30);
+  assert.deepEqual(t.approval.listing, { slug: W022.slug, price: { amount: W022.price.amount, currency: W022.price.currency, from: false } });
+  for (const [id, rec] of Object.entries(register(fx))) assert.deepEqual(approvalRecordProblems(id, rec), [], id);
+  assert.equal(fs.statSync(t.approvedFile).mode & 0o777, 0o600);
+  const c = check(fx, t.id, 'tiktok');
+  assert.equal(c.ok, true, JSON.stringify(c.reasons));
+  assert.equal(c.script.title.ar, W022.title.ar);
+  assert.deepEqual(c.caption, adCaption(t.approval));
+  assert.equal(c.caption.en, '');
+  assert.ok(check(fx, r.id, 'facebook').ok);
+  assert.deepEqual(codes(check(fx, t.id, 'facebook')), ['channel_not_approved']);
+});
+
+test('approve-ad refuses a cut that is not clean, not this script, or for the wrong channel', () => {
+  const fx = fixture();
+  assert.throws(() => approve(fx, 'tiktok', { folder: { render: { layoutCheck: { blocking: 1 } } } }), /layout check/);
+  assert.throws(() => approve(fx, 'tiktok', { folder: { render: { checks: { h264: false } } } }), /failed its checks: h264/);
+  assert.throws(() => approve(fx, 'tiktok', { folder: { render: { scriptSha256: 'f'.repeat(64) } } }), /not the script this cut was rendered from/);
+  assert.throws(() => approve(fx, 'tiktok', { folder: { render: { mp4Bytes: 3 } } }), /does not match render.json/);
+  assert.throws(() => approve(fx, 'tiktok', { folder: { render: { voice: { engine: 'elevenlabs', voiceId: 'other', model: POLICY.tts.model } } } }), /another voice/);
+  assert.throws(() => approve(fx, 'tiktok', { o: { channels: ['facebook'] } }), /may go to tiktok only/);
+  assert.throws(() => approve(fx, 'reels', { o: { mp4Sha256: 'a'.repeat(64) } }), /not this render/);
+  // The listing changed since the render: its caption no longer matches.
+  const ad = cutFolder(fx, 'tiktok');
+  assert.throws(() => approveAd({ ad, cut: 'tiktok', reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir }, { listings: [{ ...W022, price: { ...W022.price, amount: 9_500_000 } }] }), /listing changed since this cut was rendered/);
+  approve(fx, 'tiktok');
+  assert.throws(() => approve(fx, 'tiktok'), /already has an approval/);
+  assert.equal(Object.keys(register(fx)).length, 1);
+  assert.throws(() => parseArgs(['--ad', 'x', '--cut', 'tiktok']), /usage/);
+});
+
+test('an approved ad stops when its listing, script, MP4 or approval no longer holds', () => {
+  const fx = fixture();
+  const { id, approvedFile } = approve(fx, 'tiktok');
+  assert.ok(check(fx, id, 'tiktok').ok);
+  setListing(fx, { ...W022, price: { ...W022.price, amount: 10_500_000 } });
+  assert.ok(codes(check(fx, id, 'tiktok')).includes('price_changed'));
+  setListing(fx, { ...W022, status: 'sold' });
+  assert.ok(codes(check(fx, id, 'tiktok')).includes('listing_unavailable'));
+  setListing(fx, { ...W022, slug: 'another-slug' });
+  assert.ok(codes(check(fx, id, 'tiktok')).includes('listing_changed'));
+  setListing(fx, null);
+  assert.ok(codes(check(fx, id, 'tiktok')).includes('listing_gone'));
+  setListing(fx, W022);
+  assert.ok(check(fx, id, 'tiktok').ok);
+  assert.ok(codes(check(fx, id, 'tiktok', new Date('2027-01-20T17:40:00Z'))).includes('approval_expired'));
+  const script = path.join(fx.root, 'marketing/video/ads/BONA-W022.json');
+  fs.appendFileSync(script, ' ');
+  assert.ok(codes(check(fx, id, 'tiktok')).includes('script_changed'));
+  fs.writeFileSync(script, SCRIPT_TEXT);
+  fs.chmodSync(approvedFile, 0o600);
+  fs.writeFileSync(approvedFile, 'other bytes!'.padEnd(fs.statSync(approvedFile).size, '!'));
+  assert.ok(codes(check(fx, id, 'tiktok')).includes('mp4_changed'));
+});
+
+test('the approved caption is checked, never rewritten: advertiser line, AI-voice line last, link and price', () => {
+  const fx = fixture();
+  const { id } = approve(fx, 'tiktok');
+  const edit = (fn) => {
+    const reg = register(fx); const a = reg[id];
+    a.caption.ar = fn(a.caption.ar); a.captionSha256 = sha(a.caption.ar);
+    fs.writeFileSync(path.join(fx.root, 'marketing/video/approvals.json'), JSON.stringify(reg));
+  };
+  edit((s) => s.replace(/المُعلن: .*\n/, ''));
+  assert.match(check(fx, id, 'tiktok').reasons.find((r) => r.code === 'caption_unfit').detail, /advertiser line/);
+  fs.writeFileSync(path.join(fx.root, 'marketing/video/approvals.json'), '{}\n');
+  approve(fx, 'tiktok', { o: { replace: true } });
+  edit((s) => `${s}\nسطر أخير`);
+  assert.match(check(fx, id, 'tiktok').reasons.find((r) => r.code === 'caption_unfit').detail, /AI-voice line is not the last line/);
+  // A caption edited without its hash: the record itself is refused.
+  const reg = register(fx); reg[id].caption.ar += ' '; fs.writeFileSync(path.join(fx.root, 'marketing/video/approvals.json'), JSON.stringify(reg));
+  assert.deepEqual(codes(check(fx, id, 'tiktok')), ['approval_invalid']);
+});
+
+test('pickVideo: the ad goes out on its channel once, and a stale ad is passed over', () => {
+  const fx = fixture();
+  approve(fx, 'tiktok');
+  approve(fx, 'reels');
+  const opts = { root: fx.root, now: NOW, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root), approvals: register(fx) };
+  assert.equal(pickVideo('tiktok', opts).pick.id, 'v-ad-bona-w022-tiktok');
+  assert.equal(pickVideo('facebook', opts).pick.id, 'v-ad-bona-w022-reels');
+  const done = [{ channel: 'facebook', id: 'bona-video-fb-2026-12-19', status: 'published', kind: 'video', itemId: 'v-ad-bona-w022-reels' }];
+  assert.equal(pickVideo('facebook', { ...opts, events: done }).pick, null);
+  setListing(fx, { ...W022, status: 'sold' });
+  const r = pickVideo('tiktok', opts);
+  assert.equal(r.pick, null);
+  assert.ok(r.refused[0].reasons.includes('listing_unavailable'));
+});
+
+test('ad record shape: id, cut and channels must agree; a non-ad record still may not bind a listing', () => {
+  const fx = fixture();
+  const { approval } = approve(fx, 'tiktok');
+  assert.deepEqual(adRecordProblems('v-ad-bona-w022-tiktok', approval), []);
+  assert.ok(adRecordProblems('v-ad-bona-w022-reels', approval).some((p) => /id must be v-ad-bona-w022-tiktok/.test(p)));
+  assert.ok(adRecordProblems('v-ad-bona-w022-tiktok', { ...approval, channels: ['facebook'] }).some((p) => /made for tiktok only/.test(p)));
+  assert.ok(adRecordProblems('v-ad-bona-w022-tiktok', { ...approval, listing: { slug: '' } }).some((p) => /listing.slug/.test(p)));
+  assert.ok(approvalRecordProblems('v-x', { ...approval, kind: 'buyer-answer' }).some((p) => /listingId must be null/.test(p)));
+});

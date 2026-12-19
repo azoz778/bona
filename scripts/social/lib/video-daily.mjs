@@ -14,6 +14,8 @@ import { WEEKDAYS, riyadhWeekday } from './property-daily.mjs';
 import { refuseText } from './facebook.mjs';
 import { loadApprovals, videoEligibility } from './video-approval.mjs';
 import { KINDS, composeCaption, loadPolicy } from './video-script.mjs';
+import { AD_KIND, adCaption, adCaptionProblems, liveListing } from './ad-approval.mjs';
+import { REPO_ROOT } from './repo-root.mjs';
 
 /** The channels this PR can post a video to. Instagram waits for PR-3b (Graph REELS upload). */
 export const AUTO_CHANNELS = Object.freeze(['facebook', 'tiktok']);
@@ -33,7 +35,7 @@ export function videoRules(policy) {
   if (!Array.isArray(auto) || new Set(auto).size !== auto.length || auto.some(c => !AUTO_CHANNELS.includes(c) || !channels.includes(c)))
     throw new Error(`Invalid autoPublish in the video policy (only ${AUTO_CHANNELS.join(' and ')}, each one of its channels; Instagram waits for PR-3b)`);
   const kinds = policy.kinds;
-  if (!Array.isArray(kinds) || !kinds.length || kinds.some(k => !KINDS.includes(k))) throw new Error('Invalid kinds in the video policy');
+  if (!Array.isArray(kinds) || !kinds.length || kinds.some(k => !KINDS.includes(k) && k !== AD_KIND)) throw new Error('Invalid kinds in the video policy');
   return Object.freeze({ days: Object.freeze(days.map(d => WEEKDAYS.indexOf(d)).sort((a, b) => a - b)), channels: Object.freeze([...channels]),
     autoPublish: Object.freeze([...auto]), kinds: Object.freeze([...kinds]) });
 }
@@ -108,21 +110,32 @@ export function captionProblems(caption, policy) {
  * (status, validDays), the script (lint, every cited quote), the script and caption hashes, the MP4
  * bytes and size (videoEligibility()), plus the channel being listed in the approval and the policy,
  * the kind allowed by the policy and equal to the script's, no listing bound, and the caption
- * carrying the broker line with the AI-voice line last. Returns { ok, reasons, approval, script, mp4, caption }.
+ * carrying the broker line with the AI-voice line last. A listing ad (kind "listing-ad") is bound to
+ * its listing instead, which adEligibility() re-checks, and its approved Arabic caption must carry the
+ * advertiser line, the listing's link and price, and the AI-voice line last (adCaptionProblems()).
+ * Returns { ok, reasons, approval, script, mp4, caption }.
  */
-export function checkVideo(id, { channel, approvals, root, now = new Date(), approvedDir, policy = loadPolicy(root) }) {
+export function checkVideo(id, { channel, approvals, root = REPO_ROOT, now = new Date(), approvedDir, policy = loadPolicy(root) }) {
   const e = videoEligibility(id, { approvals, root, now, approvedDir, policy });
   const reasons = [...e.reasons];
   const a = e.approval;
+  const ad = a?.kind === AD_KIND;
   if (a) {
     if (!Array.isArray(a.channels) || !a.channels.includes(channel)) reasons.push({ code: 'channel_not_approved', detail: channel });
     if (!Array.isArray(policy.channels) || !policy.channels.includes(channel)) reasons.push({ code: 'channel_not_in_policy', detail: channel });
     if (!Array.isArray(policy.kinds) || !policy.kinds.includes(a.kind) || (e.script && e.script.kind !== a.kind)) reasons.push({ code: 'kind_not_allowed', detail: String(a.kind) });
-    if (a.listingId != null || a.property != null) reasons.push({ code: 'listing_bound', detail: 'walkthroughs are deferred' });
+    // A listing ad is bound to its listing on purpose (adEligibility() re-checks that listing); other kinds may not be.
+    if (!ad && (a.listingId != null || a.property != null)) reasons.push({ code: 'listing_bound', detail: 'walkthroughs are deferred' });
     if (!(Number.isInteger(a.mp4Bytes) && a.mp4Bytes > 0)) reasons.push({ code: 'mp4_size_unknown', detail: String(a.mp4Bytes) });
   }
   let caption = null;
-  if (e.script && !reasons.length) {
+  if (ad && e.script && !reasons.length) {
+    // The approved Arabic caption as it is: checked (advertiser line, AI-voice line last, the listing's link and price), never rewritten.
+    caption = adCaption(a);
+    const site = JSON.parse(fs.readFileSync(path.join(root, 'src', 'data', 'site.json'), 'utf8'));
+    const cp = adCaptionProblems(a, { policy, site, listing: liveListing(root, a.listingId), refuseText });
+    if (cp.length) reasons.push({ code: 'caption_unfit', detail: cp.join('; ') });
+  } else if (e.script && !reasons.length) {
     try { caption = composeCaption(e.script, policy); } catch (err) { reasons.push({ code: 'caption_unfit', detail: err.message }); }
     const cp = caption ? captionProblems(caption, policy) : [];
     if (cp.length) reasons.push({ code: 'caption_unfit', detail: cp.join('; ') });

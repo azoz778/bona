@@ -3,7 +3,7 @@
 //
 //   run-capped node scripts/social/make-ad.mjs --script marketing/video/ads/BONA-W022.json
 //     [--cut tiktok|reels] [--out DIR] [--music FILE] [--key-file FILE] [--dry-run] [--no-check]
-//   node scripts/social/make-ad.mjs --photos BONA-W022 [--out DIR]   (numbered photo sheet for picking shots)
+//   run-capped node scripts/social/make-ad.mjs --photos BONA-W022 [--out DIR]   (numbered photo sheet for picking shots)
 //
 // Steps: lint (facts only from the listing, see lib/ad-script.mjs) -> the listing's photos ->
 // voice per line (ElevenLabs Ali through lib/tts.mjs, cached per text, so a re-render costs
@@ -41,7 +41,7 @@ const readJson = (f) => JSON.parse(fs.readFileSync(f, 'utf8'));
 
 /** The environment HyperFrames runs in: no telemetry, and no keys or tokens of ours. */
 export function hyperframesEnv(env = process.env) {
-  const e = { ...env, HYPERFRAMES_NO_TELEMETRY: '1', DO_NOT_TRACK: '1' };
+  const e = { ...env, HYPERFRAMES_NO_TELEMETRY: '1', DO_NOT_TRACK: '1', HYPERFRAMES_NO_UPDATE_CHECK: '1' };
   for (const k of Object.keys(e)) if (/ELEVENLABS|API_KEY|TOKEN|SECRET|PASSWORD/i.test(k)) delete e[k];
   return e;
 }
@@ -110,15 +110,18 @@ async function photo(l, n, out) {
   const src = l.images[n - 1].src;
   const dest = path.join(dir, `p${String(n).padStart(2, '0')}-${sha256(src).slice(0, 8)}.jpg`);
   if (!fs.existsSync(dest)) {
+    // written under a temporary name, then renamed: a killed run never leaves a half photo under the real name
+    const tmp = dest.replace(/\.jpg$/, `.part-${process.pid}.jpg`);
     const local = localImagePath(src);
     if (local) {
       // re-encode to a plain JPEG at 2560 px high at most (the 9:16 window needs 1920)
-      await sharp(local).rotate().resize({ height: 2560, withoutEnlargement: true }).jpeg({ quality: 92 }).toFile(dest);
+      await sharp(local).rotate().resize({ height: 2560, withoutEnlargement: true }).jpeg({ quality: 92 }).toFile(tmp);
     } else {
       await fetchPhoto(src, `${dest}.src`);
-      await sharp(`${dest}.src`).rotate().resize({ height: 2560, withoutEnlargement: true }).jpeg({ quality: 92 }).toFile(dest);
+      await sharp(`${dest}.src`).rotate().resize({ height: 2560, withoutEnlargement: true }).jpeg({ quality: 92 }).toFile(tmp);
       fs.rmSync(`${dest}.src`, { force: true });
     }
+    fs.renameSync(tmp, dest);
   }
   const m = await sharp(dest).metadata();
   return { path: dest, name: path.basename(dest), w: m.width, h: m.height };
@@ -135,6 +138,8 @@ export function checkProject(proj) {
 export function layoutProblems(report) {
   const blocking = [], notes = [];
   if (!report || typeof report !== 'object') return { blocking: ['no check report'], notes };
+  // A crashed check prints { ok: false, error }: that is no check at all.
+  if (report.error) blocking.push(`the check failed: ${String(report.error.message ?? report.error).slice(0, 160)}`);
   for (const [part, section] of Object.entries(report)) {
     if (section?.truncated) blocking.push(`${part}: the report stopped early (too many findings)`);
     for (const f of Array.isArray(section?.findings) ? section.findings : []) {
@@ -142,6 +147,7 @@ export function layoutProblems(report) {
       if (f.severity === 'error' || f.code === 'outside_safe_zone') blocking.push(line); else notes.push(line);
     }
   }
+  if (report.ok === false && !blocking.length) blocking.push('the check says not ok');
   return { blocking, notes };
 }
 
