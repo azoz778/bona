@@ -5,11 +5,13 @@ TikTok and Instagram Reels, each opening on a different photo. Owner rules behin
 must be ads (2026-12-10), ElevenLabs voice Ali (2026-12-09), real pictures only (2026-11-27),
 two cuts, then A/B testing of looks (2026-12-16).
 
-Posting is ON since 19 Dec 2026 (the owner: the style of the first ad, BONA-W022, is right). An ad
-goes out through the video publisher of PR 127 on video days (Mon, Wed, Sat): Facebook posts the
-oldest approved Reels cut at 20:30, TikTok the oldest approved TikTok cut at 21:45; Instagram waits for
-PR-3b (by hand). After the frame check, approve each cut with `approve-ad.mjs` and ship the record by
-PR: `docs/video-publishing.md`, "Listing ads". To turn it off: the same file, "Turn it off".
+Posting is OFF since 19 Dec 2026 23:44. The first ad (BONA-W022) posted on Facebook and TikTok on
+19 Dec; that night the owner rejected this ad style, look and voice ("They all look white coded ...
+Even the voice is not that good"; "I don't like the style anymore. So let's change it up."). The look
+`gallery-gold` is `retired` in `ad-style.json`, so `approve-ad.mjs` refuses its cuts, and the video
+policy's `autoPublish` is `[]`. A new way to make Bona videos is built in another lane. When a new
+look is accepted: approve each cut with `approve-ad.mjs`, ship the record by PR, and turn posting on
+by a reviewed PR after the owner's OK: `docs/video-publishing.md`, "Listing ads" and "Turn it off".
 
 ## Pieces
 

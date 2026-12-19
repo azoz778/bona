@@ -130,10 +130,13 @@ also a video day. On a video day no channel posts a property.
 | Instagram | nothing: `video-manual`, heartbeat up. Post it by hand (below) until PR-3b | `bona-daily@instagram` |
 | LinkedIn | unchanged (Mon and Wed are off; Sat is not a LinkedIn day) | |
 
-Which channels post automatically is the policy's `autoPublish`. **It is ON (`["facebook","tiktok"]`)
-since 19 Dec 2026:** the owner said the style of the first listing ad (BONA-W022) is right and asked
-to turn automatic video posting on. It was OFF (`[]`) from the merge of PR-3a on 18 Dec 2026 until
-then. To turn it off, see "Turn it off" below. A
+Which channels post automatically is the policy's `autoPublish`. **It is OFF (`[]`) since 19 Dec
+2026 23:44:** the owner rejected the listing-ad style ("I don't like the style anymore. So let's change
+it up."), so nothing in the old style posts; the approvals of BONA-005 and BONA-014 were taken out and
+the look `gallery-gold` is retired. It was ON (`["facebook","tiktok"]`) on 19 Dec 2026 (BONA-W022
+posted on Facebook and TikTok that evening), and OFF before that from the merge of PR-3a on 18 Dec
+2026. ON again = a reviewed PR that sets `["facebook","tiktok"]` once the owner has OK'd the new-style
+ads and their approvals are in `approvals.json`. To stop posts at once, see "Turn it off" below. A
 channel in `channels` but not in `autoPublish` posts nothing on a video day and reports
 `video-manual`; a hand run with `--kind video` (even with `--any-time`) is refused on it. No `autoPublish` key means nothing is automatic. Only `facebook` and `tiktok` are
 accepted; anything else stops every run of every channel with "Invalid autoPublish".

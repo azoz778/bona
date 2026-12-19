@@ -12,11 +12,8 @@
     "facebook",
     "tiktok"
   ],
-  "autoPublish": [
-    "facebook",
-    "tiktok"
-  ],
-  "autoPublishNote": "PR-3a (plan of 2026-12-08, section 2.3): a channel listed here (Facebook, TikTok) posts the oldest approved video automatically on video days; a channel in `channels` but not here posts nothing on a video day (`video-manual`, heartbeat up). Instagram is posted by hand from the approved MP4 until PR-3b. OFF at the merge of PR-3a (18 Dec 2026). ON since 19 Dec 2026: the owner said the style of the first listing ad (BONA-W022) is right and asked to turn automatic video posting on. OFF = set autoPublish to [] by a reviewed PR (an absent key also means nothing is automatic); to stop a channel's posts at once, before that PR merges, switch post_facebook or post_tiktok OFF on the Bona dashboard (it stops property posts on that channel too): docs/video-publishing.md, \"Turn it off\".",
+  "autoPublish": [],
+  "autoPublishNote": "PR-3a (plan of 2026-12-08, section 2.3): a channel listed here (Facebook, TikTok) posts the oldest approved video automatically on video days; a channel in `channels` but not here posts nothing on a video day (`video-manual`, heartbeat up). Instagram is posted by hand from the approved MP4 until PR-3b. OFF at the merge of PR-3a (18 Dec 2026); ON from 19 Dec 2026 (owner: the style of the first listing ad, BONA-W022, is right); OFF again since 19 Dec 2026 23:44: the owner rejected the ad style (\"I don't like the style anymore. So let's change it up.\"), so nothing in the old style posts. ON = a reviewed PR that sets autoPublish to [\"facebook\",\"tiktok\"] once the owner has OK'd the new-style ads and their approvals are in approvals.json (an absent key also means nothing is automatic). To stop a channel's posts at once, switch post_facebook or post_tiktok OFF on the Bona dashboard (it stops property posts on that channel too): docs/video-publishing.md, \"Turn it off\".",
   "kinds": [
     "district-guide",
     "buyer-answer",

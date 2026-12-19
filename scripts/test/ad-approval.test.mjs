@@ -23,6 +23,11 @@ const LISTINGS = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'src/data/listi
 const W022 = LISTINGS.find((l) => l.id === 'BONA-W022');
 const SCRIPT_TEXT = fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ads/BONA-W022.json'));
 const POLICY = loadPolicy(REPO_ROOT);
+// The committed policy is OFF and the committed look retired (owner 19 Dec 2026 23:44); the fixtures run the publishing
+// path as it is when posting is ON with an accepted look, so these tests do not follow the live switch.
+const REAL_STYLE = fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ad-style.json'), 'utf8');
+const FX_POLICY = JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/policy.json'), 'utf8')), autoPublish: ['facebook', 'tiktok'] }, null, 2);
+const FX_STYLE = (() => { const st = JSON.parse(REAL_STYLE); st.looks['gallery-gold'].status = 'accepted'; return JSON.stringify(st, null, 2); })();
 const NOW = new Date('2026-12-19T17:40:00Z'); // Sat 20:40 Riyadh, a video day
 
 /** A scratch repository root (policy, site, listings, the W022 ad script, empty approvals) and a data folder. */
@@ -31,9 +36,9 @@ function fixture({ listing = W022 } = {}) {
   const dir = fs.mkdtempSync(path.join(BASE, 'fx-'));
   const root = path.join(dir, 'repo'), data = path.join(dir, 'data');
   const w = (rel, body) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); };
-  w('marketing/video/policy.json', fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/policy.json')));
+  w('marketing/video/policy.json', FX_POLICY);
   w('marketing/video/approvals.json', '{}\n');
-  w('marketing/video/ad-style.json', fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ad-style.json')));
+  w('marketing/video/ad-style.json', FX_STYLE);
   w('marketing/video/ads/BONA-W022.json', SCRIPT_TEXT);
   w('src/data/site.json', fs.readFileSync(path.join(REPO_ROOT, 'src/data/site.json')));
   w('src/data/listings.json', JSON.stringify(listing ? [listing] : []));
@@ -62,8 +67,9 @@ const register = (fx) => JSON.parse(fs.readFileSync(path.join(fx.root, 'marketin
 const check = (fx, id, channel, now = NOW) => checkVideo(id, { channel, approvals: register(fx), root: fx.root, now, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root) });
 const codes = (c) => c.reasons.map((r) => r.code);
 
-test('the policy posts listing ads on Facebook and TikTok (ON since 19 Dec 2026)', () => {
-  const r = videoRules(POLICY);
+test('the policy knows listing ads; automatic posting is OFF since 19 Dec 2026 23:44 (owner: new style first)', () => {
+  assert.deepEqual([...videoRules(POLICY).autoPublish], []);
+  const r = videoRules(JSON.parse(FX_POLICY));
   assert.ok(r.kinds.includes('listing-ad'));
   assert.deepEqual([...r.autoPublish], ['facebook', 'tiktok']);
   assert.throws(() => videoRules({ ...POLICY, kinds: ['walkthrough'] }), /Invalid kinds/);
@@ -105,7 +111,10 @@ test('approve-ad refuses a cut that is not clean, not this script, or for the wr
   const styleFile = path.join(fx.root, 'marketing/video/ad-style.json');
   const style = JSON.parse(fs.readFileSync(styleFile, 'utf8')); style.looks['gallery-gold'].status = 'preview'; fs.writeFileSync(styleFile, JSON.stringify(style));
   assert.throws(() => approve(fx, 'tiktok'), /look gallery-gold is not accepted/);
-  fs.writeFileSync(styleFile, fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ad-style.json')));
+  // The committed style: gallery-gold is retired (owner 19 Dec 2026), so no ad in it is approved any more.
+  fs.writeFileSync(styleFile, REAL_STYLE);
+  assert.throws(() => approve(fx, 'tiktok'), /look gallery-gold is not accepted/);
+  fs.writeFileSync(styleFile, FX_STYLE);
   // The listing changed since the render: its caption no longer matches.
   const ad = cutFolder(fx, 'tiktok');
   assert.throws(() => approveAd({ ad, cut: 'tiktok', reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir }, { listings: [{ ...W022, price: { ...W022.price, amount: 9_500_000 } }] }), /listing changed since this cut was rendered/);

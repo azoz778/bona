@@ -39,7 +39,7 @@ test('policy: ElevenLabs only, mon/wed/sat, 90 days, broker phrase matches site.
   assert.deepEqual(policy.days, ['mon', 'wed', 'sat']);
   assert.equal(policy.validDays, 90);
   assert.deepEqual(policy.kinds, ['district-guide', 'buyer-answer', 'listing-ad']);
-  assert.deepEqual(policy.autoPublish, ['facebook', 'tiktok']); // ON since 19 Dec 2026 (owner: the ad style is right)
+  assert.deepEqual(policy.autoPublish, []); // OFF since 19 Dec 2026 23:44 (owner: the old ad style is out); ON again only by a reviewed PR
   assert.deepEqual(policyProblems(policy, site), []);
   assert.equal(policy.disclosure.ar, 'التعليق الصوتي مُولَّد آلياً.');
   assert.equal(policy.disclosure.en, 'AI-generated voice-over.');

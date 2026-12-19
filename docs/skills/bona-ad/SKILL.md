@@ -6,6 +6,9 @@ description: Use when asked for a Bona real estate video ad, a TikTok or Instagr
 # Bona listing ad (/bona-ad)
 
 ## Overview
+**Status 19 Dec 2026: the owner rejected this template (look and voice). Posting is OFF. Do not make or
+send new ads with it; read "Posting" first.**
+
 One live Bona listing becomes a voiced 9:16 ad in two cuts: TikTok and Instagram Reels. The ad
 sells that one listing. Its facts come only from the listing record, its pictures only from the
 listing's own photos (developer renders count), and its voice is ElevenLabs Ali. The tool checks
@@ -62,10 +65,15 @@ do the ad without that part, and tell the requester in one line what you left ou
     Set it to `accepted` only after he says yes, and ship it by PR.
 
 ## Posting
-ON since 19 Dec 2026 (owner: the style is right). The bona video publisher posts approved ads on
-video days (Mon/Wed/Sat): Facebook the Reels cut at 20:30, TikTok the TikTok cut at 21:45; Instagram
-by hand until PR-3b. The owner chose "fully auto": after step 8, approve each cut yourself, naming
-what you checked and his word you rely on:
+OFF since 19 Dec 2026 23:44. The owner rejected this template: on 4 new ads, "They all look white
+coded ... Even the voice is not that good"; on the 2 approved ads, "I don't like the style anymore. So
+let's change it up." The look `gallery-gold` is `retired` in `ad-style.json` (so `approve-ad.mjs`
+refuses its cuts) and `autoPublish` is `[]`. A yes to one sample does not carry to more ads in the same
+template. A new way to make Bona videos is built in another lane.
+When a new look is `accepted`: the bona video publisher posts approved ads on video days (Mon/Wed/Sat):
+Facebook the Reels cut at 20:30, TikTok the TikTok cut at 21:45; Instagram by hand until PR-3b. Posting
+turns ON again only by a reviewed PR after the owner's OK. Approve each cut, naming what you checked and
+his word you rely on:
 `run-capped node scripts/social/approve-ad.mjs --ad ~/bona-data/video/ads/ad-<id> --cut tiktok --reviewer "<who, what>"`
 (then `--cut reels`). Commit the script as `marketing/video/ads/<listingId>.json` and the records in
 `marketing/video/approvals.json`, and ship them by PR. Turn it off: `docs/video-publishing.md`, "Turn
