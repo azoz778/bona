@@ -8598,6 +8598,147 @@
     "mapPrecision": null
   },
   {
+    "id": "BONA-W027",
+    "slug": "one-bedroom-apartment-trump-tower-jeddah",
+    "sourceRef": "WA-20261219-AF3A5F",
+    "status": "available",
+    "category": "off-plan",
+    "type": "apartment",
+    "kind": "apartment",
+    "featured": false,
+    "title": {
+      "en": "One-Bedroom Apartment, Trump Tower Jeddah",
+      "ar": "شقة بغرفة نوم واحدة في برج ترامب جدة"
+    },
+    "location": {
+      "district": {
+        "en": "Al Shati, Corniche",
+        "ar": "الشاطئ، الكورنيش"
+      },
+      "city": {
+        "en": "Jeddah",
+        "ar": "جدة"
+      },
+      "country": {
+        "en": "Saudi Arabia",
+        "ar": "المملكة العربية السعودية"
+      },
+      "countryCode": "SA"
+    },
+    "price": {
+      "amount": 2650000,
+      "currency": "SAR",
+      "from": false,
+      "period": null,
+      "onRequest": false
+    },
+    "specs": {
+      "beds": 1,
+      "baths": 1,
+      "areaSqm": 102.1,
+      "plotSqm": null,
+      "yearBuilt": null,
+      "floors": null
+    },
+    "images": [
+      {
+        "src": "/listings/one-bedroom-apartment-trump-tower-jeddah/01.jpg",
+        "thumb": "/listings/one-bedroom-apartment-trump-tower-jeddah/01-thumb.webp",
+        "alt": {
+          "en": "Illustrative — developer's finished unit at Trump Tower Jeddah: Living room — One-Bedroom Apartment, Trump Tower Jeddah",
+          "ar": "صورة توضيحية — وحدة منجزة من المطوّر في برج ترامب جدة: غرفة المعيشة — شقة بغرفة نوم واحدة في برج ترامب جدة"
+        },
+        "focus": {
+          "x": 0.45,
+          "y": 0.56
+        }
+      },
+      {
+        "src": "/listings/one-bedroom-apartment-trump-tower-jeddah/02.jpg",
+        "thumb": "/listings/one-bedroom-apartment-trump-tower-jeddah/02-thumb.webp",
+        "alt": {
+          "en": "Illustrative — developer's finished unit at Trump Tower Jeddah: The tower — One-Bedroom Apartment, Trump Tower Jeddah",
+          "ar": "صورة توضيحية — وحدة منجزة من المطوّر في برج ترامب جدة: البرج — شقة بغرفة نوم واحدة في برج ترامب جدة"
+        },
+        "focus": {
+          "x": 0.5,
+          "y": 0.3
+        }
+      },
+      {
+        "src": "/listings/one-bedroom-apartment-trump-tower-jeddah/03.jpg",
+        "thumb": "/listings/one-bedroom-apartment-trump-tower-jeddah/03-thumb.webp",
+        "alt": {
+          "en": "Illustrative — developer's finished unit at Trump Tower Jeddah: Bedroom — One-Bedroom Apartment, Trump Tower Jeddah",
+          "ar": "صورة توضيحية — وحدة منجزة من المطوّر في برج ترامب جدة: غرفة النوم — شقة بغرفة نوم واحدة في برج ترامب جدة"
+        },
+        "focus": {
+          "x": 0.5,
+          "y": 0.6
+        }
+      },
+      {
+        "src": "/listings/one-bedroom-apartment-trump-tower-jeddah/04.jpg",
+        "thumb": "/listings/one-bedroom-apartment-trump-tower-jeddah/04-thumb.webp",
+        "alt": {
+          "en": "Illustrative — developer's finished unit at Trump Tower Jeddah: Façade at night — One-Bedroom Apartment, Trump Tower Jeddah",
+          "ar": "صورة توضيحية — وحدة منجزة من المطوّر في برج ترامب جدة: الواجهة ليلاً — شقة بغرفة نوم واحدة في برج ترامب جدة"
+        },
+        "focus": {
+          "x": 0.62,
+          "y": 0.5
+        }
+      }
+    ],
+    "videos": [],
+    "description": {
+      "en": "A one-bedroom apartment in Trump Tower Jeddah, a residential tower now under construction in Jeddah. Unit TJ-34-3413 has a sellable area of 102.10 square metres and is listed with a city view. Completion is estimated for 31 December 2029. It is offered as a resale by its owner.\n\nThe floor plan places an open living and dining room beside the kitchen, with a large terrace alongside the living area. The bedroom has its own walk-in closet and opens onto a second, smaller terrace. A full bathroom and a separate powder room serve the apartment.\n\nThe developer's renderings show the tower's white façade, with curved fins wrapping every floor, and interiors designed around marble floors, warm timber and floor-to-ceiling glass. All images are the developer's renders of the project as a whole. The interiors are illustrative, and the sea outlook they show is not this unit's view, which faces the city.",
+      "ar": "شقة بغرفة نوم واحدة في برج ترامب جدة، البرج السكني الذي يجري تشييده حالياً في مدينة جدة. تبلغ المساحة القابلة للبيع في الوحدة TJ-34-3413 ‏102.10 متراً مربعاً، وإطلالتها على المدينة. ويُقدَّر موعد الإنجاز في 31 ديسمبر 2029. والوحدة معروضة لإعادة البيع من مالكها.\n\nتتوسط المخطط صالة معيشة وطعام مفتوحة إلى جانب المطبخ، ويمتد بمحاذاتها تراس واسع. أما غرفة النوم فلها غرفة ملابس خاصة، وتنفتح على تراس ثانٍ أصغر. وتخدم الشقة دورة مياه كاملة إلى جانب دورة مياه مستقلة للضيوف.\n\nتُظهر الصور التصميمية الصادرة عن المطوّر واجهة البرج البيضاء بانحناءاتها التي تلتف حول كل طابق، والتصاميم الداخلية القائمة على أرضيات الرخام والخشب الدافئ والزجاج الممتد من الأرض إلى السقف. جميع الصور تصاميم توضيحية من المطوّر للمشروع ككل، والإطلالة البحرية الظاهرة في الصور الداخلية ليست إطلالة هذه الوحدة، فإطلالتها على المدينة."
+    },
+    "highlights": {
+      "en": [
+        "One bedroom with walk-in closet",
+        "102.10 sqm sellable area",
+        "Two private terraces",
+        "Separate guest powder room",
+        "City view",
+        "Estimated completion December 2029"
+      ],
+      "ar": [
+        "غرفة نوم مع غرفة ملابس",
+        "مساحة قابلة للبيع 102.10 م²",
+        "تراسان خاصان",
+        "دورة مياه مستقلة للضيوف",
+        "إطلالة على المدينة",
+        "الإنجاز المتوقع ديسمبر 2029"
+      ]
+    },
+    "virtualTourUrl": null,
+    "brochureUrl": "https://bona-real-estate.com/listings/one-bedroom-apartment-trump-tower-jeddah/brochure.pdf",
+    "project": {
+      "name": {
+        "en": "Trump Tower Jeddah",
+        "ar": "برج ترامب جدة"
+      },
+      "developer": {
+        "en": "Dar Global",
+        "ar": "دار جلوبال"
+      }
+    },
+    "unit": {
+      "floor": 34,
+      "block": null,
+      "unitRef": "TJ-34-3413"
+    },
+    "map": {
+      "lat": 21.600939,
+      "lng": 39.113731
+    },
+    "mapPrecision": "district",
+    "listedAt": "2026-12-19",
+    "licence": null
+  },
+  {
     "id": "BONA-W025",
     "slug": "perla-apartments-al-yaqoot-north-jeddah",
     "sourceRef": "WA-20261129-ACB890",
