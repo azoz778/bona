@@ -1,4 +1,222 @@
 {
+  "v-ad-bona-005-reels": {
+    "status": "approved",
+    "reviewer": "Fully automatic approval (owner 16 Dec 2026); look gallery-gold accepted by the owner 19 Dec 2026; every frame checked by the Claude session that made this ad (subagent of asus-27)",
+    "reviewedAt": "2026-12-19T09:51:19.048Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "listingId": "BONA-005",
+    "adId": "ad-bona-005",
+    "cut": "reels",
+    "look": "gallery-gold",
+    "channels": [
+      "facebook",
+      "instagram"
+    ],
+    "listing": {
+      "slug": "contemporary-villa-al-khalidiyah",
+      "price": {
+        "amount": 7150000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا عصرية، الخالدية",
+    "caption": {
+      "ar": "فيلا عصرية، الخالدية\nالخالدية، جدة\nعلى خطوات من شارع صاري وطريق الأمير سلطان · مسبح خاص بشلالات · مصعد زجاجي لجميع الطوابق\n\n7,150,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/contemporary-villa-al-khalidiyah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#عقارات_السعودية",
+        "#jeddahrealestate",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#الخالدية",
+        "#alkhalidiyah"
+      ]
+    },
+    "scriptSha256": "129951bc5cb6ab1076d77fe7350fd095d11a64af3f174887cdd45d00cd990b78",
+    "captionSha256": "d9f1622995713b09f69390f3e0be4fe38ef0ffc162935867d07f9c46bbf97a92",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Ali",
+      "voiceId": "MI88rOZjXbH22N8KHXUo",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "3d30101f4d65890a09efe0b3b58becdc1be7d0d7dbac39ad808800a110139528",
+    "mp4Bytes": 14098894,
+    "durationSec": 29.1,
+    "property": null
+  },
+  "v-ad-bona-005-tiktok": {
+    "status": "approved",
+    "reviewer": "Fully automatic approval (owner 16 Dec 2026); look gallery-gold accepted by the owner 19 Dec 2026; every frame checked by the Claude session that made this ad (subagent of asus-27)",
+    "reviewedAt": "2026-12-19T09:51:18.840Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "listingId": "BONA-005",
+    "adId": "ad-bona-005",
+    "cut": "tiktok",
+    "look": "gallery-gold",
+    "channels": [
+      "tiktok"
+    ],
+    "listing": {
+      "slug": "contemporary-villa-al-khalidiyah",
+      "price": {
+        "amount": 7150000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا عصرية، الخالدية",
+    "caption": {
+      "ar": "فيلا عصرية، الخالدية\nالخالدية، جدة\nعلى خطوات من شارع صاري وطريق الأمير سلطان · مسبح خاص بشلالات · مصعد زجاجي لجميع الطوابق\n\n7,150,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/contemporary-villa-al-khalidiyah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#عقارات_السعودية",
+        "#jeddahrealestate",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#الخالدية",
+        "#alkhalidiyah"
+      ]
+    },
+    "scriptSha256": "129951bc5cb6ab1076d77fe7350fd095d11a64af3f174887cdd45d00cd990b78",
+    "captionSha256": "d9f1622995713b09f69390f3e0be4fe38ef0ffc162935867d07f9c46bbf97a92",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Ali",
+      "voiceId": "MI88rOZjXbH22N8KHXUo",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "61e8d61c14f59b488a7822da5975745819fe605aa1474d9df8120ac56dca1755",
+    "mp4Bytes": 10825849,
+    "durationSec": 25.7,
+    "property": null
+  },
+  "v-ad-bona-014-reels": {
+    "status": "approved",
+    "reviewer": "Fully automatic approval (owner 16 Dec 2026); look gallery-gold accepted by the owner 19 Dec 2026; every frame checked by the Claude session that made this ad (subagent of asus-27)",
+    "reviewedAt": "2026-12-19T09:51:19.502Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "listingId": "BONA-014",
+    "adId": "ad-bona-014",
+    "cut": "reels",
+    "look": "gallery-gold",
+    "channels": [
+      "facebook",
+      "instagram"
+    ],
+    "listing": {
+      "slug": "nobal-five-al-rawdah",
+      "price": {
+        "amount": 1800000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "نوبال 5، الروضة",
+    "caption": {
+      "ar": "نوبال 5، الروضة\nالروضة، جدة\nمسكن واحد في كل طابق · مصعد خاص · 307 أمتار مربعة وثلاث غرف نوم رئيسية\n\n1,800,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/nobal-five-al-rawdah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#عقارات_السعودية",
+        "#jeddahrealestate",
+        "#شقق_جدة",
+        "#شقق_فاخرة_جدة",
+        "#شقق_للبيع",
+        "#luxuryapartment",
+        "#jeddahapartments",
+        "#apartmentforsale",
+        "#الروضة",
+        "#alrawdah"
+      ]
+    },
+    "scriptSha256": "00fd9a1cb85197c4bf9932b8e12a10bcf4a4c2ea0a4cd6acb1688f1aabf63ee3",
+    "captionSha256": "60e909a313204991b3a603bcd196a81930248afc17b5168ff854f175aeb8bc06",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Ali",
+      "voiceId": "MI88rOZjXbH22N8KHXUo",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "01d167aca5c7e62ce5a3d4cf721bd03e74acabf1b378b535ec25397d4140b830",
+    "mp4Bytes": 14290559,
+    "durationSec": 25.1,
+    "property": null
+  },
+  "v-ad-bona-014-tiktok": {
+    "status": "approved",
+    "reviewer": "Fully automatic approval (owner 16 Dec 2026); look gallery-gold accepted by the owner 19 Dec 2026; every frame checked by the Claude session that made this ad (subagent of asus-27)",
+    "reviewedAt": "2026-12-19T09:51:19.285Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "listingId": "BONA-014",
+    "adId": "ad-bona-014",
+    "cut": "tiktok",
+    "look": "gallery-gold",
+    "channels": [
+      "tiktok"
+    ],
+    "listing": {
+      "slug": "nobal-five-al-rawdah",
+      "price": {
+        "amount": 1800000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "نوبال 5، الروضة",
+    "caption": {
+      "ar": "نوبال 5، الروضة\nالروضة، جدة\nمسكن واحد في كل طابق · مصعد خاص · 307 أمتار مربعة وثلاث غرف نوم رئيسية\n\n1,800,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/nobal-five-al-rawdah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#عقارات_السعودية",
+        "#jeddahrealestate",
+        "#شقق_جدة",
+        "#شقق_فاخرة_جدة",
+        "#شقق_للبيع",
+        "#luxuryapartment",
+        "#jeddahapartments",
+        "#apartmentforsale",
+        "#الروضة",
+        "#alrawdah"
+      ]
+    },
+    "scriptSha256": "00fd9a1cb85197c4bf9932b8e12a10bcf4a4c2ea0a4cd6acb1688f1aabf63ee3",
+    "captionSha256": "60e909a313204991b3a603bcd196a81930248afc17b5168ff854f175aeb8bc06",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Ali",
+      "voiceId": "MI88rOZjXbH22N8KHXUo",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "73451b7efc82cf6da3be28ece6e2d8ccc8fc6bd8f7ffef9af212043764b862ba",
+    "mp4Bytes": 17905407,
+    "durationSec": 28.9,
+    "property": null
+  },
   "v-ad-bona-w022-reels": {
     "status": "approved",
     "reviewer": "Owner, 19 Dec 2026 (via the orchestrator): the style of this ad is right, turn automatic video posting on. This Reels cut is the exact copy he was sent on 18 Dec 22:56.",

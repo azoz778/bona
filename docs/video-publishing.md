@@ -268,6 +268,17 @@ Take the oldest approved video that lists `instagram`: `~/bona-data/video/approv
 node --input-type=module -e "import {loadScript,loadPolicy,composeCaption} from './scripts/social/lib/video-script.mjs'; const c=composeCaption(loadScript('marketing/video/scripts/<id>.json'),loadPolicy()); console.log([c.ar,c.en,c.hashtags.join(' ')].join('\n\n'))"
 ```
 
+A listing ad (`v-ad-…-reels`) has no `scripts/<id>.json`: its caption is the approved one in
+`approvals.json`. First check that the approval still holds for Instagram (listing available, same
+price, approval not expired): `node --input-type=module -e "import {checkVideo} from
+'./scripts/social/lib/video-daily.mjs'; import {approvedDirFor} from './scripts/social/lib/video-approval.mjs';
+const c=checkVideo('<id>',{channel:'instagram',approvedDir:approvedDirFor()}); console.log(c.ok ? 'OK' : c.reasons)"`
+must print `OK`. Then print the caption with:
+
+```bash
+node --input-type=module -e "import fs from 'node:fs'; const a=JSON.parse(fs.readFileSync('marketing/video/approvals.json','utf8'))['<id>']; console.log([a.caption.ar,a.caption.hashtags.join(' ')].join('\n\n'))"
+```
+
 Post it as a Reel in Meta Business Suite with that caption, unchanged. Nothing records a hand post:
 keep your own note of which video went out.
 

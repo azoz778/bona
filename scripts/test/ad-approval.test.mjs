@@ -33,6 +33,7 @@ function fixture({ listing = W022 } = {}) {
   const w = (rel, body) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, body); };
   w('marketing/video/policy.json', fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/policy.json')));
   w('marketing/video/approvals.json', '{}\n');
+  w('marketing/video/ad-style.json', fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ad-style.json')));
   w('marketing/video/ads/BONA-W022.json', SCRIPT_TEXT);
   w('src/data/site.json', fs.readFileSync(path.join(REPO_ROOT, 'src/data/site.json')));
   w('src/data/listings.json', JSON.stringify(listing ? [listing] : []));
@@ -99,6 +100,12 @@ test('approve-ad refuses a cut that is not clean, not this script, or for the wr
   assert.throws(() => approve(fx, 'tiktok', { folder: { render: { voice: { engine: 'elevenlabs', voiceId: 'other', model: POLICY.tts.model } } } }), /another voice/);
   assert.throws(() => approve(fx, 'tiktok', { o: { channels: ['facebook'] } }), /may go to tiktok only/);
   assert.throws(() => approve(fx, 'reels', { o: { mp4Sha256: 'a'.repeat(64) } }), /not this render/);
+  // A look the owner has not accepted (a "preview" look for the A/B test) is not approved for posting.
+  assert.throws(() => approve(fx, 'tiktok', { folder: { render: { look: 'khalidiyah-bold' } } }), /look khalidiyah-bold is not accepted/);
+  const styleFile = path.join(fx.root, 'marketing/video/ad-style.json');
+  const style = JSON.parse(fs.readFileSync(styleFile, 'utf8')); style.looks['gallery-gold'].status = 'preview'; fs.writeFileSync(styleFile, JSON.stringify(style));
+  assert.throws(() => approve(fx, 'tiktok'), /look gallery-gold is not accepted/);
+  fs.writeFileSync(styleFile, fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ad-style.json')));
   // The listing changed since the render: its caption no longer matches.
   const ad = cutFolder(fx, 'tiktok');
   assert.throws(() => approveAd({ ad, cut: 'tiktok', reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir }, { listings: [{ ...W022, price: { ...W022.price, amount: 9_500_000 } }] }), /listing changed since this cut was rendered/);

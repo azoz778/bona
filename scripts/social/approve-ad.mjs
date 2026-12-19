@@ -69,6 +69,10 @@ export function approveAd(o, { now = new Date(), listings } = {}) {
   if (!render.checks || failed.length) throw new Error(`the render failed its checks: ${failed.join(', ') || 'none recorded'}`);
   if (render.layoutCheck?.blocking !== 0) throw new Error('the layout check did not pass (blocking findings); render again');
   if (!(render.seconds >= policy.minSeconds && render.seconds <= policy.maxSeconds)) throw new Error(`the cut is ${render.seconds} s; the policy allows ${policy.minSeconds}-${policy.maxSeconds} s`);
+  // Only a look the owner accepted goes out by itself (owner 16 Dec 2026: fully automatic approval, A/B test of looks;
+  // a new look is built as "preview" and waits for his yes on that style).
+  const style = JSON.parse(readText(path.join(root, 'marketing', 'video', 'ad-style.json')));
+  if (style.looks?.[render.look]?.status !== 'accepted') throw new Error(`look ${render.look} is not accepted in ad-style.json (the owner has not said yes to that style); it cannot be approved for posting`);
   const v = render.voice ?? {};
   if (v.engine !== 'elevenlabs' || v.voiceId !== policy.tts?.voiceId || v.model !== policy.tts?.model) throw new Error('this cut was voiced with another voice or model than the policy pins; render it again');
 
