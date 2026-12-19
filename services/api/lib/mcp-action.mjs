@@ -64,7 +64,7 @@ export function riyadhDayStart(t) {
 /** HTTP status of each code. 202: the message may have gone (never retried). */
 export const STATUS = Object.freeze({
   unauthorized: 401, writes_off: 403, sends_off: 403, not_allowed: 403, unknown_action: 400, bad_args: 400, not_found: 404,
-  send_cap: 429, rate_limited: 429, in_progress: 409, send_uncertain: 202, send_failed: 503, internal: 500,
+  send_cap: 429, rate_limited: 429, in_progress: 409, changed: 409, send_uncertain: 202, send_failed: 503, internal: 500,
 });
 
 const BODY_KEYS = new Set(['action', 'args', 'actor', 'request_id']);
@@ -147,6 +147,11 @@ export function createMcpAction({
     AND (ok = 1 OR error IN ('send_uncertain', 'pending'))`);
   const optedOut = q(`SELECT 1 FROM reach_contacts WHERE status = 'opted_out' AND (lead_id = ? OR phone_e164 = ?) LIMIT 1`);
   const moveToDay = q('UPDATE mcp_action_log SET created = ? WHERE request_id = ?');
+  // Newest message time of a chat = MAX(wa_messages.ts), epoch ms: the same history the read tool shows. wa_outbox.created is
+  // left out on purpose (a reply is queued seconds before it goes out and may be declined, so its time is no chat message).
+  // Only a pending or uncertain outbox row counts as a change, whatever its time.
+  const chatNewest = q('SELECT MAX(ts) AS t, COUNT(*) AS n FROM wa_messages WHERE lead_id = ?');
+  const chatInFlight = q(`SELECT 1 FROM wa_outbox WHERE lead_id = ? AND status IN ('pending','uncertain') LIMIT 1`);
   const chatPending = q(`SELECT 1 FROM mcp_action_log WHERE action = 'message.send' AND lead_id = ? AND ok IS NULL
     AND error = 'pending' LIMIT 1`);
 
@@ -207,7 +212,7 @@ export function createMcpAction({
   function checkArgs(action, args) {
     const allowed = {
       'lead.stage': ['lead_id', 'stage'], 'lead.note': ['lead_id', 'text'], 'lead.task': ['lead_id', 'title', 'due_at', 'assignee'],
-      'lead.assign': ['lead_id', 'agent'], 'viewing.book': ['lead_id', 'at', 'property_id', 'notes'], 'message.send': ['lead_id', 'text'],
+      'lead.assign': ['lead_id', 'agent'], 'viewing.book': ['lead_id', 'at', 'property_id', 'notes'], 'message.send': ['lead_id', 'text', 'unchanged_since'],
     }[action];
     const extra = Object.keys(args).filter((k) => !allowed.includes(k));
     if (extra.length) return refusal('bad_args', `Unknown argument for ${action}; allowed: ${allowed.join(', ')}.`);
@@ -258,6 +263,16 @@ export function createMcpAction({
       case 'message.send':
         v.text = cleanText(args.text, MAX_MESSAGE);
         if (!v.text) return refusal('bad_args', `text must be 1 to ${MAX_MESSAGE} characters.`);
+        // Optional guard: "empty", or an ISO 8601 time with an explicit zone (UTC "Z" expected), at most 40 characters.
+        if (args.unchanged_since !== undefined) {
+          const u = args.unchanged_since;
+          if (u === 'empty') v.unchangedSince = 'empty';
+          else {
+            const ms = typeof u === 'string' && /(Z|[+-]\d{2}:\d{2})$/.test(u) ? parseWhen(u) : null;
+            if (ms === null) return refusal('bad_args', 'unchanged_since must be "empty" or an ISO 8601 time with a zone, e.g. 2026-12-19T10:15:30.000Z.');
+            v.unchangedSince = ms;
+          }
+        }
         break;
       default:
         break;
@@ -360,6 +375,13 @@ export function createMcpAction({
     const lead = db.getLead(v.leadId);
     if (!openChat(lead)) return finish(refusal('not_allowed', 'This chat is not in the Bona inbox.'));
     if (optedOut.get(v.leadId, lead.phone_e164 ?? null)) return finish(OPTED_OUT());
+    // Optional guard (Lisa's desk): anything written in this chat since the caller read it, after the refresh above, stops the send.
+    if (v.unchangedSince !== undefined) {
+      const newest = chatNewest.get(v.leadId);
+      const changed = chatInFlight.get(v.leadId) != null
+        || (v.unchangedSince === 'empty' ? newest.n > 0 : newest.t !== null && newest.t > v.unchangedSince);
+      if (changed) return finish(refusal('changed', 'the chat has new messages since you read it: read it again'));
+    }
     // The day is the one the message goes out on: the reservation moves there (a refresh can cross Riyadh midnight),
     // then the cap is asked again with this send counted. No await from here to the sender's outbox row.
     const dispatchAt = now();

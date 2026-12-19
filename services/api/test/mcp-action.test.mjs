@@ -496,6 +496,127 @@ test('message.send: WhatsApp refusing is send_failed (503), no answer is send_un
   });
 });
 
+/* ---------------- message.send: the optional unchanged_since guard ---------------- */
+
+const SEEN = NOW - HOUR; // the seedChat message's ts (ms)
+const addOutbox = (s, status, created, id = `OB-${status}-${created}`) => s.db.prepare(
+  "INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, created, updated) VALUES (?, 'L-1', ?, 'x', NULL, 'staff', ?, ?, ?)",
+).run(id, CLIENT_JID, status, created, created);
+
+test('message.send unchanged_since: a newer wa_messages row refuses with 409 changed, nothing is sent', async () => {
+  await withMcp({}, async ({ act, seedChat, on, s, inbox, calls, logRows }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_replies');
+    inbox.upsertMessage({ key_id: 'IN-2', lead_id: 'L-1', jid: CLIENT_JID, direction: 'in', sender_kind: 'client', text: 'one more', ts: SEEN + 1 });
+    const out = await act('message.send', { lead_id: 'L-1', text: 'hello', unchanged_since: iso(SEEN) });
+    assert.deepEqual([out.status, out.body.error], [409, 'changed']);
+    assert.match(out.body.message, /new messages since you read it/);
+    assert.equal(calls.length, 0);
+    assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM wa_outbox').get().n, 0);
+    assert.deepEqual(logRows().map((r) => [r.ok, r.error]), [[0, 'changed']]);
+  });
+});
+
+test('message.send unchanged_since: a pending wa_outbox row refuses whatever its time; a failed one does not', async () => {
+  await withMcp({}, async ({ act, seedChat, on, s, calls }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_replies');
+    addOutbox(s, 'failed', NOW - 1000);
+    addOutbox(s, 'pending', SEEN - DAY);
+    const out = await act('message.send', { lead_id: 'L-1', text: 'hello', unchanged_since: iso(SEEN) });
+    assert.deepEqual([out.status, out.body.error], [409, 'changed']);
+    assert.equal(calls.length, 0);
+    s.db.prepare("DELETE FROM wa_outbox WHERE status = 'pending'").run();
+    const ok = await act('message.send', { lead_id: 'L-1', text: 'hello', unchanged_since: iso(SEEN) });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(calls.length, 1);
+  });
+});
+
+test('message.send unchanged_since: declined, failed or accepted outbox rows newer than the read do not block; uncertain does', async () => {
+  await withMcp({}, async ({ act, seedChat, on, s, calls }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_replies');
+    addOutbox(s, 'accepted', SEEN + 5);
+    addOutbox(s, 'failed', SEEN + 6);
+    const ok = await act('message.send', { lead_id: 'L-1', text: 'hello', unchanged_since: iso(SEEN) });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(calls.length, 1);
+    addOutbox(s, 'uncertain', SEEN - DAY);
+    const out = await act('message.send', { lead_id: 'L-1', text: 'again', unchanged_since: iso(NOW + DAY) });
+    assert.deepEqual([out.status, out.body.error], [409, 'changed']);
+    assert.equal(calls.length, 1);
+  });
+});
+
+test('message.send unchanged_since: the newest time unchanged sends as today; absent is as today', async () => {
+  await withMcp({}, async ({ act, seedChat, on, calls }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_replies');
+    const same = await act('message.send', { lead_id: 'L-1', text: 'one', unchanged_since: iso(SEEN) });
+    assert.equal(same.status, 200, JSON.stringify(same.body));
+    assert.equal(same.body.result.status, 'accepted');
+    const none = await act('message.send', { lead_id: 'L-1', text: 'two' });
+    assert.equal(none.status, 200, JSON.stringify(none.body));
+    assert.equal(calls.length, 2);
+  });
+});
+
+test('message.send unchanged_since "empty": sends with no rows, refuses with any row', async () => {
+  await withMcp({}, async ({ act, seedChat, on, s, calls }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_replies');
+    s.db.prepare('DELETE FROM wa_messages').run();
+    const ok = await act('message.send', { lead_id: 'L-1', text: 'first', unchanged_since: 'empty' });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(calls.length, 1);
+    // the send itself left a wa_messages row: "empty" is now stale
+    const stale = await act('message.send', { lead_id: 'L-1', text: 'second', unchanged_since: 'empty' });
+    assert.deepEqual([stale.status, stale.body.error], [409, 'changed']);
+    assert.equal(calls.length, 1);
+  });
+});
+
+test('message.send unchanged_since "empty": a chat with a message refuses', async () => {
+  await withMcp({}, async ({ act, seedChat, on, calls }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_replies');
+    const out = await act('message.send', { lead_id: 'L-1', text: 'hello', unchanged_since: 'empty' });
+    assert.deepEqual([out.status, out.body.error], [409, 'changed']);
+    assert.equal(calls.length, 0);
+  });
+});
+
+test('message.send unchanged_since: a malformed value is bad_args', async () => {
+  await withMcp({}, async ({ act, seedChat, on, calls }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_replies');
+    for (const bad of ['yesterday', '', 'EMPTY', '2026-12-19', '2026-12-19T10:00:00', 'x'.repeat(41), `2026-12-19T10:00:00.000Z${' '.repeat(30)}`, 12345, null, {}]) {
+      const out = await act('message.send', { lead_id: 'L-1', text: 'hello', unchanged_since: bad });
+      assert.deepEqual([out.status, out.body.error], [400, 'bad_args'], JSON.stringify(bad));
+    }
+    assert.equal(calls.length, 0);
+  });
+});
+
+test('message.send unchanged_since: the same request_id after a refusal gets the same refusal, nothing is sent', async () => {
+  await withMcp({}, async ({ post, seedChat, on, inbox, calls, s }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_replies');
+    inbox.upsertMessage({ key_id: 'IN-2', lead_id: 'L-1', jid: CLIENT_JID, direction: 'in', sender_kind: 'client', text: 'more', ts: SEEN + 1 });
+    const msg = { action: 'message.send', args: { lead_id: 'L-1', text: 'hello', unchanged_since: iso(SEEN) }, actor: 'owner', request_id: randomUUID() };
+    const first = await post(msg);
+    assert.equal(first.status, 409);
+    const again = await post(msg);
+    const body = await again.json();
+    assert.equal(body.error, 'changed');
+    assert.equal(body.ok, false);
+    assert.equal(body.duplicate, true, 'the stored answer is replayed, as for every logged request');
+    assert.equal(calls.length, 0);
+    assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM wa_outbox').get().n, 0);
+  });
+});
+
 /* ---------------- one run per request_id ---------------- */
 
 test('dedupe: the same request_id within 24 h answers 200 with the first answer and runs nothing; later it is refused', async () => {
