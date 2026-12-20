@@ -306,9 +306,9 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-19): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
 
-## Listings (56 live)
+## Listings (57 live)
 
-Grouped by kind: Houses 18 · Apartments 29 · Land 9.
+Grouped by kind: Houses 18 · Apartments 30 · Land 9.
 
 ## Houses (18) — https://bona-real-estate.com/properties/houses/
 
@@ -826,7 +826,7 @@ Construction follows the Saudi Building Code, with porcelain flooring, washable 
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Malfa%20Jeddah%2C%20Saah%20Villa%2C%20Al-Wareef%20(BONA-W004).
 
-## Apartments (29) — https://bona-real-estate.com/properties/apartments/
+## Apartments (30) — https://bona-real-estate.com/properties/apartments/
 
 ### NOBAL 5, Al Rawdah — نوبال 5، الروضة
 - ID: BONA-014 (ref APT-030)
@@ -1575,6 +1575,38 @@ The developer estimates completion in December 2029, and assignment and transfer
 موعد الإنجاز التقديري حسب المطور هو ديسمبر 2029، والتنازل والنقل خاضعان للموافقة. ويذكر المالك أن الدفع على مرحلتين: دفعة أولى، ثم الباقي حتى التسليم. جميع الصور تصورات فنية مقدَّمة من المالك، والأثاث والتشطيبات للعرض فقط، ولم يتحقق المالك والمطور بعد من المواصفات والإطلالات.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Sea-Facing%20Apartment%2C%20Trump%20Tower%20Jeddah%20(BONA-W026).
+
+### The River, Al Salamah — ذا ريفر، حي السلامة
+- ID: BONA-W028 (ref WA-20261220-AC8940)
+- URL: https://bona-real-estate.com/properties/the-river-al-salamah/ · Arabic: https://bona-real-estate.com/ar/properties/the-river-al-salamah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Salamah, Jeddah, Saudi Arabia (السلامة، جدة)
+- Asking price: From SAR 650,000
+- Project: The River (ذا ريفر) · Developer: Sodasyat Real Estate
+- Coordinates (approximate, district centre): 21.593996, 39.152355
+- Highlights: Hotel-style studios; High ceilings and wide windows; Smart entry and smart home; Men's and ladies' wellness clubs; Two-level loft units; Second-floor units with terraces
+- المميزات: استوديوهات بطابع فندقي؛ أسقف عالية ونوافذ واسعة؛ دخول ذكي ونظام منزل ذكي؛ ناديان صحيان للرجال والسيدات؛ وحدات لوفت من طابقين؛ وحدات بتراس في الدور الثاني
+- Brochure: https://bona-real-estate.com/listings/the-river-al-salamah/brochure.pdf
+- Listed: 2026-12-20
+- Images: /listings/the-river-al-salamah/01.jpg , /listings/the-river-al-salamah/02.jpg , /listings/the-river-al-salamah/03.jpg , /listings/the-river-al-salamah/04.jpg , /listings/the-river-al-salamah/05.jpg , /listings/the-river-al-salamah/06.jpg
+
+The River is a development of hotel-style studios in Al Salamah, Jeddah. Two residential blocks, A and B, face each other across a long landscaped courtyard, and the renderings show a water channel running its full length. The location is close to main roads, the airport and everyday services.
+
+The unit mix spans mezzanine units on the first floor, second-floor units with private terraces, studios on the typical floors of both blocks, two-level lofts and annex units on the seventh floor. Printed areas run from 70 to 171 square metres. Each unit is listed with its outlook: the landscaped courtyard, the front of the building or the street.
+
+Interiors are finished to a hotel standard, with high ceilings, wide windows, smart entry and smart-home controls. Shared facilities include separate men's and ladies' wellness clubs, each with a gym and an indoor pool, as well as a lounge and a kids' zone. Housekeeping, high-speed Wi-Fi, security cameras and a resident app are part of the service.
+
+The developer warrants the structure for ten years, excluding natural disasters, and the electrical sockets for ten years under the supplier's warranty. Sanitary fittings carry a five-year warranty and plumbing a 24-month warranty.
+
+ذا ريفر مشروع استوديوهات فندقية في حي السلامة بجدة. يضم مبنيين سكنيين، A وB، يتقابلان حول ساحة داخلية طويلة منسّقة بالمساحات الخضراء، وتُظهر التصاميم قناة مائية تمتد على طولها. ويقع المشروع بالقرب من الطرق الرئيسية والمطار والخدمات.
+
+تتنوع الوحدات بين وحدات الميزانين في الدور الأول، ووحدات الدور الثاني ذات التراس الخاص، والاستوديوهات في الأدوار المتكررة من المبنيين، ووحدات اللوفت الممتدة على طابقين، والملاحق في الدور السابع. وتتراوح المساحات المعلنة بين 70 و171 متراً مربعاً. وتُعرض كل وحدة مع إطلالتها، سواء على الساحة الداخلية أو على واجهة المبنى أو على الشارع.
+
+جاءت التشطيبات بمستوى فندقي، مع أسقف عالية ونوافذ واسعة ودخول ذكي وأنظمة منزل ذكي. وتشمل المرافق المشتركة نادياً صحياً للرجال وآخر للسيدات، في كلٍّ منهما صالة رياضية ومسبح داخلي، إلى جانب لاونج ومنطقة للأطفال. كما تتوفر خدمة التدبير المنزلي وإنترنت لاسلكي عالي السرعة وكاميرات مراقبة وتطبيق خاص بالسكان.
+
+يضمن المطوّر الهيكل الإنشائي لمدة عشر سنوات، ولا يشمل الضمان الكوارث الطبيعية، كما يضمن الأفياش لعشر سنوات وفق ضمان الوكيل. وتحمل الأدوات الصحية ضماناً لخمس سنوات، والسباكة ضماناً لمدة 24 شهراً.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20The%20River%2C%20Al%20Salamah%20(BONA-W028).
 
 ### The River Residences, Al Salamah, Jeddah — ذا ريفر، حي السلامة، جدة
 - ID: BONA-W021 (ref WA-20261110-AC9993)
