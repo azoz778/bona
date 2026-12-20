@@ -12,6 +12,8 @@ import Consent from '../components/Consent.astro';
 import { dir, t, ui, type Locale } from '../lib/i18n';
 interface Props {
   title: string; description: string; locale: Locale; path: string; image?: string; noindex?: boolean; jsonLd?: object | object[];
+  /** WebPage dates (YYYY-MM-DD) from the page's own data; Head drops anything else. */
+  datePublished?: string; dateModified?: string;
   /** Page opens with a full-bleed hero: header floats transparent over it until scroll. */
   hero?: boolean;
   /** Pre-filled message for the WhatsApp button in the concierge cluster (listing pages). */

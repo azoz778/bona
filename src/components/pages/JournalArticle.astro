@@ -27,7 +27,7 @@ const crumbs = [
 ];
 const faqHref = `${localePath(locale, '/faq/')}#${post.faqId}`;
 ---
-<Base title={title} description={description} locale={locale} path={path} jsonLd={breadcrumbJsonLd(crumbs)}>
+<Base title={title} description={description} locale={locale} path={path} datePublished={post.date} jsonLd={breadcrumbJsonLd(crumbs)}>
   <article class="section-tight pt-8 lg:pt-10">
     <div class="wrap-narrow">
       <Breadcrumb locale={locale} items={crumbs.map(c => ({ name: c.name, href: c.path }))} />

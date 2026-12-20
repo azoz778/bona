@@ -6,6 +6,7 @@ import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { pruneUnpublishedAssets } from './scripts/curate/published-assets.mjs';
+import { sitemapLastmod, withLastmod } from './src/lib/sitemap-lastmod.mjs';
 
 /**
  * @astrojs/sitemap emits `sitemap-index.xml` (+ `sitemap-0.xml`), and robots.txt points there —
@@ -57,6 +58,17 @@ const publishedAssetsOnly = {
   },
 };
 
+/** pathname -> YYYY-MM-DD for the sitemap, built once per build from src/data/ (projectRoot is set at astro:config:done,
+    long before the sitemap's build:done). Deliberately uncaught, like the hooks above: unreadable data fails the build. */
+let lastmodCache = /** @type {Map<string, string> | null} */ (null);
+function lastmodByPath() {
+  if (lastmodCache) return lastmodCache;
+  if (!projectRoot) throw new Error('sitemap lastmod: no project root');
+  const read = (/** @type {string} */ f) => JSON.parse(readFileSync(new URL(`./src/data/${f}`, projectRoot), 'utf8'));
+  lastmodCache = sitemapLastmod({ listings: read('listings.json'), unitsData: read('units.json'), privacy: read('privacy.json') });
+  return lastmodCache;
+}
+
 export default defineConfig({
   site: 'https://bona-real-estate.com',
   output: 'static',
@@ -78,6 +90,9 @@ export default defineConfig({
       // the homepage.
       filter: (page) => !page.includes('/dashboard/') && !page.includes('/ig/'),
       i18n: { defaultLocale: 'en', locales: { en: 'en', ar: 'ar' } },
+      // <lastmod> only where the data has a date (listing pages, the privacy notice): src/lib/sitemap-lastmod.mjs.
+      // Read at build:done from the files the pages were built from (the deploy's TK sync rewrites listings.json first).
+      serialize: (item) => withLastmod(item, lastmodByPath()),
     }),
     sitemapAlias,
     publishedAssetsOnly,

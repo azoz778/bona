@@ -13,6 +13,7 @@ import ProjectDetails from '../ProjectDetails.astro';
 import UnitModels from '../UnitModels.astro';
 import unitsData from '../../data/units.json';
 import { liveSummary, localFaq, recordFor, sheetVars } from '../../lib/units-summary.mjs';
+import { listingPageDates } from '../../lib/sitemap-lastmod.mjs';
 import Icon from '../Icon.astro';
 import site from '../../data/site.json';
 import { localePath, formatPrice, formatSubsidisedPrice, formatNumber, t, ui, fill, waLink, type Locale } from '../../lib/i18n';
@@ -84,7 +85,12 @@ const metaTitle = l.seoTitle?.[locale]?.trim() || autoTitle;
 const shareImage = l.photoNote ? undefined : l.images?.[0]?.src;
 /* FAQ answers may carry {cashFrom}/{count}/… filled from the live unit sheet; an item needing a value the
    sheet cannot give (sold, no sheet, bad date) is dropped, so the FAQ never outlives the table it quotes. */
-const faq = localFaq(l.faq, locale, sheetVars(liveSummary(recordFor(unitsData, l.id), l), locale));
+const sheet = liveSummary(recordFor(unitsData, l.id), l);
+const faq = localFaq(l.faq, locale, sheetVars(sheet, locale));
+// WebPage dates (F2 part 2): published = listedAt (as datePosted); modified only when a live developer sheet is on the
+// page, the later of listedAt and the sheet date. No sheet, no modified date: the data has none. The sitemap's
+// <lastmod> uses the same helper (src/lib/sitemap-lastmod.mjs), so the two never disagree.
+const { published: datePublished, modified: dateModified } = listingPageDates(l, sheet);
 const locationLine = [t(l.location.district, locale), t(l.location.city, locale), t(l.location.country, locale)].filter(Boolean).join(locale === 'ar' ? '، ' : ', ');
 const project = l.project?.name ? t(l.project.name, locale) : '';
 const developer = l.project?.developer ? t(l.project.developer, locale) : '';
@@ -97,6 +103,7 @@ const danaMessage = fill(t(ui.conciergeAskAboutHomeMsg, locale), { title, id: l.
 const kindText = t(kindLabel[kind], locale);
 ---
 <Base title={metaTitle} description={description} locale={locale} path={path} image={shareImage} waMessage={waMessage} listingId={l.id}
+      datePublished={datePublished} dateModified={dateModified}
       jsonLd={[listingJsonLd(l, locale), breadcrumbJsonLd(crumbs), listingFaqJsonLd(l, locale, faq)].filter(Boolean)}>
   <article class="pt-6 lg:pt-8">
     <div class="wrap">

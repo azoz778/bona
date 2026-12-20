@@ -1,6 +1,7 @@
 ---
 /* <Head> — owned by the seo-social agent.
-   Props API (stable): title, description, locale, path, image?, noindex?, jsonLd? (object | object[])
+   Props API (stable): title, description, locale, path, image?, noindex?, jsonLd? (object | object[]),
+   datePublished?, dateModified? (YYYY-MM-DD, for the WebPage node)
    Emits: charset/viewport, title (+ brand suffix), description, canonical, hreflang en/ar/x-default,
    robots, theme-color, favicons/manifest, Open Graph + Twitter, JSON-LD @graph (org + website once,
    plus whatever the page passes), preconnects, the tag configuration (window.BONA_TAGS / BONA_API), the inline
@@ -10,6 +11,7 @@
 import site from '../../data/site.json';
 import type { Locale } from '../../lib/i18n';
 import privacy from '../../data/privacy.json';
+import { isSheetDate } from '../../lib/units-summary.mjs';
 import { absoluteUrl, alternates, defaultOgImage, ogLocale, orgJsonLd, pageTitle, websiteJsonLd, compact, personJsonLd, webPageJsonLd, pageKindFromPath } from '../../lib/seo';
 import measurementSrc from '../../scripts/measurement.js?raw';
 import attributionSrc from '../../scripts/attribution.js?raw';
@@ -23,9 +25,14 @@ interface Props {
   image?: string;
   noindex?: boolean;
   jsonLd?: object | object[];
+  /** The WebPage node's dates, only from the page's data (listing listedAt / sheet date, journal post date). */
+  datePublished?: string;
+  dateModified?: string;
 }
 
-const { title, description, locale, path, image, noindex = false, jsonLd } = Astro.props;
+const { title, description, locale, path, image, noindex = false, jsonLd, datePublished, dateModified } = Astro.props;
+/** A real YYYY-MM-DD or nothing: a bad value in the data never reaches the JSON-LD. */
+const isoDay = (v?: string) => (isSheetDate(v) ? v : undefined);
 const ar = locale === 'ar';
 const brand = ar ? site.nameAr : site.name;
 const fullTitle = pageTitle(title, locale);
@@ -72,8 +79,8 @@ if (!noindex) {
     image: ogImage,
     mainEntityId: listingNode && typeof listingNode['@id'] === 'string' ? (listingNode['@id'] as string) : undefined,
     breadcrumbId: breadcrumbNode && typeof breadcrumbNode['@id'] === 'string' ? (breadcrumbNode['@id'] as string) : undefined,
-    datePublished: isPrivacy ? privacy.updated : undefined,
-    dateModified: isPrivacy ? privacy.updated : undefined,
+    datePublished: isPrivacy ? privacy.updated : isoDay(datePublished),
+    dateModified: isPrivacy ? privacy.updated : isoDay(dateModified),
   }) as Node);
 }
 const ogType = listingNode ? 'article' : 'website';

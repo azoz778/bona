@@ -743,3 +743,79 @@ test('a listing without a unit sheet or faq has neither block', () => {
   assert.doesNotMatch(p.html, /data-project-details|data-listing-faq/);
   assert.equal(nodesOf(p, 'FAQPage').length, 0);
 });
+
+// F2 part 2 (geo audit 2026-12-08 #4): the WebPage node carries the dates the data really has, and nothing else.
+// A listing page: datePublished = listedAt (as datePosted); dateModified only when a live developer sheet is on the
+// page: the later of listedAt and the sheet date. A journal post: datePublished = its date. Other pages: no dates.
+// After liveFor (above): a sheet whose date turns valid within hours of now is skipped, as in the units-table tests.
+test('F2 part 2: WebPage datePublished / dateModified come only from real data', () => {
+  const webPageOf = (p) => (p.graph ?? []).find((n) => n['@id'] === `${p.canonical}#webpage`);
+  let sheets = 0;
+  for (const l of listingsSource) {
+    if (listingSkipReason(l.slug)) continue;
+    const { live, boundary } = liveFor(l);
+    if (boundary) continue;
+    for (const route of [`/properties/${l.slug}/`, `/ar/properties/${l.slug}/`]) {
+      const p = requireBuiltListing(route);
+      if (p.noindex) continue;
+      const wp = webPageOf(p);
+      assert.ok(wp, `${route}: no WebPage node`);
+      assert.equal(wp.datePublished, l.listedAt, `${route}: datePublished must be listedAt`);
+      if (live?.updated) {
+        sheets += 1;
+        const want = live.updated > l.listedAt ? live.updated : l.listedAt;
+        assert.equal(wp.dateModified, want, `${route}: dateModified = the later of listedAt and the sheet date`);
+      } else {
+        assert.equal(wp.dateModified, undefined, `${route}: no sheet, no dateModified`);
+      }
+    }
+  }
+  // Not a vacuous pass, and no gate on a takedown (review r1 C1): only while some listing's sheet is live.
+  const anyLive = listingsSource.some((l) => !listingSkipReason(l.slug) && liveFor(l).live && !liveFor(l).boundary);
+  if (anyLive) assert.ok(sheets >= 2, 'a listing with a live sheet (EN + AR) carries dateModified');
+  const journal = JSON.parse(readFileSync(path.join(root, 'src', 'data', 'journal.json'), 'utf8'));
+  for (const post of journal.posts) {
+    for (const route of [`/journal/${post.slug}/`, `/ar/journal/${post.slug}/`]) {
+      const wp = webPageOf(page(route));
+      assert.equal(wp.datePublished, post.date, `${route}: datePublished = the post date`);
+      assert.equal(wp.dateModified, undefined, `${route}: no edit date in the data`);
+    }
+  }
+  for (const route of ['/', '/ar/', '/about/', '/contact/']) {
+    const wp = webPageOf(page(route));
+    assert.equal(wp.datePublished, undefined, `${route}: no date`);
+    assert.equal(wp.dateModified, undefined, `${route}: no date`);
+  }
+});
+
+// Sitemap <lastmod> (index audit 2026-12-20; src/lib/sitemap-lastmod.mjs): a listing page carries the date its WebPage
+// node carries (dateModified, else datePublished), the privacy notice its updated date, and no other URL any date.
+// A date after today (UTC) is never published. Checked on the built sitemap against the built pages, so the sitemap
+// and the JSON-LD cannot drift apart.
+test('sitemap <lastmod>: listing pages = their WebPage date, privacy = its updated date, nothing else dated', () => {
+  const xml = readFileSync(path.join(dist, 'sitemap-0.xml'), 'utf8');
+  const today = new Date().toISOString().slice(0, 10);
+  const privacy = JSON.parse(readFileSync(path.join(root, 'src', 'data', 'privacy.json'), 'utf8'));
+  const webPageOf = (p) => (p.graph ?? []).find((n) => n['@id'] === `${p.canonical}#webpage`);
+  const listingRoutes = new Set(listingsSource.flatMap((l) => [`/properties/${l.slug}/`, `/ar/properties/${l.slug}/`]));
+  let dated = 0;
+  const entries = [...xml.matchAll(/<url>([\s\S]*?)<\/url>/g)].map((m) => m[1]);
+  assert.ok(entries.length > 20, `expected a full sitemap, found ${entries.length} URLs`);
+  for (const e of entries) {
+    const loc = e.match(/<loc>([^<]+)<\/loc>/)[1];
+    const lastmod = e.match(/<lastmod>([^<]+)<\/lastmod>/)?.[1];
+    const route = new URL(loc).pathname;
+    let want;
+    if (listingRoutes.has(route)) {
+      const wp = webPageOf(page(route));
+      want = [wp?.dateModified, wp?.datePublished].find((d) => d && d <= today);
+    } else if (route === '/privacy/' || route === '/ar/privacy/') {
+      want = privacy.updated <= today ? privacy.updated : undefined;
+    }
+    // @astrojs/sitemap writes the date as midnight UTC (2026-12-19T00:00:00.000Z): compare the day.
+    if (lastmod) assert.match(lastmod, /^\d{4}-\d{2}-\d{2}T00:00:00\.000Z$/, `${route}: lastmod is a whole day`);
+    assert.equal(lastmod?.slice(0, 10), want, `${route}: sitemap lastmod`);
+    if (lastmod) dated += 1;
+  }
+  assert.ok(dated >= 10, `not a vacuous pass: only ${dated} dated URLs`);
+});
