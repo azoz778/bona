@@ -1,4 +1,125 @@
 {
+  "v-ad-bona-w012-reels": {
+    "status": "approved",
+    "reviewer": "Claude (bona-ads-v2 lane) made both cuts and checked every frame (text sheets on each shot, the end card with the legal lines, -14 LUFS). Owner 20 Dec 2026 05:28, via the orchestrator, after watching the ad in Pdf 2 (two-pass copies of these masters, sent 05:0x) and a Desktop preview: \"OK, post it\".",
+    "reviewedAt": "2026-12-20T12:22:50.037Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "format": "cinematic-tour",
+    "listingId": "BONA-W012",
+    "adId": "ad-bona-w012-v2",
+    "cut": "reels",
+    "look": "cinematic-tour",
+    "channels": [
+      "facebook",
+      "instagram"
+    ],
+    "listing": {
+      "slug": "modern-villa-in-al-shati-jeddah",
+      "price": {
+        "amount": 5000000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا عصرية في حي الشاطئ، جدة",
+    "caption": {
+      "ar": "فيلا عصرية في حي الشاطئ، جدة\nحي الشاطئ، جدة\nمسبح خاص · تراس على السطح بحديقة · أربع غرف نوم وسبعة حمامات\n\n5,000,000 ر.س\nمواعيد التسليم والمواصفات حسب المطوّر، وقد تكون الصور تصاميم تصوّرية.\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/modern-villa-in-al-shati-jeddah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#jeddah",
+        "#saudirealestate",
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#الشاطئ",
+        "#حي_الشاطئ",
+        "#alshati",
+        "#عقارات_الشاطئ",
+        "#واجهة_بحرية",
+        "#waterfrontliving"
+      ]
+    },
+    "scriptSha256": "b0770ff326e47bbae33ac93cc1b1fdeb55ef21fc82b811428850ced6cb3e79da",
+    "captionSha256": "f76091866b3cd5770816c22716707a6c90bc54f036d3d74c51cebe7a87faa24e",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Abdulrahman",
+      "voiceId": "KfYUTAF49N2CPU3iKuMi",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "7a84a7e7bcf59a090727a0bbcce8baf075a5c92ec326bd840c8dd5fd3d45c765",
+    "mp4Bytes": 82660644,
+    "durationSec": 29.04,
+    "property": null,
+    "ownerNote": "REGA ad licence: BONA-W012 has none. Owner 20 Dec 2026, told that the rules block a Saudi property ad without one: \"It's okay, just post the video.\" (ad-style rule R4 holds his waiver of 2026-10-05 for listings without a number.)"
+  },
+  "v-ad-bona-w012-tiktok": {
+    "status": "approved",
+    "reviewer": "Claude (bona-ads-v2 lane) made both cuts and checked every frame (text sheets on each shot, the end card with the legal lines, -14 LUFS). Owner 20 Dec 2026 05:28, via the orchestrator, after watching the ad in Pdf 2 (two-pass copies of these masters, sent 05:0x) and a Desktop preview: \"OK, post it\".",
+    "reviewedAt": "2026-12-20T12:22:49.550Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "format": "cinematic-tour",
+    "listingId": "BONA-W012",
+    "adId": "ad-bona-w012-v2",
+    "cut": "tiktok",
+    "look": "cinematic-tour",
+    "channels": [
+      "tiktok"
+    ],
+    "listing": {
+      "slug": "modern-villa-in-al-shati-jeddah",
+      "price": {
+        "amount": 5000000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا عصرية في حي الشاطئ، جدة",
+    "caption": {
+      "ar": "فيلا عصرية في حي الشاطئ، جدة\nحي الشاطئ، جدة\nمسبح خاص · تراس على السطح بحديقة · أربع غرف نوم وسبعة حمامات\n\n5,000,000 ر.س\nمواعيد التسليم والمواصفات حسب المطوّر، وقد تكون الصور تصاميم تصوّرية.\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/modern-villa-in-al-shati-jeddah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#jeddah",
+        "#saudirealestate",
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#الشاطئ",
+        "#حي_الشاطئ",
+        "#alshati",
+        "#عقارات_الشاطئ",
+        "#واجهة_بحرية",
+        "#waterfrontliving"
+      ]
+    },
+    "scriptSha256": "b0770ff326e47bbae33ac93cc1b1fdeb55ef21fc82b811428850ced6cb3e79da",
+    "captionSha256": "f76091866b3cd5770816c22716707a6c90bc54f036d3d74c51cebe7a87faa24e",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Abdulrahman",
+      "voiceId": "KfYUTAF49N2CPU3iKuMi",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "c58aff1bbdd2116077362a962c570f986827b563458e8708ba9414ba6dcfdc89",
+    "mp4Bytes": 84637147,
+    "durationSec": 29.04,
+    "property": null,
+    "ownerNote": "REGA ad licence: BONA-W012 has none. Owner 20 Dec 2026, told that the rules block a Saudi property ad without one: \"It's okay, just post the video.\" (ad-style rule R4 holds his waiver of 2026-10-05 for listings without a number.)"
+  },
   "v-ad-bona-w022-reels": {
     "status": "approved",
     "reviewer": "Owner, 19 Dec 2026 (via the orchestrator): the style of this ad is right, turn automatic video posting on. This Reels cut is the exact copy he was sent on 18 Dec 22:56.",

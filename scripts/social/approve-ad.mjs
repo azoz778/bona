@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './lib/fonts.mjs';
-import { AD_KIND, CUTS, CUT_CHANNELS, AD_VALID_DAYS, adApprovalId, adRecordProblems, adScriptPath, priceKey } from './lib/ad-approval.mjs';
+import { AD_KIND, CUTS, CUT_CHANNELS, AD_VALID_DAYS, adApprovalId, adRecordProblems, adScriptPath, adVoicePin, priceKey } from './lib/ad-approval.mjs';
 import { adScriptProblems, listingFor } from './lib/ad-script.mjs';
 import { hashtagsFor } from './lib/listing.mjs';
 import { captionFor } from './make-ad.mjs';
@@ -74,7 +74,8 @@ export function approveAd(o, { now = new Date(), listings } = {}) {
   const style = JSON.parse(readText(path.join(root, 'marketing', 'video', 'ad-style.json')));
   if (style.looks?.[render.look]?.status !== 'accepted') throw new Error(`look ${render.look} is not accepted in ad-style.json (the owner has not said yes to that style); it cannot be approved for posting`);
   const v = render.voice ?? {};
-  if (v.engine !== 'elevenlabs' || v.voiceId !== policy.tts?.voiceId || v.model !== policy.tts?.model) throw new Error('this cut was voiced with another voice or model than the policy pins; render it again');
+  const pin = adVoicePin(policy);
+  if (v.engine !== 'elevenlabs' || v.voiceId !== pin?.voiceId || v.model !== pin?.model) throw new Error('this cut was voiced with another voice or model than the policy pins for ads; render it again');
 
   // The committed script is the one the cut was rendered from, and it still passes the lint against the listing as it is now.
   const scriptFile = adScriptPath(root, render.listingId);
@@ -126,8 +127,17 @@ export function approveAd(o, { now = new Date(), listings } = {}) {
   const shape = adRecordProblems(id, record);
   if (shape.length) throw new Error(`the record would be malformed:\n- ${shape.join('\n- ')}`);
 
+  const dest = storeAdApproval({ id, record, mp4, approvals, root, approvedDir: o.approvedDir ?? approvedDirFor(), now, policy });
+  return { id, approval: record, approvedFile: dest };
+}
+
+/**
+ * The last steps of an ad approval (approve-ad and approve-ad-v2): copy the MP4 to the approved folder (a fresh .part,
+ * verified, renamed over the destination entry, as approve-video.mjs does), check that the publishers accept the record
+ * on every channel it is approved for, and write it into approvals.json. Returns the approved file.
+ */
+export function storeAdApproval({ id, record, mp4, approvals, root, approvedDir, now, policy }) {
   // The approved copy: a fresh .part, verified, renamed over the destination entry (as approve-video.mjs does).
-  const approvedDir = o.approvedDir ?? approvedDirFor();
   assertNotRam(approvedDir);
   fs.mkdirSync(approvedDir, { recursive: true, mode: 0o700 });
   const dest = path.join(approvedDir, `${record.mp4Sha256}.mp4`);
@@ -143,13 +153,13 @@ export function approveAd(o, { now = new Date(), listings } = {}) {
 
   // The publishers must accept it as it stands, on every channel it is approved for.
   const next = { ...approvals, [id]: record };
-  for (const channel of channels) {
+  for (const channel of record.channels) {
     const c = checkVideo(id, { channel, approvals: next, root, now, approvedDir, policy });
     if (!c.ok) throw new Error(`${channel} would refuse it: ${c.reasons.map((r) => `${r.code}${r.detail ? ` (${r.detail})` : ''}`).join(', ')}`);
   }
   const sorted = Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b)));
   fs.writeFileSync(approvalsPath(root), `${JSON.stringify(sorted, null, 2)}\n`);
-  return { id, approval: record, approvedFile: dest };
+  return dest;
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

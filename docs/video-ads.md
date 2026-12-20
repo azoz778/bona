@@ -5,13 +5,36 @@ TikTok and Instagram Reels, each opening on a different photo. Owner rules behin
 must be ads (2026-12-10), ElevenLabs voice Ali (2026-12-09), real pictures only (2026-11-27),
 two cuts, then A/B testing of looks (2026-12-16).
 
-Posting is OFF since 19 Dec 2026 23:44. The first ad (BONA-W022) posted on Facebook and TikTok on
-19 Dec; that night the owner rejected this ad style, look and voice ("They all look white coded ...
-Even the voice is not that good"; "I don't like the style anymore. So let's change it up."). The look
-`gallery-gold` is `retired` in `ad-style.json`, so `approve-ad.mjs` refuses its cuts, and the video
-policy's `autoPublish` is `[]`. A new way to make Bona videos is built in another lane. When a new
-look is accepted: approve each cut with `approve-ad.mjs`, ship the record by PR, and turn posting on
-by a reviewed PR after the owner's OK: `docs/video-publishing.md`, "Listing ads" and "Turn it off".
+**Since 20 Dec 2026 listing ads are made as a cinematic tour** (look `cinematic-tour`, below), and posting is ON
+again: the owner OK'd the first one, BONA-W012 ("OK, post it", 20 Dec 05:28). The make-ad look `gallery-gold`
+stays `retired` (owner 19 Dec 23:44: "I don't like the style anymore. So let's change it up."), so
+`approve-ad.mjs` refuses its cuts; the rest of this page describes that make-ad method.
+
+## Cinematic tour (v2)
+
+Slow drone-style moves made with Seedance from the listing's own photos, upscaled to 4K (2160x3840), a few big
+Arabic words per scene, a music bed and one Saudi male voice-over (ElevenLabs Abdulrahman, `policy.adTts`). It is
+built outside this repository with the `/bona-ad` v2 skill (`~/.claude/skills/bona-ad/` on the dev PC: template,
+tools, steps). What ships here:
+
+| Piece | File |
+|---|---|
+| The ad's manifest: look, voice, spoken and shown text, end-card lines, the sha256/size/length of each cut | `marketing/video/ads/<listingId>.json` (`format: "cinematic-tour"`; example BONA-W012) |
+| Approval of one cut against the manifest | `scripts/social/approve-ad-v2.mjs` |
+| The ad voice pin (listing ads only; other videos keep `tts`) | `marketing/video/policy.json` `adTts`, `lib/ad-approval.mjs` `adVoicePin()` |
+| Tests | `scripts/test/ad-v2-approval.test.mjs` |
+
+```bash
+node scripts/social/approve-ad-v2.mjs --listing BONA-W012 --cut tiktok --mp4 <the cut's 4K master> \
+     --reviewer "<who checked every frame, and the owner's word it relies on>" [--note "<owner's words>"]
+```
+
+approve-ad-v2 checks: the MP4 is the one the manifest names; the look is accepted; the voice is `adTts`; the end
+card names the advertiser with the FAL number, ends with the AI line and never says Bona is licensed; the price on
+screen is the listing's; only an off-plan listing is called off-plan; the listing still fits an ad; the length is
+within the policy. The caption is the listing's own (`captionFor()`). It writes the same `listing-ad` record as
+approve-ad (plus `format` and an optional `ownerNote`), so the publishers check and post it unchanged. The
+manifest's hash is in the record: edit the manifest and the ad needs a new approval.
 
 ## Pieces
 
@@ -23,7 +46,7 @@ by a reviewed PR after the owner's OK: `docs/video-publishing.md`, "Listing ads"
 | Price in Arabic words (the voice never reads digits) | `scripts/social/lib/ad-words.mjs` |
 | Style memory (looks, rules, A/B record) | `marketing/video/ad-style.json` |
 | Example script | `marketing/video/ads/BONA-W022.json` |
-| Skill for Claude sessions | `docs/skills/bona-ad/SKILL.md` (copy to `~/.claude/skills/bona-ad/`) |
+| Skill for Claude sessions | `docs/skills/bona-ad/SKILL.md` = the make-ad method (retired); the v2 skill is in `~/.claude/skills/bona-ad/` |
 | Tests | `scripts/test/ad.test.mjs` |
 
 ## The script

@@ -40,6 +40,11 @@ function fileSha256(file) {
 export const adApprovalId = (listingId, cut) => `v-ad-${String(listingId).toLowerCase()}-${cut}`;
 /** The committed script of a listing's ad. */
 export const adScriptPath = (root, listingId) => path.join(root, 'marketing', 'video', 'ads', `${listingId}.json`);
+/**
+ * The voice a listing ad must have: the policy's ad voice (`adTts`, owner 20 Dec 2026: the cinematic-tour ads keep the
+ * voice Abdulrahman), else the voice of every other video (`tts`). approve-ad, approve-ad-v2 and adEligibility() all use it.
+ */
+export const adVoicePin = (policy) => policy?.adTts ?? policy?.tts;
 /** The listing's price as the approval keeps it (and compares it). */
 export const priceKey = (p) => ({ amount: p?.amount ?? null, currency: p?.currency ?? null, from: Boolean(p?.from) });
 /** The caption's link to the listing page: the slug inside it must be the listing's slug. */
@@ -134,7 +139,8 @@ export function adEligibility(id, a, { root = REPO_ROOT, now = new Date(), appro
   const file = adScriptPath(root, a.listingId);
   if (!fs.existsSync(file)) no('script_missing', file);
   else if (sha256(fs.readFileSync(file)) !== a.scriptSha256) no('script_changed', file);
-  if (a.tts.engine !== 'elevenlabs' || a.tts.voiceId !== policy?.tts?.voiceId || a.tts.model !== policy?.tts?.model) no('voice_changed', `${a.tts.voiceId}/${a.tts.model}`);
+  const pin = adVoicePin(policy);
+  if (a.tts.engine !== 'elevenlabs' || a.tts.voiceId !== pin?.voiceId || a.tts.model !== pin?.model) no('voice_changed', `${a.tts.voiceId}/${a.tts.model}`);
   const expires = Date.parse(a.reviewedAt) + a.validDays * DAY_MS;
   if (!(expires > new Date(now).getTime())) no('approval_expired', `${a.reviewedAt} + ${a.validDays} days`);
   for (const r of listingDriftProblems(a, liveListing(root, a.listingId))) no(r.code, r.detail);

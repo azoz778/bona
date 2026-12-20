@@ -23,10 +23,11 @@ const LISTINGS = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'src/data/listi
 const W022 = LISTINGS.find((l) => l.id === 'BONA-W022');
 const SCRIPT_TEXT = fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ads/BONA-W022.json'));
 const POLICY = loadPolicy(REPO_ROOT);
-// The committed policy is OFF and the committed look retired (owner 19 Dec 2026 23:44); the fixtures run the publishing
-// path as it is when posting is ON with an accepted look, so these tests do not follow the live switch.
+// The committed look gallery-gold is retired (owner 19 Dec 2026 23:44) and listing ads now have their own voice
+// (policy.adTts, owner 20 Dec 2026); the fixtures run the make-ad path as it is with that look accepted, posting ON and
+// no ad voice (so the policy voice Ali applies), so these tests do not follow the live switches.
 const REAL_STYLE = fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ad-style.json'), 'utf8');
-const FX_POLICY = JSON.stringify({ ...JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/policy.json'), 'utf8')), autoPublish: ['facebook', 'tiktok'] }, null, 2);
+const FX_POLICY = (() => { const { adTts, ...p } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/policy.json'), 'utf8')); return JSON.stringify({ ...p, autoPublish: ['facebook', 'tiktok'] }, null, 2); })();
 const FX_STYLE = (() => { const st = JSON.parse(REAL_STYLE); st.looks['gallery-gold'].status = 'accepted'; return JSON.stringify(st, null, 2); })();
 const NOW = new Date('2026-12-19T17:40:00Z'); // Sat 20:40 Riyadh, a video day
 
@@ -67,8 +68,8 @@ const register = (fx) => JSON.parse(fs.readFileSync(path.join(fx.root, 'marketin
 const check = (fx, id, channel, now = NOW) => checkVideo(id, { channel, approvals: register(fx), root: fx.root, now, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root) });
 const codes = (c) => c.reasons.map((r) => r.code);
 
-test('the policy knows listing ads; automatic posting is OFF since 19 Dec 2026 23:44 (owner: new style first)', () => {
-  assert.deepEqual([...videoRules(POLICY).autoPublish], []);
+test('the policy knows listing ads; automatic posting is ON again since 20 Dec 2026 (owner: "OK, post it" on BONA-W012)', () => {
+  assert.deepEqual([...videoRules(POLICY).autoPublish], ['facebook', 'tiktok']);
   const r = videoRules(JSON.parse(FX_POLICY));
   assert.ok(r.kinds.includes('listing-ad'));
   assert.deepEqual([...r.autoPublish], ['facebook', 'tiktok']);

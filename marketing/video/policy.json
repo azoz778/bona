@@ -12,8 +12,11 @@
     "facebook",
     "tiktok"
   ],
-  "autoPublish": [],
-  "autoPublishNote": "PR-3a (plan of 2026-12-08, section 2.3): a channel listed here (Facebook, TikTok) posts the oldest approved video automatically on video days; a channel in `channels` but not here posts nothing on a video day (`video-manual`, heartbeat up). Instagram is posted by hand from the approved MP4 until PR-3b. OFF at the merge of PR-3a (18 Dec 2026); ON from 19 Dec 2026 (owner: the style of the first listing ad, BONA-W022, is right); OFF again since 19 Dec 2026 23:44: the owner rejected the ad style (\"I don't like the style anymore. So let's change it up.\"), so nothing in the old style posts. ON = a reviewed PR that sets autoPublish to [\"facebook\",\"tiktok\"] once the owner has OK'd the new-style ads and their approvals are in approvals.json (an absent key also means nothing is automatic). To stop a channel's posts at once, switch post_facebook or post_tiktok OFF on the Bona dashboard (it stops property posts on that channel too): docs/video-publishing.md, \"Turn it off\".",
+  "autoPublish": [
+    "facebook",
+    "tiktok"
+  ],
+  "autoPublishNote": "PR-3a (plan of 2026-12-08, section 2.3): a channel listed here (Facebook, TikTok) posts the oldest approved video automatically on video days; a channel in `channels` but not here posts nothing on a video day (`video-manual`, heartbeat up). Instagram is posted by hand from the approved MP4 until PR-3b. OFF at the merge of PR-3a (18 Dec 2026); ON from 19 Dec 2026 (owner: the style of the first listing ad, BONA-W022, is right); OFF again since 19 Dec 2026 23:44: the owner rejected the ad style (\"I don't like the style anymore. So let's change it up.\"), so nothing in the old style posts. ON again since 20 Dec 2026 (owner 05:28, via the orchestrator, on the first cinematic-tour ad BONA-W012: \"OK, post it\"; his approvals are in approvals.json). To stop a channel's posts at once, switch post_facebook or post_tiktok OFF on the Bona dashboard (it stops property posts on that channel too): docs/video-publishing.md, \"Turn it off\". Videos only: set autoPublish to [] by a reviewed PR.",
   "kinds": [
     "district-guide",
     "buyer-answer",
@@ -35,6 +38,13 @@
     "voiceName": "Ali",
     "model": "eleven_multilingual_v2",
     "note": "Owner 2026-12-09: ElevenLabs only (voice Ali, eleven_multilingual_v2). The key comes from ELEVENLABS_API_KEY or a --key-file; it is never written anywhere."
+  },
+  "adTts": {
+    "engine": "elevenlabs",
+    "voiceId": "KfYUTAF49N2CPU3iKuMi",
+    "voiceName": "Abdulrahman",
+    "model": "eleven_multilingual_v2",
+    "note": "Listing ads only (approve-ad, approve-ad-v2, adEligibility; ad-approval.mjs adVoicePin). Owner 20 Dec 2026 04:36, after three other voices: \"Keep the voice we had from before. I don't like any of them.\" (the voice of the cinematic-tour samples), then 05:28 \"OK, post it\" on BONA-W012 in this voice. Every other video keeps tts (Ali)."
   },
   "disclosure": {
     "ar": "التعليق الصوتي مُولَّد آلياً.",

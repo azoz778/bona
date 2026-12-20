@@ -130,13 +130,12 @@ also a video day. On a video day no channel posts a property.
 | Instagram | nothing: `video-manual`, heartbeat up. Post it by hand (below) until PR-3b | `bona-daily@instagram` |
 | LinkedIn | unchanged (Mon and Wed are off; Sat is not a LinkedIn day) | |
 
-Which channels post automatically is the policy's `autoPublish`. **It is OFF (`[]`) since 19 Dec
-2026 23:44:** the owner rejected the listing-ad style ("I don't like the style anymore. So let's change
-it up."), so nothing in the old style posts; the approvals of BONA-005 and BONA-014 were taken out and
-the look `gallery-gold` is retired. It was ON (`["facebook","tiktok"]`) on 19 Dec 2026 (BONA-W022
-posted on Facebook and TikTok that evening), and OFF before that from the merge of PR-3a on 18 Dec
-2026. ON again = a reviewed PR that sets `["facebook","tiktok"]` once the owner has OK'd the new-style
-ads and their approvals are in `approvals.json`. To stop posts at once, see "Turn it off" below. A
+Which channels post automatically is the policy's `autoPublish`. **It is ON (`["facebook","tiktok"]`) again since
+20 Dec 2026:** the owner OK'd the first cinematic-tour ad, BONA-W012 ("OK, post it"; docs/video-ads.md). It was OFF
+from 19 Dec 2026 23:44, when the owner rejected the make-ad style ("I don't like the style anymore. So let's change
+it up."; the approvals of BONA-005 and BONA-014 were taken out and the look `gallery-gold` is retired), ON on 19 Dec
+2026 (BONA-W022 posted on Facebook and TikTok that evening), and OFF before that from the merge of PR-3a on 18 Dec
+2026. To stop posts at once, see "Turn it off" below. A
 channel in `channels` but not in `autoPublish` posts nothing on a video day and reports
 `video-manual`; a hand run with `--kind video` (even with `--any-time`) is refused on it. No `autoPublish` key means nothing is automatic. Only `facebook` and `tiktok` are
 accepted; anything else stops every run of every channel with "Invalid autoPublish".
@@ -225,6 +224,11 @@ cannot go out twice. So does a line whose `itemId` differs from that intent's (b
 posted; correct the line).
 
 ### Listing ads (kind `listing-ad`)
+
+A cinematic-tour ad (format `cinematic-tour`, the /bona-ad v2 skill) is approved with `approve-ad-v2.mjs` against its
+committed manifest (docs/video-ads.md, "Cinematic tour (v2)"); its record is a `listing-ad` record like the ones below,
+so everything in this section applies to it. Listing ads are held to the ad voice `policy.adTts` (Abdulrahman, owner
+20 Dec 2026); a make-ad cut voiced with `tts` (Ali) is refused (`voice_changed`).
 
 A listing ad (`make-ad.mjs`, `docs/video-ads.md`) sells one live listing, so its approval is bound
 to that listing, which "walkthroughs are deferred" refuses for every other kind. Each cut is approved

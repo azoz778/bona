@@ -18,12 +18,20 @@
       "scrim": [0.74, 0.62, 0.34],
       "voiceTempo": 1.1,
       "music": { "file": "~/bona-data/video/music/bona-ad-bed-1.mp3", "volume": 0.14, "source": "ElevenLabs Music v2.5 via Higgsfield, job 3b47be88, 18 Dec 2026" }
+    },
+    "cinematic-tour": {
+      "status": "accepted",
+      "since": "2026-12-20",
+      "acceptedBy": "owner 20 Dec 2026 05:28 (via the orchestrator; he had the ad in Pdf 2 and a Desktop preview) on BONA-W012 FINAL (4K, the kept voice, Jeddah-style wording): \"OK, post it\". Earlier, on the samples: 19 Dec 23:44 he picked \"Cinematic tour\" with a Saudi male voice-over and no presenter; 20 Dec 00:16 \"Looks good, but I want the videos to be higher quality.More 4K.and the text look really bad.\" (fixed: 4K, new text); 04:36 \"Keep the voice we had from before. I don't like any of them.\"",
+      "about": "Slow drone-style moves made with Seedance from the listing's own photos (no room is invented, R3), upscaled to 4K (2160x3840); a few big words per scene in white Alexandria, right-aligned, revealed line by line; a music bed ducked under one Saudi male voice-over in Jeddah wording; a blurred end card with the logo, the WhatsApp number and the legal lines.",
+      "renderer": "The /bona-ad v2 skill (template build.py + text_layer.py), not make-ad.mjs. Its cuts are approved with scripts/social/approve-ad-v2.mjs against the committed manifest marketing/video/ads/<listingId>.json.",
+      "voice": "policy.adTts (ElevenLabs Abdulrahman, eleven_multilingual_v2)"
     }
   },
   "safeArea": { "bands": [{ "y": [288, 840], "x": [120, 888] }, { "y": [840, 1248], "x": [120, 780] }], "why": "Inside the TikTok, Reels and Shorts zones of HyperFrames check (TikTok: the like/comment/share rail takes x > 780 below y 840). make-ad runs `hyperframes check` and refuses a project with text outside them." },
   "rules": [
     { "id": "R1", "status": "accepted", "from": "owner 2026-12-10", "text": "Every video is an ad for Bona: one real listing, a hook in the first 2 seconds, the price, and a WhatsApp call to action. No tips or how-to talk as the main format." },
-    { "id": "R2", "status": "accepted", "from": "owner 2026-12-08/09", "text": "The voice is ElevenLabs Ali (eleven_multilingual_v2). No other voice engine." },
+    { "id": "R2", "status": "accepted", "from": "owner 2026-12-08/09; ads: owner 2026-12-20", "text": "ElevenLabs eleven_multilingual_v2 only. Listing ads: the voice Abdulrahman (policy.adTts; owner 20 Dec 2026: \"Keep the voice we had from before\", then \"OK, post it\" on BONA-W012). Other videos: Ali (policy.tts). No other voice engine." },
     { "id": "R3", "status": "accepted", "from": "owner 2026-11-27", "text": "Real-looking pictures only: the listing's own photos or the developer's renders. Never AI-made rooms, never procedural 3D." },
     { "id": "R4", "status": "accepted", "from": "REGA bylaw + owner 2026-10-05", "text": "The end card names the advertiser (Abdulaziz Zaidan, FAL 1100313556) and never says Bona is licensed. A listing's ad-licence number shows when it has one (owner waiver of 2026-10-05 for listings without)." },
     { "id": "R5", "status": "accepted", "from": "PR 127 policy", "text": "The caption ends with the AI-voice line: «التعليق الصوتي مُولَّد آلياً.»" },
@@ -32,7 +40,7 @@
   "abTest": {
     "owner": "2026-12-16: \"Pick and preview and then do A/B testing with all the clients and see which ones usually perform best.\"",
     "plan": "When posting is on: alternate looks across listings (never two looks on one listing in the same week), keep each posted ad's look id in the ad's render.json, and compare views, watch time and WhatsApp clicks per look after 6 ads per look.",
-    "candidates": ["gallery-gold", "khalidiyah-bold (11 Dec sample: logo on every shot, big white captions, dark end card; not built in make-ad yet)"],
+    "candidates": ["gallery-gold", "khalidiyah-bold (11 Dec sample: logo on every shot, big white captions, dark end card; not built in make-ad yet)", "cinematic-tour (accepted 20 Dec 2026; the /bona-ad v2 skill)"],
     "results": []
   }
 }

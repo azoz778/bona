@@ -1,0 +1,108 @@
+{
+  "version": 2,
+  "format": "cinematic-tour",
+  "listingId": "BONA-W012",
+  "look": "cinematic-tour",
+  "note": "The manifest of the first cinematic-tour ad (the /bona-ad v2 skill; the build is outside this repository). approve-ad-v2.mjs checks each cut's MP4 against `cuts`; the publishers re-check this file's sha256 at every post, so any edit needs a new approval. Every spoken and shown fact is from the listing (highlights, nearby, warranties, price).",
+  "listing": {
+    "slug": "modern-villa-in-al-shati-jeddah",
+    "price": {
+      "amount": 5000000,
+      "currency": "SAR",
+      "from": false
+    }
+  },
+  "voice": {
+    "engine": "elevenlabs",
+    "voiceName": "Abdulrahman",
+    "voiceId": "KfYUTAF49N2CPU3iKuMi",
+    "model": "eleven_multilingual_v2"
+  },
+  "spoken": [
+    "خمسة مليون… وفيلا تلات دقايق بس من الكورنيش؟ تعال أوريك.",
+    "فيلا مودرن في حي الشاطئ بجدة، لسّا على الخارطة.",
+    "فيها أربع غرف نوم، وسبع حمّامات.",
+    "مسبح خاص، وتراس فوق السطح بحديقة.",
+    "وفيها مصعد داخلي، وضمان إنشائي عشر سنين.",
+    "وكلها دقيقتين عن منتزه النخيل وفندق الفور سيزونز.",
+    "السعر خمسة مليون ريال.",
+    "تبغى تشوفها؟ راسلنا على الواتس دحين."
+  ],
+  "onScreen": [
+    [
+      "حي الشاطئ · جدة",
+      "3 دقائق",
+      "من الكورنيش"
+    ],
+    [
+      "على الخارطة",
+      "فيلا عصرية"
+    ],
+    [
+      "4 غرف نوم"
+    ],
+    [
+      "7 حمامات"
+    ],
+    [
+      "مسبح خاص"
+    ],
+    [
+      "تراس على السطح",
+      "مع حديقة"
+    ],
+    [
+      "مصعد داخلي"
+    ],
+    [
+      "ضمان إنشائي",
+      "10 سنوات"
+    ],
+    [
+      "دقيقتان عن",
+      "منتزه النخيل",
+      "وفندق فور سيزونز"
+    ],
+    [
+      "السعر",
+      "5,000,000",
+      "ريال سعودي"
+    ],
+    [
+      "للتفاصيل والمعاينة",
+      "راسلنا واتساب",
+      "+966 57 626 7694"
+    ]
+  ],
+  "endCard": {
+    "cta": "راسلنا واتساب",
+    "whatsapp": "+966 57 626 7694",
+    "fine": [
+      "المُعلن: عبدالعزيز زيدان",
+      "رخصة فال 1100313556",
+      "مشروع على الخارطة · الصور تصاميم تصوّرية",
+      "التسليم والمواصفات حسب المطوّر · الأسعار قابلة للتغيير",
+      "الصوت وحركة الصور مولَّدة بالذكاء الاصطناعي"
+    ]
+  },
+  "cuts": {
+    "tiktok": {
+      "mp4Sha256": "c58aff1bbdd2116077362a962c570f986827b563458e8708ba9414ba6dcfdc89",
+      "mp4Bytes": 84637147,
+      "seconds": 29.04,
+      "size": "2160x3840",
+      "opensOn": "facade drone shot"
+    },
+    "reels": {
+      "mp4Sha256": "7a84a7e7bcf59a090727a0bbcce8baf075a5c92ec326bd840c8dd5fd3d45c765",
+      "mp4Bytes": 82660644,
+      "seconds": 29.04,
+      "size": "2160x3840",
+      "opensOn": "pool shot"
+    }
+  },
+  "owner": {
+    "post": "20 Dec 2026 05:28 (via the orchestrator; he had the ad in Pdf 2 and a Desktop preview): \"OK, post it\"",
+    "licence": "20 Dec 2026, told that the rules block a Saudi property ad without a REGA ad licence number: \"It's okay, just post the video.\" (ad-style rule R4: owner waiver of 2026-10-05 for listings without a number.)"
+  }
+}
