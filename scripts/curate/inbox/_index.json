@@ -1,5 +1,5 @@
 {
-  "nextSeq": 28,
+  "nextSeq": 29,
   "listings": {
     "kian-residence-apartments-al-nahda": "BONA-W001",
     "nuzul-khayala-residences-north-jeddah": "BONA-W002",
@@ -27,6 +27,7 @@
     "raz-invest-3-al-rawdah-jeddah": "BONA-W024",
     "perla-apartments-al-yaqoot-north-jeddah": "BONA-W025",
     "sea-facing-apartment-trump-tower-jeddah": "BONA-W026",
-    "one-bedroom-apartment-trump-tower-jeddah": "BONA-W027"
+    "one-bedroom-apartment-trump-tower-jeddah": "BONA-W027",
+    "the-river-al-salamah": "BONA-W028"
   }
 }

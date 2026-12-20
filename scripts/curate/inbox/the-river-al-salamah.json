@@ -1,0 +1,750 @@
+{
+  "id": "BONA-W028",
+  "slug": "the-river-al-salamah",
+  "sourceRef": "WA-20261220-AC8940",
+  "status": "available",
+  "category": "off-plan",
+  "type": "apartment",
+  "kind": "apartment",
+  "featured": false,
+  "title": {
+    "en": "The River, Al Salamah",
+    "ar": "ذا ريفر، حي السلامة"
+  },
+  "location": {
+    "district": {
+      "en": "Al Salamah",
+      "ar": "السلامة"
+    },
+    "city": {
+      "en": "Jeddah",
+      "ar": "جدة"
+    },
+    "country": {
+      "en": "Saudi Arabia",
+      "ar": "المملكة العربية السعودية"
+    },
+    "countryCode": "SA"
+  },
+  "price": {
+    "amount": 650000,
+    "currency": "SAR",
+    "from": true,
+    "period": null,
+    "onRequest": false
+  },
+  "specs": {
+    "beds": null,
+    "baths": null,
+    "areaSqm": null,
+    "plotSqm": null,
+    "yearBuilt": null,
+    "floors": null
+  },
+  "images": [
+    {
+      "src": "/listings/the-river-al-salamah/01.jpg",
+      "thumb": "/listings/the-river-al-salamah/01-thumb.webp",
+      "alt": {
+        "en": "Exterior — The River, Al Salamah",
+        "ar": "الواجهة الخارجية — ذا ريفر، حي السلامة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.5
+      }
+    },
+    {
+      "src": "/listings/the-river-al-salamah/02.jpg",
+      "thumb": "/listings/the-river-al-salamah/02-thumb.webp",
+      "alt": {
+        "en": "Courtyard — The River, Al Salamah",
+        "ar": "الفناء الداخلي — ذا ريفر، حي السلامة"
+      },
+      "focus": {
+        "x": 0.52,
+        "y": 0.5
+      }
+    },
+    {
+      "src": "/listings/the-river-al-salamah/03.jpg",
+      "thumb": "/listings/the-river-al-salamah/03-thumb.webp",
+      "alt": {
+        "en": "Lobby — The River, Al Salamah",
+        "ar": "البهو — ذا ريفر، حي السلامة"
+      },
+      "focus": {
+        "x": 0.55,
+        "y": 0.45
+      }
+    },
+    {
+      "src": "/listings/the-river-al-salamah/04.jpg",
+      "thumb": "/listings/the-river-al-salamah/04-thumb.webp",
+      "alt": {
+        "en": "Entrance — The River, Al Salamah",
+        "ar": "المدخل — ذا ريفر، حي السلامة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.45
+      }
+    },
+    {
+      "src": "/listings/the-river-al-salamah/05.jpg",
+      "thumb": "/listings/the-river-al-salamah/05-thumb.webp",
+      "alt": {
+        "en": "Bedroom — The River, Al Salamah",
+        "ar": "غرفة النوم — ذا ريفر، حي السلامة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.4
+      }
+    },
+    {
+      "src": "/listings/the-river-al-salamah/06.jpg",
+      "thumb": "/listings/the-river-al-salamah/06-thumb.webp",
+      "alt": {
+        "en": "Gym — The River, Al Salamah",
+        "ar": "النادي الرياضي — ذا ريفر، حي السلامة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.6
+      }
+    },
+    {
+      "src": "/listings/the-river-al-salamah/07.jpg",
+      "thumb": "/listings/the-river-al-salamah/07-thumb.webp",
+      "alt": {
+        "en": "Lounge — The River, Al Salamah",
+        "ar": "الصالة — ذا ريفر، حي السلامة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.5
+      }
+    },
+    {
+      "src": "/listings/the-river-al-salamah/08.jpg",
+      "thumb": "/listings/the-river-al-salamah/08-thumb.webp",
+      "alt": {
+        "en": "Gym — The River, Al Salamah",
+        "ar": "النادي الرياضي — ذا ريفر، حي السلامة"
+      },
+      "focus": {
+        "x": 0.45,
+        "y": 0.6
+      }
+    }
+  ],
+  "videos": [],
+  "description": {
+    "en": "The River is a development of hotel-style studios in Al Salamah, Jeddah. Two residential blocks, A and B, face each other across a long landscaped courtyard, and the renderings show a water channel running its full length. The location is close to main roads, the airport and everyday services.\n\nThe unit mix spans mezzanine units on the first floor, second-floor units with private terraces, studios on the typical floors of both blocks, two-level lofts and annex units on the seventh floor. Printed areas run from 70 to 171 square metres. Each unit is listed with its outlook: the landscaped courtyard, the front of the building or the street.\n\nInteriors are finished to a hotel standard, with high ceilings, wide windows, smart entry and smart-home controls. Shared facilities include separate men's and ladies' wellness clubs, each with a gym and an indoor pool, as well as a lounge and a kids' zone. Housekeeping, high-speed Wi-Fi, security cameras and a resident app are part of the service.\n\nThe developer warrants the structure for ten years, excluding natural disasters, and the electrical sockets for ten years under the supplier's warranty. Sanitary fittings carry a five-year warranty and plumbing a 24-month warranty.",
+    "ar": "ذا ريفر مشروع استوديوهات فندقية في حي السلامة بجدة. يضم مبنيين سكنيين، A وB، يتقابلان حول ساحة داخلية طويلة منسّقة بالمساحات الخضراء، وتُظهر التصاميم قناة مائية تمتد على طولها. ويقع المشروع بالقرب من الطرق الرئيسية والمطار والخدمات.\n\nتتنوع الوحدات بين وحدات الميزانين في الدور الأول، ووحدات الدور الثاني ذات التراس الخاص، والاستوديوهات في الأدوار المتكررة من المبنيين، ووحدات اللوفت الممتدة على طابقين، والملاحق في الدور السابع. وتتراوح المساحات المعلنة بين 70 و171 متراً مربعاً. وتُعرض كل وحدة مع إطلالتها، سواء على الساحة الداخلية أو على واجهة المبنى أو على الشارع.\n\nجاءت التشطيبات بمستوى فندقي، مع أسقف عالية ونوافذ واسعة ودخول ذكي وأنظمة منزل ذكي. وتشمل المرافق المشتركة نادياً صحياً للرجال وآخر للسيدات، في كلٍّ منهما صالة رياضية ومسبح داخلي، إلى جانب لاونج ومنطقة للأطفال. كما تتوفر خدمة التدبير المنزلي وإنترنت لاسلكي عالي السرعة وكاميرات مراقبة وتطبيق خاص بالسكان.\n\nيضمن المطوّر الهيكل الإنشائي لمدة عشر سنوات، ولا يشمل الضمان الكوارث الطبيعية، كما يضمن الأفياش لعشر سنوات وفق ضمان الوكيل. وتحمل الأدوات الصحية ضماناً لخمس سنوات، والسباكة ضماناً لمدة 24 شهراً."
+  },
+  "highlights": {
+    "en": [
+      "Hotel-style studios",
+      "High ceilings and wide windows",
+      "Smart entry and smart home",
+      "Men's and ladies' wellness clubs",
+      "Two-level loft units",
+      "Second-floor units with terraces"
+    ],
+    "ar": [
+      "استوديوهات بطابع فندقي",
+      "أسقف عالية ونوافذ واسعة",
+      "دخول ذكي ونظام منزل ذكي",
+      "ناديان صحيان للرجال والسيدات",
+      "وحدات لوفت من طابقين",
+      "وحدات بتراس في الدور الثاني"
+    ]
+  },
+  "models": [
+    {
+      "name": {
+        "en": "A-M01",
+        "ar": "نموذج A-M01"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 90,
+      "rooms": null,
+      "availability": {
+        "en": "Unit A-M01, first floor (mezzanine)",
+        "ar": "الوحدة A-M01، الدور الأول (الميزانين)"
+      },
+      "price": 780000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-M02",
+        "ar": "نموذج A-M02"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 86,
+      "rooms": null,
+      "availability": {
+        "en": "Unit A-M02, first floor (mezzanine)",
+        "ar": "الوحدة A-M02، الدور الأول (الميزانين)"
+      },
+      "price": 750000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-M06",
+        "ar": "نموذج A-M06"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 117,
+      "rooms": null,
+      "availability": {
+        "en": "Unit A-M06, first floor (mezzanine)",
+        "ar": "الوحدة A-M06، الدور الأول (الميزانين)"
+      },
+      "price": 850000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-201 / A-208",
+        "ar": "نموذج A-201 / A-208"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 110,
+      "rooms": {
+        "en": [
+          "Terrace"
+        ],
+        "ar": [
+          "تراس"
+        ]
+      },
+      "availability": {
+        "en": "Units A-01 and A-08, second floor",
+        "ar": "الوحدتان A-01 وA-08، الدور الثاني"
+      },
+      "price": 830000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-202",
+        "ar": "نموذج A-202"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 100,
+      "rooms": {
+        "en": [
+          "Terrace"
+        ],
+        "ar": [
+          "تراس"
+        ]
+      },
+      "availability": {
+        "en": "Unit A-02, second floor",
+        "ar": "الوحدة A-02، الدور الثاني"
+      },
+      "price": 800000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-203",
+        "ar": "نموذج A-203"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 145,
+      "rooms": {
+        "en": [
+          "Terrace"
+        ],
+        "ar": [
+          "تراس"
+        ]
+      },
+      "availability": {
+        "en": "Units A-03 and A-06, second floor",
+        "ar": "الوحدتان A-03 وA-06، الدور الثاني"
+      },
+      "price": 820000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-204",
+        "ar": "نموذج A-204"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 171,
+      "rooms": {
+        "en": [
+          "Terrace"
+        ],
+        "ar": [
+          "تراس"
+        ]
+      },
+      "availability": {
+        "en": "Units A-04 and A-05, second floor",
+        "ar": "الوحدتان A-04 وA-05، الدور الثاني"
+      },
+      "price": 850000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-207",
+        "ar": "نموذج A-207"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 105,
+      "rooms": {
+        "en": [
+          "Terrace"
+        ],
+        "ar": [
+          "تراس"
+        ]
+      },
+      "availability": {
+        "en": "Unit A-07, second floor",
+        "ar": "الوحدة A-07، الدور الثاني"
+      },
+      "price": 820000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-01",
+        "ar": "نموذج A-01"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 86,
+      "rooms": null,
+      "availability": {
+        "en": "Unit A-01, floors 3 to 6",
+        "ar": "الوحدة A-01، من الدور الثالث إلى السادس"
+      },
+      "price": 810000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-02",
+        "ar": "نموذج A-02"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 76,
+      "rooms": null,
+      "availability": {
+        "en": "Unit A-02, floors 3 to 6",
+        "ar": "الوحدة A-02، من الدور الثالث إلى السادس"
+      },
+      "price": 780000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-03",
+        "ar": "نموذج A-03"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 73,
+      "rooms": null,
+      "availability": {
+        "en": "Units A-03 and A-06, floors 3 to 6",
+        "ar": "الوحدتان A-03 وA-06، من الدور الثالث إلى السادس"
+      },
+      "price": 760000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-04",
+        "ar": "نموذج A-04"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 77,
+      "rooms": null,
+      "availability": {
+        "en": "Units A-04 and A-05, floors 3 to 6",
+        "ar": "الوحدتان A-04 وA-05، من الدور الثالث إلى السادس"
+      },
+      "price": 780000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-07",
+        "ar": "نموذج A-07"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 81,
+      "rooms": null,
+      "availability": {
+        "en": "Unit A-07, floors 3 to 6",
+        "ar": "الوحدة A-07، من الدور الثالث إلى السادس"
+      },
+      "price": 800000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-08",
+        "ar": "نموذج A-08"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 85,
+      "rooms": null,
+      "availability": {
+        "en": "Unit A-08, floors 3 to 6",
+        "ar": "الوحدة A-08، من الدور الثالث إلى السادس"
+      },
+      "price": 830000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-09",
+        "ar": "نموذج A-09"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 73,
+      "rooms": null,
+      "availability": {
+        "en": "Units A-09 and A-10, floors 3 to 6",
+        "ar": "الوحدتان A-09 وA-10، من الدور الثالث إلى السادس"
+      },
+      "price": null,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "B-01",
+        "ar": "نموذج B-01"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 72,
+      "rooms": null,
+      "availability": {
+        "en": "Units B-01 and B-12, floors 2 to 7",
+        "ar": "الوحدتان B-01 وB-12، من الدور الثاني إلى السابع"
+      },
+      "price": 730000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "B-02",
+        "ar": "نموذج B-02"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 75,
+      "rooms": null,
+      "availability": {
+        "en": "Units B-02, B-05, B-08 and B-11, floors 2 to 7",
+        "ar": "الوحدات B-02 وB-05 وB-08 وB-11، من الدور الثاني إلى السابع"
+      },
+      "price": 700000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "B-03",
+        "ar": "نموذج B-03"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 74,
+      "rooms": null,
+      "availability": {
+        "en": "Units B-03 and B-04, floors 2 to 7",
+        "ar": "الوحدتان B-03 وB-04، من الدور الثاني إلى السابع"
+      },
+      "price": 680000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "B-09",
+        "ar": "نموذج B-09"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 85,
+      "rooms": null,
+      "availability": {
+        "en": "Units B-09 and B-10, floors 2 to 7",
+        "ar": "الوحدتان B-09 وB-10، من الدور الثاني إلى السابع"
+      },
+      "price": 750000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "B-L01 loft",
+        "ar": "نموذج B-L01 (لوفت)"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 83,
+      "rooms": null,
+      "availability": {
+        "en": "Lofts B-L01 to B-L04, on floors 2+3, 4+5 and 6+7",
+        "ar": "وحدات اللوفت من B-L01 إلى B-L04، على الأدوار 2+3 و4+5 و6+7"
+      },
+      "price": 650000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-L01 loft",
+        "ar": "نموذج A-L01 (لوفت)"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 93,
+      "rooms": {
+        "en": [
+          "Living room"
+        ],
+        "ar": [
+          "صالة معيشة"
+        ]
+      },
+      "availability": {
+        "en": "Lofts A-L01, A-L03, A-L04 and A-L06, on floors 2+3, 4+5 and 6+7",
+        "ar": "وحدات اللوفت A-L01 وA-L03 وA-L04 وA-L06، على الأدوار 2+3 و4+5 و6+7"
+      },
+      "price": 710000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A-L02 loft",
+        "ar": "نموذج A-L02 (لوفت)"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 85,
+      "rooms": {
+        "en": [
+          "Living room"
+        ],
+        "ar": [
+          "صالة معيشة"
+        ]
+      },
+      "availability": {
+        "en": "Lofts A-L02 and A-L05, on floors 2+3, 4+5 and 6+7",
+        "ar": "وحدتا اللوفت A-L02 وA-L05، على الأدوار 2+3 و4+5 و6+7"
+      },
+      "price": 700000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "R-B06 annex",
+        "ar": "نموذج R-B06 (ملحق)"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 84,
+      "rooms": null,
+      "availability": {
+        "en": "Annex unit R-B06, seventh floor",
+        "ar": "الملحق R-B06، الدور السابع"
+      },
+      "price": 770000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "R-B03 annex",
+        "ar": "نموذج R-B03 (ملحق)"
+      },
+      "bedrooms": null,
+      "bathrooms": null,
+      "areaSqm": 115,
+      "rooms": null,
+      "availability": {
+        "en": "Annex units R-B03 and R-B04, seventh floor",
+        "ar": "الملحقان R-B03 وR-B04، الدور السابع"
+      },
+      "price": 900000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    }
+  ],
+  "amenities": {
+    "en": [
+      "Men's wellness club",
+      "Ladies' wellness club",
+      "Residents' lounge",
+      "Kids' zone",
+      "Housekeeping service",
+      "High-speed Wi-Fi",
+      "Security cameras",
+      "Resident app",
+      "Hotel-style entrance",
+      "Smart entry",
+      "Smart-home system"
+    ],
+    "ar": [
+      "نادٍ صحي للرجال",
+      "نادٍ صحي للسيدات",
+      "لاونج للسكان",
+      "منطقة أطفال",
+      "خدمة التدبير المنزلي",
+      "خدمة واي فاي عالية السرعة",
+      "كاميرات أمنية",
+      "تطبيق خاص بالسكان",
+      "مدخل بطابع فندقي",
+      "دخول ذكي",
+      "نظام المنزل الذكي"
+    ]
+  },
+  "nearby": {
+    "en": [
+      "Close to main roads",
+      "Close to the airport",
+      "Close to services"
+    ],
+    "ar": [
+      "بالقرب من الطرق الرئيسية",
+      "بالقرب من المطار",
+      "بالقرب من الخدمات"
+    ]
+  },
+  "warranties": {
+    "en": [
+      "Structure: 10 years, excluding natural disasters",
+      "Electrical sockets: 10 years, per supplier warranty",
+      "Sanitary fittings: 5 years",
+      "Plumbing: 24 months"
+    ],
+    "ar": [
+      "الهيكل الإنشائي: 10 سنوات، ولا يشمل الكوارث الطبيعية",
+      "الأفياش: 10 سنوات حسب ضمان الوكيل",
+      "الأدوات الصحية: 5 سنوات",
+      "السباكة: 24 شهراً"
+    ]
+  },
+  "virtualTourUrl": null,
+  "brochureUrl": "https://bona-real-estate.com/listings/the-river-al-salamah/brochure.pdf",
+  "project": {
+    "name": {
+      "en": "The River",
+      "ar": "ذا ريفر"
+    },
+    "developer": {
+      "en": "Sodasyat Real Estate",
+      "ar": "سداسيات العقارية"
+    }
+  },
+  "unit": null,
+  "map": null,
+  "mapPrecision": null,
+  "listedAt": "2026-12-20",
+  "hidden": false,
+  "_intake": {
+    "source": "whatsapp",
+    "pdfSha256": "3473fbe297e813d6324dd916770ed282cf5f4a483fc59a7b852d7d892280bf0f",
+    "model": "opus",
+    "confidence": 0.6,
+    "warnings": [
+      "photos-cropped",
+      "model-flagged",
+      "model-price-not-printed"
+    ],
+    "images": [
+      {
+        "n": 1,
+        "candidate": 3,
+        "room": "exterior"
+      },
+      {
+        "n": 2,
+        "candidate": 5,
+        "room": "courtyard"
+      },
+      {
+        "n": 3,
+        "candidate": 6,
+        "room": "lobby"
+      },
+      {
+        "n": 4,
+        "candidate": 10,
+        "room": "entrance"
+      },
+      {
+        "n": 5,
+        "candidate": 11,
+        "room": "bedroom"
+      },
+      {
+        "n": 6,
+        "candidate": 8,
+        "room": "gym"
+      },
+      {
+        "n": 7,
+        "candidate": 9,
+        "room": "lounge"
+      },
+      {
+        "n": 8,
+        "candidate": 7,
+        "room": "gym"
+      }
+    ],
+    "createdAt": "2026-12-20T10:45:08.830Z",
+    "site": "https://bona-real-estate.com"
+  }
+}
