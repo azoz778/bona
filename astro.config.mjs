@@ -64,7 +64,9 @@ let lastmodCache = /** @type {Map<string, string> | null} */ (null);
 function lastmodByPath() {
   if (lastmodCache) return lastmodCache;
   if (!projectRoot) throw new Error('sitemap lastmod: no project root');
-  const read = (/** @type {string} */ f) => JSON.parse(readFileSync(new URL(`./src/data/${f}`, projectRoot), 'utf8'));
+  // A const keeps the checked, non-null type inside the arrow function (astro check: ts 2345 on the `let` above).
+  const root = projectRoot;
+  const read = (/** @type {string} */ f) => JSON.parse(readFileSync(new URL(`./src/data/${f}`, root), 'utf8'));
   lastmodCache = sitemapLastmod({ listings: read('listings.json'), unitsData: read('units.json'), privacy: read('privacy.json') });
   return lastmodCache;
 }

@@ -126,3 +126,13 @@ test('unitsSummaryData: the data-units-summary attribute is the summary the tabl
   assert.doesNotMatch(json, /\bB\d{2}-\d+\b/);
   assert.equal(unitsSummaryData(null, 'BONA-W999'), null, 'no live sheet: no attribute');
 });
+
+// The .d.mts beside the module is what `astro check` types the site with (ProjectDetails.astro imports
+// unitsSummaryData). CI does not run astro check, so this keeps the two in step: every export of the module is
+// declared, and the declaration names nothing the module does not export.
+test('units-summary.d.mts declares every export of units-summary.mjs, and nothing else', async () => {
+  const mod = await import('../src/lib/units-summary.mjs');
+  const dts = readFileSync(new URL('../src/lib/units-summary.d.mts', import.meta.url), 'utf8');
+  const declared = new Set([...dts.matchAll(/^export (?:function|const) (\w+)/gm)].map((m) => m[1]));
+  assert.deepEqual([...declared].sort(), Object.keys(mod).sort());
+});
