@@ -987,10 +987,9 @@ test('fix round (Codex 153 r1 C2, C3; Claude r1 C1, C5): standard and Najdi numb
   assert.equal(maskNumberWords('zero – five — five… one'), '[number]');
   assert.equal(maskNumberWords('O five five'), '[number]');
   const long = 'zero five five, one two three. And a three bedroom villa. '.repeat(3000);
-  const t0 = Date.now();
-  const masked = maskNumberWords(long);
-  assert.ok(Date.now() - t0 < 1000, 'linear: a 177,000-character line in well under a second');
-  assert.equal(masked, '[number]. And a three bedroom villa. '.repeat(3000));
+  // No wall-clock check (Codex 153 r2 C2): the old quadratic join also finished this in about 0.2 s, so a time limit
+  // could not catch a revert. The output check stays.
+  assert.equal(maskNumberWords(long), '[number]. And a three bedroom villa. '.repeat(3000));
 
   // The WebSocket upgrade stalls: no open, no error, no close (undici waits 300 s).
   const h = harness();
@@ -1008,6 +1007,41 @@ test('fix round (Codex 153 r1 C2, C3; Claude r1 C1, C5): standard and Najdi numb
   ok.sockets[0].emit('open');
   ok.fire(SIDEBAND_OPEN_MS);
   assert.equal(ok.calls.live(), 1);
+});
+
+test('PR 153 review LOWs (Codex r2 C1, Claude r2 C2): a sideband that opens after the call ended does nothing; "o\'clock" is not a number piece', async () => {
+  // The sideband misses the deadline, the call ends, then the upgrade finishes late.
+  const h = harness();
+  await startOne(h);
+  h.fire(SIDEBAND_OPEN_MS);
+  await flush();
+  assert.equal(h.calls.live(), 0);
+  const sent = h.sockets[0].sent.length;
+  h.sockets[0].emit('open');
+  assert.equal(h.sockets[0].sent.length, sent, 'no greeting after the end');
+  assert.ok(!h.timers.some((x) => x.ms === GREETING_MAX_MS), `no greeting timer after the end (have ${h.timers.map((x) => x.ms).join(', ')})`);
+
+  // A time of day keeps its words; a phone number next to it is still masked.
+  assert.equal(maskNumberWords("ten, eleven o'clock"), "ten, eleven o'clock");
+  assert.equal(maskNumberWords('ten, eleven o\u2019clock'), 'ten, eleven o\u2019clock');
+  assert.equal(maskNumberWords("at five o'clock, my number is zero five five one"), "at five o'clock, my number is [number]");
+  assert.equal(maskNumberWords("ten eleven twelve o'clock"), "[number] o'clock");
+  assert.equal(maskNumberWords('O five five'), '[number]');
+  assert.equal(maskNumberWords('oh five five'), '[number]');
+  // Only the whole word "o'clock" (round 1: Codex C1, Claude C1): an "O" before a closing quote or a bare apostrophe
+  // is still a zero piece, as on origin/main.
+  assert.equal(maskNumberWords('The last three are \u2018five five O\u2019.'), 'The last three are \u2018[number]\u2019.');
+  assert.equal(maskNumberWords("'five five O'"), "'[number]'");
+  assert.equal(maskNumberWords("five five o' one two three four five six seven"), "[number]' [number]");
+  assert.equal(maskNumberWords("five O'clocks"), "five O'clocks", 'not a number of three pieces either way');
+  // The whole-word check itself (PR 193 Codex r1 C2, C1): with three pieces a letter after "clock" makes the "O" a zero
+  // again, also when that letter is outside the BMP (two UTF-16 units: the look-ahead must hold both).
+  assert.equal(maskNumberWords("five five O'clocks"), "[number]'clocks");
+  assert.equal(maskNumberWords("five five O'clock5"), "[number]'clock5");
+  assert.equal(maskNumberWords("five five O'clock\u{1EE00}"), "[number]'clock\u{1EE00}", 'a letter outside the BMP after "clock"');
+  assert.equal(maskNumberWords("five five O'clock\u{1D7D9}"), "[number]'clock\u{1D7D9}", 'a digit outside the BMP after "clock"');
+  assert.equal(maskNumberWords("ten, eleven o'clock \u{1EE00}"), "ten, eleven o'clock \u{1EE00}", 'a space ends the word');
+  assert.equal(maskNumberWords("five five O'Clock"), "five five O'Clock");
 });
 
 test('the Calls page row (2026-12-13): each ended call is handed to onRecord once, with the lead it saved; a throw there still hangs up', async () => {

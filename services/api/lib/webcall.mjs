@@ -100,7 +100,7 @@ const AR_NUMBER_WORDS = new Set([
   'اربعين', 'خمسين', 'ستين', 'سبعين', 'ثمانين', 'تمانين', 'تسعين', 'دبل',
   // Standard -ون tens, and Najdi / Gulf forms (Codex 153 r1 C2, Claude r1 C1).
   'ثلاثون', 'تلاتون', 'اربعون', 'خمسون', 'ستون', 'سبعون', 'ثمانون', 'تمانون', 'تسعون', 'ثنتين', 'اثنتين', 'ثنتان',
-  'اثنتان', 'احدعش', 'اثنعش', 'ثلطعش', 'ثلاثطعش', 'اربعطعش', 'خمسطعش', 'ستطعش', 'سطعش', 'سبعطعش', 'ثمنطعش', 'تسعطعش',
+  'اثنتان', 'اثنعش', 'ثلطعش', 'ثلاثطعش', 'اربعطعش', 'خمسطعش', 'ستطعش', 'سطعش', 'سبعطعش', 'ثمنطعش', 'تسعطعش',
 ]);
 /** Arabic spelling folded: no tashkeel or tatweel; أ إ آ -> ا, ة -> ه, ى -> ي. */
 const arNorm = (w) => w.replace(/[\u064B-\u0652\u0670\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
@@ -109,10 +109,16 @@ const ALL_DIGITS = new RegExp(`^${DIGIT}+$`);
  * How many pieces of a number one word is: its digits, 1 for a number word (Arabic: also with و, "and"), 3 for a
  * [number] maskDigitRuns left (so "055 123 four five" goes whole), else 0.
  */
-function numberPieces(word, before, after) {
+/** What follows the "o" of "o'clock" (straight or curly apostrophe), and no more letters or digits. */
+const O_CLOCK = /^['\u2019]clock(?![\p{L}\p{M}\p{N}])/iu;
+function numberPieces(word, before, after, rest = '') {
   if (word === 'number' && before === '[' && after === ']') return 3;
   if (ALL_DIGITS.test(word)) return word.length;
-  if (EN_NUMBER_WORDS.has(word.toLowerCase())) return 1;
+  const en = word.toLowerCase();
+  // The "o" of a whole "o'clock" is no zero (Claude 153 r2 C2): "ten, eleven o'clock" keeps its words. Only that word:
+  // an "O" before a closing quote ("five five O’") still counts (Codex r1 C1).
+  if (en === 'o' && O_CLOCK.test(rest)) return 0;
+  if (EN_NUMBER_WORDS.has(en)) return 1;
   const ar = arNorm(word);
   return AR_NUMBER_WORDS.has(ar) || (ar.length > 2 && ar.startsWith('و') && AR_NUMBER_WORDS.has(ar.slice(1))) ? 1 : 0;
 }
@@ -129,7 +135,10 @@ export function maskNumberWords(text) {
   const spans = [];
   let run = null;
   for (const m of src.matchAll(WORD)) {
-    const pieces = numberPieces(m[0], src[m.index - 1], src[m.index + m[0].length]);
+    const wordEnd = m.index + m[0].length;
+    // 8 UTF-16 units: the apostrophe, "clock", and the whole next character (one outside the BMP is two units; with
+    // half of it the whole-word check of O_CLOCK saw no letter after "clock").
+    const pieces = numberPieces(m[0], src[m.index - 1], src[wordEnd], src.slice(wordEnd, wordEnd + 8));
     // A [number] counts with its brackets.
     const marker = pieces === 3 && m[0] === 'number';
     const start = marker ? m.index - 1 : m.index;
@@ -445,6 +454,8 @@ export function createWebCalls({
     call.ws = ws;
     call.timers.push(timer(() => { if (!call.opened) sidebandDown(call); }, SIDEBAND_OPEN_MS));
     ws.onopen = () => {
+      // An upgrade that finishes after the call ended (deadline, hang-up) starts nothing (Codex 153 r2 C1).
+      if (call.ended) return;
       call.opened = true;
       requestResponse(call, { instructions: GREETING[call.locale] ?? GREETING.en });
       call.timers.push(timer(() => listen(call, 'greeting_timeout'), GREETING_MAX_MS));
