@@ -371,7 +371,7 @@ test('insertOutbox writes a pending row once; a second insert of the same send_i
   assert.deepEqual(first.row, {
     send_id: 'SND-1', lead_id: 'L-1', jid: JID, text: 'on my way', user_id: 'USR-1', sender_kind: 'staff',
     status: 'pending', key_id: null, created: NOW, updated: NOW, error: null, covers_ts: null,
-    media_kind: null, guarded: 0, // v8 (db.mjs): a text send, never through the reply guard
+    media_kind: null, guarded: 0, attach_id: null, staff_media: null, // v8 (db.mjs): a text send, never through the reply guard
     origin: null, // v9 (db.mjs): no Bona Reach send
   });
   tick(1000);
@@ -1973,4 +1973,39 @@ test('Bona Reach (PR 134 r1): reachOpenerFor also finds an opener marked failed 
     inbox.updateOutbox('SND-RF1', { status: 'failed', error });
     assert.equal(inbox.reachOpenerFor({ leadId: 'L-R', text: 'Hello from Bona' }), null, String(error));
   }
+});
+
+/* ---------------- files in a chat (schema v16, fix round 1) ---------------- */
+
+test('a team member\'s file with a caption is never settled by a plain text of the same words; a real text still is', () => {
+  const { s, inbox, at } = harness();
+  at(NOW);
+  const caption = 'the plan, as promised';
+  inbox.insertOutbox(out({ send_id: 'SND-file', text: caption, status: 'uncertain', staff_media: 'document', attach_id: 'cf-aaaaaaaaaaaaaaaaaaaaaaaa' }));
+  assert.equal(inbox.getOutbox('SND-file').staff_media, 'document');
+  assert.equal(inbox.getOutbox('SND-file').media_kind, null);
+  assert.equal(inbox.resolveUncertain({ leadId: 'L-1', text: caption, ts: NOW + 1000 }), null, 'a text echo does not settle a file');
+  inbox.insertOutbox(out({ send_id: 'SND-text', text: caption, status: 'uncertain' }));
+  assert.equal(inbox.resolveUncertain({ leadId: 'L-1', text: caption, ts: NOW + 1000 }).send_id, 'SND-text');
+  inbox.insertOutbox(out({ send_id: 'SND-bad', sender_kind: 'dana', text: 'x', staff_media: 'image' }));
+  assert.equal(inbox.getOutbox('SND-bad').staff_media, null, 'only a staff row carries the mark');
+  s.close();
+});
+
+test('retention removes the file and property rows of a chat with no message, with its outbox rows, and leaves other chats', () => {
+  const { s, inbox } = harness();
+  const addFiles = (id) => {
+    s.db.prepare("INSERT INTO chat_files (file_id, lead_id, kind, mime, name, size, rel_path, sha256, created) VALUES (?,?,'document','application/pdf','a.pdf',1,?, 'x', ?)").run(`cf-${id.padEnd(24, '0')}`, id, `2026-12/${id}`, NOW);
+    s.db.prepare("INSERT INTO chat_property_files (lead_id, listing_id, mode, origin, status, created) VALUES (?,'BONA-W001','link','human','accepted',?)").run(id, NOW);
+  };
+  chat(s, 'L-1'); chat(s, 'L-2', { wa_jid: '966500000002@s.whatsapp.net' }); chat(s, 'L-3', { wa_jid: '966500000003@s.whatsapp.net' });
+  // L-1: only a send, no message (failed). L-2: a message, young. L-3: files but no send and no message.
+  inbox.insertOutbox(out({ send_id: 'SND-1', status: 'failed' }));
+  inbox.upsertMessage(msg({ key_id: 'K-2', lead_id: 'L-2', jid: '966500000002@s.whatsapp.net', ts: NOW + 3 * DAY }));
+  for (const id of ['L-1', 'L-2', 'L-3']) addFiles(id);
+  inbox.retentionPurge(NOW + 2 * DAY - 1000);
+  const left = (t) => s.db.prepare(`SELECT lead_id FROM ${t} ORDER BY lead_id`).all().map((r) => r.lead_id);
+  assert.deepEqual(left('chat_files'), ['L-2']);
+  assert.deepEqual(left('chat_property_files'), ['L-2']);
+  s.close();
 });

@@ -69,6 +69,8 @@ import { createAlerts } from './lib/alerts.mjs';
 import { createDana } from './lib/dana-wa.mjs';
 import { createFundsWatch, fundsOutSince } from './lib/dana-funds.mjs';
 import { createDashboardRoutes } from './lib/dashboard/routes.mjs';
+import { createChatFiles } from './lib/chat-files.mjs';
+import { createLedger } from './lib/property-ledger.mjs';
 // The module seams of the WhatsApp + email automation (PR-F2b; DESIGN §2, §7.1, §8.4). Each is a
 // stub that keeps today's behaviour until its own PR replaces it (PLAN §1.13).
 import { createOwnerTest } from './lib/owner-test.mjs';
@@ -427,7 +429,7 @@ export function createApp(options = {}) {
   // sending now (wa-send `firstContact`). Before it exists, and for any other answer, the opener is refused.
   let reach = null;
   const sender = options.sender ?? createSender({
-    env: cfg.env ?? {}, team, inbox: inboxStore, db, fetchImpl, now: clock, log, firstContact: (row, post) => reach?.vouch?.(row, post) === true,
+    env: cfg.env ?? {}, team, inbox: inboxStore, db, siteUrl: cfg.siteUrl, fetchImpl, now: clock, log, firstContact: (row, post) => reach?.vouch?.(row, post) === true,
   });
   // A send that was in flight when the last process died is not known to have failed:
   // it becomes "uncertain" — shown as such, never retried — rather than pending for ever.
@@ -584,6 +586,11 @@ export function createApp(options = {}) {
   // Each subscribes by its `onPurge(leadId)` (PR-B1: the lead's booked rows to cancel_pending;
   // PR-B2: the lead's owner_notes rows). A module without one has nothing to forget.
   purgeSubscribers.push((leadId) => viewing.onPurge?.(leadId), (leadId) => notes.onPurge?.(leadId));
+  // Files the team sent into a chat and the property ledger (schema v16, design-bona.md §2.2): the rows go with the chat; the
+  // bytes go with the next upkeep (`chatFiles.sweepOrphans`), because a purge subscriber writes rows only.
+  const chatFiles = options.chatFiles ?? createChatFiles({ db, dataDir: cfg.dataDir ?? null, now: clock, log });
+  const propertyLedger = options.propertyLedger ?? createLedger({ db, now: clock });
+  purgeSubscribers.push((leadId) => chatFiles.purgeRows(leadId));
   // Bona Reach (2026-12-11, PR 1: the daily list of old TK leads, planned and shown to the owner; NOTHING is sent).
   // TK's view is read with its own file, ~/.secrets/bona-reach.env (no unit change; without it the planner alerts once
   // a day and makes no list). The WhatsApp check asks only Bona's own instance, once it is proven Bona's (DESIGN §5.3):
@@ -893,6 +900,8 @@ export function createApp(options = {}) {
       // Sign-in leftovers (2026-12-13 easy-staff-sign-in design §7, §9): spent alert links, OAuth states, QR rows,
       // and sign-in history past 90 days. Counts are not logged; a failure is one maintenance_failed line.
       step('signin', () => dashboard.signin?.prune?.());
+      // Staff files nobody names any more (a purged chat's): the bytes only; the rows went with the purge.
+      step('chat_files', () => chatFiles.sweepOrphans());
       const counts = {
         excludedOut,
         purgedChats: retention?.leads ?? null,
@@ -1002,7 +1011,7 @@ export function createApp(options = {}) {
   // to cancelled and a lead leaving tell the viewing bookings. Unread until then.
   const dashboard = options.dashboard ?? createDashboardRoutes({
     db, cfg, inventory, fanout, app, log, sendWhatsApp, probeRetell, team, audit, sendCode,
-    inbox: inboxStore, sender, backfill, alerts, ownerTest, calls,
+    inbox: inboxStore, sender, backfill, alerts, ownerTest, calls, chatFiles, propertyLedger,
     onSettingChanged: (key, value) => { ownerTest.onSettingChanged?.(key, value); flushDeferredBrainAlert(); },
     hooks: {
       onTaskChange: (task, patch) => viewing.onTaskChange?.(task, patch),

@@ -230,6 +230,33 @@ export const SWITCH_ROWS = Object.freeze([
     },
   },
   {
+    group: 'WhatsApp', key: 'inbox_attach', title: 'Photos, files and voice notes in a chat',
+    on: 'The team can send photos, files and voice notes from a chat.',
+    off: 'The team can send text only from a chat.',
+    more: {
+      on: 'A chat gets Attach and Voice note buttons. The files go from Bona’s WhatsApp number like a reply, up to 25 MB each, and stay on Bona’s server as long as the chat does. It needs “Replies from the dashboard” and Sending on.',
+      off: 'Chats have no Attach or Voice note button; nothing but text goes out from the dashboard.',
+    },
+  },
+  {
+    group: 'WhatsApp', key: 'inbox_picker', title: 'Send a property from a chat',
+    on: 'The team can send a property’s PDF or link from a chat.',
+    off: 'No Properties button in a chat.',
+    more: {
+      on: 'A chat gets a Properties button: pick a listing and send the client its brochure PDF or its web page link. It needs “Replies from the dashboard” and Sending on.',
+      off: 'Chats have no Properties button.',
+    },
+  },
+  {
+    group: 'WhatsApp', key: 'bot_brochure_ask', title: 'The AI sends a brochure only when asked',
+    on: 'The AI sends a brochure only when asked, once per home.',
+    off: 'The AI decides itself when to send a brochure, one PDF a day.',
+    more: {
+      on: 'The AI assistant sends a home’s brochure PDF only when the client’s message asks for it, and never the same home twice in one chat (it gives the link instead). What the team already sent counts too.',
+      off: 'The AI assistant decides by itself when to send a brochure, at most one PDF per chat per day, as before.',
+    },
+  },
+  {
     group: 'WhatsApp', key: 'own_inbox', title: 'Every chat on Bona’s number',
     on: 'Every one-to-one chat on Bona’s number joins the Bona inbox.',
     off: 'Only chats with a Ref code, an ad, a listing or your Move join.',

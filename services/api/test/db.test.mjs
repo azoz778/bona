@@ -681,7 +681,10 @@ const V13_TABLES = ['known_devices', 'linked_identities', 'oauth_states', 'qr_lo
 const V13_SESSION_COLUMNS = ['sid', 'method', 'device_hash', 'device_label', 'last_used'];
 /** What v14 (the Claude app, 2026-12-16) adds: one table (and the ai_ views, which dumpTables does not read). */
 const V14_TABLES = ['mcp_action_log'];
-const NOT_EARLIER = [...V11_TABLES, ...V12_TABLES, ...V13_TABLES, ...V14_TABLES, 'sqlite_sequence'];
+/** What v16 (files and the property picker in the inbox, 2026-12-21) adds: two tables and one wa_outbox column. Earlier steps' tests leave them out. */
+const V16_TABLES = ['chat_files', 'chat_property_files'];
+const V16_OUTBOX_COLUMNS = ['attach_id', 'staff_media'];
+const NOT_EARLIER = [...V11_TABLES, ...V12_TABLES, ...V13_TABLES, ...V14_TABLES, ...V16_TABLES, 'sqlite_sequence'];
 
 /** Every row of every table, in rowid order: what a migration must leave exactly as it found it. */
 function dumpTables(db) {
@@ -745,7 +748,7 @@ test('v8: a v7 file opens as v8 with the inbox, hold, media and guard columns an
     // leads: three nullable columns at the end, no default (NULL = joined by proof, no hold).
     assert.deepEqual(info('leads').slice(-3).map(shape), [['inbox_via', 'TEXT', 0, null], ['dana_hold_until', 'INTEGER', 0, null], ['dana_hold_reason', 'TEXT', 0, null]]);
     // wa_outbox: media keeps sender_kind 'dana' and is marked here; `guarded` is 0 unless the reply guard passed a brain turn.
-    const outCols = info('wa_outbox').filter((c) => !V9_OUTBOX_COLUMNS.includes(c.name));
+    const outCols = info('wa_outbox').filter((c) => !V9_OUTBOX_COLUMNS.includes(c.name) && !V16_OUTBOX_COLUMNS.includes(c.name));
     assert.deepEqual(outCols.map((c) => c.name), ['send_id', 'lead_id', 'jid', 'text', 'user_id', 'sender_kind', 'status', 'key_id', 'created', 'updated', 'error', 'covers_ts', 'media_kind', 'guarded']);
     assert.deepEqual(outCols.slice(-2).map(shape), [['media_kind', 'TEXT', 0, null], ['guarded', 'INTEGER', 1, '0']]);
 
@@ -753,7 +756,7 @@ test('v8: a v7 file opens as v8 with the inbox, hold, media and guard columns an
     const after = dumpTables(a.db);
     assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V9_TABLES.includes(name) && !NOT_EARLIER.includes(name)), ['owner_notes', 'viewing_bookings'], 'two new tables, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'leads' ? V8_LEAD_COLUMNS : name === 'wa_outbox' ? [...V8_OUTBOX_COLUMNS, ...V9_OUTBOX_COLUMNS]
+      const added = name === 'leads' ? V8_LEAD_COLUMNS : name === 'wa_outbox' ? [...V8_OUTBOX_COLUMNS, ...V9_OUTBOX_COLUMNS, ...V16_OUTBOX_COLUMNS]
         : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.ok(before[name].length === after[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v7 row is unchanged`);
@@ -1134,11 +1137,11 @@ test('v9: a v8 file opens as v9 with wa_outbox.origin and the three reach tables
     const info = (table) => a.db.prepare(`PRAGMA table_info(${table})`).all();
     const shape = (c) => [c.name, c.type, c.notnull, c.dflt_value];
     // wa_outbox: one nullable column at the end; NULL = every send there was before reach (staff, Dana, codes, notes).
-    assert.deepEqual(info('wa_outbox').slice(-1).map(shape), [['origin', 'TEXT', 0, null]]);
+    assert.deepEqual(info('wa_outbox').filter((c) => !V16_OUTBOX_COLUMNS.includes(c.name)).slice(-1).map(shape), [['origin', 'TEXT', 0, null]]);
     const after = dumpTables(a.db);
     assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !NOT_EARLIER.includes(name)), V9_TABLES, 'three new tables, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'wa_outbox' ? V9_OUTBOX_COLUMNS : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
+      const added = name === 'wa_outbox' ? [...V9_OUTBOX_COLUMNS, ...V16_OUTBOX_COLUMNS] : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v8 row is unchanged`);
     }
@@ -1290,7 +1293,7 @@ test('v10: a v9 file opens as v10 with link_hash, match_n and approved_at on aut
     const after = dumpTables(a.db);
     assert.deepEqual(Object.keys(after).filter((name) => !NOT_EARLIER.includes(name)), Object.keys(before).filter((name) => name !== 'sqlite_sequence'), 'no table added or lost');
     for (const name of Object.keys(before)) {
-      const added = name === 'auth_challenges' ? V10_CHALLENGE_COLUMNS : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
+      const added = name === 'wa_outbox' ? V16_OUTBOX_COLUMNS : name === 'auth_challenges' ? V10_CHALLENGE_COLUMNS : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v9 row is unchanged`);
     }
     assert.deepEqual(after.auth_challenges.map((r) => V10_CHALLENGE_COLUMNS.map((c) => r[c])), [[null, null, null], [null, null, null]]);
@@ -1351,9 +1354,9 @@ test('v11: a v10 file opens as v11 with the passkeys table and users.webauthn_id
       'a WebAuthn user id is unique when set');
 
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V12_TABLES.includes(name) && !V13_TABLES.includes(name) && !V14_TABLES.includes(name) && name !== 'sqlite_sequence'), V11_TABLES, 'one new table, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V12_TABLES.includes(name) && !V13_TABLES.includes(name) && !V14_TABLES.includes(name) && !V16_TABLES.includes(name) && name !== 'sqlite_sequence'), V11_TABLES, 'one new table, nothing else');
     for (const name of Object.keys(before)) {
-      const added = name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
+      const added = name === 'wa_outbox' ? V16_OUTBOX_COLUMNS : name === 'users' ? V11_USER_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v10 row is unchanged`);
     }
@@ -1417,10 +1420,10 @@ test('v13: a v12 file (main\'s Calls page step) opens as v13 with the seven sign
       ['sid', 'TEXT', 0, null], ['method', 'TEXT', 0, null], ['device_hash', 'TEXT', 0, null], ['device_label', 'TEXT', 0, null], ['last_used', 'INTEGER', 0, null],
     ]);
     const after = dumpTables(a.db);
-    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V14_TABLES.includes(name)).sort(), V13_TABLES, 'seven new tables, nothing else');
+    assert.deepEqual(Object.keys(after).filter((name) => !(name in before) && !V14_TABLES.includes(name) && !V16_TABLES.includes(name)).sort(), V13_TABLES, 'seven new tables, nothing else');
     for (const name of Object.keys(before)) {
       // v15 (the Call button) adds calls.direction, 'inbound' on every older row.
-      const added = name === 'auth_sessions' ? V13_SESSION_COLUMNS : name === 'calls' ? ['direction'] : [];
+      const added = name === 'wa_outbox' ? V16_OUTBOX_COLUMNS : name === 'auth_sessions' ? V13_SESSION_COLUMNS : name === 'calls' ? ['direction'] : [];
       assert.equal(after[name].length, before[name].length, `${name}: no row added or lost`);
       assert.deepEqual(withoutColumns(after[name], added), before[name], `${name}: every v12 row is unchanged`);
       if (name === 'calls') assert.ok(after.calls.every((r) => r.direction === 'inbound'), 'calls: every older row is inbound');
@@ -1485,7 +1488,7 @@ test('v13: createAuthSession stores how and where, a fresh sid each time and las
 test('v15: calls.direction is inbound by default and takes only inbound or outbound', () => {
   const s = openDb(':memory:');
   try {
-    assert.equal(SCHEMA_VERSION, 15);
+    assert.equal(SCHEMA_VERSION, 16);
     const col = s.db.prepare('PRAGMA table_info(calls)').all().find((c) => c.name === 'direction');
     assert.ok(col, 'the column exists');
     assert.equal(col.notnull, 1);
@@ -1510,11 +1513,83 @@ test('v15: a v14 file gets the column with every old call inbound, and its rows 
     raw.close();
     const s = openDb(file);
     try {
-      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 15);
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 16);
       assert.deepEqual({ ...s.db.prepare('SELECT call_id, caller_e164, end_reason, seconds, direction FROM calls').get() },
         { call_id: 'bona-20261217-120000-abcdef', caller_e164: '966500000077', end_reason: 'goodbye', seconds: 30, direction: 'inbound' });
       // The ai_ views still read (SQLite refuses a column change that breaks one).
       assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM ai_calls').get().n, 1);
     } finally { s.close(); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+/* ---------------- v16: files and the property picker in the inbox (2026-12-21) ---------------- */
+
+test('v16: a fresh file and a v15 file upgraded end up with the same schema (tables, columns, view)', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-v16-'));
+  try {
+    const fresh = openDb(':memory:');
+    const file = path.join(dir, 'bona.db');
+    const raw = new DatabaseSync(file);
+    migrate(raw, { upTo: 15 });
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 15, 'a genuine v15 file');
+    assert.equal(raw.prepare('PRAGMA table_info(wa_outbox)').all().some((c) => c.name === 'attach_id'), false);
+    raw.close();
+    const up = openDb(file);
+    try {
+      const shape = (s) => s.db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map((r) => ({ ...r }));
+      const norm = (rows) => rows.map((r) => ({ ...r, sql: String(r.sql).replace(/\s+/g, ' ').trim() }));
+      const names = (rows) => rows.map((r) => `${r.type}:${r.name}`);
+      assert.deepEqual(names(shape(up)), names(shape(fresh)));
+      // wa_outbox was altered in place (one column appended), so only its text differs; every other object is identical.
+      assert.deepEqual(norm(shape(up)).filter((r) => r.name !== 'wa_outbox'), norm(shape(fresh)).filter((r) => r.name !== 'wa_outbox'));
+      const cols = (s, t) => s.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => [c.name, c.type, c.notnull, c.dflt_value]);
+      for (const t of ['wa_outbox', 'chat_files', 'chat_property_files']) assert.deepEqual(cols(up, t), cols(fresh, t), t);
+      assert.deepEqual(cols(up, 'wa_outbox').slice(-2), [['attach_id', 'TEXT', 0, null], ['staff_media', 'TEXT', 0, null]]);
+      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 16);
+    } finally { up.close(); }
+    fresh.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('v16: the three new switches are in ai_switches, off, and every old row is unchanged', () => {
+  const s = openDb(':memory:');
+  try {
+    const rows = Object.fromEntries(s.db.prepare('SELECT key, default_on, is_on FROM ai_switches').all().map((r) => [r.key, r]));
+    for (const k of ['inbox_attach', 'inbox_picker', 'bot_brochure_ask']) assert.deepEqual([rows[k].default_on, rows[k].is_on], [0, 0], k);
+    assert.deepEqual([rows.phone_dial.default_on, rows.phone_dial.is_on], [0, 0]);
+  } finally { s.close(); }
+});
+
+test('v16 CHECKs: a file kind is image, video, document or voice; the ledger takes only its modes, origins and statuses', () => {
+  const s = openDb(':memory:');
+  try {
+    const f = s.db.prepare("INSERT INTO chat_files (file_id, lead_id, kind, mime, name, size, rel_path, sha256, created) VALUES (?,?,?,?,?,?,?,?,?)");
+    f.run('cf-aaaaaaaaaaaaaaaaaaaaaaaa', 'L', 'voice', 'audio/ogg', 'v.ogg', 1, '2026-12/aa', 'x', 1);
+    assert.throws(() => f.run('cf-bbbbbbbbbbbbbbbbbbbbbbbb', 'L', 'script', 'x/y', 'n', 1, '2026-12/bb', 'x', 1), /CHECK/);
+    assert.throws(() => f.run('cf-aaaaaaaaaaaaaaaaaaaaaaaa', 'L', 'image', 'image/png', 'n', 1, '2026-12/cc', 'x', 1), /UNIQUE|PRIMARY/);
+    const p = s.db.prepare("INSERT INTO chat_property_files (lead_id, listing_id, mode, origin, status, created) VALUES ('L','BONA-W001',?,?,?,1)");
+    p.run('pdf', 'bot', 'accepted');
+    for (const bad of [['zip', 'bot', 'accepted'], ['pdf', 'dana', 'accepted'], ['pdf', 'bot', 'failed']]) assert.throws(() => p.run(...bad), /CHECK/, bad.join());
+  } finally { s.close(); }
+});
+
+test('v16 rolled back: the v15 code shape (its own inserts and selects on wa_outbox, no attach_id) works on a v16 file', () => {
+  const s = openDb(':memory:');
+  try {
+    // What the v15 release writes and reads: a named-column insert without attach_id, `SELECT *` rows with one more key.
+    s.db.prepare("INSERT INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated) VALUES ('S1','L','j','t',NULL,'staff','pending',NULL,1,1)").run();
+    const row = s.db.prepare("SELECT * FROM wa_outbox WHERE send_id = 'S1'").get();
+    assert.equal(row.attach_id, null);
+    assert.equal(s.db.prepare("SELECT COUNT(*) n FROM ai_calls").get().n, 0);
+    // A file one version ahead of this code still opens and is never lowered (the existing test above), and a v16 file opens under v15's chain.
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-v16b-'));
+    try {
+      const file = path.join(dir, 'bona.db');
+      s.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
+      const old = new DatabaseSync(file);
+      migrate(old, { upTo: 15 });
+      assert.equal(old.prepare('PRAGMA user_version').get().user_version, 16, 'migrate never lowers the version');
+      old.close();
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  } finally { s.close(); }
 });

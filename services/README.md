@@ -958,6 +958,7 @@ Data files under `~/bona-data` (owner-only, mode 0600):
 | File | What |
 |---|---|
 | `bona.db` (+ `-wal`, `-shm`) | the SQLite store: sessions, events, leads, touchpoints, stage history, WhatsApp poller cursor, ad spend, fan-out queue, dashboard logins, the WhatsApp inbox (transcripts, outbox, read marks, gaps). Migrations run on start (`PRAGMA user_version`). Back it up with `sqlite3 bona.db ".backup …"`, not `cp`, while the service runs |
+| `chat-files/<yyyy-mm>/<24 hex>` | files a team member sent into a chat (photos, videos, documents, voice notes; schema v16, written from PR-2 on): client files, 0700 folders and 0600 files, a random name with no chat, number or person in the path, never served by a public or signed link. The rows (`chat_files`, `chat_property_files`) go with the chat's purge (*Not a client*, retention); the bytes go in the daily upkeep sweep (step `chat_files`, files no row names and older than 1 h; it never follows a link). **Not in any backup**: the deploy snapshot (`db-snapshot.mjs`) copies `bona.db` only, so a lost data folder loses these files (the thread still shows what was sent) |
 | `leads.jsonl` | the append-only raw log: one line per **new** lead, same `id` as the store's `lead_id`. Imported into `bona.db` once at startup (`import.legacy` in the log; a rerun is a no-op) |
 | `calls.jsonl`, `chats.jsonl` | Retell webhook events and transcripts, one line per finished conversation. A website chat on the brain (`BONA_WEB_CHAT_BRAIN=1`) writes one `chats.jsonl` line when it ends, expires or is trimmed: `{ ts, sessionId, chatId:"web:<sid>", engine:"brain", end:"end"\|"expired"\|"trim", locale, turns, leadCaptured, page, transcript }` (the transcript at most 20,000 characters) |
 
@@ -1259,6 +1260,9 @@ attacked, the answer is a rate rule or a Cloudflare Access policy in front of
 `/dashboard/login*` on the tunnel, not a smaller number in `lib/dashboard/auth.mjs`.
 
 #### Inbox
+
+**Files and property picker (schema v16, 21 Dec 2026; three switches, all OFF).** PR-1 only lays the ground; nothing shows or runs until a switch is on and the later PRs ship. On the Team page, group WhatsApp: `inbox_attach` (photos, files and voice notes in a chat), `inbox_picker` (send a property from a chat), `bot_brochure_ask` (the AI sends a brochure only when asked). Each is a plain row in `ai_switches`, off by default, and not part of Stop everything. Stored files: see the `chat-files/` row in the data-file table in the Runbook (section 8). A file the team sends goes through `sender.replyMedia` (one at a time, at most two waiting, the same checks and limits as a text reply).
+
 
 Since 2026-09, `GET /dashboard/inbox` is where the team reads and answers the Bona chats on
 the instance's number (the owner's until 2026-11-19, Bona's own since; design §4, 2026-09-27;

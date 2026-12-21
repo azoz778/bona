@@ -708,3 +708,28 @@ test('the thread\'s Dana row after Stop everything: a test chat says she does no
   assert.match(thread({ danaEnabled: false, danaStopped: true, danaConfigured: true }), /Dana is off everywhere/);
   assert.match(thread({ lead: { ...LEAD, dana_test: 1 }, danaEnabled: false, danaStopped: 'yes', danaConfigured: true }), /she answers here even while/, 'only a real true');
 });
+
+/* ---------------- the tools slot (2026-12-21 design-bona.md §2.5): off = today's page, byte for byte ---------------- */
+
+test('tools slot: with both switches off (or no prop) the thread page is the page it was before, byte for byte', async () => {
+  const { createHash } = await import('node:crypto');
+  const sha = (h) => createHash('sha256').update(h).digest('hex');
+  const base = thread();
+  for (const tools of [undefined, null, {}, { attach: false, picker: false }, { attach: 'yes', picker: 1 }]) {
+    assert.equal(sha(thread({ tools })), sha(base), JSON.stringify(tools));
+  }
+  assert.doesNotMatch(base, /data-bona-tools|inbox-tools\.js|inbox-picker\.js/);
+  // Pinned against the page of the release before this change (its render-inbox.mjs, kept in a throwaway copy while this was written).
+  assert.equal(sha(base), 'e8167deea5e44e26bf1804ade1a0240e9e1c63ff3837379bf4a64fb87de925fd', 'the OFF page is unchanged');
+});
+
+test('tools slot: a switch on draws a hidden row and only its own script; a CSP-clean same-origin file', () => {
+  const both = thread({ tools: { attach: true, picker: true } });
+  assert.match(both, /<div class="tools" data-bona-tools data-attach="1" data-picker="1" hidden><\/div>/);
+  assert.match(both, /<script src="\/dashboard\/inbox-tools\.js" defer><\/script>/);
+  assert.match(both, /<script src="\/dashboard\/inbox-picker\.js" defer><\/script>/);
+  const one = thread({ tools: { attach: true, picker: false } });
+  assert.match(one, /data-attach="1"/);
+  assert.doesNotMatch(one, /data-picker|inbox-picker\.js/);
+  assert.doesNotMatch(both, /<script(?![^>]*\bsrc="\/dashboard\/)[^>]*>/, 'no inline script');
+});

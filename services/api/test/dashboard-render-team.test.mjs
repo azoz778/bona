@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { layout, loginPage, esc, NAV, OWNER_NAV, STYLE } from '../lib/dashboard/render.mjs';
 import { teamPage, pcLine, fundsBanner, opsPanel, whoLine, controlWarnings, stopAllPage, STOP_ALL_LABELS, TEAM_OK, SWITCH_ROWS, CONTROLS, BIG_SWITCHES, confirmSwitchPage } from '../lib/dashboard/render-team.mjs';
-import { GO_LIVE_SWITCHES, CONTROL_SWITCHES, PC_SWITCHES, MCP_SWITCHES } from '../lib/dashboard/routes.mjs';
+import { GO_LIVE_SWITCHES, CONTROL_SWITCHES, PC_SWITCHES, MCP_SWITCHES, INBOX_FILE_SWITCHES } from '../lib/dashboard/routes.mjs';
 import { threadPage } from '../lib/dashboard/render-inbox.mjs';
 import { leadTasksPanel } from '../lib/dashboard/render-tasks.mjs';
 import { STOP_ALL_KEYS, PC_ROWS_SHOWN, PC_KEYS } from '../lib/team.mjs';
@@ -470,7 +470,7 @@ test('Team v2 tabs: the page styles the tab strip (no script, no inline handler)
 /* ---------------- Team page v2: one row per switch, groups, toggles (2026-12-13 spec §1.2-§1.4) ---------------- */
 
 const GROUP_ORDER = [
-  ['WhatsApp', ['sending_enabled', 'dana_enabled', 'inbox_replies', 'own_inbox', 'owner_as_client', 'calendar_booking', 'owner_notes', 'dana_brain']],
+  ['WhatsApp', ['sending_enabled', 'dana_enabled', 'inbox_replies', 'inbox_attach', 'inbox_picker', 'bot_brochure_ask', 'own_inbox', 'owner_as_client', 'calendar_booking', 'owner_notes', 'dana_brain']],
   ['Website and ads', ['web_chat_enabled', 'ad_data_enabled']],
   ['Bona Reach', ['reach_enabled']],
   ['Back office', ['telegram_handoff', 'daily_summary']],
@@ -483,7 +483,7 @@ const BIG_KEYS = ['dana_enabled', 'sending_enabled', 'reach_enabled', 'web_chat_
 /** The page props that put every switch in one state (`on` is passed through as is, so 'yes' tests fail-closed). */
 const allState = (on) => ({
   sendingEnabled: on, repliesEnabled: on, danaEnabled: on, reachEnabled: on, danaConfigured: true, telegramReady: true,
-  switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES].map((k) => [k, on])), controls: Object.fromEntries(CONTROL_SWITCHES.map((k) => [k, on])),
+  switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES, ...INBOX_FILE_SWITCHES].map((k) => [k, on])), controls: Object.fromEntries(CONTROL_SWITCHES.map((k) => [k, on])),
 });
 /** One switch as drawn: the whole block, the visible row, and its "more". */
 function sw(html, key) {
@@ -497,12 +497,12 @@ function sw(html, key) {
 /** The visible one-line text of a row. */
 const lineOf = (row) => /<span class="sub">([^<]*)<\/span>/.exec(row)?.[1] ?? '';
 
-test('Team v2 switches: one row per switch, 25 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
-  assert.deepEqual([...SWITCH_ROWS.map((r) => r.key)].sort(), ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_ROWS_SHOWN, ...MCP_SWITCHES].sort(),
+test('Team v2 switches: one row per switch, 28 in all, a role="switch" toggle whose aria-checked is the state, and a "more" under it', () => {
+  assert.deepEqual([...SWITCH_ROWS.map((r) => r.key)].sort(), ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_ROWS_SHOWN, ...MCP_SWITCHES, ...INBOX_FILE_SWITCHES].sort(),
     'exactly the switches the settings route accepts');
   for (const on of [true, false]) {
     const html = teamPage({ me: OWNER, users: [OWNER], ...allState(on) });
-    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 25);
+    assert.equal((html.match(/<div class="swr" /g) ?? []).length, 28);
     for (const key of ALL_KEYS) {
       const { row, more } = sw(html, key);
       assert.equal((row.match(/role="switch"/g) ?? []).length, 1, key);

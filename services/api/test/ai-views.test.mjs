@@ -32,8 +32,8 @@ const BANNED = [
   /audio_sha256/, /^meta$/, /first_touch/, /last_touch/, /session_id/, /anon_id/, /^jid$/, /wa_jid/, /wa_lid/, /event_id/,
   /code_hash/, /nonce/, /verifier/, /device_hash/, /^ref$/,
 ];
-/** Tables a view must never read: sign-in, sessions, devices, push. */
-const AUTH_READ = /\b(?:FROM|JOIN)\s+(?:auth_\w+|passkeys|push_subscriptions|signin_\w+|linked_identities|oauth_states|known_devices|qr_logins|sessions)\b/i;
+/** Tables a view must never read: sign-in, sessions, devices, push, and the files a team member sent into a chat (client files, their names). */
+const AUTH_READ = /\b(?:FROM|JOIN)\s+(?:auth_\w+|passkeys|push_subscriptions|signin_\w+|linked_identities|oauth_states|known_devices|qr_logins|sessions|chat_files|chat_property_files)\b/i;
 
 function tempDb() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-ai-views-'));
@@ -46,11 +46,11 @@ const views = (s) => s.db.prepare("SELECT name, sql FROM sqlite_master WHERE typ
 const columnsOf = (s, view) => s.db.prepare(`PRAGMA table_info(${view})`).all().map((c) => c.name);
 const rowsOf = (s, view, where = '', ...args) => s.db.prepare(`SELECT * FROM ${view} ${where}`).all(...args).map((r) => ({ ...r }));
 
-test('v15: the ai_ views are exactly the agreed set, on a file the migrations built', () => {
+test('v16: the ai_ views are exactly the agreed set, on a file the migrations built', () => {
   const { s, done } = tempDb();
   try {
-    assert.equal(SCHEMA_VERSION, 15);
-    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 15);
+    assert.equal(SCHEMA_VERSION, 16);
+    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 16);
     assert.deepEqual(views(s).map((v) => v.name), EXPECTED_VIEWS);
   } finally { done(); }
 });
@@ -292,7 +292,7 @@ test('v15: a v14 file gets the Call button switch (phone_dial) in ai_switches, o
     raw.close();
     const s = openDb(file);
     try {
-      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 15);
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 16);
       const rows = Object.fromEntries(rowsOf(s, 'ai_switches').map((r) => [r.key, r]));
       assert.deepEqual(Object.keys(rows).sort(), [...SWITCH_KEYS].sort());
       assert.deepEqual([rows.phone_dial.is_on, rows.phone_dial.default_on, rows.phone_dial.changed_by], [0, 0, null]);

@@ -15,6 +15,9 @@ const FILES = [
   ['/dashboard/app.js', 'app.js', JS],
   // The signed-out pages' one script (2026-12-13 spec §2.4): the code step's wait for a phone's approval.
   ['/dashboard/login.js', 'login.js', JS],
+  // The inbox's files and property picker (2026-12-21 design-bona.md): loaded only by a thread whose switch is on.
+  ['/dashboard/inbox-tools.js', 'inbox-tools.js', JS],
+  ['/dashboard/inbox-picker.js', 'inbox-picker.js', JS],
   // The manifest's `scope` is `/dashboard` with no trailing slash (a manifest cannot hold
   // this comment): the overview lives at `/dashboard` itself and every login lands there,
   // and a `/dashboard/` scope would open it out of scope — on an iPhone that is a second

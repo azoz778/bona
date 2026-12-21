@@ -68,6 +68,7 @@ import {
   loginPage, logoutPage, overviewPage, leadsPage, leadDetailPage, listingsPage, spendPage, integrationsPage, messagePage,
   maskPhone, linkPage, linkApprovePage, linkDonePage, linkMismatchPage, linkGonePage, linkLimitedPage,
 } from './render.mjs';
+import { createInboxMediaRoutes, ADMIN_MEDIA_POST, FILE_PATH, THUMB_PATH, PICKER_LIST_PATH } from './inbox-media-routes.mjs';
 
 /** Set on every dashboard and admin response, HTML or JSON, success or failure. */
 export const SECURITY_HEADERS = {
@@ -124,6 +125,11 @@ export const PC_SWITCHES = PC_ROWS_SHOWN;
  * inbox clients. Owner-only like the rest, small switches (one tap), both off until the owner turns them on, both in Stop everything.
  */
 export const MCP_SWITCHES = ['mcp_writes', 'mcp_sends'];
+/**
+ * Files, voice notes and the property picker in the inbox, and the AI's "brochure only when asked" rule (2026-12-21
+ * design-bona.md §3). All off until the owner turns them on; none is in Stop everything (they need a person, or only restrict).
+ */
+export const INBOX_FILE_SWITCHES = ['inbox_attach', 'inbox_picker', 'bot_brochure_ask'];
 /** The built-in error classes a hook failure may be named by: their names are never data. */
 const ERROR_CLASSES = new Set(['Error', 'TypeError', 'RangeError', 'SyntaxError', 'ReferenceError', 'EvalError', 'URIError', 'AggregateError', 'AbortError', 'TimeoutError']);
 /**
@@ -383,7 +389,7 @@ export function createDashboardRoutes({
   // The easy staff sign-in (routes-signin.mjs): the new-device alert's sender (default: the code sender, Bona's number),
   // and for tests and the local run only, the fetch and the provider table the sign-in providers use.
   sendAlert = null, fetchImpl = globalThis.fetch, oidcProviders = null,
-  calls = null,
+  calls = null, chatFiles = null, propertyLedger = null,
   // The Call button's limits (lib/dial.mjs DIAL_LIMITS); replaceable for the tests only, like `now`.
   dialLimits = DIAL_LIMITS,
 } = {}) {
@@ -1487,7 +1493,7 @@ export function createDashboardRoutes({
       // Since when the AI service has not answered (the `brain_out` marker): its own banner.
       brainOut: team.brainOutSince(),
       // The go-live switches (DESIGN §5.1), each read fail-closed: only an exact '1' is on.
-      switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES].map((k) => [k, team.isOn(k)])),
+      switches: Object.fromEntries([...GO_LIVE_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES, ...INBOX_FILE_SWITCHES].map((k) => [k, team.isOn(k)])),
       // What the PC mirror last confirmed for each PC key (lib/switches.mjs): shown under its row, on the Switches tab only.
       pc: tab === 'switches' ? team.pcStatuses(PC_SWITCHES) : {},
       // The Bona controls (2026-12-11), read fail-closed like the go-live switches.
@@ -1845,7 +1851,7 @@ export function createDashboardRoutes({
    * (`brain_out`, `owner_summary_day`, `mail_from_ok`, …) are not here, so the form can never
    * set one; code and, later, their own audited actions do.
    */
-  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES];
+  const SWITCHES = ['sending_enabled', 'inbox_replies', 'dana_enabled', 'reach_enabled', ...GO_LIVE_SWITCHES, ...CONTROL_SWITCHES, ...PC_SWITCHES, ...MCP_SWITCHES, ...INBOX_FILE_SWITCHES];
 
   function saveSetting(ctx) {
     const { fields, me } = ctx;
@@ -2165,6 +2171,7 @@ export function createDashboardRoutes({
       danaEnabled: team.danaEnabled(),
       danaStopped: danaStoppedByStopAll(),
       danaConfigured: Boolean(app?.dana?.configured),
+      tools: { attach: team.isOn('inbox_attach'), picker: team.isOn('inbox_picker') },
       draft,
       ok: inboxOk(ok),
       error: knownError(error),
@@ -2836,8 +2843,19 @@ export function createDashboardRoutes({
     const signoutMatch = TEAM_SIGNOUT_PATH.exec(p);
     if (signoutMatch) return signin.signoutConfirmView({ res, me, userId: signoutMatch[1] });
     if (p === '/dashboard/inbox') return inboxList({ res, url, me });
+    // A staff file of a chat, a picker thumbnail (PR-2, PR-3): only while the switch is on and the handler exists.
+    const fileMatch = FILE_PATH.exec(p);
+    if (fileMatch) { const h = media.handler('file'); if (h) return h({ req, res, url, me }, fileMatch[1], fileMatch[2]); }
+    const thumbMatch = THUMB_PATH.exec(p);
+    if (thumbMatch) { const h = media.handler('thumb'); if (h) return h({ req, res, url, me }, thumbMatch[1]); }
     return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'There is no such page.', me }));
   }
+
+  // The inbox's files and property picker (design-bona.md §2.4): handlers are built by PR-2 / PR-3 (inbox-attach-routes.mjs,
+  // inbox-picker-routes.mjs); until then every one of these paths answers what it always did.
+  const media = createInboxMediaRoutes({
+    team, deps: { team, inbox, sender, chatFiles, propertyLedger, inventory, db, log, now, cfg, openChat, currentUser, sameOrigin, hasMarker },
+  });
 
   async function handleAdmin({ req, res, url, p, ip }) {
     const viewer = currentUser(req);
@@ -2857,11 +2875,18 @@ export function createDashboardRoutes({
       if (p === '/v1/admin/leads') return adminLeads({ res, url, me: viewer });
       if (p === '/v1/admin/listings') return adminListings({ res });
       if (p === '/v1/admin/inbox/pulse') return inboxPulse({ res, url, me: viewer });
+      // The property picker's list (PR-3): a function only while its switch is on and the handler exists; else the 404 below.
+      if (p === PICKER_LIST_PATH) { const h = media.handler('list'); if (h) return h({ req, res, url, me: viewer }); }
       if (leadMatch && !leadMatch[2]) return adminLead({ res, me: viewer }, leadMatch[1]);
       return sendJson(res, 404, { error: 'not_found' });
     }
 
     if (req.method !== 'POST') return sendJson(res, 405, { error: 'method_not_allowed' });
+
+    // A file or a property from a chat (PR-2, PR-3): their own body readers, so before `fieldsOf`. A function only while the
+    // switch is on and the handler exists; otherwise the path falls through to the same 404 it always had.
+    const mediaPost = ADMIN_MEDIA_POST.exec(p);
+    if (mediaPost) { const h = media.handler(mediaPost[2]); if (h) return h({ req, res, url, ip, me: viewer }, mediaPost[1]); }
 
     const tiktokMatch = /^\/v1\/admin\/tiktok\/(connect|refresh|revoke|forget|preview)$/.exec(p);
     if (tiktokMatch) {

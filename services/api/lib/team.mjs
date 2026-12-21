@@ -62,6 +62,8 @@ export const SETTINGS_DEFAULTS = {
   // The owner's Claude app (2026-12-16 MCP spec §3, lib/mcp-action.mjs): Claude may change leads (`mcp_writes`) and send a
   // WhatsApp reply to an inbox client (`mcp_sends`, which needs `mcp_writes` too). Both ship off; Stop everything turns them off.
   mcp_writes: '0', mcp_sends: '0',
+  // Files, voice notes and the property picker in the inbox, and the AI's brochure rule (2026-12-21 design-bona.md §3): all ship off.
+  inbox_attach: '0', inbox_picker: '0', bot_brochure_ask: '0',
   // The mirror's last report (savePcReport): one fixed row, never a person. Not a switch, and the Team page's form cannot post it.
   pc_switch_report: '',
 };
@@ -120,6 +122,7 @@ export const SETTINGS_ALLOWED = {
   // Whole minutes a day, 1 to 1440, written the one way; '' = no limit.
   phone_ai_minutes_day: /^(?:|[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)$/,
   mcp_writes: SWITCH, mcp_sends: SWITCH,
+  inbox_attach: SWITCH, inbox_picker: SWITCH, bot_brochure_ask: SWITCH,
   // What the mirror reported (JSON, see savePcReport): the shape only; the writer and the reader check each entry.
   pc_switch_report: /^(?:|\{"revision":"\d{1,20}","applied":\{[^{}]{0,1500}\},"local_off":\[[^\[\]]{0,600}\]\})$/,
 };

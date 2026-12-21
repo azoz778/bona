@@ -345,6 +345,21 @@ function outboxStatus(row) {
 }
 
 /**
+ * The files and property tools row of the reply form (design-bona.md §2.5). `tools` is `{ attach, picker }`, each true only while its
+ * switch is on; with both off (the default, and any caller that passes nothing) this is the empty string, so the page is the same
+ * bytes as before. The row is hidden until its own script (`/dashboard/inbox-tools.js`, `/dashboard/inbox-picker.js`) shows it:
+ * the plain reply form works without script. PR-2 and PR-3 fill the row and the scripts.
+ */
+export function toolsSlot(tools) {
+  const attach = tools?.attach === true;
+  const picker = tools?.picker === true;
+  if (!attach && !picker) return '';
+  return `  <div class="tools" data-bona-tools${attach ? ' data-attach="1"' : ''}${picker ? ' data-picker="1"' : ''} hidden></div>\n`
+    + (attach ? '  <script src="/dashboard/inbox-tools.js" defer></script>\n' : '')
+    + (picker ? '  <script src="/dashboard/inbox-picker.js" defer></script>\n' : '');
+}
+
+/**
  * The thread: stored messages, the gaps where a message could not be read, and the
  * dashboard's own replies that WhatsApp has not confirmed yet, merged by time.
  *
@@ -369,7 +384,7 @@ function outboxStatus(row) {
 export function threadPage({
   me, lead, messages, gaps = [], outbox = [], users = [], sendId, seenTs, seenRev, sendingEnabled, canReply, repliesEnabled = false,
   draft = '', ok = null, error = null, now = Date.now(), hidden = 0, pulseToken = '',
-  danaEnabled = false, danaStopped = false, danaConfigured = false,
+  danaEnabled = false, danaStopped = false, danaConfigured = false, tools = null,
 }) {
   const owner = me?.role === 'owner';
   const people = Array.isArray(users) ? users : [];
@@ -453,7 +468,7 @@ export function threadPage({
   <input type="hidden" name="send_id" value="${esc(sendId)}">
   <input type="hidden" name="seen_rev" value="${esc(seenRev)}">
   <input type="hidden" name="seen_ts" value="${esc(seenTs)}">
-  <label for="r-text">${esc("Reply — it goes from Bona's WhatsApp number")}</label>
+${toolsSlot(tools)}  <label for="r-text">${esc("Reply — it goes from Bona's WhatsApp number")}</label>
   <textarea id="r-text" name="text" maxlength="${esc(MAX_TEXT_LEN)}" dir="auto" required>${esc(draft)}</textarea>
   <div><button type="submit">Send</button></div>
 </form>`;

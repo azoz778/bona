@@ -259,7 +259,7 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
    * @returns {{ inserted: boolean, row: object }}
    */
   function insertOutbox({
-    send_id, lead_id = null, jid, text = null, user_id = null, sender_kind, status = 'pending', covers_ts = null, media_kind = null, origin = null,
+    send_id, lead_id = null, jid, text = null, user_id = null, sender_kind, status = 'pending', covers_ts = null, media_kind = null, origin = null, attach_id = null, staff_media = null,
   } = {}) {
     if (!send_id) throw new RangeError('send_id is required');
     if (!jid) throw new RangeError('jid is required');
@@ -274,9 +274,10 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
     const chatId = sender_kind === 'note' ? null : str(lead_id);
     const media = TEXTLESS_KINDS.has(sender_kind) ? null : (media_kind ?? null);
     return transaction(() => {
-      const { changes } = prep(`INSERT OR IGNORE INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, media_kind, origin)
-                                VALUES (?,?,?,?,?,?,?,NULL,?,?,NULL,?,?,?)`)
-        .run(String(send_id), chatId, String(jid), stored, str(user_id), sender_kind, status, t, t, hasNumber(covers_ts) ? toTs(covers_ts) : null, media, origin ?? null);
+      const { changes } = prep(`INSERT OR IGNORE INTO wa_outbox (send_id, lead_id, jid, text, user_id, sender_kind, status, key_id, created, updated, error, covers_ts, media_kind, origin, attach_id, staff_media)
+                                VALUES (?,?,?,?,?,?,?,NULL,?,?,NULL,?,?,?,?,?)`)
+        .run(String(send_id), chatId, String(jid), stored, str(user_id), sender_kind, status, t, t, hasNumber(covers_ts) ? toTs(covers_ts) : null, media, origin ?? null,
+          sender_kind === 'staff' ? str(attach_id) : null, sender_kind === 'staff' && ['image', 'video', 'document', 'voice'].includes(staff_media) ? staff_media : null);
       if (changes === 1 && chatId !== null && (sender_kind === 'staff' || sender_kind === 'dana')) bump(chatId);
       return { inserted: changes === 1, row: getOutbox(send_id) };
     });
@@ -328,7 +329,8 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
    */
   function resolveUncertain({ leadId, text, ts, windowMs = 120_000, document = false } = {}) {
     if (!leadId || text === null || text === undefined || text === '' || !hasNumber(ts)) return null;
-    const kind = document ? "sender_kind = 'dana' AND media_kind = 'document'" : 'media_kind IS NULL';
+    // A team member's file (staff_media set) is settled by no text, whatever its caption says: it stays uncertain.
+    const kind = document ? "sender_kind = 'dana' AND media_kind = 'document'" : 'media_kind IS NULL AND staff_media IS NULL';
     return plain(prep(`SELECT * FROM wa_outbox
                        WHERE lead_id = ? AND status IN ('uncertain','pending') AND key_id IS NULL
                          AND text = ? AND ABS(created - ?) <= ? AND ${kind}
@@ -861,6 +863,12 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
                    AND NOT EXISTS (SELECT 1 FROM wa_messages m WHERE m.lead_id = wa_outbox.lead_id)`;
       prep(`UPDATE leads SET chat_rev = chat_rev + 1
             WHERE lead_id IN (SELECT lead_id FROM wa_outbox WHERE lead_id IS NOT NULL AND ${due})`).run(cutoff);
+      // The files and property rows of a chat live no longer than its outbox rows: rows here, the bytes in the upkeep sweep.
+      prep(`DELETE FROM chat_files WHERE lead_id IN (SELECT lead_id FROM wa_outbox WHERE lead_id IS NOT NULL AND ${due})`).run(cutoff);
+      prep(`DELETE FROM chat_property_files WHERE lead_id IN (SELECT lead_id FROM wa_outbox WHERE lead_id IS NOT NULL AND ${due})`).run(cutoff);
+      const noChat = 'created < ? AND NOT EXISTS (SELECT 1 FROM wa_messages m WHERE m.lead_id = {T}.lead_id)';
+      prep(`DELETE FROM chat_files WHERE ${noChat.replace('{T}', 'chat_files')}`).run(cutoff);
+      prep(`DELETE FROM chat_property_files WHERE ${noChat.replace('{T}', 'chat_property_files')}`).run(cutoff);
       outbox += prep(`DELETE FROM wa_outbox WHERE ${due}`).run(cutoff).changes;
       return { leads: ids.length, messages, outbox };
     });

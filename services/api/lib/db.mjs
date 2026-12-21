@@ -36,7 +36,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 15;
+export const SCHEMA_VERSION = 16;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -77,6 +77,8 @@ const AI_SWITCH_DEFAULTS = [
 ];
 /** v15 (the Call button, 2026-12-18 design D5): the switch `phone_dial` joins, off by default. */
 const AI_SWITCH_DEFAULTS_V15 = [...AI_SWITCH_DEFAULTS, ['phone_dial', '0']];
+/** v16 (files and the property picker in the inbox, 2026-12-21): three switches join, all off by default. */
+const AI_SWITCH_DEFAULTS_V16 = [...AI_SWITCH_DEFAULTS_V15, ['inbox_attach', '0'], ['inbox_picker', '0'], ['bot_brochure_ask', '0']];
 /** The `ai_switches` view over a list of [key, default]: v14 created it, v15 recreates it with one switch more. */
 const aiSwitchesView = (defaults) => `
         WITH defaults(key, default_value) AS (VALUES ${defaults.map(([k, v]) => `('${k}', '${v}')`).join(', ')})
@@ -805,6 +807,37 @@ const MIGRATIONS = [
       ALTER TABLE calls ADD COLUMN direction TEXT NOT NULL DEFAULT 'inbound' CHECK (direction IN ('inbound', 'outbound'));
       DROP VIEW IF EXISTS ai_switches;
       CREATE VIEW ai_switches AS${aiSwitchesView(AI_SWITCH_DEFAULTS_V15)};
+    `,
+  },
+  {
+    version: 16,
+    // Files, voice notes and the property picker in the team inbox (2026-12-21 design-bona.md §2.2). Add-only: the v15 code opens a
+    // v16 file (migrate() skips every step at or below user_version; it never names the new column or tables).
+    // - `wa_outbox.attach_id` links a staff send to its stored file. (`staff_media` marks a team member's file by its kind, so text reconciliation never settles it by a caption; `media_kind` cannot carry either: its CHECK allows only 'document'
+    //   and SQLite cannot widen a CHECK, and the bot's PDF caps must not count staff files.)
+    // - `chat_files` is one stored file a team member sent into a chat: the bytes live under $BONA_DATA/chat-files (0600), `rel_path` is
+    //   relative to it. No foreign key: a purge deletes the rows (lib/chat-files.mjs), the daily upkeep deletes the bytes.
+    // - `chat_property_files` is the ledger of which property PDF or link went to which chat, by whom (the bot's once-per-property rule).
+    // - `ai_switches` names every switch, so it is dropped and created again with the three new ones (inbox_attach, inbox_picker,
+    //   bot_brochure_ask; all off). Neither new table is read by any ai_ view.
+    sql: `
+      ALTER TABLE wa_outbox ADD COLUMN attach_id TEXT;
+      ALTER TABLE wa_outbox ADD COLUMN staff_media TEXT CHECK (staff_media IS NULL OR staff_media IN ('image','video','document','voice'));
+      CREATE TABLE IF NOT EXISTS chat_files (
+        file_id TEXT NOT NULL PRIMARY KEY, lead_id TEXT NOT NULL, user_id TEXT,
+        kind TEXT NOT NULL CHECK (kind IN ('image','video','document','voice')),
+        mime TEXT NOT NULL, name TEXT NOT NULL, size INTEGER NOT NULL, rel_path TEXT NOT NULL, sha256 TEXT,
+        meta TEXT, created INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS chat_files_lead ON chat_files(lead_id, created);
+      CREATE TABLE IF NOT EXISTS chat_property_files (
+        id INTEGER PRIMARY KEY AUTOINCREMENT, lead_id TEXT NOT NULL, listing_id TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK (mode IN ('pdf','link')), origin TEXT NOT NULL CHECK (origin IN ('bot','human','mcp')),
+        actor TEXT, source TEXT, status TEXT NOT NULL CHECK (status IN ('accepted','uncertain')), send_id TEXT, created INTEGER NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS chat_property_files_lead ON chat_property_files(lead_id, listing_id);
+      DROP VIEW IF EXISTS ai_switches;
+      CREATE VIEW ai_switches AS${aiSwitchesView(AI_SWITCH_DEFAULTS_V16)};
     `,
   },
 ];

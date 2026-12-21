@@ -50,7 +50,7 @@ function fieldOf(html, name) {
   return tag ? (/\bvalue="([^"]*)"/.exec(tag)?.[1] ?? null) : null;
 }
 
-async function withInbox(fn) {
+async function withInbox(fn, { ownStore = false } = {}) {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-inbox-'));
   const db = openDb(':memory:');
   let clock = NOW;
@@ -63,7 +63,8 @@ async function withInbox(fn) {
   // Dashboard replies ship switched off (design D14). These tests are about what a reply
   // does once the owner has turned them on; the switch itself has its own test.
   team.setSetting('inbox_replies', '1');
-  const inboxStore = createInboxStore(db, { now });
+  // `ownStore`: leave the app to build its own store, so the purge wiring of index.mjs (onPurge subscribers) is the real one.
+  let inboxStore = ownStore ? null : createInboxStore(db, { now });
 
   // Evolution's sendText, faked. Every request is counted; `evo.reply` decides the answer
   // ('timeout' throws the AbortError a real timeout produces); `evo.hold()` parks the
@@ -89,7 +90,7 @@ async function withInbox(fn) {
     if (r === 'timeout') throw Object.assign(new Error('aborted'), { name: 'AbortError' });
     return { ok: r.status >= 200 && r.status < 300, status: r.status, text: async () => JSON.stringify(r.body ?? {}) };
   };
-  const sender = createSender({ env: ENV, team, inbox: inboxStore, db, fetchImpl, now, log });
+  const sender = ownStore ? null : createSender({ env: ENV, team, inbox: inboxStore, db, fetchImpl, now, log });
 
   const spy = { history: [], refresh: [], onRefresh: null, onHistory: null };
   const backfill = {
@@ -118,11 +119,12 @@ async function withInbox(fn) {
       toolRatePerMin: 600, toolAuthFailRatePerMin: 10, allowQueryToken: false, trustedProxies: [],
       maxChatsPerDay: 300, maxCallsPerDay: 60, maxTurnsPerSession: 40, dashCookieDays: 30,
     },
-    inventory, db, team, inboxStore, sender, backfill, now, log,
+    inventory, db, team, ...(ownStore ? {} : { inboxStore, sender }), backfill, now, log,
     probeRetell: async () => 'ok',
     sendWhatsApp: async (text) => { notes.push(text); return { ok: true }; },
     sendCode: async ({ text }) => { codes.push(text); return { ok: true }; },
   });
+  if (ownStore) inboxStore = app.inboxStore;
   await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
   const base = `http://127.0.0.1:${app.server.address().port}`;
   const go = (p, init = {}) => fetch(base + p, { redirect: 'manual', ...init });
@@ -1781,4 +1783,65 @@ test('the Team page counts the chats under a Dana test in its "Off" line', async
     const html = await (await h.get('/dashboard/team', { cookie: boss })).text();
     assert.match(html, /The AI assistant answers nobody on WhatsApp, except 1 chat under test\./);
   });
+});
+
+/* ---------------- files and the property picker, PR-1: stubs only (2026-12-21 design-bona.md) ---------------- */
+
+const FILE_ROUTES = [
+  ['POST', '/v1/admin/inbox/LEAD-A/attach'], ['POST', '/v1/admin/inbox/LEAD-A/property'],
+  ['GET', '/v1/admin/inbox/picker'], ['GET', '/dashboard/inbox/LEAD-A/file/cf-0123456789abcdef01234567'], ['GET', '/dashboard/picker-thumb/BONA-W012'],
+];
+
+test('files and picker routes answer 404 with their switch OFF and still 404 with it ON (the handler is a stub)', async () => {
+  await withInbox(async (h) => {
+    seedScene(h);
+    const boss = await h.boss();
+    const hit = async ([method, p]) => (method === 'GET'
+      ? (await h.get(p, { cookie: boss })).status
+      : (await h.postJson(p, {}, { cookie: boss })).status);
+    const before = [];
+    for (const r of FILE_ROUTES) before.push(await hit(r));
+    for (const key of ['inbox_attach', 'inbox_picker']) h.team.setSetting(key, '1');
+    const after = [];
+    for (const r of FILE_ROUTES) after.push(await hit(r));
+    assert.deepEqual(after, before, 'a switch changes nothing until a handler exists');
+    assert.ok(after.every((s) => s === 404), JSON.stringify(after));
+    assert.equal(h.evo.calls.length, 0);
+  });
+});
+
+test('the thread page carries the tools row only while a switch is on, with its own script, and stays locked down', async () => {
+  await withInbox(async (h) => {
+    seedScene(h);
+    const boss = await h.boss();
+    const page = async () => { const r = await h.get('/dashboard/inbox/LEAD-A', { cookie: boss }); assert.equal(r.status, 200); assertLocked(r); return r.text(); };
+    const off = await page();
+    assert.doesNotMatch(off, /data-bona-tools|inbox-tools\.js|inbox-picker\.js/);
+    h.team.setSetting('inbox_attach', '1');
+    const on = await page();
+    assert.match(on, /data-bona-tools data-attach="1" hidden/);
+    assert.match(on, /<script src="\/dashboard\/inbox-tools\.js" defer>/);
+    assert.doesNotMatch(on, /inbox-picker\.js/);
+    h.team.setSetting('inbox_attach', '0');
+    const sid = (html) => html.replace(/(name="send_id" value=")[^"]*/, '$1');
+    assert.equal(sid(await page()), sid(off), 'switching it off again gives back the same page');
+    for (const asset of ['/dashboard/inbox-tools.js', '/dashboard/inbox-picker.js']) {
+      const r = await h.get(asset);
+      assert.equal(r.status, 200, asset);
+      assert.match(r.headers.get('content-type'), /javascript/);
+    }
+  });
+});
+
+test('Not a client purges the chat\'s staff files and property ledger rows too; the bytes wait for the daily sweep', async () => {
+  await withInbox(async (h) => {
+    seedScene(h);
+    const boss = await h.boss();
+    h.db.db.prepare("INSERT INTO chat_files (file_id, lead_id, kind, mime, name, size, rel_path, sha256, created) VALUES ('cf-aaaaaaaaaaaaaaaaaaaaaaaa','LEAD-A','document','application/pdf','a.pdf',1,'2026-12/aa','x',1)").run();
+    h.db.db.prepare("INSERT INTO chat_property_files (lead_id, listing_id, mode, origin, status, created) VALUES ('LEAD-A','BONA-W012','link','human','accepted',1),('LEAD-L','BONA-W012','link','human','accepted',1)").run();
+    const res = await h.postForm('/v1/admin/inbox/LEAD-A/out', {}, { cookie: boss });
+    assert.equal(res.status, 303);
+    assert.equal(h.db.db.prepare("SELECT COUNT(*) n FROM chat_files WHERE lead_id='LEAD-A'").get().n, 0);
+    assert.deepEqual(h.db.db.prepare('SELECT lead_id FROM chat_property_files').all().map((r) => r.lead_id), ['LEAD-L'], 'only that chat');
+  }, { ownStore: true });
 });

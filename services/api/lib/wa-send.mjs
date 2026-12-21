@@ -97,6 +97,7 @@
  * Until then no production caller sends a 'note'.
  */
 import { createLimiter } from './ratelimit.mjs';
+import { brochureUrlOn } from './tools.mjs';
 import { waConfig } from './wa.mjs';
 import { randomId } from './store.mjs';
 import { parseIsoInstant } from './config.mjs';
@@ -129,6 +130,18 @@ const DEFINITE_NETWORK_CODES = new Set(['ECONNREFUSED', 'ENOTFOUND', 'EAI_AGAIN'
 const DAY_MS = 86_400_000;
 /** A brochure's file name: Evolution reads the type from its extension (T00 finding 6). */
 const PDF_NAME_RE = /^[^/\\\u0000-\u001f]{1,120}\.pdf$/i;
+/** A staff file's name and type (`replyMedia`, design-bona.md §2.1). */
+const MEDIA_NAME_RE = /^[^/\\\u0000-\u001f]{1,120}$/;
+const MEDIA_MIME_RE = /^[a-z]+\/[a-z0-9.+-]{1,80}$/;
+const MEDIA_TYPES = new Set(['image', 'video', 'document', 'voice']);
+/** The two switches that may open a staff media send: files from a chat (bytes) and the property picker (a brochure by URL). */
+const MEDIA_FEATURES = new Set(['inbox_attach', 'inbox_picker']);
+/** A caption: WhatsApp allows more, the dashboard keeps it short (design §2.4). */
+export const MAX_CAPTION_LEN = 1024;
+/** Held only by `replyMedia`: `sendTo` carries a file only for the call that has it, so no other caller can send media around the gates. */
+const MEDIA_GATE = Symbol('replyMedia');
+/** How many staff files may wait for the one media slot, and the longest any of them waits (the "still on its way" window). */
+export const MEDIA_MAX_WAITING = 2;
 /**
  * A send still `pending` this long after it was written is no longer on its way. The rule
  * for the reply stale guard and the daily upkeep (index.mjs); the start-up recovery needs
@@ -170,6 +183,27 @@ export function replyJidFor(lead) {
   return /^[1-9]\d{7,14}$/.test(phone) ? `${phone}@s.whatsapp.net` : null;
 }
 
+
+/**
+ * What is wrong with a staff file, as an error code, or null: its type, its mime type and name, exactly one source (base64 bytes or
+ * an https URL, a URL only for a PDF), and a voice note's `encoding` flag a real boolean.
+ */
+function mediaProblem(m, siteUrl = null) {
+  if (!m || typeof m !== 'object' || !MEDIA_TYPES.has(m.type)) return 'bad_media';
+  if (m.type !== 'voice' && !(typeof m.mimetype === 'string' && MEDIA_MIME_RE.test(m.mimetype))) return 'bad_media';
+  if (m.type !== 'voice' && !(typeof m.fileName === 'string' && MEDIA_NAME_RE.test(m.fileName))) return 'bad_media';
+  const hasB64 = typeof m.base64 === 'string' && m.base64.length > 0 && /^[A-Za-z0-9+/]+={0,2}$/.test(m.base64);
+  const hasUrl = typeof m.url === 'string' && m.url.length > 0;
+  if (hasB64 === hasUrl) return 'bad_media';
+  if (hasUrl) {
+    let https = false;
+    try { const u = new URL(m.url); https = u.protocol === 'https:' && !u.username && !u.password; } catch { https = false; }
+    if (!https || m.type !== 'document' || m.mimetype !== 'application/pdf' || !PDF_NAME_RE.test(m.fileName)) return 'bad_media';
+    if (!brochureUrlOn(m.url, siteUrl)) return 'bad_media'; // Bona's own hosts only (the brochure allowlist)
+  }
+  return null;
+}
+
 /**
  * @param {{ env?: object, team: ReturnType<import('./team.mjs').createTeam>,
  *           inbox: ReturnType<import('./inbox/store.mjs').createInboxStore>,
@@ -178,7 +212,7 @@ export function replyJidFor(lead) {
  *           limits?: { perMinute?: number, perUser?: number } }} o
  */
 export function createSender({
-  env = {}, team, inbox, db = null, fetchImpl = globalThis.fetch, now = () => Date.now(), log = () => {}, timeoutMs = 8000, limits = {},
+  env = {}, team, inbox, db = null, siteUrl = null, fetchImpl = globalThis.fetch, now = () => Date.now(), log = () => {}, timeoutMs = 8000, limits = {},
   mediaTimeoutMs = MEDIA_TIMEOUT_MS, firstContact = null,
 } = {}) {
   if (!team) throw new TypeError('createSender needs the team store (for the sending switch)');
@@ -246,15 +280,20 @@ export function createSender({
    * goes to sendMedia (by URL, the text as its caption) within the longer media deadline.
    * Every failure is Evolution's answer, or the lack of one: `failure: 'evolution'`.
    */
-  async function post(number, text, kind, document = null) {
+  async function post(number, text, kind, document = null, media = null) {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), document ? mediaTimeoutMs : timeoutMs);
+    const timer = setTimeout(() => controller.abort(), document || media ? mediaTimeoutMs : timeoutMs);
     const failed = (o) => ({ ok: false, ...o, failure: 'evolution' });
     try {
       let res;
       try {
-        const route = document ? 'sendMedia' : 'sendText';
-        const body = document
+        // A staff file (`media`, design §2.1): a voice note is Evolution's push-to-talk route, everything else sendMedia (the file as
+        // base64 or by https URL). `document` is Dana's brochure and is built exactly as before.
+        const route = media ? (media.type === 'voice' ? 'sendWhatsAppAudio' : 'sendMedia') : document ? 'sendMedia' : 'sendText';
+        let body;
+        if (media?.type === 'voice') body = { number, audio: media.base64 ?? media.url, encoding: media.encoding === true };
+        else if (media) body = { number, mediatype: media.type, mimetype: media.mimetype, media: media.base64 ?? media.url, fileName: media.fileName, caption: text };
+        else body = document
           ? { number, mediatype: 'document', mimetype: 'application/pdf', media: document.url, fileName: document.fileName, caption: text }
           : { number, text };
         res = await fetchImpl(`${cfg.baseUrl}/message/${route}/${encodeURIComponent(cfg.instance)}`, {
@@ -317,7 +356,7 @@ export function createSender({
    *   which is what `reply`'s `status` is. It is absent when the call itself failed but the
    *   poller had already seen the message go: then `keyId` is the one the poller recorded.
    */
-  async function sendTo({ jid, text, kind, userId = null, bypassSwitch = false, leadId = null, sendId = null, document = null } = {}) {
+  async function sendTo({ jid, text, kind, userId = null, bypassSwitch = false, leadId = null, sendId = null, document = null, media = null, mediaGate = null } = {}) {
     const given = sendId ? String(sendId) : null;
     const givenRow = given ? inbox.getOutbox(given) : null;
     // Decided once — accepted, failed, or perhaps delivered — so never sent a second time.
@@ -337,7 +376,13 @@ export function createSender({
     if (kind === 'note' && m[1] !== ownerDigits) return refuse('bad_recipient');
     // Dana writes her row first, with the `covers_ts` it answers; a bare Dana send never is.
     if (kind === 'dana' && !givenRow) return refuse('bad_send_id');
-    if (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT_LEN) return refuse('bad_text');
+    // A staff file (`replyMedia`'s call only): its caption may be empty (a voice note has none); everything else about `text` is as below.
+    if (media !== null && media !== undefined) {
+      if (mediaGate !== MEDIA_GATE || kind !== 'staff' || !givenRow || document !== null && document !== undefined) return refuse('bad_media');
+      if (typeof text !== 'string' || text.length > MAX_CAPTION_LEN || (media.type === 'voice' && text !== '')) return refuse('bad_text');
+      const bad = mediaProblem(media, siteUrl);
+      if (bad) return refuse(bad);
+    } else if (typeof text !== 'string' || text.length === 0 || text.length > MAX_TEXT_LEN) return refuse('bad_text');
     // A brochure is Dana's alone, on a document row she wrote first, by https URL as a .pdf.
     if (document !== null && document !== undefined) {
       const url = typeof document?.url === 'string' ? document.url : '';
@@ -393,7 +438,7 @@ export function createSender({
       sender_kind: kind,
     }).row;
 
-    const out = await post(m[1], text, kind, document ?? null);
+    const out = await post(m[1], text, kind, document ?? null, media ?? null);
     try {
       // A 2xx with a key names this send exactly, so it is always written.
       if (out.ok) {
@@ -438,6 +483,43 @@ export function createSender({
   }
 
   /**
+   * The checks every staff send makes on the chat, in this order (shared by `reply` and `replyMedia`, so the two cannot drift; moved
+   * out of `reply` unchanged): the lead, in the inbox, a phone jid, not excluded, the page's revision, nothing on its way, the author.
+   * `{ gate: false, refusal }` or `{ gate: true, lead, jid }`. No await inside: the caller writes its row right after.
+   */
+  function leadGate({ leadId, userId, seenRev }) {
+    const lead = db.getLead(leadId);
+    if (!lead) return { gate: false, refusal: { ok: false, error: 'not_found' } };
+    if (lead.inbox_state !== 'in') return { gate: false, refusal: { ok: false, error: 'not_in_inbox' } };
+    const jid = replyJidFor(lead);
+    if (!jid) return { gate: false, refusal: { ok: false, error: 'lid_only' } };
+    if (team.isExcludedPhone(bareDigits(jid)) || (lead.phone_e164 && team.isExcludedPhone(lead.phone_e164))) {
+      return { gate: false, refusal: { ok: false, error: 'excluded' } };
+    }
+    // The form carries the chat's revision when the writer's page was drawn. Anything
+    // written to the thread since — a message in either direction, whatever WhatsApp
+    // stamped it, another send to this chat, whatever became of it, a send the page showed
+    // on its way since settled (it may have gone), a message that could not be loaded, or
+    // a purge of the chat — has moved the revision on: they are answering a conversation
+    // that has moved on. The revision never goes down or comes back, so only the exact
+    // number sends; one above it was never drawn (a forged form). Not the newest message
+    // time: a reply is stored at the second its send started, so an accepted one can carry
+    // the very timestamp another page shows as its newest, and that page would pass.
+    if (!Number.isSafeInteger(seenRev) || seenRev !== inbox.revision(lead.lead_id)) return { gate: false, refusal: { ok: false, error: 'stale' } };
+    // Nor may it cross another reply to this chat that is still on its way, even one the
+    // page showed as such: that one is stored only once WhatsApp answers. A row pending for
+    // longer than a send can take was cut off by a restart (`recoverInterrupted`), not in
+    // flight.
+    const onItsWay = inbox.openOutboxFor(lead.lead_id, { sinceTs: now() - INTERRUPTED_MS }).some((r) => r.status === 'pending');
+    if (onItsWay) return { gate: false, refusal: { ok: false, error: 'stale' } };
+    // The author, read again as the last thing before the row: a member deactivated while
+    // the chat was being refreshed, or at any moment before, sends nothing — whoever called.
+    // No await separates this from the row, and the row from the call.
+    if (!team.getUser(userId)?.active) return { gate: false, refusal: { ok: false, error: 'inactive_user' } };
+    return { gate: true, lead, jid };
+  }
+
+  /**
    * A team member's reply from the inbox thread (spec §4.5). Every check that can refuse
    * runs before anything is written, in this order, so the answer names the first reason.
    * @param {{ sendId: string, leadId: string, userId: string, text: string, seenRev: number }} o
@@ -463,34 +545,9 @@ export function createSender({
     const body = typeof text === 'string' ? text.replace(/\r\n?/g, '\n').trim() : '';
     if (!body || body.length > MAX_TEXT_LEN) return { ok: false, error: 'bad_text' };
 
-    const lead = db.getLead(leadId);
-    if (!lead) return { ok: false, error: 'not_found' };
-    if (lead.inbox_state !== 'in') return { ok: false, error: 'not_in_inbox' };
-    const jid = replyJidFor(lead);
-    if (!jid) return { ok: false, error: 'lid_only' };
-    if (team.isExcludedPhone(bareDigits(jid)) || (lead.phone_e164 && team.isExcludedPhone(lead.phone_e164))) {
-      return { ok: false, error: 'excluded' };
-    }
-    // The form carries the chat's revision when the writer's page was drawn. Anything
-    // written to the thread since — a message in either direction, whatever WhatsApp
-    // stamped it, another send to this chat, whatever became of it, a send the page showed
-    // on its way since settled (it may have gone), a message that could not be loaded, or
-    // a purge of the chat — has moved the revision on: they are answering a conversation
-    // that has moved on. The revision never goes down or comes back, so only the exact
-    // number sends; one above it was never drawn (a forged form). Not the newest message
-    // time: a reply is stored at the second its send started, so an accepted one can carry
-    // the very timestamp another page shows as its newest, and that page would pass.
-    if (!Number.isSafeInteger(seenRev) || seenRev !== inbox.revision(lead.lead_id)) return { ok: false, error: 'stale' };
-    // Nor may it cross another reply to this chat that is still on its way, even one the
-    // page showed as such: that one is stored only once WhatsApp answers. A row pending for
-    // longer than a send can take was cut off by a restart (`recoverInterrupted`), not in
-    // flight.
-    const onItsWay = inbox.openOutboxFor(lead.lead_id, { sinceTs: now() - INTERRUPTED_MS }).some((r) => r.status === 'pending');
-    if (onItsWay) return { ok: false, error: 'stale' };
-    // The author, read again as the last thing before the row: a member deactivated while
-    // the chat was being refreshed, or at any moment before, sends nothing — whoever called.
-    // No await separates this from the row, and the row from the call.
-    if (!team.getUser(userId)?.active) return { ok: false, error: 'inactive_user' };
+    const g = leadGate({ leadId, userId, seenRev });
+    if (g.gate === false) return g.refusal;
+    const { lead, jid } = g;
 
     const ins = inbox.insertOutbox({
       send_id: sendId, lead_id: lead.lead_id, jid, text: body, user_id: userId ?? null, sender_kind: 'staff', status: 'pending',
@@ -543,6 +600,118 @@ export function createSender({
     return { ok: true, status: 'accepted', sendId, keyId: out.keyId };
   }
 
+  /** WhatsApp's own placeholder for a media message in the thread (lib/evolution.mjs mediaOf), so our bubble and the poller's agree. */
+  const mediaLabel = (m) => (m.type === 'voice' ? '[voice note]' : m.type === 'image' ? '[image]' : m.type === 'video' ? '[video]'
+    : `[document: ${String(m.fileName ?? '').slice(0, 120)}]`);
+  // One staff file at a time in this process: the bytes, their base64 and the request body are alive together (MemoryMax 512M).
+  // The slot is taken BEFORE any check, row or file read, so a send that waited decides on the state of the moment it runs.
+  // At most MEDIA_MAX_WAITING wait; one more is told "busy" before it reads anything; nobody waits past INTERRUPTED_MS.
+  let mediaRunning = false;
+  const mediaWaiting = [];
+  function takeMediaSlot() {
+    if (!mediaRunning) { mediaRunning = true; return Promise.resolve(); }
+    if (mediaWaiting.length >= MEDIA_MAX_WAITING) return Promise.reject(new Error('busy'));
+    return new Promise((resolve, reject) => {
+      const w = { resolve };
+      w.timer = setTimeout(() => { const i = mediaWaiting.indexOf(w); if (i >= 0) mediaWaiting.splice(i, 1); reject(new Error('busy')); }, INTERRUPTED_MS);
+      mediaWaiting.push(w);
+    });
+  }
+  function freeMediaSlot() {
+    const next = mediaWaiting.shift();
+    if (next) { clearTimeout(next.timer); next.resolve(); } else mediaRunning = false;
+  }
+
+  /**
+   * A team member's file from the inbox thread (design-bona.md §2.1): a photo, video, document or voice note, as bytes (`base64`)
+   * or, for a brochure PDF, by https `url`. The same pre-checks as `reply` in the same order (`leadGate`), then the feature's own
+   * switch (`inbox_attach` for bytes, `inbox_picker` for a URL), then the same outbox row, limits and outcomes. The Dana `document` gate
+   * is not touched. The thread row is written only after Evolution accepted. The outbox row carries `attach_id` (the stored file);
+   * it never carries `media_kind`, so the AI's PDF caps do not count a team member's file.
+   * @param {{ sendId: string, leadId: string, userId: string, seenRev: number, caption?: string, feature: 'inbox_attach'|'inbox_picker',
+   *           attachId?: string|null, media: { type: 'image'|'video'|'document'|'voice', mimetype?: string, fileName?: string,
+   *           base64?: string, url?: string, encoding?: boolean } }} o
+   * @returns {Promise<{ ok: true, status: 'accepted', sendId: string, keyId: string }
+   *   | { ok: false, error: string, status?: string, sendId?: string, duplicate?: true, uncertain?: true, limit?: string }>}
+   */
+  async function replyMedia({ sendId, leadId, userId, seenRev, caption = '', feature, attachId = null, media, loadBase64 = null } = {}) {
+    if (!db) throw new TypeError('replyMedia needs the db store: pass `db` to createSender');
+    if (typeof sendId !== 'string' || !SEND_ID_RE.test(sendId)) return { ok: false, error: 'bad_send_id' };
+    const text = typeof caption === 'string' ? caption.replace(/\r\n?/g, '\n').trim() : '';
+    if (typeof caption !== 'string' || text.length > MAX_CAPTION_LEN || (media?.type === 'voice' && text)) return { ok: false, error: 'bad_text' };
+    // Shape only, with a stand-in for bytes the caller loads lazily; the real check runs again inside the slot.
+    const shape = (m) => (typeof loadBase64 === 'function' && m && typeof m === 'object' && m.base64 === undefined && m.url === undefined ? { ...m, base64: 'AAAA' } : m);
+    const early = mediaProblem(shape(media), siteUrl);
+    if (early) return { ok: false, error: early };
+
+    try { await takeMediaSlot(); } catch { return { ok: false, error: 'busy' }; }
+    try {
+      const existing = inbox.getOutbox(sendId);
+      if (existing) return answerFor(existing, { leadId, userId });
+      if (!team.repliesEnabled()) return { ok: false, error: 'replies_off' };
+      if (!MEDIA_FEATURES.has(feature) || typeof team.isOn !== 'function' || !team.isOn(feature)) return { ok: false, error: 'feature_off' };
+      if (media.url !== undefined && feature !== 'inbox_picker') return { ok: false, error: 'bad_media' };
+      if ((media.base64 !== undefined || typeof loadBase64 === 'function') && feature !== 'inbox_attach') return { ok: false, error: 'bad_media' };
+
+      const g = leadGate({ leadId, userId, seenRev });
+      if (g.gate === false) return g.refusal;
+      const { lead, jid } = g;
+
+      // The bytes are read only now: after every check, inside the slot, so one file at a time is in memory.
+      let file = media;
+      if (typeof loadBase64 === 'function' && media.base64 === undefined && media.url === undefined) {
+        let b64 = null;
+        try { b64 = loadBase64(); } catch { b64 = null; }
+        if (typeof b64 !== 'string' || !b64) return { ok: false, error: 'file_missing' };
+        file = { ...media, base64: b64 };
+        const bad = mediaProblem(file, siteUrl);
+        if (bad) return { ok: false, error: bad };
+      }
+
+      const ins = inbox.insertOutbox({
+        send_id: sendId, lead_id: lead.lead_id, jid, text: text || null, user_id: userId ?? null, sender_kind: 'staff', status: 'pending',
+        attach_id: attachId, staff_media: file.type,
+      });
+      if (!ins.inserted) return answerFor(ins.row, { leadId, userId });
+
+      const out = await sendTo({ jid, text, kind: 'staff', userId: userId ?? null, leadId: lead.lead_id, sendId, media: file, mediaGate: MEDIA_GATE });
+      if (!out.ok) {
+        const res = { ok: false, error: out.error, status: out.uncertain ? 'uncertain' : 'failed', sendId };
+        if (out.uncertain) res.uncertain = true;
+        if (out.limit) res.limit = out.limit;
+        return res;
+      }
+      return finishMedia({ out, ins, lead, jid, userId, text, sendId, media: file });
+    } finally {
+      freeMediaSlot();
+    }
+  }
+
+  /** The thread row after Evolution accepted (moved out of `replyMedia` unchanged). */
+  function finishMedia({ out, ins, lead, jid, userId, text, sendId, media }) {
+    try {
+      const t = now();
+      const startedAt = Number.isFinite(ins.row?.created) ? ins.row.created : t;
+      const storedTs = Math.floor(startedAt / 1000) * 1000;
+      db.transaction(() => {
+        const fresh = db.getLead(lead.lead_id);
+        if (fresh?.inbox_state === 'in') {
+          inbox.upsertMessage({
+            key_id: out.keyId, lead_id: lead.lead_id, jid, direction: 'out', sender_kind: 'staff',
+            sender_user_id: userId ?? null, text: text || null, media_type: mediaLabel(media), ts: storedTs, status: 'sent',
+          });
+          if (!fresh.handler_user_id && userId) inbox.setHandler(lead.lead_id, userId);
+          inbox.setNeedsHuman(lead.lead_id, 0);
+          inbox.noteHumanOutbound(lead.lead_id, storedTs);
+        }
+        if (fresh && fresh.first_reply_ts == null) db.updateLead(lead.lead_id, { first_reply_ts: t });
+      });
+    } catch (err) {
+      log({ level: 'error', evt: 'wa.reply.record_failed', error: err?.code ?? err?.name ?? 'error' });
+    }
+    return { ok: true, status: 'accepted', sendId, keyId: out.keyId };
+  }
+
   /**
    * On start-up: EVERY send still `pending` was cut off mid-flight, however young — a
    * process that has only just started has no send of its own on its way, and a row a few
@@ -589,5 +758,5 @@ export function createSender({
     return chatCall('sendPresence', jid, (digits) => ({ number: digits, presence: 'composing', delay }), delay + 5_000);
   };
 
-  return { sendTo, reply, recoverInterrupted, dayFull, dayBudget, markRead, presence };
+  return { sendTo, reply, replyMedia, recoverInterrupted, dayFull, dayBudget, markRead, presence };
 }
