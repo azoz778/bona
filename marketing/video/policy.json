@@ -14,9 +14,10 @@
   ],
   "autoPublish": [
     "facebook",
-    "tiktok"
+    "tiktok",
+    "instagram"
   ],
-  "autoPublishNote": "PR-3a (plan of 2026-12-08, section 2.3): a channel listed here (Facebook, TikTok) posts the oldest approved video automatically on video days; a channel in `channels` but not here posts nothing on a video day (`video-manual`, heartbeat up). Instagram is posted by hand from the approved MP4 until PR-3b. OFF at the merge of PR-3a (18 Dec 2026); ON from 19 Dec 2026 (owner: the style of the first listing ad, BONA-W022, is right); OFF again since 19 Dec 2026 23:44: the owner rejected the ad style (\"I don't like the style anymore. So let's change it up.\"), so nothing in the old style posts. ON again since 20 Dec 2026 (owner 05:28, via the orchestrator, on the first cinematic-tour ad BONA-W012: \"OK, post it\"; his approvals are in approvals.json). To stop a channel's posts at once, switch post_facebook or post_tiktok OFF on the Bona dashboard (it stops property posts on that channel too): docs/video-publishing.md, \"Turn it off\". Videos only: set autoPublish to [] by a reviewed PR.",
+  "autoPublishNote": "PR-3a (plan of 2026-12-08, section 2.3): a channel listed here (Facebook, TikTok, Instagram) posts the oldest approved video automatically on video days; a channel in `channels` but not here posts nothing on a video day (`video-manual`, heartbeat up). Instagram was posted by hand from the approved MP4 until PR-3b; since PR-3b (21 Dec 2026, orchestrator order 21:47 after the owner's \"Same as you always post, you're supposed to be connected\") it posts automatically too, as a Reel through the Graph API (a 1080-wide copy of the approved MP4). OFF at the merge of PR-3a (18 Dec 2026); ON from 19 Dec 2026 (owner: the style of the first listing ad, BONA-W022, is right); OFF again since 19 Dec 2026 23:44: the owner rejected the ad style (\"I don't like the style anymore. So let's change it up.\"), so nothing in the old style posts. ON again since 20 Dec 2026 (owner 05:28, via the orchestrator, on the first cinematic-tour ad BONA-W012: \"OK, post it\"; his approvals are in approvals.json). To stop a channel's posts at once, switch post_facebook, post_tiktok or post_instagram OFF on the Bona dashboard (it stops property posts on that channel too): docs/video-publishing.md, \"Turn it off\". Videos only: set autoPublish to [] by a reviewed PR.",
   "kinds": [
     "district-guide",
     "buyer-answer",

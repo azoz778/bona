@@ -181,8 +181,8 @@ the weekend.
 **What the live publishers post (owner, 2026-12-08).** Property posts go out three a week, on
 the days in `marketing/daily/property-policy.json` `days` (`["sun","tue","thu"]`), on every
 channel; the timers still fire daily and the policy decides. Videos take Mon, Wed and Sat
-(`marketing/video/policy.json` `days`; Facebook and TikTok post the oldest approved video, Instagram
-is posted by hand until PR-3b; `docs/video-publishing.md`); Friday rests.
+(`marketing/video/policy.json` `days`; Facebook, TikTok and Instagram (a Reel, since PR-3b) post the oldest
+approved video; `docs/video-publishing.md`); Friday rests.
 
 | Riyadh | Instagram 20:30 | Facebook 20:30 | TikTok 21:45 | LinkedIn 09:30 |
 |---|---|---|---|---|

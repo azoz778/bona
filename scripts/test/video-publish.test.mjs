@@ -1,6 +1,6 @@
 // PR-3a: approved voiced videos go out automatically on Facebook (Graph /videos, from daily-publish.mjs)
 // and TikTok (browser upload, browser-publish.mjs) on the video days (Mon, Wed, Sat; owner 2026-12-08).
-// Instagram stays manual until PR-3b. Fixed dates and fixtures only: no network (Graph and the browser
+// PR-3b: Instagram too, as a Reel (Graph REELS container + resumable upload, from daily-publish.mjs). Fixed dates and fixtures only: no network (Graph and the browser
 // are fakes), no listing data, nothing that depends on today's register. New file on purpose:
 // video.test.mjs is changed by other open PRs.
 import test from 'node:test';
@@ -30,13 +30,13 @@ const rows = f => (fs.existsSync(f) ? fs.readFileSync(f, 'utf8').split('\n').fil
 const withFixture = async (opts, fn) => { const fx = repoFixture(SCRATCH, opts); try { return await fn(fx); } finally { fs.rmSync(fx.dir, { recursive: true, force: true }); } };
 
 // ------------------------------------------------------------------ the committed policies
-test('the committed video days and property days do not overlap; only Facebook and TikTok post videos automatically', () => {
+test('the committed video days and property days do not overlap; Facebook, TikTok and Instagram post videos automatically', () => {
   const video = loadVideoRules(ROOT);
   assert.ok(video, 'marketing/video/policy.json exists');
   const property = policyRules(JSON.parse(fs.readFileSync(path.join(ROOT, 'marketing/daily/property-policy.json'), 'utf8')), at(SUN, '20:30'));
   assert.deepEqual(video.days.filter(d => property.days.includes(d)).map(d => WEEKDAYS[d]), [], 'no weekday is both a video day and a property day');
-  for (const c of video.autoPublish) assert.ok(['facebook', 'tiktok'].includes(c), c);
-  assert.ok(!video.autoPublish.includes('instagram'), 'Instagram waits for PR-3b');
+  for (const c of video.autoPublish) assert.ok(['facebook', 'tiktok', 'instagram'].includes(c), c);
+  assert.ok(video.autoPublish.includes('instagram'), 'PR-3b: Instagram posts videos automatically');
   assert.match(String(COMMITTED_POLICY.daysNote), /^Owner \d{4}-\d{2}-\d{2}: /);
 });
 
@@ -47,7 +47,8 @@ test('videoRules(): days, channels, autoPublish and kinds are checked; no autoPu
   assert.deepEqual([...r.autoPublish], ['tiktok', 'facebook']);
   assert.deepEqual([...videoRules(base).autoPublish], [], 'absent: nothing automatic');
   for (const days of [[], ['monday'], ['mon', 'mon'], null, 'mon']) assert.throws(() => videoRules({ ...base, days }), /Invalid days in the video policy/, JSON.stringify(days));
-  for (const autoPublish of [['instagram'], ['linkedin'], ['facebook', 'facebook'], null, 'facebook']) assert.throws(() => videoRules({ ...base, autoPublish }), /Invalid autoPublish/, JSON.stringify(autoPublish));
+  assert.deepEqual([...videoRules({ ...base, autoPublish: ['instagram'] }).autoPublish], ['instagram'], 'PR-3b: Instagram may post automatically');
+  for (const autoPublish of [['linkedin'], ['facebook', 'facebook'], null, 'facebook']) assert.throws(() => videoRules({ ...base, autoPublish }), /Invalid autoPublish/, JSON.stringify(autoPublish));
   assert.throws(() => videoRules({ ...base, channels: ['instagram'], autoPublish: ['facebook'] }), /Invalid autoPublish/, 'an automatic channel must be one of its channels');
   assert.throws(() => videoRules({ ...base, kinds: ['walkthrough'] }), /Invalid kinds/);
   // The Riyadh weekday rule of the property days: Monday starts at 21:00Z on Sunday.
@@ -459,7 +460,7 @@ function daily(channel, when, home) {
   return spawnSync(process.execPath, ['--import', noNetwork, path.join(ROOT, 'scripts/social/daily-publish.mjs'), channel, '--dry-run'],
     { cwd: home, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, BONA_DATA: path.join(home, 'data'), BONA_DAILY_TEST_NOW: when.toISOString() } });
 }
-test('daily-publish.mjs on a committed video day: no property post; Instagram video-manual; exit 0; no network; nothing written', () => {
+test('daily-publish.mjs on a committed video day: no property post; each automatic channel looks for a video; exit 0; no network; nothing written', () => {
   const rules = loadVideoRules(ROOT);
   const vday = ['13', '14', '15', '16', '17', '18', '19'].map(d => new Date(`2026-12-${d}T17:30:00Z`)).find(d => isVideoDay(rules, d));
   const home = path.join(SCRATCH, 'home-video-day');
@@ -470,8 +471,7 @@ test('daily-publish.mjs on a committed video day: no property post; Instagram vi
       assert.equal(r.status, 0, `${channel}: ${r.stderr}`);
       assert.match(r.stdout, new RegExp(`^Not a property day \\(Riyadh ${riyadhDayName(vday)}\\); no post$`, 'm'), channel);
       assert.doesNotMatch(r.stdout + r.stderr, /NETWORK CALL|reviewed daily pack|Ready after/, channel);
-      if (channel === 'instagram') assert.match(r.stdout, /instagram videos are posted by hand/);
-      else assert.match(r.stdout, rules.autoPublish.includes('facebook') ? /"status":"skipped-no-approved-video"/ : /facebook videos are posted by hand/);
+      assert.match(r.stdout, rules.autoPublish.includes(channel) ? /"status":"skipped-no-approved-video"/ : new RegExp(`${channel} videos are posted by hand`), channel);
     }
     assert.deepEqual(fs.readdirSync(path.join(home, 'data', 'daily')), [], 'nothing recorded');
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
@@ -500,7 +500,8 @@ test('daily-publish.mjs: an unsettled Facebook video blocks the next non-video d
 // ------------------------------------------------------------------ docs/video-publishing.md
 test('the settlement templates in docs/video-publishing.md settle an uncertain Facebook video, and a live one is never posted again', async () => {
   const doc = fs.readFileSync(path.join(ROOT, 'docs/video-publishing.md'), 'utf8');
-  const section = doc.slice(doc.indexOf('### Settling an uncertain Facebook video'), doc.indexOf('### Rollback'));
+  const start = doc.indexOf('### Settling an uncertain Facebook video');
+  const section = doc.slice(start, doc.indexOf('\n### ', start + 1));
   const templates = [...section.matchAll(/`(\{"channel":[^`]*\})`/g)].map(m => JSON.parse(m[1]));
   assert.deepEqual(templates.map(t => t.status), ['published', 'confirmed-not-published']);
   for (const t of templates) {

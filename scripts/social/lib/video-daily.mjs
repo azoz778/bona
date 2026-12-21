@@ -5,9 +5,9 @@
 //
 // Owner 2026-12-08: videos on Mon, Wed and Sat (the video policy's `days`), property on Sun, Tue and
 // Thu (the property policy's `days`), Friday rests. On a video day a channel the video policy lists
-// in `autoPublish` (Facebook, TikTok) posts the OLDEST approved video (by reviewedAt) not yet
-// published on that channel, and never a property; a channel listed only in `channels` (Instagram,
-// until PR-3b) posts nothing and reports `video-manual`. Rollback: remove a channel from `autoPublish`.
+// in `autoPublish` (Facebook, TikTok, and Instagram since PR-3b) posts the OLDEST approved video (by
+// reviewedAt) not yet published on that channel, and never a property; a channel listed only in
+// `channels` posts nothing and reports `video-manual`. Rollback: remove a channel from `autoPublish`.
 import fs from 'node:fs';
 import path from 'node:path';
 import { WEEKDAYS, riyadhWeekday } from './property-daily.mjs';
@@ -17,8 +17,8 @@ import { KINDS, composeCaption, loadPolicy } from './video-script.mjs';
 import { AD_KIND, adCaption, adCaptionProblems, liveListing } from './ad-approval.mjs';
 import { REPO_ROOT } from './repo-root.mjs';
 
-/** The channels this PR can post a video to. Instagram waits for PR-3b (Graph REELS upload). */
-export const AUTO_CHANNELS = Object.freeze(['facebook', 'tiktok']);
+/** The channels the publishers can post a video to: Facebook (Graph /videos), TikTok (browser), Instagram (Graph REELS upload, PR-3b). */
+export const AUTO_CHANNELS = Object.freeze(['facebook', 'tiktok', 'instagram']);
 /** TikTok: a voiced 15–30 s video can take longer to process than a silent reel; poll Studio up to 10 min (property: 6). */
 export const VIDEO_CONFIRM_MS = 10 * 60_000;
 /** TikTok: at the intent the approval must still be valid this long, to cover the adapter's wait for Post (≤ 60 s) and its checks. */
@@ -33,7 +33,7 @@ export function videoRules(policy) {
   // Only an absent key means "nothing automatic"; anything else must be a list of the channels this code can post to.
   const auto = Object.hasOwn(policy, 'autoPublish') ? policy.autoPublish : [];
   if (!Array.isArray(auto) || new Set(auto).size !== auto.length || auto.some(c => !AUTO_CHANNELS.includes(c) || !channels.includes(c)))
-    throw new Error(`Invalid autoPublish in the video policy (only ${AUTO_CHANNELS.join(' and ')}, each one of its channels; Instagram waits for PR-3b)`);
+    throw new Error(`Invalid autoPublish in the video policy (only ${AUTO_CHANNELS.join(', ')}, each one of its channels)`);
   const kinds = policy.kinds;
   if (!Array.isArray(kinds) || !kinds.length || kinds.some(k => !KINDS.includes(k) && k !== AD_KIND)) throw new Error('Invalid kinds in the video policy');
   return Object.freeze({ days: Object.freeze(days.map(d => WEEKDAYS.indexOf(d)).sort((a, b) => a - b)), channels: Object.freeze([...channels]),

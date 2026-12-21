@@ -22,8 +22,8 @@ function rows(file){if(!fs.existsSync(file))return [];return fs.readFileSync(fil
 try{
  // Dashboard switch (a dry run posts nothing, so it is not stopped): off means no post, a green heartbeat.
  if(!dry&&!isOn("post_"+channel,{env:process.env})){console.log(`Daily ${channel}: paused by switch; nothing posted`);await beat("paused");process.exit(0)}
- // Video days first (marketing/video/policy.json `days`; owner 2026-12-08: Mon, Wed, Sat): Facebook posts the oldest
- // approved video, Instagram nothing until PR-3b, and neither posts a property that day (docs/video-publishing.md).
+ // Video days first (marketing/video/policy.json `days`; owner 2026-12-08: Mon, Wed, Sat): Facebook and Instagram (a Reel,
+ // PR-3b) post the oldest approved video, and neither posts a property that day (docs/video-publishing.md).
  const {videoLane}=await import("./lib/video-daily.mjs");
  if(videoLane(channel,now,ROOT)){
   const {videoDaily}=await import("./video-publish.mjs");

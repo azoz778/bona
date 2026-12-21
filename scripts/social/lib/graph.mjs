@@ -107,12 +107,15 @@ export function checkImageUrl(u) {
  *   pollMs           container poll interval for single images / stories (3 s);
  *   carouselPollMs   for carousel items and the carousel parent (5 s — more containers per
  *                    post, and Instagram takes longer over them); pollMax polls per container
+ *   reelPollMs       for a reel container (10 s, up to reelPollMax = 60 polls: video takes longer);
+ *   uploadTimeoutMs  for the one resumable upload request of a reel's bytes (10 min)
  */
 export function createGraph({
   token, igId, version = process.env.GRAPH_VERSION || DEFAULT_GRAPH_VERSION, dryRun = false,
   fetch: fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
   log = console.log, progress = (s) => process.stdout.write(s),
   timeoutMs = 30_000, pollMs = 3_000, carouselPollMs = 5_000, pollMax = 40,
+  reelPollMs = 10_000, reelPollMax = 60, uploadTimeoutMs = 10 * 60_000,
 } = {}) {
   const api = `https://graph.facebook.com/${version}`;
   const id = igId || '<IG_BUSINESS_ID>';
@@ -154,10 +157,10 @@ export function createGraph({
     return { statusCode: r.status_code ?? null, status: r.status ?? '' };
   }
 
-  /** Poll a media container until FINISHED. Throws on ERROR/EXPIRED or after pollMax polls. */
-  async function waitForContainer(cid, label = 'container', { pollMs: every = pollMs } = {}) {
+  /** Poll a media container until FINISHED. Throws on ERROR/EXPIRED or after pollMax (or `polls`) polls. */
+  async function waitForContainer(cid, label = 'container', { pollMs: every = pollMs, polls = pollMax } = {}) {
     const started = Date.now();
-    for (let i = 0; i < pollMax; i++) {
+    for (let i = 0; i < polls; i++) {
       const r = await containerStatus(cid);
       if (r.statusCode === 'FINISHED') return r;
       if (r.statusCode === 'ERROR' || r.statusCode === 'EXPIRED') throw new GraphError(`${label} ${cid} ${r.statusCode}: ${r.status || ''}`, { container: cid, statusCode: r.statusCode });
@@ -165,7 +168,7 @@ export function createGraph({
       progress(`  ${label} ${cid} ${r.statusCode} (${Math.round((Date.now() - started) / 1000)}s)\r`);
       await sleep(every);
     }
-    throw new GraphError(`${label} ${cid} did not finish processing within ${Math.round((pollMax * every) / 60_000)} minutes`, { container: cid, timeout: true });
+    throw new GraphError(`${label} ${cid} did not finish processing within ${Math.round((polls * every) / 60_000)} minutes`, { container: cid, timeout: true });
   }
 
   /**
@@ -184,7 +187,7 @@ export function createGraph({
     return { mediaId: p.id, permalink, containerId: creationId };
   }
 
-  // The three publish flows are: create the container(s) → wait until FINISHED →
+  // The publish flows are: create the container(s) → wait until FINISHED →
   // `beforePublish(containerId)` (the unattended publisher writes its in-flight ledger line
   // here, so a crash after media_publish can be reconciled instead of re-posted) →
   // media_publish. `onStep` receives the progress lines the CLI prints.
@@ -232,6 +235,47 @@ export function createGraph({
     return publishContainer(c.id);
   }
 
+  /**
+   * Reel from local video bytes (PR-3b): a REELS container with upload_type=resumable, the bytes in ONE
+   * request to rupload.facebook.com (the token goes only in its Authorization header: never in a URL, a
+   * log line or an error), a wait until FINISHED, then `beforePublish(containerId)` and media_publish.
+   * Nothing is visible on Instagram before media_publish: a failure up to beforePublish leaves at most an
+   * unpublished container, which Instagram drops by itself after 24 h.
+   */
+  async function publishReel({ bytes, caption, shareToFeed = true, onStep = noop, beforePublish = noop }) {
+    if (!bytes?.length) throw new GraphError('reel has no video bytes', { local: true });
+    onStep('1/4 creating reel container…');
+    const c = await call('POST', `${id}/media`, { media_type: 'REELS', upload_type: 'resumable', caption, share_to_feed: shareToFeed ? 'true' : 'false' });
+    onStep(`2/4 uploading ${bytes.length} bytes to container ${c.id}…`);
+    await uploadReel(c.id, bytes);
+    onStep(`3/4 waiting for container ${c.id}…`);
+    await waitForContainer(c.id, 'reel', { pollMs: reelPollMs, polls: reelPollMax });
+    await beforePublish(c.id);
+    onStep('4/4 publishing…');
+    return publishContainer(c.id);
+  }
+
+  /** The resumable upload of a reel container's bytes (offset 0, the whole file). Throws GraphError unless it answers success. */
+  async function uploadReel(cid, bytes) {
+    const url = `https://rupload.facebook.com/ig-api-upload/${version}/${encodeURIComponent(cid)}`;
+    if (dryRun) { log(`[dry-run] POST ${url} (Authorization: OAuth ${masked}; ${bytes.length} bytes)`); return; }
+    // The token travels in a header here, so an answer that echoes it must not carry it into an error.
+    const clean = s => (token ? String(s).split(token).join('<token>') : String(s));
+    let res;
+    try {
+      res = await fetchImpl(url, { method: 'POST', headers: { Authorization: `OAuth ${token || ''}`, offset: '0', file_size: String(bytes.length) },
+        body: bytes, signal: AbortSignal.timeout(uploadTimeoutMs) });
+    } catch (e) {
+      throw new GraphError(clean(`POST rupload /${cid} → network error: ${e?.message || e}`), { method: 'POST', path: `rupload/${cid}`, network: true });
+    }
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok || json.success !== true) {
+      const e = json.debug_info || json.error || {};
+      throw new GraphError(clean(`POST rupload /${cid} → HTTP ${res.status}: ${String(e.message || e.type || res.statusText || 'no success').slice(0, 300)}`),
+        { method: 'POST', path: `rupload/${cid}`, status: res.status, code: e.code });
+    }
+  }
+
   /** Rolling 24 h publishing quota. quotaUsage is the number already used out of quotaTotal. */
   async function publishingLimit() {
     const r = await call('GET', `${id}/content_publishing_limit`, { fields: 'quota_usage,config' });
@@ -242,5 +286,5 @@ export function createGraph({
   const me = (fields = 'id,username,name,followers_count,follows_count,media_count,profile_picture_url,website') => call('GET', id, { fields });
   const listMedia = (limit = 25) => call('GET', `${id}/media`, { fields: 'id,caption,media_type,media_url,permalink,timestamp,like_count,comments_count', limit: String(limit) });
 
-  return { api, igId: id, dryRun, call, containerStatus, waitForContainer, publishContainer, publishImage, publishCarousel, publishStory, publishingLimit, me, listMedia };
+  return { api, igId: id, dryRun, call, containerStatus, waitForContainer, publishContainer, publishImage, publishCarousel, publishStory, publishReel, uploadReel, publishingLimit, me, listMedia };
 }

@@ -39,7 +39,7 @@ test('policy: ElevenLabs only, mon/wed/sat, 90 days, broker phrase matches site.
   assert.deepEqual(policy.days, ['mon', 'wed', 'sat']);
   assert.equal(policy.validDays, 90);
   assert.deepEqual(policy.kinds, ['district-guide', 'buyer-answer', 'listing-ad']);
-  assert.deepEqual(policy.autoPublish, ['facebook', 'tiktok']); // ON again since 20 Dec 2026 (owner: "OK, post it" on the cinematic-tour ad BONA-W012); OFF = a reviewed PR
+  assert.deepEqual(policy.autoPublish, ['facebook', 'tiktok', 'instagram']); // ON again since 20 Dec 2026 (owner: "OK, post it" on the cinematic-tour ad BONA-W012); Instagram since PR-3b (21 Dec 2026); OFF = a reviewed PR
   assert.equal(policy.adTts.voiceId, 'KfYUTAF49N2CPU3iKuMi'); // listing ads: Abdulrahman (owner 20 Dec 2026); other videos keep tts
   assert.deepEqual(policyProblems(policy, site), []);
   assert.equal(policy.disclosure.ar, 'التعليق الصوتي مُولَّد آلياً.');

@@ -68,8 +68,8 @@ const register = (fx) => JSON.parse(fs.readFileSync(path.join(fx.root, 'marketin
 const check = (fx, id, channel, now = NOW) => checkVideo(id, { channel, approvals: register(fx), root: fx.root, now, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root) });
 const codes = (c) => c.reasons.map((r) => r.code);
 
-test('the policy knows listing ads; automatic posting is ON again since 20 Dec 2026 (owner: "OK, post it" on BONA-W012)', () => {
-  assert.deepEqual([...videoRules(POLICY).autoPublish], ['facebook', 'tiktok']);
+test('the policy knows listing ads; automatic posting is ON again since 20 Dec 2026 (owner: "OK, post it" on BONA-W012), Instagram too since PR-3b', () => {
+  assert.deepEqual([...videoRules(POLICY).autoPublish], ['facebook', 'tiktok', 'instagram']);
   const r = videoRules(JSON.parse(FX_POLICY));
   assert.ok(r.kinds.includes('listing-ad'));
   assert.deepEqual([...r.autoPublish], ['facebook', 'tiktok']);

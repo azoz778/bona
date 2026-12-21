@@ -71,7 +71,7 @@ let's change it up." The look `gallery-gold` is `retired` in `ad-style.json` (so
 refuses its cuts) and `autoPublish` is `[]`. A yes to one sample does not carry to more ads in the same
 template. A new way to make Bona videos is built in another lane.
 When a new look is `accepted`: the bona video publisher posts approved ads on video days (Mon/Wed/Sat):
-Facebook the Reels cut at 20:30, TikTok the TikTok cut at 21:45; Instagram by hand until PR-3b. Posting
+Facebook and Instagram (a Reel, since PR-3b) the Reels cut at 20:30, TikTok the TikTok cut at 21:45. Posting
 turns ON again only by a reviewed PR after the owner's OK. Approve each cut, naming what you checked and
 his word you rely on:
 `run-capped node scripts/social/approve-ad.mjs --ad ~/bona-data/video/ads/ad-<id> --cut tiktok --reviewer "<who, what>"`

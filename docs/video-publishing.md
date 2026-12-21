@@ -2,7 +2,7 @@
 
 PR-2 of the video plan renders a voiced 9:16 video from a script and records a human's approval
 of that exact video. PR-3a posts approved videos automatically on Facebook and TikTok on the video
-days (see [Posting](#posting-pr-3a)). Instagram is posted by hand until PR-3b.
+days (see [Posting](#posting-pr-3a)); PR-3b (21 Dec 2026) adds Instagram, as a Reel.
 
 ## What exists
 
@@ -127,17 +127,17 @@ also a video day. On a video day no channel posts a property.
 |---|---|---|
 | Facebook | the oldest approved video not yet posted there, as a Page video (Graph `/{page}/videos`) | `bona-daily@facebook` 20:30, then every 15 min to 22:45 |
 | TikTok | the same rule, uploaded through Bona's Chrome (`browser-publish.mjs`) | `bona-browser@tiktok` 21:45, 22:15, 22:45 |
-| Instagram | nothing: `video-manual`, heartbeat up. Post it by hand (below) until PR-3b | `bona-daily@instagram` |
+| Instagram | the same rule, as a Reel: a 1080-wide copy of the approved MP4, uploaded through the Graph API (PR-3b, below) | `bona-daily@instagram` 20:30, then every 15 min to 22:45 |
 | LinkedIn | unchanged (Mon and Wed are off; Sat is not a LinkedIn day) | |
 
-Which channels post automatically is the policy's `autoPublish`. **It is ON (`["facebook","tiktok"]`) again since
-20 Dec 2026:** the owner OK'd the first cinematic-tour ad, BONA-W012 ("OK, post it"; docs/video-ads.md). It was OFF
+Which channels post automatically is the policy's `autoPublish`. **It is ON (`["facebook","tiktok","instagram"]`;
+Instagram since PR-3b, 21 Dec 2026) again since 20 Dec 2026:** the owner OK'd the first cinematic-tour ad, BONA-W012 ("OK, post it"; docs/video-ads.md). It was OFF
 from 19 Dec 2026 23:44, when the owner rejected the make-ad style ("I don't like the style anymore. So let's change
 it up."; the approvals of BONA-005 and BONA-014 were taken out and the look `gallery-gold` is retired), ON on 19 Dec
 2026 (BONA-W022 posted on Facebook and TikTok that evening), and OFF before that from the merge of PR-3a on 18 Dec
 2026. To stop posts at once, see "Turn it off" below. A
 channel in `channels` but not in `autoPublish` posts nothing on a video day and reports
-`video-manual`; a hand run with `--kind video` (even with `--any-time`) is refused on it. No `autoPublish` key means nothing is automatic. Only `facebook` and `tiktok` are
+`video-manual`; a hand run with `--kind video` (even with `--any-time`) is refused on it. No `autoPublish` key means nothing is automatic. Only `facebook`, `tiktok` and `instagram` are
 accepted; anything else stops every run of every channel with "Invalid autoPublish".
 
 **The choice.** Of the approvals that list the channel and were not yet published on it, the
@@ -181,6 +181,33 @@ property path. It checks the Page identity, then the steps run in this order:
 The run uses a per-channel lock (`~/bona-data/daily/.video-facebook.lock`). The id is
 `bona-video-fb-<date>`.
 
+**Instagram (PR-3b).** `daily-publish.mjs instagram` calls the same `videoDaily()`. Ordered on 21 Dec 2026 by the
+orchestrator after the owner's "Same as you always post, you're supposed to be connected": the Reel goes through
+Bona's own Graph API connection (the system user that posts the daily carousels; its token has
+`instagram_content_publish`), never through a browser. It checks the Instagram identity and the 24 h publishing
+quota, then:
+
+1. **The Instagram copy** (`lib/ig-reel-copy.mjs`). The Reels API takes at most 1920 columns and 25 Mbps, and the
+   approved masters are 2160x3840, so the Reel is a 1080-wide copy of the approved MP4: the same picture and sound,
+   scaled (Lanczos), H.264 CRF 17 capped at 20 Mbps, AAC 128k. It is made once with `ffmpeg` (on the unit's PATH,
+   `~/.local/bin`) and kept as `~/bona-data/video/ig/<approved sha256>-1080.mp4` with a `.json` sidecar; every run
+   checks it (1080 wide, the same height ratio and duration, the sidecar's SHA-256) and remakes it when it fails. An
+   approved MP4 already 1080 wide or less is posted as it is.
+2. **The container:** `POST /{ig}/media` with `media_type=REELS`, `upload_type=resumable`, the caption and
+   `share_to_feed=true`, then ONE `POST https://rupload.facebook.com/ig-api-upload/<version>/<container>` with the
+   copy's bytes (the token only in its `Authorization: OAuth` header), then polls until `FINISHED` (every 10 s, up to
+   10 min). Nothing is visible on Instagram yet, so a failure here records nothing; the next run (every 15 min to
+   22:45) retries, and the unused container expires by itself.
+3. The checks above run again (the slot on the real clock, `checkVideo()`, the approved MP4's hash, the caption).
+4. The run writes `intent` (fsync'd, with `containerId` and `igCopySha256`) to `~/bona-data/daily/video.jsonl`.
+5. `POST /{ig}/media_publish`, then the permalink. It records `published` (with `igMediaId`, `permalink`), or
+   `uncertain` (with `containerId`) when media_publish was sent but not answered.
+
+The caption is the one Facebook posts (`ar`, `en` when there is one, the hashtags; for a listing ad the approved
+Arabic caption, then the hashtags), checked against Instagram's limits (2,200 characters, 30 hashtags), never
+rewritten. The lock is `~/bona-data/daily/.video-instagram.lock`; the id is `bona-video-ig-<date>`. Nothing is written
+to `~/bona-data/ig/published.jsonl` (the carousel publisher's ledger).
+
 **TikTok.** `browser-publish.mjs tiktok` on a video day (or `--kind video --any-time` by hand)
 uses the same choice and checks. There is no render and no catalogue. The approved MP4 is copied
 to the run's work folder as `tiktok-<id>.mp4`, and the copy must be byte-identical. The copy staged
@@ -208,8 +235,8 @@ run ends; render-only returns no file.
 
 **Blocking.** An `intent` or `uncertain` with nothing settling it blocks the channel on every day:
 
-- An open Facebook video blocks Facebook's property days and rest days too. `daily-publish.mjs`
-  checks `video.jsonl` before the property path.
+- An open Facebook or Instagram video blocks that channel's property days and rest days too.
+  `daily-publish.mjs` checks `video.jsonl` before the property path.
 - An open Facebook or Instagram property post blocks that channel's video day.
 - TikTok has one ledger for property and video, so either one blocks both.
 
@@ -233,7 +260,7 @@ so everything in this section applies to it. Listing ads are held to the ad voic
 A listing ad (`make-ad.mjs`, `docs/video-ads.md`) sells one live listing, so its approval is bound
 to that listing, which "walkthroughs are deferred" refuses for every other kind. Each cut is approved
 on its own with `approve-ad.mjs`, for the channels it is made for: the TikTok cut for TikTok, the
-Reels cut for Facebook (and Instagram, by hand until PR-3b).
+Reels cut for Facebook and Instagram.
 
 ```
 node scripts/social/approve-ad.mjs --ad ~/bona-data/video/ads/ad-bona-w022 --cut tiktok \
@@ -259,17 +286,24 @@ texts does not stop an approved ad: the lint ran when it was rendered and again 
 
 ### Turn it off
 
-- **At once** (no PR, both kinds of post): switch `post_facebook` or `post_tiktok` OFF on the Bona
-  dashboard. The channel then posts nothing on any day (`paused`, heartbeat up) until it is switched on.
+- **At once** (no PR, both kinds of post): switch `post_facebook`, `post_tiktok` or `post_instagram` OFF on
+  the Bona dashboard (`post_instagram` also stops the daily Instagram carousels). The channel then posts nothing on any day (`paused`, heartbeat up) until it is switched on.
 - **Videos only:** set `"autoPublish": []` in `marketing/video/policy.json` by a reviewed PR (or remove
   one channel). Video days then report `video-manual`; property days are unchanged. Switch the
   dashboard switch on again after that PR merges.
 - **One ad:** remove its record from `approvals.json` by a PR; the next one in the queue goes instead.
 
-### Instagram by hand (until PR-3b)
+### Instagram by hand (only while Instagram is out of `autoPublish`)
 
-Take the oldest approved video that lists `instagram`: `~/bona-data/video/approved/<mp4Sha256>.mp4`
-(the hash is in `marketing/video/approvals.json`). Print its caption from a repository checkout:
+Since PR-3b Instagram posts by itself; this is for a day when it is taken out of `autoPublish`. **Record every hand
+post** with a `published` line in `~/bona-data/daily/video.jsonl` (as in "Settling an uncertain Instagram video"
+below, with `"manual":true`), or the automatic run posts the same video again when Instagram is back in
+`autoPublish`. The 21 Dec 2026 hand post of BONA-W012 is recorded that way.
+
+Take the oldest approved video that lists `instagram` and has no Instagram `published` line yet
+(`grep '"channel":"instagram"' ~/bona-data/daily/video.jsonl | grep '"status":"published"'` lists the `itemId`s
+already out; skip those): `~/bona-data/video/approved/<mp4Sha256>.mp4` (the hash is in
+`marketing/video/approvals.json`). Print its caption from a repository checkout:
 
 ```bash
 node --input-type=module -e "import {loadScript,loadPolicy,composeCaption} from './scripts/social/lib/video-script.mjs'; const c=composeCaption(loadScript('marketing/video/scripts/<id>.json'),loadPolicy()); console.log([c.ar,c.en,c.hashtags.join(' ')].join('\n\n'))"
@@ -286,8 +320,9 @@ must print `OK`. Then print the caption with:
 node --input-type=module -e "import fs from 'node:fs'; const a=JSON.parse(fs.readFileSync('marketing/video/approvals.json','utf8'))['<id>']; console.log([a.caption.ar,a.caption.hashtags.join(' ')].join('\n\n'))"
 ```
 
-Post it as a Reel in Meta Business Suite with that caption, unchanged. Nothing records a hand post:
-keep your own note of which video went out.
+Post it as a Reel with that caption, unchanged (a 1080-wide copy if the MP4 is wider, as above). The
+agents' Chrome is not signed in to Meta (21 Dec 2026); the 21 Dec post went through the Graph API with the
+same steps as the publisher. Then write the `published` line.
 
 ### Settling an uncertain Facebook video
 
@@ -304,6 +339,26 @@ the `intent` line:
 
 `at` is the current UTC time (`date -u +%FT%TZ`). A half-processed video on the Page is "live":
 delete it by hand first if you want it posted again, then record `confirmed-not-published`.
+
+### Settling an uncertain Instagram video
+
+The run exits 1 and the heartbeat is down ("Instagram reel publication unconfirmed ... recorded uncertain with
+container <id>"). Read the container (with `~/.secrets/bona-meta-graph.env` loaded; prints no token):
+
+```bash
+node --input-type=module -e "const r=await fetch('https://graph.facebook.com/v26.0/<containerId>?fields=status_code,status&access_token='+process.env.META_ACCESS_TOKEN); console.log(await r.json())"
+```
+
+- `PUBLISHED`: it is live. Find it in the account's Reels (or `GET /{ig}/media?fields=id,permalink,timestamp`) and
+  append `{"channel":"instagram","date":"YYYY-MM-DD","id":"bona-video-ig-YYYY-MM-DD","kind":"video","itemId":"v-…","status":"published","igMediaId":"…","permalink":"…","manual":true,"at":"…"}`.
+- `FINISHED` right after the failed run is not proof: a `media_publish` that timed out can still finish. Wait at
+  least 10 minutes, read the container again and look for the Reel in `GET /{ig}/media?fields=id,permalink,timestamp`
+  (a Reel posted after the `intent` line's `at`). Live: settle it as `PUBLISHED` above.
+- `EXPIRED` or `ERROR`, or `FINISHED` 10 minutes later with no new Reel in the media list: it was not published. Append
+  `{"channel":"instagram","date":"YYYY-MM-DD","id":"bona-video-ig-YYYY-MM-DD","kind":"video","itemId":"v-…","status":"confirmed-not-published","evidence":"container <id> status <code>","at":"…"}`;
+  the next run on a video day posts it again (with a new container).
+
+Use the `date`, `id` and `itemId` of the `intent` line; `at` is the current UTC time.
 
 **TikTok:** settle as in `docs/browser-publishing.md` ("To unblock `uncertain`"), with the video's
 Arabic title as the evidence. Use `"kind":"video","itemId":"v-…"` in the `published` line, so the

@@ -1,23 +1,31 @@
-// Approved voiced videos on Facebook, from the daily Instagram/Facebook run (PR-3a). Not a command of
-// its own: scripts/social/daily-publish.mjs calls videoDaily() on a video day, before the property path.
+// Approved voiced videos on Facebook (PR-3a) and Instagram (PR-3b), from the daily Instagram/Facebook run.
+// Not a command of its own: scripts/social/daily-publish.mjs calls videoDaily() on a video day, before the
+// property path.
 //
 //   Facebook   the oldest approved video not yet posted there, as a Page video (Graph /videos).
-//   Instagram  nothing (manual from the approved MP4 until PR-3b): `video-manual`, heartbeat up.
+//   Instagram  the oldest approved video not yet posted there, as a Reel (Graph REELS container, resumable
+//              upload, media_publish) of a 1080-wide copy of the approved MP4 (lib/ig-reel-copy.mjs).
+//              A channel left out of the policy's `autoPublish` posts nothing: `video-manual`, heartbeat up.
 //
 // Same discipline as the property path (property-publish.mjs): one post per channel per Riyadh day,
 // 20:30–23:00 only, a per-channel lock, and a journal (~/bona-data/daily/video.jsonl) where `intent` is
-// fsync'd immediately before the one Graph request. A failure before that request is sent records
-// `confirmed-not-published` (the next run retries); a failure after it records `uncertain`, which
-// blocks the channel until a human settles it (docs/video-publishing.md).
+// fsync'd immediately before the one Graph request that can make the post visible (Facebook: /videos;
+// Instagram: media_publish, after the container is uploaded and FINISHED). A failure before that request
+// is sent records `confirmed-not-published` (Instagram: nothing, as nothing was recorded yet; the next run
+// retries); a failure after it records `uncertain`, which blocks the channel until a human settles it
+// (docs/video-publishing.md).
 import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, ksaNow } from './lib/daily-pack.mjs';
 import { ACCOUNT, dayState, unsettled, riyadhDayName } from './lib/property-daily.mjs';
 import { withLock, pageToken, postVideo, appendLedger, captionFromEntry } from './lib/facebook.mjs';
+import { createGraph, checkCaption, CAPTION_MAX_HASHTAGS } from './lib/graph.mjs';
+import { igReelFile } from './lib/ig-reel-copy.mjs';
+import { isOn } from '../lib/pc-switch.mjs';
 import { dataDir, resolveLedgerPath } from './lib/ledger.mjs';
 import { loadPolicy, sha256 } from './lib/video-script.mjs';
 import { checkVideo, facebookVideoEntry, pickVideo, videoLane } from './lib/video-daily.mjs';
-import { approvedDirFor } from './lib/video-approval.mjs';
+import { approvedDirFor, fileSha256 } from './lib/video-approval.mjs';
 import { identity, legacyTimersOff, assertNoPendingInstagram } from './property-publish.mjs';
 
 const rows = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x)) : [];
@@ -48,10 +56,12 @@ export function assertVideoSettled(channel, { env = process.env } = {}) {
 /**
  * The day's video run on Instagram or Facebook. `now` (read when the run starts) picks the slot and the day;
  * `clock` is read again just before the intent record. Test hooks: `fetchImpl`, `postVideoImpl`,
- * `legacyTimersDisabled`, `approvedDir`, `log`.
+ * `legacyTimersDisabled`, `approvedDir`, `log`, and for Instagram `reelFileImpl` (the 1080-wide copy) and
+ * `graphOptions` (extra createGraph options, e.g. a fast `sleep`).
  */
 export async function videoDaily(channel, { dry = false, now = new Date(), root = ROOT, env = process.env, fetchImpl = fetch, clock = () => new Date(),
-  legacyTimersDisabled = legacyTimersOff, approvedDir = null, postVideoImpl = postVideo, log = console.log } = {}) {
+  legacyTimersDisabled = legacyTimersOff, approvedDir = null, postVideoImpl = postVideo, log = console.log,
+  reelFileImpl = igReelFile, graphOptions = {} } = {}) {
   if (!['instagram', 'facebook'].includes(channel)) throw new Error('Choose instagram or facebook');
   const { date, time } = ksaNow(now), day = riyadhDayName(now);
   if (time < '20:30' || time >= '23:00') { log('Outside daily slot; no catch-up or off-schedule post'); return { status: 'not-due' }; }
@@ -68,7 +78,7 @@ export async function videoDaily(channel, { dry = false, now = new Date(), root 
     log(`Video day (Riyadh ${day}): ${channel} videos are posted by hand from the approved MP4 (docs/video-publishing.md); no automatic post`);
     return { status: 'video-manual' };
   }
-  if (channel !== 'facebook') throw new Error(`Automatic video posting is not built for ${channel}`);
+
   const id = videoEntryId(channel, date), approved = approvedDir ?? approvedDirFor(data);
 
   const operation = async () => {
@@ -84,11 +94,20 @@ export async function videoDaily(channel, { dry = false, now = new Date(), root 
       log(JSON.stringify(row));
       return row;
     }
-    const message = captionFromEntry(facebookVideoEntry(pick));
+    const entry = facebookVideoEntry(pick), message = captionFromEntry(entry);
+    if (channel === 'instagram') {
+      // The approved caption as it is (the same text Facebook posts): Instagram's limits are checked, never fixed.
+      // The whole approved list counts: captionFromEntry() keeps the first 30 tags, so a longer list is refused, never cut.
+      const cc = checkCaption(message), tags = entry.hashtags?.length ?? 0;
+      const problems = [...cc.problems, ...(tags > CAPTION_MAX_HASHTAGS ? [`the approved caption has ${tags} hashtags (max ${CAPTION_MAX_HASHTAGS})`] : [])];
+      if (problems.length || cc.text !== message) throw new Error(`Video ${pick.id}: the caption does not fit Instagram (${problems.join('; ') || 'surrounding whitespace'}); nothing posted`);
+    }
     log(`Video day (Riyadh ${day}): ${channel} → ${pick.id} (approved ${pick.approval.reviewedAt}, ${pick.approval.mp4Bytes} bytes)`);
     await identity(channel, env, fetchImpl);
     if (dry) { log(`Ready after read-only preflight: ${id}, ${pick.id}; no post`); return { status: 'ready', id, itemId: pick.id, message }; }
     if (legacyTimersDisabled() !== true) throw new Error('Legacy publisher must remain disabled');
+    if (channel === 'instagram') return instagramReel({ pick, message, id, date, journal, data, env, fetchImpl, clock, root, approved, refused, reelFileImpl, graphOptions, log,
+      lock: path.join(dir, '.video-instagram.lock') });
     // Before the intent record: failing to get the Page token sends nothing and leaves nothing to reconcile.
     const page = await pageToken({ fetch: fetchImpl, token: env.META_ACCESS_TOKEN, pageId: ACCOUNT.facebook });
     const sendAt = clock(), at = ksaNow(sendAt);
@@ -126,4 +145,63 @@ export async function videoDaily(channel, { dry = false, now = new Date(), root 
   if (dry) return operation();
   fs.mkdirSync(dir, { recursive: true });
   return withLock(path.join(dir, `.video-${channel}.lock`), operation);
+}
+
+/** Instagram time limits: the copy (COPY_TIMEOUT_MS, 5 min), the upload (5 min) and processing (10 s x 60 = 10 min) stay under 20 min in all. */
+export const IG_UPLOAD_TIMEOUT_MS = 5 * 60_000, IG_POLL_MS = 10_000, IG_POLLS = 60;
+
+/**
+ * Instagram (PR-3b): the picked video as a Reel. Everything up to a FINISHED container (the quota read, the
+ * 1080-wide copy, the container, the upload, the processing) makes nothing visible, so a failure there
+ * records nothing and the next run retries. Then, inside graph.publishReel()'s beforePublish: the slot on the
+ * real clock, the post_instagram switch, checkVideo() again, the approved MP4's SHA-256, and the caption, and
+ * the `intent` row (with the container id) right before media_publish. Any failure after that row, an answer
+ * without a media id included, is `uncertain` (docs/video-publishing.md, "Settling an uncertain Instagram video").
+ * The run refreshes its lock file at every step and poll, so withLock()'s 30 min stale rule never takes over the
+ * lock of a run that is still working.
+ */
+async function instagramReel({ pick, message, id, date, journal, data, env, fetchImpl, clock, root, approved, refused, reelFileImpl, graphOptions, log, lock }) {
+  const touch = () => { try { const t = new Date(); fs.utimesSync(lock, t, t); } catch { /* no lock in a test */ } };
+  const graph = createGraph({ token: env.META_ACCESS_TOKEN, igId: ACCOUNT.instagram, fetch: fetchImpl, log, progress: touch,
+    uploadTimeoutMs: IG_UPLOAD_TIMEOUT_MS, reelPollMs: IG_POLL_MS, reelPollMax: IG_POLLS, ...graphOptions });
+  const quota = await graph.publishingLimit();
+  if (quota.quotaUsage >= quota.quotaTotal) throw new Error(`Instagram publishing quota is used up (${quota.quotaUsage}/${quota.quotaTotal} in 24 h); nothing posted`);
+  if (fileSha256(pick.mp4) !== pick.approval.mp4Sha256) throw new Error(`Video ${pick.id}: the approved MP4 changed during preflight; nothing recorded or sent`);
+  const copy = reelFileImpl(pick.mp4, pick.approval.mp4Sha256, { dataDir: data });
+  touch();
+  const bytes = fs.readFileSync(copy.file);
+  if (sha256(bytes) !== copy.sha256) throw new Error(`Video ${pick.id}: the Instagram copy changed while it was read; nothing recorded or sent`);
+  log(`instagram: upload ${copy.made ? 'made now' : 'reused'}: ${copy.width}x${copy.height}, ${bytes.length} bytes${copy.file === pick.mp4 ? ' (the approved MP4 itself)' : ''}`);
+  const base = { channel: 'instagram', date, id, kind: 'video', itemId: pick.id, mp4Sha256: pick.approval.mp4Sha256, igCopySha256: copy.sha256 };
+  let containerId = null, intent = false, notDue = false, paused = false;
+  const beforePublish = async cid => {
+    containerId = cid;
+    const sendAt = clock(), at = ksaNow(sendAt);
+    if (at.date !== date || at.time < '20:30' || at.time >= '23:00') { notDue = true; throw new Error('outside the daily slot at send time'); }
+    // The upload and processing can take minutes: a dashboard switch turned OFF meanwhile still stops the post.
+    if (!isOn('post_instagram', { env })) { paused = true; throw new Error('post_instagram was switched off'); }
+    const again = checkVideo(pick.id, { channel: 'instagram', root, now: sendAt, approvedDir: approved, policy: loadPolicy(root) }); // approvals.json is read again too
+    if (!again.ok) throw new Error(`video ${pick.id} changed during preflight (${again.reasons.map(r => r.code).join(', ')})`);
+    if (again.approval.mp4Sha256 !== pick.approval.mp4Sha256 || fileSha256(again.mp4) !== pick.approval.mp4Sha256) throw new Error(`video ${pick.id}: the approved MP4 changed during preflight`);
+    if (captionFromEntry(facebookVideoEntry(again)) !== message) throw new Error(`video ${pick.id}: the caption changed during preflight`);
+    record(journal, { ...base, status: 'intent', containerId: cid, ...(refused.length ? { passedOver: refused } : {}) });
+    intent = true;
+  };
+  try {
+    const r = await graph.publishReel({ bytes, caption: message, beforePublish, onStep: s => { touch(); log(`instagram: ${s}`); } });
+    if (!r?.mediaId) throw new Error('Instagram answered media_publish without a media id');
+    record(journal, { ...base, status: 'published', containerId: r.containerId, igMediaId: r.mediaId, permalink: r.permalink });
+    log(JSON.stringify({ status: 'published', channel: 'instagram', id, itemId: pick.id, igMediaId: r.mediaId, permalink: r.permalink }));
+    return { status: 'published', receipt: r };
+  } catch (e) {
+    const why = reasonOf(e).replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!intent) {
+      if (notDue) { log(`Outside daily slot at send time; no post (container ${containerId} stays unpublished)`); return { status: 'not-due' }; }
+      if (paused) { log(`instagram: paused by switch before the post; nothing posted (container ${containerId} stays unpublished)`); return { status: 'paused' }; }
+      console.error(`Instagram reel not published: ${why}`);
+      throw new Error(`Instagram reel not published (${why}); nothing was recorded or made visible${containerId ? ` (container ${containerId} stays unpublished)` : ''}; the next run retries`);
+    }
+    record(journal, { ...base, status: 'uncertain', containerId, error: why });
+    throw uncertainError(`Instagram reel publication unconfirmed (${why}); recorded uncertain with container ${containerId}, automatic retry stopped until a human settles it (docs/video-publishing.md)`);
+  }
 }

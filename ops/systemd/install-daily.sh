@@ -25,6 +25,8 @@ for unit in bona-ig-publish.timer bona-fb-publish.timer bona-ig-publish.service 
 done
 install -m 644 "$here/bona-daily@.service" "$dest/bona-daily@.service"
 install -m 644 "$here/bona-daily@.timer" "$dest/bona-daily@.timer"
+mkdir -p "$dest/bona-daily@instagram.service.d"
+install -m 644 "$here/bona-daily@instagram.service.d/ig-reel.conf" "$dest/bona-daily@instagram.service.d/ig-reel.conf"
 systemctl --user daemon-reload
 systemctl --user enable --now bona-daily@instagram.timer bona-daily@facebook.timer
 systemctl --user list-timers 'bona-daily@*' --no-pager

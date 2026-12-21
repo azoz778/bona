@@ -17,7 +17,7 @@ export const continueToPack = result => result?.status === 'skipped-no-eligible-
  * What Uptime Kuma should hear about this run: { status: 'up'|'down', msg } or null (say nothing).
  * Up on any confirmed publication, and on an off day (`off-day`: not one of the property policy's
  * `days`, so nothing was due; silence would trip the monitor's backstop) or a video day on a channel
- * whose videos go out by hand (`video-manual`: Instagram until PR-3b). A run paused by its dashboard
+ * whose videos go out by hand (`video-manual`: a channel left out of the video policy's `autoPublish`). A run paused by its dashboard
  * switch (`paused`) is up too. Down only from 22:30 to 22:59 Riyadh (the last two Instagram/Facebook
  * timer runs) when the day still has no post, so earlier retries stay quiet. A video day with no
  * approved video to post (`skipped-no-approved-video`) is down only from DAILY_LAST_RUN (the day's
