@@ -49,23 +49,15 @@
   ],
   "address": {
     "en": {
-      "street": "Al Rawdah District",
       "city": "Jeddah",
       "region": "Makkah Province",
-      "country": "Saudi Arabia",
-      "postalCode": "23432"
+      "country": "Saudi Arabia"
     },
     "ar": {
-      "street": "حي الروضة",
       "city": "جدة",
       "region": "منطقة مكة المكرمة",
-      "country": "المملكة العربية السعودية",
-      "postalCode": "23432"
+      "country": "المملكة العربية السعودية"
     }
-  },
-  "geo": {
-    "lat": 21.5433,
-    "lng": 39.1728
   },
   "licences": {
     "fal": "1100313556",

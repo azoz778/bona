@@ -14,15 +14,18 @@ const { locale, category, kind } = Astro.props;
 const all = !category && !kind;
 const items = ordered(listings.filter(l => (!category || l.category === category) && (!kind || kindOf(l) === kind)));
 const path = localePath(locale, kind ? `/properties/${kindSlug[kind]}/` : all ? '/properties/' : `/properties/${categorySlug[category!]}/`);
+// seoTitle = the search title (<title>); heading = the short H1 label, also used for the breadcrumb and the
+// CollectionPage name. Off-plan, land and buildings use one key for both (src/lib/i18n.ts, "Index pages").
 const copy = {
-  buy: { title: ui.forSaleTitle, intro: ui.forSaleIntro, meta: ui.forSaleMetaDesc }, rent: { title: ui.forRentTitle, intro: ui.forRentIntro, meta: ui.forRentMetaDesc },
-  'off-plan': { title: ui.offPlanTitle, intro: ui.offPlanIntro, meta: ui.offPlanMetaDesc }, international: { title: ui.internationalTitle, intro: ui.internationalIntro, meta: ui.internationalMetaDesc },
+  buy: { seoTitle: ui.forSaleTitle, heading: ui.forSaleHeading, intro: ui.forSaleIntro, meta: ui.forSaleMetaDesc }, rent: { seoTitle: ui.forRentTitle, heading: ui.forRentHeading, intro: ui.forRentIntro, meta: ui.forRentMetaDesc },
+  'off-plan': { seoTitle: ui.offPlanTitle, heading: ui.offPlanTitle, intro: ui.offPlanIntro, meta: ui.offPlanMetaDesc }, international: { seoTitle: ui.internationalTitle, heading: ui.internationalHeading, intro: ui.internationalIntro, meta: ui.internationalMetaDesc },
 } as const;
 const kindCopy = {
-  house: { title: ui.housesPageTitle, intro: ui.housesPageIntro, meta: ui.housesPageMetaDesc }, apartment: { title: ui.apartmentsPageTitle, intro: ui.apartmentsPageIntro, meta: ui.apartmentsPageMetaDesc },
-  land: { title: ui.landPageTitle, intro: ui.landPageIntro, meta: ui.landPageMetaDesc }, building: { title: ui.buildingsPageTitle, intro: ui.buildingsPageIntro, meta: ui.buildingsPageMetaDesc },
+  house: { seoTitle: ui.housesPageTitle, heading: ui.housesPageHeading, intro: ui.housesPageIntro, meta: ui.housesPageMetaDesc }, apartment: { seoTitle: ui.apartmentsPageTitle, heading: ui.apartmentsPageHeading, intro: ui.apartmentsPageIntro, meta: ui.apartmentsPageMetaDesc },
+  land: { seoTitle: ui.landPageTitle, heading: ui.landPageTitle, intro: ui.landPageIntro, meta: ui.landPageMetaDesc }, building: { seoTitle: ui.buildingsPageTitle, heading: ui.buildingsPageTitle, intro: ui.buildingsPageIntro, meta: ui.buildingsPageMetaDesc },
 } as const;
-const title = kind ? t(kindCopy[kind].title, locale) : all ? t(ui.properties, locale) : t(copy[category!].title, locale);
+const title = kind ? t(kindCopy[kind].heading, locale) : all ? t(ui.properties, locale) : t(copy[category!].heading, locale);
+const seoTitle = kind ? t(kindCopy[kind].seoTitle, locale) : all ? t(ui.propertiesPageTitle, locale) : t(copy[category!].seoTitle, locale);
 const intro = kind ? t(kindCopy[kind].intro, locale) : all ? t(ui.propertiesIntro, locale) : t(copy[category!].intro, locale);
 // Search description: longer than the visible intro (Bing flags descriptions under ~100 characters as too short).
 const metaDesc = metaDescription(kind ? t(kindCopy[kind].meta, locale) : all ? t(ui.propertiesMetaDesc, locale) : t(copy[category!].meta, locale));
@@ -35,7 +38,7 @@ const arForms = JSON.stringify(countForms_('residence').ar);
 const chipCls = 'chip';
 const landOffMarketWa = kind === 'land' ? waLink(site.whatsapp.wa, t(ui.landOffMarketMessage, locale)) : null;
 ---
-<Base title={`${title} — ${locale === 'ar' ? site.nameAr : site.name}`} description={metaDesc} locale={locale} path={path} image={items.find((x) => !x.photoNote)?.images?.[0]?.src} jsonLd={[breadcrumbJsonLd(crumbs), collectionPageJsonLd({ locale, path, title, description: intro, listings: items, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
+<Base title={`${seoTitle} — ${locale === 'ar' ? site.nameAr : site.name}`} description={metaDesc} locale={locale} path={path} image={items.find((x) => !x.photoNote)?.images?.[0]?.src} jsonLd={[breadcrumbJsonLd(crumbs), collectionPageJsonLd({ locale, path, title, description: intro, listings: items, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
   <section class="section-tight pt-12 lg:pt-16" data-properties data-mode={kind ? 'kind' : all ? 'all' : 'category'} data-category={category ?? ''} data-count-many={t(ui.residencesCount, locale)} data-count-one={t(ui.residenceCountOne, locale)} data-count-ar={locale === 'ar' ? arForms : undefined}>
     <div class="wrap">
       <SectionHead as="h1" title={title} intro={intro} />

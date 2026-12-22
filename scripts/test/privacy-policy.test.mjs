@@ -1153,13 +1153,14 @@ test('Changes: the website voice call is flagged for 30 days, after the 11 Decem
 
 test('Changes: the 13 December 2026 line says recordings are kept a year (90 days for earlier calls); only later lines follow it', () => {
   const changes = section('changes');
-  // The 19 December 2026 line (the old planning page) is the only one after it (the planning-page test below).
+  // The 19 December 2026 line (the old planning page) and the 22 December 2026 line (service area, no office address)
+  // are the only ones after it (the planning-page and service-area tests below).
   const at = (locale, prefix) => changes.body[locale].findIndex((p) => p.startsWith(prefix));
   const en = at('en', '13 December 2026:'), ar = at('ar', '13 ديسمبر 2026:');
   assert.match(changes.body.en[en], /^13 December 2026: recordings of calls to Bona’s phone line are now kept for up to one year instead of 90 days/);
   assert.match(changes.body.ar[ar], /^13 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنة واحدة/);
   assert.equal(en, ar, 'at the same place in both languages');
-  assert.deepEqual(changes.body.en.slice(en + 1).map((p) => p.slice(0, 17)), ['19 December 2026:']);
+  assert.deepEqual(changes.body.en.slice(en + 1).map((p) => p.slice(0, 17)), ['19 December 2026:', '22 December 2026:']);
 });
 
 // The old static planning page (/dashboard/ on the public website): the owner decided on 11 Dec 2026 ("Delete it"); it
@@ -1187,8 +1188,32 @@ test('the internal-dashboard section no longer mentions the old static planning 
     assert.ok(lines.length <= 1, `${locale}: the planning-page Changes line once`);
     if (today() < PLANNING_PAGE_FLAG_UNTIL) {
       assert.equal(lines.length, 1, `${locale}: the planning-page Changes line stays until ${PLANNING_PAGE_FLAG_UNTIL}`);
-      assert.equal(section('changes').body[locale].at(-1), PLANNING_PAGE_TEXT[locale], `${locale}: the planning-page line is the latest, so it comes last`);
+      // Only a later line (22 December 2026, service area) may follow it.
+      const after = section('changes').body[locale].slice(section('changes').body[locale].indexOf(PLANNING_PAGE_TEXT[locale]) + 1);
+      assert.ok(after.every((x) => x.startsWith(SERVICE_AREA_PREFIX[locale])), `${locale}: only the 22 December line comes after the planning-page line`);
     }
   }
   assert.ok(policy.updated >= PLANNING_PAGE_REMOVED, 'the page date moves with the planning-page line');
+});
+
+// Service area, no office address (owner, 22 Dec 2026: "Service area, no pin"). "Who we are" and the contact line no
+// longer give the office in Al Rawdah District, Jeddah 23432; a dated Changes line says so for the 30 days the page
+// promises, and it is the latest line.
+const SERVICE_AREA_PREFIX = { en: '22 December 2026:', ar: '22 ديسمبر 2026:' };
+const SERVICE_AREA_DATE = '2026-12-22';
+
+test('the policy gives no office address (service area, 22 Dec 2026) and says so in a dated Changes line', () => {
+  const all = JSON.stringify(policy);
+  assert.doesNotMatch(all, /23432|Al Rawdah|الروضة/, 'no office district or postcode anywhere in the policy');
+  assert.match(section('who-we-are').body.en[0], /^Bona \(بونا\) is a private real estate boutique in Jeddah, Saudi Arabia, operated by Abdulaziz Zaidan/);
+  assert.match(policy.contact.en, /Bona, Jeddah, Saudi Arabia\. Email: info@bona-real-estate\.com\.$/);
+  assert.match(policy.contact.ar, /بونا، جدة، المملكة العربية السعودية\. البريد الإلكتروني: info@bona-real-estate\.com\.$/);
+  for (const locale of ['en', 'ar']) {
+    const lines = section('changes').body[locale].filter((x) => x.startsWith(SERVICE_AREA_PREFIX[locale]));
+    if (today() >= plusDays(SERVICE_AREA_DATE, 30) && !lines.length) continue;
+    assert.equal(lines.length, 1, `${locale}: the service-area Changes line, once`);
+    assert.equal(section('changes').body[locale].at(-1), lines[0], `${locale}: it is the latest line, so it comes last`);
+  }
+  assert.match(section('changes').body.en.at(-1), /“Who we are” and the contact line at the end of this page no longer give a street address or postcode/);
+  assert.ok(policy.updated >= SERVICE_AREA_DATE, 'the page date moves with the service-area line');
 });

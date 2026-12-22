@@ -134,16 +134,22 @@ export function withTours(list: Listing[]): Listing[] {
 
 // ---------- Organization / RealEstateAgent / Person ----------
 
+/** City-level address only. Bona is a service-area business (owner, 22 Dec 2026): no street, no postcode and no
+    GeoCoordinates anywhere on the site. */
 function postalAddress(locale: Locale) {
   const a = site.address[L(locale)];
   return {
     '@type': 'PostalAddress',
-    streetAddress: a.street,
     addressLocality: a.city,
     addressRegion: a.region,
-    postalCode: a.postalCode,
     addressCountry: 'SA',
   };
+}
+
+/** Where Bona serves clients: Jeddah, in Saudi Arabia (owner, 22 Dec 2026). */
+function areaServed(locale: Locale) {
+  const a = site.address[L(locale)];
+  return [{ '@type': 'City', name: a.city }, { '@type': 'Country', name: a.country }];
 }
 
 /** REGA FAL brokerage licence as an EducationalOccupationalCredential (shared by org + founder). */
@@ -196,8 +202,7 @@ export function orgJsonLd(locale: Locale): object {
       },
     ],
     address: postalAddress(locale),
-    geo: { '@type': 'GeoCoordinates', latitude: site.geo.lat, longitude: site.geo.lng },
-    areaServed: site.markets[l].map((name) => ({ '@type': 'Place', name })),
+    areaServed: areaServed(locale),
     sameAs: [site.instagram.url, ...site.social.map((s) => s.url), waUrl],
     openingHours: 'Su-Th 10:00-19:00',
     openingHoursSpecification: [

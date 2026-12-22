@@ -121,7 +121,7 @@ const short = `# ${site.name} (${site.nameAr})
 
 > ${site.description.en}
 
-Bona is a private real estate boutique based in ${site.address.en.street}, ${site.address.en.city}, Saudi Arabia${founder ? `, founded in ${(about.stats || []).find((s) => /^\d{4}$/.test(String(s.value)))?.value || '2026'} by ${founder.name.en} (${founder.role.en})` : ''}. ${brokerLine} Bilingual site: English at ${base}/ and Arabic at ${base}/ar/. Enquiries are handled on WhatsApp ${site.whatsapp.display} (${wa}). Prices shown are the seller's asking prices — Bona never publishes valuations or automated estimates.
+Bona is a private real estate boutique serving clients in ${site.address.en.city}, Saudi Arabia${founder ? `, founded in ${(about.stats || []).find((s) => /^\d{4}$/.test(String(s.value)))?.value || '2026'} by ${founder.name.en} (${founder.role.en})` : ''}. ${brokerLine} Bilingual site: English at ${base}/ and Arabic at ${base}/ar/. Enquiries are handled on WhatsApp ${site.whatsapp.display} (${wa}). Prices shown are the seller's asking prices — Bona never publishes valuations or automated estimates.
 
 Markets: ${site.markets.en.join(', ')}.
 Services: buying, selling, letting, off-plan and international acquisitions, off-market introductions.
@@ -251,7 +251,7 @@ ${site.description.ar}
 - Legal name: ${site.legalName}
 - Tagline: "${site.tagline.en}" / «${site.tagline.ar}»
 - Licence: ${brokerLine}${site.licences.cr ? ` · CR ${site.licences.cr}` : ''}
-- Office: ${site.address.en.street}, ${site.address.en.city} ${site.address.en.postalCode}, ${site.address.en.region}, ${site.address.en.country} (lat ${site.geo.lat}, lng ${site.geo.lng})
+- Service area: ${site.address.en.city}, ${site.address.en.region}, ${site.address.en.country}; no public office address, viewings and meetings by appointment
 - Hours: ${site.hours.en} · ${site.hours.ar}
 - WhatsApp: ${site.whatsapp.display} — ${wa}
 - Phone: ${site.phone.display}

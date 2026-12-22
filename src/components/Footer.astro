@@ -12,6 +12,9 @@ const addr = site.address[locale];
 const advertiser = (site as { advertiser?: { name: { en: string; ar: string }; fal: string } }).advertiser;
 const fal = advertiser?.fal ?? site.licences.fal;
 const wa = waLink(site.whatsapp.wa, t(ui.formGreeting, locale));
+// Credit to the studio that built and runs the site (the owner's own brand), linked to its Bona case study in the
+// page's language. A normal followed link: it is the one link that ties a2zitsa.com to this site (SEO audit, 22 Dec 2026).
+const credit = { name: 'A2Z IT Solutions', href: `https://a2zitsa.com/${locale === 'ar' ? 'ar' : 'en'}/work/bona/` };
 const extraKinds = kindsPresent().filter(k => k === 'land' || k === 'building');
 const row = (href: string, label: string): [string, string] => [href, label];
 const nav: [string, string][] = [
@@ -53,10 +56,8 @@ const nav: [string, string][] = [
         </ul>
       </div>
       <div class="lg:col-span-3">
-        <p class="label text-champagne">{t(ui.footerVisit, locale)}</p>
-        <address class="mt-5 text-sm not-italic leading-relaxed text-ivory/85">
-          {addr.street}<br />{addr.city} {addr.postalCode}<br />{addr.country}
-        </address>
+        <p class="label text-champagne">{t(ui.serviceArea, locale)}</p>
+        <p class="mt-5 text-sm leading-relaxed text-ivory/85" data-service-area>{addr.city}{locale === 'ar' ? '،' : ','} {addr.country}<br />{t(ui.byAppointment, locale)}</p>
         <p class="mt-4 text-sm text-ivory/60">{t(site.hours, locale)}</p>
       </div>
     </div>
@@ -72,7 +73,11 @@ const nav: [string, string][] = [
         <span class="mx-2 opacity-60" aria-hidden="true">·</span>
         <button type="button" class="link hover:text-ivory" data-consent-open>{t(ui.consentSettings, locale)}</button>
       </p>
-      <p>© {year} {site.name}{locale === 'ar' ? ` ${site.nameAr}` : ''}. {t(ui.allRightsReserved, locale)}</p>
+      <p>
+        © {year} {site.name}{locale === 'ar' ? ` ${site.nameAr}` : ''}. {t(ui.allRightsReserved, locale)}
+        <span class="mx-2 opacity-60" aria-hidden="true">·</span>
+        {t(ui.footerCreditBy, locale)}{' '}<a href={credit.href} target="_blank" rel="noopener" class="link whitespace-nowrap hover:text-ivory" dir="ltr" data-credit>{credit.name}</a>
+      </p>
     </div>
   </div>
 </footer>

@@ -4,7 +4,7 @@ import ListingCard from '../ListingCard.astro';
 import SectionHead from '../SectionHead.astro';
 import Icon from '../Icon.astro';
 import site from '../../data/site.json';
-import { localePath, t, ui, waLink, type Locale } from '../../lib/i18n';
+import { fill, localePath, t, ui, waLink, type Locale } from '../../lib/i18n';
 import { heroListings, focusStyle, editorialImage, editorialListing, imageAlt, featuredByKind, kindsPresent, kindSlug, kindLabelPlural, withTours, type Kind } from '../../lib/listings';
 import { orgJsonLd } from '../../lib/seo';
 interface Props { locale: Locale }
@@ -27,8 +27,10 @@ const wa = waLink(site.whatsapp.wa, t(ui.formGreeting, locale));
 // The H1 stays the tagline. English uses legalName. Arabic uses nameAr: there is
 // no Arabic legal name on file, so this does not invent one; it says what the site
 // has instead (Bing 8 Dec 2026: "بونا — جدة" was too short to describe the page).
+// 22 Dec 2026: "Bona Real Estate — Jeddah" still had no search words; the part after the brand
+// now says what the site offers (ui.homePageTitle).
 const city = site.address[locale].city;
-const title = locale === 'ar' ? `${site.nameAr} — عقارات للبيع في ${city}` : `${site.legalName} — ${city}`;
+const title = `${locale === 'ar' ? site.nameAr : site.legalName} — ${fill(t(ui.homePageTitle, locale), { city })}`;
 const words = t(site.tagline, locale).split(/\s+/).filter(Boolean);
 const strips = ([{ kind: 'land', items: land }, { kind: 'building', items: buildings }] as { kind: Kind; items: typeof land }[]).filter(s => s.items.length > 0);
 ---
@@ -51,7 +53,9 @@ const strips = ([{ kind: 'land', items: land }, { kind: 'building', items: build
     <div class="wrap relative z-[3] pb-20 pt-44 lg:pb-28">
       <p class="label text-champagne-2 hero-in" style="--i:0">{t(ui.privateRealEstate, locale)}</p>
       <h1 class="display-xl hero-words mt-6 max-w-[13ch]">
-        {words.map((w, i) => <span class="hw" style={`--i:${i + 1}`}>{w}</span>)}
+        {/* A real space between the word spans, so crawlers, AI readers and screen readers get "Exceptional homes,
+            quietly." and not "Exceptionalhomes,quietly."; global.css (.hero-words .hw) keeps the gap as it was. */}
+        {words.map((w, i) => <>{i > 0 && ' '}<span class="hw" style={`--i:${i + 1}`}>{w}</span></>)}
       </h1>
       <p class="hero-in mt-7 max-w-[50ch] text-[15px] leading-relaxed text-ivory/80 md:text-base" style={`--i:${words.length + 1}`}>{t(ui.heroSubline, locale)}</p>
       <div class="hero-in mt-10 flex flex-wrap gap-4" style={`--i:${words.length + 2}`}>

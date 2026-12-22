@@ -140,8 +140,6 @@ const csp = [
 {gsc && <meta name="google-site-verification" content={gsc} />}
 <meta name="geo.region" content="SA-02" />
 <meta name="geo.placename" content={ar ? site.address.ar.city : site.address.en.city} />
-<meta name="geo.position" content={`${site.geo.lat};${site.geo.lng}`} />
-<meta name="ICBM" content={`${site.geo.lat}, ${site.geo.lng}`} />
 
 <link rel="canonical" href={canonical} />
 {!noindex && (

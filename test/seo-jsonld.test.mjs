@@ -236,19 +236,105 @@ test('every image URL in the JSON-LD is an absolute https URL, on every indexabl
 test('the homepage title names Bona Real Estate and Jeddah once; the hero keeps the tagline', () => {
   const en = page('/');
   const ar = page('/ar/');
-  assert.equal(en.title, 'Bona Real Estate — Jeddah');
+  // 22 Dec 2026: "Bona Real Estate — Jeddah" had no search words; the part after the brand says what the site offers.
+  assert.equal(en.title, 'Bona Real Estate — Luxury villas and apartments in Jeddah');
   // Arabic: nameAr (no Arabic legal name on file) plus what the site has; "بونا — جدة" was too short for Bing (8 Dec 2026).
-  assert.equal(ar.title, 'بونا — عقارات للبيع في جدة');
+  assert.equal(ar.title, 'بونا — فلل وشقق فاخرة للبيع في جدة');
+  for (const p of [en, ar]) assert.ok(p.title.length <= 60, `${p.route}: title is ${p.title.length} characters`);
   // The hero puts each tagline word in its own span. Join those spans, so the
-  // check is the tagline itself and not the missing space characters between them.
+  // check is the tagline itself.
   const heroWords = (html) => {
     const h1 = html.match(/<h1[^>]*>([\s\S]*?)<\/h1>/)?.[1] ?? '';
     return [...h1.matchAll(/<span[^>]*>([\s\S]*?)<\/span>/g)].map((m) => text(m[1])).join(' ');
   };
   assert.equal(heroWords(en.html), 'Exceptional homes, quietly.');
   assert.equal(heroWords(ar.html), 'منازل استثنائية، بهدوء.');
-  assert.match(en.html, /property="og:title" content="Bona Real Estate — Jeddah"/);
-  assert.match(ar.html, /property="og:title" content="بونا — عقارات للبيع في جدة"/);
+  // The H1 text itself has the spaces too (a real space between the spans, not only the CSS gap): the geo-optimizer
+  // audit of 22 Dec 2026 read "Exceptionalhomes,quietly.", and so do crawlers, AI readers and screen readers.
+  assert.equal(en.h1, 'Exceptional homes, quietly.');
+  assert.equal(ar.h1, 'منازل استثنائية، بهدوء.');
+  assert.match(en.html, /property="og:title" content="Bona Real Estate — Luxury villas and apartments in Jeddah"/);
+  assert.match(ar.html, /property="og:title" content="بونا — فلل وشقق فاخرة للبيع في جدة"/);
+});
+
+test('the property indexes have a search title of their own and keep the short H1 label', async () => {
+  // Search Console, 22 Dec 2026: "Apartments — Bona" (17 characters), "الشقق — بونا" and the other one-word index titles
+  // had no search words. The <title> now comes from the `…Title` key and the H1 from the `…Heading` key (ui.properties
+  // on /properties/). The words are free to change (the site gardener edits the `…Title` keys), so this checks where
+  // each string goes and its length, not the words. 20–53 characters before the 7-character brand suffix = at most 60.
+  const { ui } = await import('../src/lib/i18n.ts');
+  const indexes = {
+    '/properties/': ['propertiesPageTitle', 'properties'],
+    '/properties/for-sale/': ['forSaleTitle', 'forSaleHeading'],
+    '/properties/for-rent/': ['forRentTitle', 'forRentHeading'],
+    '/properties/international/': ['internationalTitle', 'internationalHeading'],
+    '/properties/houses/': ['housesPageTitle', 'housesPageHeading'],
+    '/properties/apartments/': ['apartmentsPageTitle', 'apartmentsPageHeading'],
+  };
+  for (const [route, [titleKey, headingKey]] of Object.entries(indexes)) {
+    for (const lang of ['en', 'ar']) {
+      const p = page(lang === 'ar' ? `/ar${route}` : route);
+      const seoTitle = ui[titleKey]?.[lang];
+      assert.ok(seoTitle, `ui.${titleKey}.${lang} is missing`);
+      assert.ok(seoTitle.length >= 20 && seoTitle.length <= 53, `ui.${titleKey} (${lang}) is ${seoTitle.length} characters`);
+      assert.equal(p.title, `${seoTitle} — ${lang === 'ar' ? 'بونا' : 'Bona'}`, `${p.route}: <title>`);
+      assert.equal(p.h1, ui[headingKey][lang], `${p.route}: the H1 stays the short label`);
+      assert.notEqual(p.title.replace(/ — (?:Bona|بونا)$/, ''), p.h1, `${p.route}: the search title is still the H1 label`);
+      const [crumb] = nodesOf(p, 'BreadcrumbList');
+      assert.equal(crumb.itemListElement.at(-1).name, route === '/properties/' ? ui.properties[lang] : p.h1, `${p.route}: breadcrumb`);
+    }
+  }
+});
+
+test('the footer credits A2Z IT Solutions once, with a followed link to its Bona page in the page language', () => {
+  // SEO audit, 22 Dec 2026: nothing linked to a2zitsa.com, the studio that built and runs this site.
+  const withFooter = pages.filter((p) => p.html.includes('<footer'));
+  assert.ok(withFooter.length >= 30, `expected the footer on the site's pages, found it on ${withFooter.length}`);
+  for (const p of withFooter) {
+    const links = [...p.html.matchAll(/<a [^>]*\bdata-credit\b[^>]*>([\s\S]*?)<\/a>/g)];
+    assert.equal(links.length, 1, `${p.route}: ${links.length} credit links`);
+    const [tag, label] = links[0];
+    const href = `https://a2zitsa.com/${p.lang === 'ar' ? 'ar' : 'en'}/work/bona/`;
+    assert.ok(tag.includes(`href="${href}"`), `${p.route}: credit link should go to ${href}: ${tag}`);
+    assert.doesNotMatch(tag, /\brel="[^"]*\b(?:nofollow|sponsored|ugc)\b/, `${p.route}: the credit link must be a followed link`);
+    assert.equal(text(label), 'A2Z IT Solutions');
+  }
+});
+
+test('Bona is a service area in Jeddah: no street address, postcode, map pin or office map on any page or in llms.txt', () => {
+  // Owner, 22 Dec 2026: "Service area, no pin". The site gave an office in Al Rawdah District, Jeddah 23432, with its
+  // coordinates in the meta tags and the JSON-LD and a Google map on /contact/. Phone, WhatsApp, email and the form stay.
+  const OLD = /21\.5433|39\.1728|\b23432\b|Al Rawdah District/;
+  for (const p of pages) {
+    assert.doesNotMatch(p.html, /<meta name="(?:geo\.position|ICBM)"/, `${p.route}: a map-pin meta tag`);
+    assert.doesNotMatch(p.html, OLD, `${p.route}: the old office address or pin`);
+  }
+  for (const [route, area, note] of [['/', 'Jeddah, Saudi Arabia', 'Viewings and meetings by appointment'], ['/ar/', 'جدة، المملكة العربية السعودية', 'المعاينات واللقاءات بموعد مسبق']]) {
+    const p = page(route);
+    const org = nodesOf(p, 'RealEstateAgent')[0];
+    assert.ok(org, `${route}: no RealEstateAgent node`);
+    assert.equal(org.geo, undefined, `${route}: the organisation still has geo`);
+    assert.deepEqual(Object.keys(org.address).sort(), ['@type', 'addressCountry', 'addressLocality', 'addressRegion'], `${route}: city-level address only`);
+    assert.deepEqual(org.areaServed.map((a) => a['@type']), ['City', 'Country']);
+    assert.equal(org.areaServed[0].name, area.split(/[،,]/)[0]);
+    const footer = p.html.match(/<footer[\s\S]*<\/footer>/)?.[0] ?? '';
+    assert.doesNotMatch(footer, /<address/, `${route}: the footer still has an address block`);
+    const footerArea = footer.match(/<p[^>]*data-service-area[^>]*>([\s\S]*?)<\/p>/)?.[1];
+    assert.ok(footerArea, `${route}: no service area in the footer`);
+    assert.equal(text(footerArea.replace(/<br\s*\/?>/g, ' ')), `${area} ${note}`);
+    const contact = page(route === '/' ? '/contact/' : '/ar/contact/');
+    assert.doesNotMatch(contact.html, /<iframe[^>]+google\.com\/maps/, `${contact.route}: the office map is still there`);
+    assert.doesNotMatch(contact.html, /data-cta="contact_map"/, `${contact.route}: the map link is still there`);
+    const contactArea = contact.html.match(/<dd[^>]*data-service-area[^>]*>([\s\S]*?)<\/dd>/)?.[1];
+    assert.ok(contactArea, `${contact.route}: no service area`);
+    assert.equal(text(contactArea.replace(/<br\s*\/?>/g, ' ')), `${area} ${note}`);
+    assert.match(contact.html, /href="tel:\+966/, `${contact.route}: the phone link`);
+  }
+  for (const file of ['llms.txt', 'llms-full.txt']) {
+    const body = readFileSync(path.join(dist, file), 'utf8');
+    assert.doesNotMatch(body, OLD, `${file}: the old office address or pin`);
+  }
+  assert.match(readFileSync(path.join(dist, 'llms-full.txt'), 'utf8'), /- Service area: Jeddah, Makkah Province, Saudi Arabia; no public office address/);
 });
 
 test('the land index names Jeddah in the title, H1 and description', () => {

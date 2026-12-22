@@ -9,9 +9,9 @@ interface Props { locale: Locale }
 const { locale } = Astro.props;
 const path = localePath(locale, '/contact/');
 const wa = waLink(site.whatsapp.wa, t(ui.formGreeting, locale));
+// Service area, not an office: no street address, postcode or map (owner, 22 Dec 2026).
 const addr = site.address[locale];
-const mapsEmbed = `https://www.google.com/maps?q=${site.geo.lat},${site.geo.lng}&z=14&hl=${locale}&output=embed`;
-const mapsLink = `https://www.google.com/maps/search/?api=1&query=${site.geo.lat},${site.geo.lng}`;
+const area = `${addr.city}${locale === 'ar' ? '،' : ','} ${addr.country}`;
 const crumbs = [{ name: t(ui.home, locale), path: localePath(locale, '/') }, { name: t(ui.contactTitle, locale), path }];
 ---
 <Base title={`${t(ui.contactMetaTitle, locale)} — ${locale === 'ar' ? site.nameAr : site.name}`} description={t(ui.contactMetaDesc, locale)} locale={locale} path={path} jsonLd={[orgJsonLd(locale), breadcrumbJsonLd(crumbs)]}>
@@ -30,8 +30,9 @@ const crumbs = [{ name: t(ui.home, locale), path: localePath(locale, '/') }, { n
           {site.concierge?.enabled !== false && (
             <p class="mt-5"><button type="button" class="link-label text-ink" data-concierge-trigger>{t(ui.conciergeAskDana, locale)}</button></p>
           )}
-
-          <dl class="mt-12 space-y-9">
+        </div>
+        <div class="lg:col-span-7" data-reveal data-reveal-delay="1">
+          <dl class="space-y-9">
             <div>
               <dt class="label text-stone-2">{t(ui.phone, locale)}</dt>
               <dd class="mt-2"><a href={`tel:${site.phone.e164}`} class="link display-md" dir="ltr" data-cta="contact_tel">{site.phone.display}</a></dd>
@@ -47,22 +48,14 @@ const crumbs = [{ name: t(ui.home, locale), path: localePath(locale, '/') }, { n
               <dd class="mt-2"><a href={site.instagram.url} target="_blank" rel="noopener" class="link display-md" dir="ltr">@{site.instagram.handle}</a></dd>
             </div>
             <div>
-              <dt class="label text-stone-2">{t(ui.address, locale)}</dt>
-              <dd class="mt-2 text-[15px] leading-relaxed">
-                <address class="not-italic">{addr.street}<br />{addr.city} {addr.postalCode}, {addr.region}<br />{addr.country}</address>
-                <a href={mapsLink} target="_blank" rel="noopener" class="link-label mt-4 inline-block text-ink" data-track="map_click" data-cta="contact_map">{t(ui.openInMaps, locale)}</a>
-              </dd>
+              <dt class="label text-stone-2">{t(ui.serviceArea, locale)}</dt>
+              <dd class="mt-2 text-[15px] leading-relaxed" data-service-area>{area}<br /><span class="text-stone">{t(ui.byAppointment, locale)}</span></dd>
             </div>
             <div>
               <dt class="label text-stone-2">{t(ui.hours, locale)}</dt>
               <dd class="mt-2 text-[15px]">{t(site.hours, locale)}</dd>
             </div>
           </dl>
-        </div>
-        <div class="lg:col-span-7" data-reveal data-reveal-delay="1">
-          <div class="aspect-[4/3] w-full bg-ivory-2 lg:aspect-[5/4]">
-            <iframe src={mapsEmbed} title={t(ui.mapTitle, locale)} loading="lazy" referrerpolicy="no-referrer-when-downgrade" allowfullscreen class="h-full w-full border-0 grayscale-[35%] contrast-[95%]"></iframe>
-          </div>
         </div>
       </div>
     </div>

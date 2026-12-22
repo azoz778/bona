@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-19",
+  "updated": "2026-12-22",
   "title": {
     "en": "Privacy policy",
     "ar": "سياسة الخصوصية"
@@ -17,11 +17,11 @@
       },
       "body": {
         "en": [
-          "Bona (بونا) is a private real estate boutique in Jeddah, Saudi Arabia, operated by Abdulaziz Zaidan, a REGA-licensed real estate broker (FAL 1100313556), with its office in Al Rawdah District, Jeddah 23432. For the purposes of the PDPL, Abdulaziz Zaidan, trading as Bona, is the controller of the personal data described here.",
+          "Bona (بونا) is a private real estate boutique in Jeddah, Saudi Arabia, operated by Abdulaziz Zaidan, a REGA-licensed real estate broker (FAL 1100313556). For the purposes of the PDPL, Abdulaziz Zaidan, trading as Bona, is the controller of the personal data described here.",
           "Reach us on WhatsApp at +966 57 626 7694, where Bona’s AI assistant answers at any hour and our team replies Sunday to Thursday, 10:00 to 19:00. Email us at info@bona-real-estate.com."
         ],
         "ar": [
-          "بونا بوتيك عقاري خاص في جدة، المملكة العربية السعودية، يديره عبدالعزيز زيدان، الوسيط العقاري المرخّص من الهيئة العامة للعقار (رخصة فال 1100313556). مكتبنا في حي الروضة، جدة 23432. ولأغراض نظام حماية البيانات الشخصية، يُعدّ عبدالعزيز زيدان، الذي يمارس نشاطه باسم «بونا»، جهة التحكم في البيانات الشخصية الموصوفة في هذه السياسة.",
+          "بونا بوتيك عقاري خاص في جدة، المملكة العربية السعودية، يديره عبدالعزيز زيدان، الوسيط العقاري المرخّص من الهيئة العامة للعقار (رخصة فال 1100313556). ولأغراض نظام حماية البيانات الشخصية، يُعدّ عبدالعزيز زيدان، الذي يمارس نشاطه باسم «بونا»، جهة التحكم في البيانات الشخصية الموصوفة في هذه السياسة.",
           "يمكنك التواصل معنا عبر واتساب على الرقم +966 57 626 7694، حيث تردّ مساعدة بونا الذكية، التي تعمل بالذكاء الاصطناعي، في أي وقت، ويردّ فريقنا من الأحد إلى الخميس من 10:00 إلى 19:00، أو عبر البريد الإلكتروني info@bona-real-estate.com."
         ]
       }
@@ -323,7 +323,8 @@
           "11 December 2026: the AI phone assistant’s voice can now be produced by ElevenLabs, through an account held by another business that the owner of Bona works with; while Bona uses ElevenLabs for the assistant’s voice, the text of the assistant’s replies is sent to ElevenLabs to generate that voice, and your own voice is not.",
           "12 December 2026: you can now talk to our AI assistant by voice in the website chat; see “The AI concierge”.",
           "13 December 2026: recordings of calls to Bona’s phone line are now kept for up to one year instead of 90 days (recordings of calls made before 14 December 2026 are still deleted after 90 days), and call transcripts and details for up to five years; the owner of Bona and authorised team members see each call, with its recording and transcript, in Bona’s private dashboard.",
-          "19 December 2026: we removed an old planning page from the website; the staff dashboard is unchanged."
+          "19 December 2026: we removed an old planning page from the website; the staff dashboard is unchanged.",
+          "22 December 2026: Bona serves clients across Jeddah and has no public office address, so “Who we are” and the contact line at the end of this page no longer give a street address or postcode. You can reach us on WhatsApp, by phone or by email, as before."
         ],
         "ar": [
           "سنحدّث هذه الصفحة عند تغيّر ممارساتنا، مثلاً إذا فعّلنا أدوات التحليل أو غيّرنا طريقة تعاملنا مع بياناتك. ويُبيّن التاريخ في أعلى الصفحة الإصدار الحالي. وسنشير إلى التغييرات الجوهرية في هذه الصفحة لمدة ثلاثين يوماً.",
@@ -334,13 +335,14 @@
           "11 ديسمبر 2026: أصبح بالإمكان أن تُنتج ElevenLabs صوت المساعدة الهاتفية بالذكاء الاصطناعي، عبر حساب تملكه جهة تجارية أخرى يتعامل معها مالك بونا؛ وما دامت بونا تستخدم ElevenLabs لصوت المساعدة، يُرسل إليها نصّ ردود المساعدة لإنتاج هذا الصوت، ولا يُرسل إليها صوتك أنت.",
           "12 ديسمبر 2026: أصبح بإمكانك أن تتحدث صوتياً إلى مساعدتنا الذكية في محادثة الموقع؛ انظر قسم «الكونسيرج الذكي».",
           "13 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنة واحدة بدلاً من تسعين يوماً (وتُحذف تسجيلات المكالمات التي جرت قبل 14 ديسمبر 2026 بعد تسعين يوماً كما كان)، ونصوص المكالمات وبياناتها مدةً أقصاها خمس سنوات؛ ويطّلع مالك بونا وأعضاء الفريق المخوّلون على كل مكالمة وتسجيلها ونصها في لوحة بونا الخاصة.",
-          "19 ديسمبر 2026: أزلنا من الموقع صفحة تخطيط قديمة؛ أما لوحة الموظفين فلم تتغيّر."
+          "19 ديسمبر 2026: أزلنا من الموقع صفحة تخطيط قديمة؛ أما لوحة الموظفين فلم تتغيّر.",
+          "22 ديسمبر 2026: تخدم بونا عملاءها في جدة وليس لها عنوان مكتب معلن، لذلك لم يعد قسم «من نحن» ولا سطر التواصل في آخر هذه الصفحة يذكران عنواناً أو رمزاً بريدياً. ويمكنك التواصل معنا عبر واتساب أو الهاتف أو البريد الإلكتروني كما كان."
         ]
       }
     }
   ],
   "contact": {
-    "en": "Questions about this policy or your data: WhatsApp +966 57 626 7694 — Bona’s AI assistant answers at any hour, and our team replies Sunday to Thursday, 10:00–19:00; a request about your data is always handled by a person. Bona, Al Rawdah District, Jeddah 23432, Saudi Arabia. Email: info@bona-real-estate.com.",
-    "ar": "للاستفسار عن هذه السياسة أو عن بياناتك: واتساب +966 57 626 7694 — تردّ مساعدة بونا الذكية، التي تعمل بالذكاء الاصطناعي، في أي وقت، ويردّ فريقنا من الأحد إلى الخميس، 10:00–19:00؛ ويتولى أي طلب يتعلق ببياناتك شخصٌ من فريقنا دائماً. بونا، حي الروضة، جدة 23432، المملكة العربية السعودية. البريد الإلكتروني: info@bona-real-estate.com."
+    "en": "Questions about this policy or your data: WhatsApp +966 57 626 7694 — Bona’s AI assistant answers at any hour, and our team replies Sunday to Thursday, 10:00–19:00; a request about your data is always handled by a person. Bona, Jeddah, Saudi Arabia. Email: info@bona-real-estate.com.",
+    "ar": "للاستفسار عن هذه السياسة أو عن بياناتك: واتساب +966 57 626 7694 — تردّ مساعدة بونا الذكية، التي تعمل بالذكاء الاصطناعي، في أي وقت، ويردّ فريقنا من الأحد إلى الخميس، 10:00–19:00؛ ويتولى أي طلب يتعلق ببياناتك شخصٌ من فريقنا دائماً. بونا، جدة، المملكة العربية السعودية. البريد الإلكتروني: info@bona-real-estate.com."
   }
 }

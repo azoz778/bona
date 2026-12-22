@@ -207,8 +207,12 @@ html.js .hero-slide.is-active img { animation: kenburns 18s linear both; }
 html[dir="rtl"] .hero-slide.is-active img { animation-name: kenburns-rtl; }
 @keyframes kenburns-rtl { from { transform: scale(1.02) translate3d(0, 0, 0); } to { transform: scale(1.12) translate3d(-1.5%, -1.5%, 0); } }
 
-/* Headline words + hero copy fade up in sequence (--i = order) */
-.hero-words .hw { display: inline-block; margin-inline-end: .28em; }
+/* Headline words + hero copy fade up in sequence (--i = order).
+   The gap between two words is .28em: the space character between the spans (HomePage.astro) plus this margin.
+   Space advance of the display fonts (public/fonts, hmtx): Cormorant Garamond 600 = .234em, minus the
+   -.005em letter-spacing of .display-xl = .229em, so the margin is .051em; Amiri 700 (Arabic) = .292em, so -.012em. */
+.hero-words .hw { display: inline-block; margin-inline-end: .051em; }
+html[dir="rtl"] .hero-words .hw { margin-inline-end: -.012em; }
 html.js .hero-words .hw, html.js .hero-in { opacity: 0; transform: translateY(.45em); animation: hero-up 1s var(--ease-luxe) forwards; animation-delay: calc(.15s + var(--i, 0) * .11s); }
 @keyframes hero-up { to { opacity: 1; transform: none; } }
 
