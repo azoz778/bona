@@ -43,12 +43,19 @@ const words = (text) => normalise(text).split(/[^\p{L}\p{N}']+/u).map((w) => w.r
 export const STOP_PHRASES = Object.freeze([
   'stop replying', 'stop messaging', "don't message", 'dont message', 'do not message', 'do not contact', 'unsubscribe',
   'لا ترد', 'لا تراسل', 'توقف عن الرد', 'وقف الرد', 'لا تتواصل',
+  'إيقاف الرسائل', 'إيقاف الرد',
 ]);
 /**
  * Not the bare «وقف» or «توقف» (T12 r1, main session): they are real-estate words — «الأرض وقف؟» (is the land
  * an endowment?), «توقف المشروع؟» (has the project stopped?) — so only their phrase forms are on the stop list.
  */
-export const STOP_WORDS = Object.freeze(['stop', 'إيقاف', 'كفى']);
+export const STOP_WORDS = Object.freeze(['stop', 'كفى']);
+/**
+ * Not the bare «إيقاف» in a short message either (R3-BONA-API-2, bona.u04.ar.3): «الصك عليه إيقاف؟» (a frozen title
+ * deed) and «عندي إيقاف خدمات» are real-estate talk. It stops only as the whole message (the PDPL opt-out line
+ * tells clients to reply «إيقاف») or inside a phrase above.
+ */
+const STOP_ONLY_MESSAGE = normalise('إيقاف');
 /** [phrase, kind]: a deletion request first (it holds "my data"), then the privacy phrases. */
 const DATA = Object.freeze([
   ...['delete my data', 'remove my data', 'erase my data', 'delete my number', 'احذف بياناتي', 'امسح بياناتي', 'حذف بياناتي', 'احذفوا رقمي']
@@ -90,6 +97,7 @@ export function matchStopWords(text, { person = false } = {}) {
   if (!ws.length) return null;
   for (const [phrase, kind] of DATA_T) if (hasRun(ws, phrase)) return { list: 'data', kind };
   if (STOP_T.some((p) => hasRun(ws, p))) return { list: 'stop', kind: 'stop' };
+  if (ws.length === 1 && ws[0] === STOP_ONLY_MESSAGE) return { list: 'stop', kind: 'stop' };
   if (ws.length <= BARE_STOP_MAX_WORDS && ws.some((w) => STOP_W.has(w))) return { list: 'stop', kind: 'stop' };
   if (person && PERSON_T.some((p) => hasRun(ws, p))) return { list: 'person', kind: 'person' };
   return null;

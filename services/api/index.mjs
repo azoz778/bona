@@ -1324,6 +1324,7 @@ export function createApp(options = {}) {
    */
   app.drain = async function drain({ waitMs = 4000 } = {}) {
     app.stopTimers();
+    try { store.dropAll?.('restart'); } catch { /* best effort: the transcript lines of open chats */ }
     app.notes.stop?.();
     await app.poller?.stop();
     await Promise.race([
@@ -2228,7 +2229,7 @@ export function createApp(options = {}) {
   server.requestTimeout = 60_000;
   // The store is owned by the app when the app opened it; a caller who injected one
   // (tests, tools) closes it themselves.
-  if (ownsDb) server.on('close', () => { app.stopTimers(); notes.stop?.(); fanout.stop(); poller?.stop(); app.dana.stop().catch(() => {}); db.close(); });
+  if (ownsDb) server.on('close', () => { app.stopTimers(); try { store.dropAll?.('restart'); } catch { /* best effort */ } notes.stop?.(); fanout.stop(); poller?.stop(); app.dana.stop().catch(() => {}); db.close(); });
 
   app.server = server;
   app.handle = handle;

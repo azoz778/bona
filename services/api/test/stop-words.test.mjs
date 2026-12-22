@@ -21,6 +21,10 @@ test('stop words: the table (DESIGN §4.1), each list with its kind', () => {
   const cases = [
     // [text, expected kind or null]
     ['إيقاف', 'stop'],
+    ['ايقاف!', 'stop'],
+    ['ايقاف الرسائل', 'stop'],
+    ['الصك عليه إيقاف؟', null],
+    ['عندي إيقاف خدمات', null],
     ['stop', 'stop'],
     ['Stop!', 'stop'],
     // T12 r1: the bare «وقف» / «توقف» are real-estate words; only their phrase forms stop.

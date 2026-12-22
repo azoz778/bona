@@ -315,6 +315,19 @@ test('ROI accumulates raw platform aliases that fold to the same canonical Meta 
   db.close();
 });
 
+test('ROI counts manual spend saved without a Campaign ID in the unattributed row and the totals (R3-BONA-API-7)', () => {
+  const { db, stats } = seeded();
+  db.upsertSpend({ day: day(2), platform: 'meta', campaign_id: '', spend_sar: 500 });
+  db.upsertSpend({ day: day(1), platform: 'snapchat', campaign_id: '  ', spend_sar: 250 });
+  const roi = stats.roi({ fromDay: day(3), toDay: day(1) });
+  const unknown = roi.campaigns.find((r) => r.bucket === 'unknown');
+  assert.equal(unknown.spend_sar, 750);
+  assert.equal(unknown.cpl, 375, '750 over the 2 unknown leads');
+  assert.equal(roi.campaigns.filter((r) => r.campaign_id === '').length, 0, 'no blank-id campaign row');
+  assert.equal(roi.totals.spend_sar, 5250, '4500 on 1203 + 750 unattributed');
+  assert.equal(stats.cplByCampaign().find((r) => r.campaign_id === '' && r.platform === 'meta').spend_sar, 500);
+});
+
 test('ROI keeps spend metrics unknown when a lead campaign has no imported spend row', () => {
   const db = openDb(':memory:');
   db.insertLead({

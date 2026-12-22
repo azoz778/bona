@@ -197,3 +197,18 @@ test('T28: link("web:<sid>") lets the brain\'s tools put cards and a lead on the
   store.endSession(s.sessionId);
   assert.equal(store.stats().external, 0, 'the link goes with the session');
 });
+
+test('R3-BONA-API-1: dropAll("restart") calls onDrop once per open session, a second call writes nothing', () => {
+  const dropped = [];
+  const store = createStore({ onDrop: (entry, why) => dropped.push([entry.sessionId, why]) });
+  const a = store.createSession({ chatId: 'chat_a' });
+  const b = store.createSession({ chatId: 'chat_b' });
+  store.createCall({ callId: 'call_1' });
+  store.dropAll('restart');
+  assert.deepEqual(dropped.map((d) => d[1]), ['restart', 'restart']);
+  assert.deepEqual(new Set(dropped.map((d) => d[0])), new Set([a.sessionId, b.sessionId]));
+  store.dropAll('restart');
+  assert.equal(dropped.length, 2, 'the second call writes nothing');
+  assert.equal(store.getSession(a.sessionId), null);
+  assert.ok(store.getCall('call_1'), 'a call context is no chat transcript and stays');
+});

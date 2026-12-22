@@ -411,10 +411,14 @@ export function createStats({ db, now = () => Date.now(), tzOffsetMs = TZ_OFFSET
       SUM(spend_sar) AS spend_sar, SUM(clicks) AS clicks, SUM(impressions) AS impressions,
       MAX(imported_at) AS freshness FROM ad_spend${spendWhere.length ? ` WHERE ${spendWhere.join(' AND ')}` : ''}
       GROUP BY platform, campaign_id`;
+    const unknown = { bucket: 'unknown', platform: 'unknown', campaign_id: null, campaign_name: 'Unknown / unattributed',
+      spend_sar: null, clicks: null, impressions: null, leads: 0, qualified_leads: 0, won_leads: 0,
+      revenue_sar: null, cpl: null, roas: null, unmatched_leads: 0, _won_value_count: 0, _revenue: 0 };
     let freshness = null;
     for (const spend of all(spendSql, ...spendArgs)) {
-      if (!spend.campaign_id) continue;
-      const row = ensure(spend.platform, spend.campaign_id);
+      // Manual spend saved without a Campaign ID (campaign_id '') cannot join leads; it
+      // goes to the unattributed row so ROI totals still carry the money.
+      const row = presentCampaignId(spend.campaign_id) ? ensure(spend.platform, spend.campaign_id) : unknown;
       // The SQL groups by the raw platform string, but ensure() folds aliases (e.g.
       // "facebook" and "meta") into one canonical row — two raw rows can land on the
       // same canonical key. Accumulate rather than overwrite, or the second alias's
@@ -430,9 +434,6 @@ export function createStats({ db, now = () => Date.now(), tzOffsetMs = TZ_OFFSET
     const leadRows = all(leadSql, ...leadArgs);
     const byId = new Map();
     let attributed = 0;
-    const unknown = { bucket: 'unknown', platform: 'unknown', campaign_id: null, campaign_name: 'Unknown / unattributed',
-      spend_sar: null, clicks: null, impressions: null, leads: 0, qualified_leads: 0, won_leads: 0,
-      revenue_sar: null, cpl: null, roas: null, unmatched_leads: 0, _won_value_count: 0, _revenue: 0 };
     const qualified = new Set(['qualified', 'viewing', 'offer', 'negotiation', 'won']);
     for (const lead of leadRows) {
       const campaignId = presentCampaignId(lead.campaign_id);
@@ -461,6 +462,8 @@ export function createStats({ db, now = () => Date.now(), tzOffsetMs = TZ_OFFSET
       delete row._revenue;
     }
     unknown.revenue_sar = unknown._won_value_count > 0 ? round2(unknown._revenue) : null;
+    unknown.cpl = unknown.spend_sar !== null && unknown.spend_sar > 0 && unknown.leads > 0 ? round2(unknown.spend_sar / unknown.leads) : null;
+    unknown.roas = unknown.revenue_sar !== null && unknown.spend_sar !== null && unknown.spend_sar > 0 ? round2(unknown.revenue_sar / unknown.spend_sar) : null;
     delete unknown._won_value_count;
     delete unknown._revenue;
 
@@ -472,7 +475,9 @@ export function createStats({ db, now = () => Date.now(), tzOffsetMs = TZ_OFFSET
       generated: now(),
       spend_freshness: freshness,
       coverage: { attributed: attributed, total, percent: total ? round1((attributed / total) * 100) : 0 },
-      totals: { leads: total, attributed_leads: attributed, unknown_leads: total - attributed },
+      totals: { leads: total, attributed_leads: attributed, unknown_leads: total - attributed,
+        spend_sar: [...rows.values(), unknown].some((r) => r.spend_sar !== null)
+          ? round2([...rows.values(), unknown].reduce((sum, r) => sum + (r.spend_sar ?? 0), 0)) : null },
       campaigns,
     };
   }

@@ -1940,6 +1940,20 @@ test('T12 r1 small ones: a throwing autoMode fails closed; in hours the hand-ove
   assert.equal(a.lead().dana_hold_reason, null);
 });
 
+test('T12 loop guard: yes/no and greeting answers are no loop; three identical 40-char texts still are (R3-BONA-API-2, bona.u04.sec.1)', async () => {
+  const y = bh({ turns: Array.from({ length: 5 }, () => brainReply('Sure.')) });
+  for (const text of ['نعم', 'نعم', 'نعم', 'yes', 'السلام عليكم']) {
+    y.tick(60_000);
+    assert.equal((await ask(y, text)).answered, true, text);
+  }
+  assert.equal(y.lead().dana_hold_reason, null);
+  const long = 'please send me the full price list now';
+  const l = bh({ turns: [brainReply('one'), brainReply('two')] });
+  await ask(l, long, { ts: T_IN - 30 * 60_000 });
+  await ask(l, long, { ts: T_IN - 20 * 60_000 });
+  assert.deepEqual(await ask(l, long), { skipped: 'loop' });
+});
+
 /* ======================================================================================
  * PR-B3 r2 (Claude + Codex, strict inert): legacy links and rate limits as on main; the outage,
  * the breaker and the backlog survive a restart; fixed lines re-checked in the queue.
@@ -4329,11 +4343,11 @@ test('Reach (PR 134 r1): the real brain answering request_human(stop) and then n
   assert.deepEqual(h.s.db.prepare("SELECT reason FROM lead_tasks WHERE kind = 'handoff'").all().map((t) => t.reason), ['stop']);
   await ask(h, 'ok bye');
   assert.deepEqual(h.sent(), [REACH_CLOSING.en], 'once');
-  // Any other chat: the same answers are no answer (bad_response), as before.
+  // Any other chat (R3-BONA-API-2): the silence is ok too, stopChat records the stop; no reach closing line.
   const other = realBrain([...seq(), ...seq()]);
   const g = bh({ brain: other.brain, lead: { dana_introduced: 1 } });
   await ask(g, 'No thanks');
-  assert.notDeepEqual(g.s.db.prepare("SELECT reason FROM lead_tasks WHERE kind = 'handoff'").all().map((t) => t.reason), ['stop']);
+  assert.deepEqual(g.s.db.prepare("SELECT reason FROM lead_tasks WHERE kind = 'handoff'").all().map((t) => t.reason), ['stop']);
   assert.ok(!g.sent().includes(REACH_CLOSING.en));
 });
 

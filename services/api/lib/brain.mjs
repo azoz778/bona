@@ -138,7 +138,7 @@ const TOOL_LIMIT = JSON.stringify({ error: 'tool_limit', note: 'answer with what
 /** The hand-over tool (it only notes the hand-over, tools.mjs): it runs first in a batch, so the 6-tool cap never refuses it while a tool is left. */
 const HANDOVER_TOOL = 'request_human';
 /**
- * The hand-over kinds after which a chat Bona Reach opened may end the turn with no words: the client's stop (an opt-out),
+ * The hand-over kinds after which a chat (any chat, not only a Bona Reach one) may end the turn with no words: the client's stop (an opt-out),
  * data, or polite no (`declined`). Any call of the turn counts, as lib/dana-wa.mjs `requestKind` reads it (PR 134 r2).
  */
 const SILENT_STOP_KINDS = new Set(['stop', 'privacy', 'deletion', 'declined']);
@@ -1022,7 +1022,7 @@ export function createBrain(deps = {}) {
         // closing line. A silence with no such call, or after any other kind, stays bad_response (PR 134 r1).
         // `declined` is silent in any chat (PR 134 r3, Claude P3): outside a reach chat dana-wa reads it as kind other,
         // the ordinary hand-over, which sends its own line; a bad_response would only buy a repair and a backup call.
-        const silentKind = (k) => k === 'declined' || (ctx.reach && SILENT_STOP_KINDS.has(k));
+        const silentKind = (k) => SILENT_STOP_KINDS.has(k);
         const stopped = [...ctx.handover, ...reported].some((d) => d.ran && d.name === HANDOVER_TOOL && silentKind(d.args?.kind));
         if (stopped) return { ok: true, model, rounds, text: '', calls: reported, repaired: false };
         return fail('bad_response');

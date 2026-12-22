@@ -2695,10 +2695,13 @@ test('Reach: request_human(stop) and then an empty answer is the stop in a reach
   const mute = harness({ script: [reply(''), reply('')] });
   const m = await mute.brain.turn(turnArgs({ batchText: 'hmm', turnContext: { firstReply: false, reach: { intent: 'buyer' } } }));
   assert.deepEqual([m.ok, m.code], [false, 'bad_response']);
-  // Not a reach chat: unchanged.
-  const plain = harness({ script: [...silent(), ...silent()], runTool: async () => '{"ok":true}' });
-  const p = await plain.brain.turn(turnArgs({ batchText: 'No thanks', turnContext: { firstReply: false } }));
-  assert.deepEqual([p.ok, p.code], [false, 'bad_response']);
+  // Not a reach chat: stop/privacy/deletion are silent-ok too (R3-BONA-API-2): dana-wa routes them to stopChat.
+  for (const kind of ['stop', 'privacy', 'deletion']) {
+    const plain = harness({ script: [...silent(kind), ...silent(kind)], runTool: async () => '{"ok":true}' });
+    const p = await plain.brain.turn(turnArgs({ batchText: 'please remove my number', turnContext: { firstReply: false } }));
+    assert.equal(p.ok, true, `${kind}: not a reach chat`);
+    assert.deepEqual(p.toolCalls.map((c) => [c.name, c.args.kind]), [['request_human', kind]]);
+  }
   // PR 134 r3 (Claude P3): `declined` then silence in any chat is ok, the call kept: lib/dana-wa.mjs reads it as
   // kind other outside a reach chat, the ordinary hand-over with its own line. Never a bad_response.
   const q = harness({ script: [...silent('declined'), ...silent('declined')], runTool: async () => '{"ok":true}' });

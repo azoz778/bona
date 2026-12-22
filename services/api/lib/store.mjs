@@ -9,7 +9,7 @@
  * `history` (at most 2 x maxTurns rows), the phone the visitor typed (`contactPhone`, kept
  * by code because the model only ever sees [phone]), the Retell-style `meta` its tools
  * read, and `inFlight` (one message at a time). `onDrop(entry, why)` fires once when a
- * session ends ('end'), expires ('expired') or is trimmed by the cap ('trim'), so index.mjs
+ * session ends ('end'), expires ('expired'), is trimmed by the cap ('trim') or the API shuts down ('restart'), so index.mjs
  * can write the finished chat's transcript (Retell's webhook did that before).
  *
  * Deliberately not persisted: transcripts and leads are the durable artefacts
@@ -115,6 +115,11 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
     return true;
   }
 
+  /** Shutdown: end every open session with why 'restart' so onDrop writes each transcript once (entry.dropped guards a second call). */
+  function dropAll(why = 'restart') {
+    for (const [k, v] of [...sessions]) dropSession(k, v, why);
+  }
+
   function createCall({ callId, locale = 'en', page = null }) {
     const t = now();
     const entry = { callId, locale, page, createdAt: t, touchedAt: t, updatedAt: t, cards: [] };
@@ -188,7 +193,7 @@ export function createStore({ ttlMs = TTL_MS, now = () => Date.now(), maxEntries
   }
 
   return {
-    createSession, getSession, endSession, addHistory,
+    createSession, getSession, endSession, addHistory, dropAll,
     createCall, getCall, endCall, addCard, markLead, sweep,
     link: (externalId, sessionId) => byExternal.set(externalId, sessionId),
     stats: () => ({ sessions: sessions.size, calls: calls.size, external: byExternal.size }),

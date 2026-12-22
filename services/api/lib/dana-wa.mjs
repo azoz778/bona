@@ -232,7 +232,9 @@ const hasLink = (text) => linksIn(text).length > 0;
 /** The code-built maps link (DESIGN §4.1, §6.5): the one off-site URL a reply may carry. */
 const MAPS_RE = /^https:\/\/maps\.google\.com\/\?q=-?\d{1,3}(?:\.\d+)?,-?\d{1,3}(?:\.\d+)?$/;
 /** Acknowledgements the loop guard never counts as a repeat (brain chats): at most 3 words, every one of them here. */
-const ACK_WORDS = new Set(['ok', 'okay', 'okey', 'k', 'thanks', 'thank', 'you', 'thx', 'ty', 'تمام', 'اوك', 'اوكي', 'شكرا', 'طيب', 'تم', '👍']);
+const ACK_WORDS = new Set(['ok', 'okay', 'okey', 'k', 'thanks', 'thank', 'you', 'thx', 'ty', 'تمام', 'اوك', 'اوكي', 'شكرا', 'طيب', 'تم', '👍',
+  // short answers and greetings a real client repeats in one flow (yes / no / hello)
+  'yes', 'no', 'yeah', 'yep', 'نعم', 'لا', 'ايوه', 'اي', 'ايه', 'hi', 'hello', 'مرحبا', 'السلام', 'عليكم']);
 /** Holds for a sender refusal back off (brain chats): 60 s, then twice as long each time, at most 30 min. */
 const RATE_HOLD_MAX_MS = 30 * 60_000;
 /** An owed line's retries while the link has not held back off the same way, at most 10 min (bounded by its 2-h mark). */
