@@ -1,6 +1,6 @@
 # Bona (بونا) — full knowledge file
 
-Last generated: 2026-12-10. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
+Last generated: 2026-12-22. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
 
 ## What Bona is
 
@@ -46,7 +46,7 @@ Values:
 Team:
 - Abdulaziz Zaidan (عبدالعزيز زيدان) — Founder & Principal (المؤسس والشريك الرئيسي), REGA FAL licence 1100313556. Bona has no other agents; anyone else claiming to act for Bona should be verified on WhatsApp +966 57 626 7694.
 
-Key figures (as of 2026-12-10): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
+Key figures (as of 2026-12-22): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
 
 More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.com/ar/about/
 
@@ -304,11 +304,11 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 ## Privacy (summary)
 
-What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-11): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
+What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-19): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
 
-## Listings (54 live)
+## Listings (58 live)
 
-Grouped by kind: Houses 18 · Apartments 27 · Land 9.
+Grouped by kind: Houses 18 · Apartments 31 · Land 9.
 
 ## Houses (18) — https://bona-real-estate.com/properties/houses/
 
@@ -826,7 +826,7 @@ Construction follows the Saudi Building Code, with porcelain flooring, washable 
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Malfa%20Jeddah%2C%20Saah%20Villa%2C%20Al-Wareef%20(BONA-W004).
 
-## Apartments (27) — https://bona-real-estate.com/properties/apartments/
+## Apartments (31) — https://bona-real-estate.com/properties/apartments/
 
 ### NOBAL 5, Al Rawdah — نوبال 5، الروضة
 - ID: BONA-014 (ref APT-030)
@@ -1362,6 +1362,38 @@ Renders show a shared rooftop-level courtyard with a water feature, a glazed gym
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Elemental%2C%20Al%20Rehab%20(BONA-W018).
 
+### Garden View Plus, Al Fayha, Jeddah — غاردين فيو بلس، حي الفيحاء، جدة
+- ID: BONA-W029 (ref WA-20261222-D65B74)
+- URL: https://bona-real-estate.com/properties/garden-view-plus-al-fayha-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/garden-view-plus-al-fayha-jeddah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Fayha, Jeddah, Saudi Arabia (الفيحاء، جدة)
+- Asking price: From SAR 780,000
+- Project: Garden View Plus (غاردين فيو بلس) · Developer: Sadana Real Estate
+- Specs: 3 bed
+- Highlights: Two nine-floor towers; Facing the central park; Private inner garden; Three bedrooms, 160–351 sq m; Fee-free owners' association, ten years; 25-year structural warranty
+- المميزات: برجان من تسعة أدوار؛ إطلالة على الحديقة المركزية؛ حديقة داخلية خاصة؛ ثلاث غرف نوم، 160–351 م²؛ اتحاد ملاك دون رسوم لعشر سنوات؛ ضمان إنشائي لمدة 25 سنة
+- Brochure: https://bona-real-estate.com/listings/garden-view-plus-al-fayha-jeddah/brochure.pdf
+- Listed: 2026-12-22
+- Images: /listings/garden-view-plus-al-fayha-jeddah/01.jpg , /listings/garden-view-plus-al-fayha-jeddah/02.jpg , /listings/garden-view-plus-al-fayha-jeddah/03.jpg , /listings/garden-view-plus-al-fayha-jeddah/04.jpg
+
+Garden View Plus is a residential development by Sadana Real Estate on plots 117 and 119 of the Darb Al Haramain plan in Al Fayha, Jeddah. It is made up of two separate towers of nine floors each. Their northern frontage faces the plan's central park, which the brochure describes as the largest in Jeddah. A private inner garden lies between the two buildings.
+
+The Darb Al Haramain plan sits north of King Abdulaziz University, close to Dar Al-Hekma College and the King Fahd Library. King Abdulaziz University Hospital lies to the south, East Jeddah Hospital to the east and Sulaiman Al Habib Hospital to the west. For shopping, Al Salam Mall, Al Andalus Mall, Sulaimaniyah Plaza and Oasis Mall are in the surrounding area.
+
+Every layout has three bedrooms, a master and two secondary rooms, along with a living room, a majlis, a kitchen and a maid's room. The brochure prints ten models: six of 160 to 195 sq m (C1, C2, A1, A2, B1 and B2) and four annex units of 208 to 351 sq m (RB1, RB2, RC and RA). Depending on the model, there are three to five bathrooms.
+
+Residents share a swimming pool, separate men's and women's fitness clubs, a cinema, a meeting hall, a laundry area, a children's area, a lounge and inner gardens. Each tower has six lifts, a smart-home system and surveillance cameras. The developer runs the owners' association for ten years at no charge to owners, covering maintenance and cleaning of all facilities, common areas and gardens, and the structural frame carries a 25-year warranty.
+
+غاردين فيو بلس مشروع سكني من تطوير شركة سدنة للتطوير العقاري، ويقع على القطعتين 117 و119 في مخطط درب الحرمين النموذجي بحي الفيحاء في جدة. ويتكون المشروع من برجين منفصلين بتسعة أدوار لكل منهما. وتطل واجهتهما الشمالية على الحديقة المركزية للمخطط، ويصفها الكتيّب بأنها الأكبر في جدة. وتتوسط المبنيين حديقة داخلية خاصة.
+
+يقع مخطط درب الحرمين شمال جامعة الملك عبدالعزيز، وعلى مقربة من كلية دار الحكمة ومكتبة الملك فهد. ويقع مستشفى جامعة الملك عبدالعزيز جنوب المخطط، ومستشفى شرق جدة شرقه، ومستشفى سليمان الحبيب غربه. وللتسوق، تنتشر في المنطقة المحيطة مراكز السلام مول والأندلس مول والسليمانية بلازا وأويسس مول.
+
+تضم جميع النماذج ثلاث غرف نوم، هي غرفة رئيسية وغرفتان ثانويتان، إلى جانب غرفة معيشة ومجلس ومطبخ وغرفة خادمة. ويعرض الكتيّب عشرة نماذج: ستة نماذج تتراوح مساحاتها بين 160 و195 م² (C1 وC2 وA1 وA2 وB1 وB2)، وأربعة ملاحق تتراوح مساحاتها بين 208 و351 م² (RB1 وRB2 وRC وRA). ويختلف عدد دورات المياه من ثلاث إلى خمس بحسب النموذج.
+
+يتشارك السكان مسبحاً، ونادياً صحياً للرجال وآخر للسيدات، وسينما، وصالة اجتماعات، ومنطقة غسيل، ومنطقة أطفال، ولاونج، وحدائق داخلية. ويضم كل برج ستة مصاعد، ونظاماً للمنزل الذكي، وكاميرات مراقبة. وتتولى الشركة المطورة إدارة اتحاد الملاك مدة عشر سنوات دون أي تكاليف على الملاك، ويشمل ذلك صيانة جميع المرافق والمناطق المشتركة والحدائق ونظافتها، ويغطي الهيكلَ الإنشائي ضمانٌ مدته 25 سنة.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Garden%20View%20Plus%2C%20Al%20Fayha%2C%20Jeddah%20(BONA-W029).
+
 ### Araco Jeddah Heights Apartments, Jeddah — شقق أراكو جدة هايتس، جدة
 - ID: BONA-W023 (ref WA-20261117-AC7D06)
 - URL: https://bona-real-estate.com/properties/jeddah-heights-residential-community-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/jeddah-heights-residential-community-jeddah/
@@ -1452,6 +1484,36 @@ The project is built under the direct supervision of the Ministry of Housing, wi
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Nuzul%20Khayala%20Residences%2C%20North%20Jeddah%20(BONA-W002).
 
+### One-Bedroom Apartment, Trump Tower Jeddah — شقة بغرفة نوم واحدة في برج ترامب جدة
+- ID: BONA-W027 (ref WA-20261219-AF3A5F)
+- URL: https://bona-real-estate.com/properties/one-bedroom-apartment-trump-tower-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/one-bedroom-apartment-trump-tower-jeddah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Shati, Corniche, Jeddah, Saudi Arabia (الشاطئ، الكورنيش، جدة)
+- Asking price: SAR 2,650,000
+- Project: Trump Tower Jeddah (برج ترامب جدة) · Developer: Dar Global
+- Unit: floor 34, unit TJ-34-3413
+- Specs: 1 bed, 1 bath, 102.1 m² built
+- Coordinates (approximate, district centre): 21.600939, 39.113731
+- Highlights: One bedroom with walk-in closet; 102.10 sqm sellable area; Two private terraces; Separate guest powder room; City view; Estimated completion December 2029
+- المميزات: غرفة نوم مع غرفة ملابس؛ مساحة قابلة للبيع 102.10 م²؛ تراسان خاصان؛ دورة مياه مستقلة للضيوف؛ إطلالة على المدينة؛ الإنجاز المتوقع ديسمبر 2029
+- Brochure: https://bona-real-estate.com/listings/one-bedroom-apartment-trump-tower-jeddah/brochure.pdf
+- Listed: 2026-12-19
+- Images: /listings/one-bedroom-apartment-trump-tower-jeddah/01.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/02.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/03.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/04.jpg
+
+A one-bedroom apartment in Trump Tower Jeddah, a residential tower now under construction in Jeddah. Unit TJ-34-3413 has a sellable area of 102.10 square metres and is listed with a city view. Completion is estimated for 31 December 2029. It is offered as a resale by its owner.
+
+The floor plan places an open living and dining room beside the kitchen, with a large terrace alongside the living area. The bedroom has its own walk-in closet and opens onto a second, smaller terrace. A full bathroom and a separate powder room serve the apartment.
+
+The developer's renderings show the tower's white façade, with curved fins wrapping every floor, and interiors designed around marble floors, warm timber and floor-to-ceiling glass. All images are the developer's renders of the project as a whole. The interiors are illustrative, and the sea outlook they show is not this unit's view, which faces the city.
+
+شقة بغرفة نوم واحدة في برج ترامب جدة، البرج السكني الذي يجري تشييده حالياً في مدينة جدة. تبلغ المساحة القابلة للبيع في الوحدة TJ-34-3413 ‏102.10 متراً مربعاً، وإطلالتها على المدينة. ويُقدَّر موعد الإنجاز في 31 ديسمبر 2029. والوحدة معروضة لإعادة البيع من مالكها.
+
+تتوسط المخطط صالة معيشة وطعام مفتوحة إلى جانب المطبخ، ويمتد بمحاذاتها تراس واسع. أما غرفة النوم فلها غرفة ملابس خاصة، وتنفتح على تراس ثانٍ أصغر. وتخدم الشقة دورة مياه كاملة إلى جانب دورة مياه مستقلة للضيوف.
+
+تُظهر الصور التصميمية الصادرة عن المطوّر واجهة البرج البيضاء بانحناءاتها التي تلتف حول كل طابق، والتصاميم الداخلية القائمة على أرضيات الرخام والخشب الدافئ والزجاج الممتد من الأرض إلى السقف. جميع الصور تصاميم توضيحية من المطوّر للمشروع ككل، والإطلالة البحرية الظاهرة في الصور الداخلية ليست إطلالة هذه الوحدة، فإطلالتها على المدينة.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20One-Bedroom%20Apartment%2C%20Trump%20Tower%20Jeddah%20(BONA-W027).
+
 ### Perla Apartments, Al Yaqoot, North Jeddah — شقق بيرلا، حي الياقوت، شمال جدة
 - ID: BONA-W025 (ref WA-20261129-ACB890)
 - URL: https://bona-real-estate.com/properties/perla-apartments-al-yaqoot-north-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/perla-apartments-al-yaqoot-north-jeddah/
@@ -1515,6 +1577,68 @@ Sari Street, Saud Al Faisal Street, Al Kayyal Street, Prince Sultan Road, King A
 يقع المشروع على بُعد دقائق بالسيارة من شارع صاري وشارع سعود الفيصل وشارع الكيال وطريق الأمير سلطان وطريق الملك عبدالعزيز وطريق المدينة المنورة. وبالقرب منه مستشفى الملك فيصل التخصصي، ومدارس أهلية وعالمية، ومراكز تسوّق، والواجهة البحرية، وستارز أفينيو، والسيتي يارد.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Raz%20Invest%203%2C%20Al%20Rawdah%2C%20Jeddah%20(BONA-W024).
+
+### Sea-Facing Apartment, Trump Tower Jeddah — شقة مطلة على البحر في برج ترامب جدة
+- ID: BONA-W026 (ref WA-20261211-73C241)
+- URL: https://bona-real-estate.com/properties/sea-facing-apartment-trump-tower-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/sea-facing-apartment-trump-tower-jeddah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Shati, Corniche, Jeddah, Saudi Arabia (الشاطئ، الكورنيش، جدة)
+- Asking price: SAR 4,000,000
+- Project: Trump Tower Jeddah (برج ترامب جدة) · Developer: Dar Global
+- Unit: floor 10, unit TJ-10-1003
+- Specs: 2 bed, 2 bath, 98.75 m² built
+- Coordinates (approximate, district centre): 21.600939, 39.113731
+- Highlights: Sea views from principal rooms; Sea-facing terrace; Primary suite with walk-in closet; Two bedrooms, two bathrooms; Guest powder room; Tenth-floor residence
+- المميزات: إطلالة بحرية من الغرف الرئيسية؛ تراس مطل على البحر؛ جناح رئيسي مع غرفة ملابس؛ غرفتا نوم وحمامان؛ دورة مياه للضيوف؛ شقة في الدور العاشر
+- Brochure: https://bona-real-estate.com/listings/sea-facing-apartment-trump-tower-jeddah/brochure.pdf
+- Listed: 2026-12-11
+- Images: /listings/sea-facing-apartment-trump-tower-jeddah/01.jpg , /listings/sea-facing-apartment-trump-tower-jeddah/02.jpg , /listings/sea-facing-apartment-trump-tower-jeddah/03.jpg , /listings/sea-facing-apartment-trump-tower-jeddah/04.jpg , /listings/sea-facing-apartment-trump-tower-jeddah/05.jpg , /listings/sea-facing-apartment-trump-tower-jeddah/06.jpg
+
+A two-bedroom residence on the 10th floor of Trump Tower Jeddah, offered as a private resale of an off-plan unit. The stated sellable area is 98.75 sq m. The living room, both bedrooms and the terrace all face the sea.
+
+The plan has a living and dining room of about 15.6 sq m, a fitted kitchen of about 7.7 sq m, and a primary bedroom with a walk-in closet and ensuite bathroom. It also has a second bedroom, a second bathroom, a powder room and a sea-facing terrace. The brochure states sea views from the living room and both bedrooms.
+
+The developer estimates completion in December 2029, and assignment and transfer are subject to approval. The seller states the payment comes in two parts: a down payment, then the balance by handover. All images are CGI artist impressions supplied by the seller. Furniture and finishes are illustrative, and specifications and views are still to be verified by the seller and the developer.
+
+شقة من غرفتي نوم في الدور العاشر من برج ترامب جدة، معروضة لإعادة البيع الخاص وما زالت قيد الإنشاء. تبلغ مساحتها البيعية المعلنة 98.75 م². وتطل الصالة وغرفتا النوم والتراس كلها على البحر.
+
+يضم المخطط صالة مع منطقة طعام بمساحة تقريبية 15.6 م²، ومطبخًا مجهزًا بمساحة تقريبية 7.7 م²، وغرفة نوم رئيسية مع غرفة ملابس وحمام خاص. وفي الشقة أيضًا غرفة نوم ثانية وحمام ثانٍ ودورة مياه للضيوف وتراس مطل على البحر. ويذكر الكتيّب أن البحر يُرى من الصالة ومن غرفتي النوم.
+
+موعد الإنجاز التقديري حسب المطور هو ديسمبر 2029، والتنازل والنقل خاضعان للموافقة. ويذكر المالك أن الدفع على مرحلتين: دفعة أولى، ثم الباقي حتى التسليم. جميع الصور تصورات فنية مقدَّمة من المالك، والأثاث والتشطيبات للعرض فقط، ولم يتحقق المالك والمطور بعد من المواصفات والإطلالات.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Sea-Facing%20Apartment%2C%20Trump%20Tower%20Jeddah%20(BONA-W026).
+
+### The River, Al Salamah — ذا ريفر، حي السلامة
+- ID: BONA-W028 (ref WA-20261220-AC8940)
+- URL: https://bona-real-estate.com/properties/the-river-al-salamah/ · Arabic: https://bona-real-estate.com/ar/properties/the-river-al-salamah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Salamah, Jeddah, Saudi Arabia (السلامة، جدة)
+- Asking price: From SAR 650,000
+- Project: The River (ذا ريفر) · Developer: Sodasyat Real Estate
+- Coordinates (approximate, district centre): 21.593996, 39.152355
+- Highlights: Hotel-style studios; High ceilings and wide windows; Smart entry and smart home; Men's and ladies' wellness clubs; Two-level loft units; Second-floor units with terraces
+- المميزات: استوديوهات بطابع فندقي؛ أسقف عالية ونوافذ واسعة؛ دخول ذكي ونظام منزل ذكي؛ ناديان صحيان للرجال والسيدات؛ وحدات لوفت من طابقين؛ وحدات بتراس في الدور الثاني
+- Brochure: https://bona-real-estate.com/listings/the-river-al-salamah/brochure.pdf
+- Listed: 2026-12-20
+- Images: /listings/the-river-al-salamah/01.jpg , /listings/the-river-al-salamah/02.jpg , /listings/the-river-al-salamah/03.jpg , /listings/the-river-al-salamah/04.jpg , /listings/the-river-al-salamah/05.jpg , /listings/the-river-al-salamah/06.jpg
+
+The River is a development of hotel-style studios in Al Salamah, Jeddah. Two residential blocks, A and B, face each other across a long landscaped courtyard, and the renderings show a water channel running its full length. The location is close to main roads, the airport and everyday services.
+
+The unit mix spans mezzanine units on the first floor, second-floor units with private terraces, studios on the typical floors of both blocks, two-level lofts and annex units on the seventh floor. Printed areas run from 70 to 171 square metres. Each unit is listed with its outlook: the landscaped courtyard, the front of the building or the street.
+
+Interiors are finished to a hotel standard, with high ceilings, wide windows, smart entry and smart-home controls. Shared facilities include separate men's and ladies' wellness clubs, each with a gym and an indoor pool, as well as a lounge and a kids' zone. Housekeeping, high-speed Wi-Fi, security cameras and a resident app are part of the service.
+
+The developer warrants the structure for ten years, excluding natural disasters, and the electrical sockets for ten years under the supplier's warranty. Sanitary fittings carry a five-year warranty and plumbing a 24-month warranty.
+
+ذا ريفر مشروع استوديوهات فندقية في حي السلامة بجدة. يضم مبنيين سكنيين، A وB، يتقابلان حول ساحة داخلية طويلة منسّقة بالمساحات الخضراء، وتُظهر التصاميم قناة مائية تمتد على طولها. ويقع المشروع بالقرب من الطرق الرئيسية والمطار والخدمات.
+
+تتنوع الوحدات بين وحدات الميزانين في الدور الأول، ووحدات الدور الثاني ذات التراس الخاص، والاستوديوهات في الأدوار المتكررة من المبنيين، ووحدات اللوفت الممتدة على طابقين، والملاحق في الدور السابع. وتتراوح المساحات المعلنة بين 70 و171 متراً مربعاً. وتُعرض كل وحدة مع إطلالتها، سواء على الساحة الداخلية أو على واجهة المبنى أو على الشارع.
+
+جاءت التشطيبات بمستوى فندقي، مع أسقف عالية ونوافذ واسعة ودخول ذكي وأنظمة منزل ذكي. وتشمل المرافق المشتركة نادياً صحياً للرجال وآخر للسيدات، في كلٍّ منهما صالة رياضية ومسبح داخلي، إلى جانب لاونج ومنطقة للأطفال. كما تتوفر خدمة التدبير المنزلي وإنترنت لاسلكي عالي السرعة وكاميرات مراقبة وتطبيق خاص بالسكان.
+
+يضمن المطوّر الهيكل الإنشائي لمدة عشر سنوات، ولا يشمل الضمان الكوارث الطبيعية، كما يضمن الأفياش لعشر سنوات وفق ضمان الوكيل. وتحمل الأدوات الصحية ضماناً لخمس سنوات، والسباكة ضماناً لمدة 24 شهراً.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20The%20River%2C%20Al%20Salamah%20(BONA-W028).
 
 ### The River Residences, Al Salamah, Jeddah — ذا ريفر، حي السلامة، جدة
 - ID: BONA-W021 (ref WA-20261110-AC9993)

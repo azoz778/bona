@@ -40,6 +40,7 @@ export const DISTRICT_ALIASES = Object.freeze({
   'طريق الملك عبدالعزيز': ['king abdulaziz road', 'king abdul aziz road'],
   'النهضة': ['al-nahda', 'al nahda', 'al nahdah', 'nahdah', 'النهضه'],
   'السلامة': ['al-salamah', 'al salamah', 'salamah', 'السلامه'],
+  'الفيحاء': ['al-fayha', 'al fayha', 'fayha', 'al-fayhaa', 'al fayhaa', 'fayhaa', 'الفيحا'],
   'الزهراء': ['al-zahra', 'al zahra', 'zahra', 'الزهرا'],
   'المحمدية': ['al-mohamadyah', 'al mohamadyah', 'al mohamediya', 'al mohamadia', 'mohamadyah', 'al mohammadiyah', 'al-mohammadiyah', 'mohammadiyah'],
   'درة العروس': ['durrat al arous', 'durrat alarous', 'durrat al-arous', 'durratalarous', 'durrat', 'durra', 'الدرة', 'درة', 'درة العروس'],

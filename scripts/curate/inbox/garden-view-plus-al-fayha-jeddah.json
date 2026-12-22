@@ -1,0 +1,533 @@
+{
+  "id": "BONA-W029",
+  "slug": "garden-view-plus-al-fayha-jeddah",
+  "sourceRef": "WA-20261222-D65B74",
+  "status": "available",
+  "category": "off-plan",
+  "type": "apartment",
+  "kind": "apartment",
+  "featured": false,
+  "title": {
+    "en": "Garden View Plus, Al Fayha, Jeddah",
+    "ar": "غاردين فيو بلس، حي الفيحاء، جدة"
+  },
+  "location": {
+    "district": {
+      "en": "Al Fayha",
+      "ar": "الفيحاء"
+    },
+    "city": {
+      "en": "Jeddah",
+      "ar": "جدة"
+    },
+    "country": {
+      "en": "Saudi Arabia",
+      "ar": "المملكة العربية السعودية"
+    },
+    "countryCode": "SA"
+  },
+  "price": {
+    "amount": 780000,
+    "currency": "SAR",
+    "from": true,
+    "period": null,
+    "onRequest": false
+  },
+  "specs": {
+    "beds": 3,
+    "baths": null,
+    "areaSqm": null,
+    "plotSqm": null,
+    "yearBuilt": null,
+    "floors": 9
+  },
+  "images": [
+    {
+      "src": "/listings/garden-view-plus-al-fayha-jeddah/01.jpg",
+      "thumb": "/listings/garden-view-plus-al-fayha-jeddah/01-thumb.webp",
+      "alt": {
+        "en": "Exterior — Garden View Plus, Al Fayha, Jeddah",
+        "ar": "الواجهة الخارجية — غاردين فيو بلس، حي الفيحاء، جدة"
+      },
+      "focus": {
+        "x": 0.49,
+        "y": 0.6
+      }
+    },
+    {
+      "src": "/listings/garden-view-plus-al-fayha-jeddah/02.jpg",
+      "thumb": "/listings/garden-view-plus-al-fayha-jeddah/02-thumb.webp",
+      "alt": {
+        "en": "Swimming pool — Garden View Plus, Al Fayha, Jeddah",
+        "ar": "المسبح — غاردين فيو بلس، حي الفيحاء، جدة"
+      },
+      "focus": {
+        "x": 0.55,
+        "y": 0.68
+      }
+    },
+    {
+      "src": "/listings/garden-view-plus-al-fayha-jeddah/03.jpg",
+      "thumb": "/listings/garden-view-plus-al-fayha-jeddah/03-thumb.webp",
+      "alt": {
+        "en": "Courtyard — Garden View Plus, Al Fayha, Jeddah",
+        "ar": "الفناء الداخلي — غاردين فيو بلس، حي الفيحاء، جدة"
+      },
+      "focus": {
+        "x": 0.53,
+        "y": 0.58
+      }
+    },
+    {
+      "src": "/listings/garden-view-plus-al-fayha-jeddah/04.jpg",
+      "thumb": "/listings/garden-view-plus-al-fayha-jeddah/04-thumb.webp",
+      "alt": {
+        "en": "Aerial view — Garden View Plus, Al Fayha, Jeddah",
+        "ar": "منظر جوي — غاردين فيو بلس، حي الفيحاء، جدة"
+      },
+      "focus": {
+        "x": 0.52,
+        "y": 0.47
+      }
+    }
+  ],
+  "videos": [],
+  "description": {
+    "en": "Garden View Plus is a residential development by Sadana Real Estate on plots 117 and 119 of the Darb Al Haramain plan in Al Fayha, Jeddah. It is made up of two separate towers of nine floors each. Their northern frontage faces the plan's central park, which the brochure describes as the largest in Jeddah. A private inner garden lies between the two buildings.\n\nThe Darb Al Haramain plan sits north of King Abdulaziz University, close to Dar Al-Hekma College and the King Fahd Library. King Abdulaziz University Hospital lies to the south, East Jeddah Hospital to the east and Sulaiman Al Habib Hospital to the west. For shopping, Al Salam Mall, Al Andalus Mall, Sulaimaniyah Plaza and Oasis Mall are in the surrounding area.\n\nEvery layout has three bedrooms, a master and two secondary rooms, along with a living room, a majlis, a kitchen and a maid's room. The brochure prints ten models: six of 160 to 195 sq m (C1, C2, A1, A2, B1 and B2) and four annex units of 208 to 351 sq m (RB1, RB2, RC and RA). Depending on the model, there are three to five bathrooms.\n\nResidents share a swimming pool, separate men's and women's fitness clubs, a cinema, a meeting hall, a laundry area, a children's area, a lounge and inner gardens. Each tower has six lifts, a smart-home system and surveillance cameras. The developer runs the owners' association for ten years at no charge to owners, covering maintenance and cleaning of all facilities, common areas and gardens, and the structural frame carries a 25-year warranty.",
+    "ar": "غاردين فيو بلس مشروع سكني من تطوير شركة سدنة للتطوير العقاري، ويقع على القطعتين 117 و119 في مخطط درب الحرمين النموذجي بحي الفيحاء في جدة. ويتكون المشروع من برجين منفصلين بتسعة أدوار لكل منهما. وتطل واجهتهما الشمالية على الحديقة المركزية للمخطط، ويصفها الكتيّب بأنها الأكبر في جدة. وتتوسط المبنيين حديقة داخلية خاصة.\n\nيقع مخطط درب الحرمين شمال جامعة الملك عبدالعزيز، وعلى مقربة من كلية دار الحكمة ومكتبة الملك فهد. ويقع مستشفى جامعة الملك عبدالعزيز جنوب المخطط، ومستشفى شرق جدة شرقه، ومستشفى سليمان الحبيب غربه. وللتسوق، تنتشر في المنطقة المحيطة مراكز السلام مول والأندلس مول والسليمانية بلازا وأويسس مول.\n\nتضم جميع النماذج ثلاث غرف نوم، هي غرفة رئيسية وغرفتان ثانويتان، إلى جانب غرفة معيشة ومجلس ومطبخ وغرفة خادمة. ويعرض الكتيّب عشرة نماذج: ستة نماذج تتراوح مساحاتها بين 160 و195 م² (C1 وC2 وA1 وA2 وB1 وB2)، وأربعة ملاحق تتراوح مساحاتها بين 208 و351 م² (RB1 وRB2 وRC وRA). ويختلف عدد دورات المياه من ثلاث إلى خمس بحسب النموذج.\n\nيتشارك السكان مسبحاً، ونادياً صحياً للرجال وآخر للسيدات، وسينما، وصالة اجتماعات، ومنطقة غسيل، ومنطقة أطفال، ولاونج، وحدائق داخلية. ويضم كل برج ستة مصاعد، ونظاماً للمنزل الذكي، وكاميرات مراقبة. وتتولى الشركة المطورة إدارة اتحاد الملاك مدة عشر سنوات دون أي تكاليف على الملاك، ويشمل ذلك صيانة جميع المرافق والمناطق المشتركة والحدائق ونظافتها، ويغطي الهيكلَ الإنشائي ضمانٌ مدته 25 سنة."
+  },
+  "highlights": {
+    "en": [
+      "Two nine-floor towers",
+      "Facing the central park",
+      "Private inner garden",
+      "Three bedrooms, 160–351 sq m",
+      "Fee-free owners' association, ten years",
+      "25-year structural warranty"
+    ],
+    "ar": [
+      "برجان من تسعة أدوار",
+      "إطلالة على الحديقة المركزية",
+      "حديقة داخلية خاصة",
+      "ثلاث غرف نوم، 160–351 م²",
+      "اتحاد ملاك دون رسوم لعشر سنوات",
+      "ضمان إنشائي لمدة 25 سنة"
+    ]
+  },
+  "models": [
+    {
+      "name": {
+        "en": "C1",
+        "ar": "نموذج C1"
+      },
+      "bedrooms": 3,
+      "bathrooms": 3,
+      "areaSqm": 160,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": null,
+      "price": 780000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "C2",
+        "ar": "نموذج C2"
+      },
+      "bedrooms": 3,
+      "bathrooms": 3,
+      "areaSqm": 175,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": null,
+      "price": 850000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "B1",
+        "ar": "نموذج B1"
+      },
+      "bedrooms": 3,
+      "bathrooms": 3,
+      "areaSqm": 195,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": null,
+      "price": 895000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "B2",
+        "ar": "نموذج B2"
+      },
+      "bedrooms": 3,
+      "bathrooms": 3,
+      "areaSqm": 195,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": null,
+      "price": 895000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A2",
+        "ar": "نموذج A2"
+      },
+      "bedrooms": 3,
+      "bathrooms": 3,
+      "areaSqm": 175,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": null,
+      "price": 930000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "A1",
+        "ar": "نموذج A1"
+      },
+      "bedrooms": 3,
+      "bathrooms": 3,
+      "areaSqm": 190,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": null,
+      "price": 950000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "RB1",
+        "ar": "نموذج RB1"
+      },
+      "bedrooms": 3,
+      "bathrooms": 3,
+      "areaSqm": 208,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": {
+        "en": "Annex units",
+        "ar": "الملاحق"
+      },
+      "price": 1390000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "RB2",
+        "ar": "نموذج RB2"
+      },
+      "bedrooms": 3,
+      "bathrooms": 3,
+      "areaSqm": 208,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": {
+        "en": "Annex units",
+        "ar": "الملاحق"
+      },
+      "price": 1390000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "RC",
+        "ar": "نموذج RC"
+      },
+      "bedrooms": 3,
+      "bathrooms": 5,
+      "areaSqm": 322,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": {
+        "en": "Annex units",
+        "ar": "الملاحق"
+      },
+      "price": 1500000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    },
+    {
+      "name": {
+        "en": "RA",
+        "ar": "نموذج RA"
+      },
+      "bedrooms": 3,
+      "bathrooms": 4,
+      "areaSqm": 351,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Majlis",
+          "Kitchen",
+          "Maid's room"
+        ],
+        "ar": [
+          "غرفة المعيشة",
+          "المجلس",
+          "المطبخ",
+          "غرفة الخادمة"
+        ]
+      },
+      "availability": {
+        "en": "Annex units",
+        "ar": "الملاحق"
+      },
+      "price": 1550000,
+      "subsidisedPrice": null,
+      "floorPlan": null
+    }
+  ],
+  "amenities": {
+    "en": [
+      "Swimming pool",
+      "Men's fitness club",
+      "Women's fitness club",
+      "Cinema room",
+      "Meeting hall",
+      "Laundry area",
+      "Children's area",
+      "Residents' lounge",
+      "Inner gardens",
+      "Smart home system",
+      "Surveillance cameras",
+      "Hotel-style entrances",
+      "Six lifts per tower",
+      "High ceilings",
+      "Wide windows",
+      "Large balconies"
+    ],
+    "ar": [
+      "حوض سباحة",
+      "نادٍ صحي للرجال",
+      "نادٍ صحي للسيدات",
+      "قاعة سينما",
+      "صالة اجتماعات",
+      "منطقة غسيل",
+      "منطقة أطفال",
+      "لاونج للسكان",
+      "حدائق داخلية",
+      "نظام المنزل الذكي",
+      "كاميرات مراقبة",
+      "مداخل بطابع فندقي",
+      "ستة مصاعد في كل برج",
+      "أسقف عالية",
+      "نوافذ واسعة",
+      "بلكونات كبيرة"
+    ]
+  },
+  "nearby": {
+    "en": [
+      "King Abdulaziz University",
+      "Dar Al-Hekma College",
+      "King Fahd Library",
+      "King Abdulaziz University Hospital",
+      "East Jeddah Hospital",
+      "Sulaiman Al Habib Hospital",
+      "Al Salam Mall",
+      "Al Andalus Mall"
+    ],
+    "ar": [
+      "جامعة الملك عبدالعزيز",
+      "كلية دار الحكمة",
+      "مكتبة الملك فهد",
+      "مستشفى جامعة الملك عبدالعزيز",
+      "مستشفى شرق جدة",
+      "مستشفى سليمان الحبيب",
+      "السلام مول",
+      "الأندلس مول"
+    ]
+  },
+  "warranties": {
+    "en": [
+      "Structural frame: 25 years, excluding natural disasters",
+      "Sockets and switches: 25 years, dealer warranty",
+      "Electrical wiring: 20 years, dealer warranty",
+      "Sanitary ware: 5 years, dealer warranty",
+      "Plumbing: 2 years, concealed internal pipework",
+      "Lifts: 2 years, supplier's warranty",
+      "Common facilities management: 10 years, no fees"
+    ],
+    "ar": [
+      "الهيكل الإنشائي: 25 سنة، لا يشمل الكوارث الطبيعية",
+      "الأفياش: 25 سنة حسب ضمان الوكيل",
+      "الأسلاك الكهربائية: 20 سنة حسب ضمان الوكيل",
+      "الأدوات الصحية: 5 سنوات حسب ضمان الوكيل",
+      "السباكة: سنتان للتمديدات الداخلية المدفونة",
+      "المصاعد: سنتان حسب ضمان الشركة الموردة",
+      "إدارة المرافق العامة: 10 سنوات دون رسوم"
+    ]
+  },
+  "virtualTourUrl": null,
+  "brochureUrl": "https://bona-real-estate.com/listings/garden-view-plus-al-fayha-jeddah/brochure.pdf",
+  "project": {
+    "name": {
+      "en": "Garden View Plus",
+      "ar": "غاردين فيو بلس"
+    },
+    "developer": {
+      "en": "Sadana Real Estate",
+      "ar": "شركة سدنة للتطوير العقاري"
+    }
+  },
+  "unit": null,
+  "map": null,
+  "mapPrecision": null,
+  "listedAt": "2026-12-22",
+  "hidden": false,
+  "_intake": {
+    "source": "whatsapp",
+    "pdfSha256": "d65b74bad87be225b282b623768b4c6aca8c67ac65f6c881a7e35830e7874a6e",
+    "model": "opus",
+    "confidence": 0.82,
+    "warnings": [
+      "photos-cropped",
+      "model-flagged",
+      "map-unconfirmed"
+    ],
+    "images": [
+      {
+        "n": 1,
+        "candidate": 19,
+        "room": "exterior"
+      },
+      {
+        "n": 2,
+        "candidate": 21,
+        "room": "pool"
+      },
+      {
+        "n": 3,
+        "candidate": 22,
+        "room": "courtyard"
+      },
+      {
+        "n": 4,
+        "candidate": 20,
+        "room": "aerial"
+      }
+    ],
+    "createdAt": "2026-12-22T00:17:40.139Z",
+    "site": "https://bona-real-estate.com"
+  }
+}
