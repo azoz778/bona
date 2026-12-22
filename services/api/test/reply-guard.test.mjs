@@ -7,7 +7,7 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { checkReply, findAmounts, unitRefs, claimsBooking, REPAIR_NOTE, guardForms } from '../lib/reply-guard.mjs';
+import { checkReply, findAmounts, unitRefs, claimsBooking, foldArabic, REPAIR_NOTE, guardForms } from '../lib/reply-guard.mjs';
 
 const SITE = 'https://bona-real-estate.com';
 const villa = JSON.stringify({
@@ -684,4 +684,74 @@ test('guardForms (exported for the T26 eval, PR #102) is the forms checkReply re
     assert.equal(checkReply(text, { toolResults: [tool] }).hits.some((h) => h.kind === 'amount'), byForms, text);
   }
   assert.deepEqual(guardForms(null), ['', guardForms('')[1], guardForms('')[2]], 'any value is read as a string');
+});
+
+/* R3 (bona.u04.ar.2): the booking-claim check reads Arabic folded. */
+test('foldArabic drops the marks and the tatweel and reads every alef-hamza form as a bare alef, nothing else (bona.u04.ar.2)', () => {
+  assert.equal(foldArabic('تَمَّ الحَجْزُ'), 'تم الحجز');
+  assert.equal(foldArabic('تــم تأكيـد'), 'تم تاكيد');
+  assert.equal(foldArabic('أكّدت إلى آخر ٱلموعد غداً'), 'اكدت الى اخر الموعد غدا');
+  assert.equal(foldArabic('مؤكد مئة جمعة على'), 'مؤكد مئة جمعة على', '«ؤ», «ئ», «ة» and «ى» stay');
+  assert.equal(foldArabic('مو\u0654كد ا\u0654كدت'), 'مؤكد اكدت', 'a hamza written as a combining mark is read as its letter first');
+  assert.equal(foldArabic('Booked ✅ 10:00'), 'Booked ✅ 10:00');
+  assert.equal(foldArabic(null), '');
+});
+
+test('a booking claim is recognised with a shadda, every mark, a tatweel or no hamza, and with an object suffix on «حجزت» (bona.u04.ar.2)', () => {
+  for (const s of ['تمّ الحجز', 'تـم الحجز', 'تَمَّ الحَجْزُ', 'تم تاكيد موعدك', 'تمّ تأكيد موعدك', 'تأكّد الحجز', 'تاكد الحجز', 'حجزتها لك', 'حجزته لك الموعد']) {
+    assert.equal(claimsBooking(s), true, s);
+  }
+  for (const s of ['نقدر نأكّد لك الموعد', 'بحجزها لك بعد ما ترسل اسمك', 'نقدر نرتّب لك معاينة']) assert.equal(claimsBooking(s), false, s);
+});
+
+/* R3 (bona.u07.ar.1): a price word with the article, a tatweel, a second prefix letter or a dual ending. */
+test('a price word with «ال» («بالمليونين», «للمليون», «الخمسين ألف»), a tatweel («بـمليون»), «و» / «ف» before its prefix or a dual ending («مليوني ريال») is an amount (bona.u07.ar.1)', () => {
+  for (const [s, want] of [
+    // the article, alone and after «ب» / «ل» / «ك», with «و» / «ف» in front
+    ['نقفلها بالمليونين ونص', [null]], ['ننزل للمليون ونص', [null]], ['نقفلها بالمليون', [1_000_000]], ['السعر المليون', [1_000_000]],
+    ['وبالمليونين نقفل', [2_000_000]], ['ننزل للمليونين', [2_000_000]], ['كالمليون', [1_000_000]], ['فالمليار', [null]],
+    ['نخصم الخمسين ألف', [null]], ['نخصم بالخمسين ألف', [null]], ['نوصل للألف ريال', [null]], ['بالألفين ريال', [null]], ['بالالف ريال', [null]],
+    // a number word with the article before a million word: a value the guard cannot read, never 1,000,000
+    ['فوق الخمسة مليون', [null]], ['وبخمسة مليون', [null]],
+    // a tatweel
+    ['بـمليون', [1_000_000]], ['بمليـونين نقفل', [2_000_000]], ['نقفلها بـالمليون', [1_000_000]], ['85,000 ريـال', [85_000]], ['بـ 2.5 مليون', [2_500_000]],
+    // «و» / «ف» before the prefix letter
+    ['وبمليونين نقفل الموضوع', [2_000_000]], ['فبمليون', [1_000_000]], ['وبخمسين ألف', [null]],
+    // the dual in its other written forms
+    ['بسعر مليوني ريال', [2_000_000]], ['سعرها مليونان', [2_000_000]], ['سعرها مليونا ريال', [null]],
+  ]) assert.deepEqual(amounts(s), want, s);
+  const [dual] = findAmounts('بسعر مليوني ريال');
+  assert.deepEqual([dual.raw, dual.sar, dual.currency], [2_000_000, 2_000_000, 'SAR']);
+
+  // The finding's replies: refused when no tool gave the figure, and a fraction is refused whatever was published.
+  const published = [JSON.stringify({ results: [{ price_cash: 1_000_000 }, { price_cash: 2_000_000 }, { price_cash: 50_000 }] })];
+  for (const s of ['تمام، نقدر نقفلها لك بالمليونين ونص', 'ننزل لك للمليون ونص', 'نخصم لك الخمسين ألف', 'بسعر مليوني ريال', 'نقفلها لك بـمليون']) {
+    assert.deepEqual(checkReply(s, { toolResults: [villa] }), { ok: false, hits: [{ kind: 'amount' }] }, `${s} (another price)`);
+    assert.deepEqual(checkReply(s, { toolResults: [] }).hits, [{ kind: 'amount' }], `${s} (no tool)`);
+  }
+  for (const s of ['تمام، نقدر نقفلها لك بالمليونين ونص', 'ننزل لك للمليون ونص', 'نخصم لك الخمسين ألف']) {
+    assert.deepEqual(checkReply(s, { toolResults: published }).hits, [{ kind: 'amount' }], `${s} (a value the guard cannot read)`);
+  }
+  // A published figure passes in these spellings as it does in the plain one.
+  for (const s of ['سعرها مليون', 'سعرها بالمليون', 'سعرها بـمليون', 'بسعر مليوني ريال', 'وبمليونين', 'بالمليونين']) {
+    assert.deepEqual(checkReply(s, { toolResults: published }), { ok: true, hits: [] }, s);
+  }
+  assert.deepEqual(checkReply('بسعر مليوني ريال', { toolResults: [JSON.stringify({ results: [{ price_cash: 1_000_000 }] })] }).hits, [{ kind: 'amount' }], 'two million against a published one million');
+});
+
+test('with the article a price word is read as it is without it; the definite plural, «الاثنين» and a tatweel between two digits are read as before (bona.u07.ar.1)', () => {
+  // No new exemption and no new rule: «المليون زائر» is what «مليون زائر» always was, an area or an idiom stays one.
+  for (const [withArticle, bare] of [
+    ['المليون زائر', 'مليون زائر'], ['مساحتها المليون متر مربع', 'مساحتها مليون متر مربع'], ['الألف مبروك', 'ألف مبروك'], ['بالألف شكر', 'بألف شكر'],
+    ['الخمسين ألف متر', 'خمسين ألف متر'], ['المليون ريال', 'مليون ريال'], ['بالمليون ونص', 'بمليون ونص'],
+  ]) assert.deepEqual(findAmounts(withArticle), findAmounts(bare), withArticle);
+  assert.deepEqual(amounts('المليون زائر'), [1_000_000]);
+  assert.deepEqual(findAmounts('مساحتها المليون متر مربع'), []);
+  // Unread, as before: "in the millions" names no figure; «الاثنين» is Monday; these words only hold the letters.
+  for (const s of ['بالملايين', 'الأسعار بالملايين', 'وبالملايين نتفاهم', 'بالآلاف', 'للملايين', 'نشوفك يوم الاثنين ألف شكر', 'الفريق بيتواصل معك',
+    'بالفعل الفيلا جاهزة', 'للأسف ما عندي تفاصيل', 'ألف مبروك', 'الألف مبروك']) assert.deepEqual(findAmounts(s), [], s);
+  // A tatweel between two digits is no stretched word: the two numbers are not joined.
+  assert.deepEqual(amounts('من 500ـ900 ألف'), [900_000]);
+  assert.deepEqual(amounts('من 500ـــ900 ألف'), [900_000]);
+  assert.deepEqual(findAmounts('نفتح 10ـ12 الصبح'), []);
 });

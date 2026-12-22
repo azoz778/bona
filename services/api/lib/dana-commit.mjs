@@ -55,7 +55,7 @@
  * will_send:false, precision none), and before D1 only the owner's test chat is answered by the brain.
  * Logs carry lead ids, booking ids and codes only, never the text.
  */
-import { claimsBooking } from './reply-guard.mjs';
+import { claimsBooking, foldArabic, foldedRe } from './reply-guard.mjs';
 import { exactListing, pinOf, toAsciiDigits } from './inventory.mjs';
 import { BLOCKED_BROCHURES, brochureUrlOn } from './tools.mjs';
 // Not lib/dana-wa.mjs: dana-wa imports BOOKING_FAILED_LINE from here, so the link cap comes in through deps.
@@ -76,7 +76,7 @@ const VIEWING_WORD_RE = /(?<![\p{L}])(?:viewings?|visits?|appointments?|bookings
  * A weekday or tomorrow (Arabic weekdays only with the article: «أحد» alone is "someone"). Not "today": viewings
  * are booked from tomorrow (lib/slots.mjs), and "fully booked today" is about stock.
  */
-const DAY_RE = /(?<![\p{L}])(?:(?:sun|mon|tues|wednes|thurs|fri|satur)day|tomorrow)(?![\p{L}])|(?<![\p{L}])ال(?:أحد|احد|اثنين|إثنين|ثلاثاء|أربعاء|اربعاء|خميس|جمعة|جمعه|سبت)(?![\p{L}])|(?<![\p{L}])(?:بكرة|بكره|غدا|غداً)(?![\p{L}])/iu;
+const DAY_RE = foldedRe(/(?<![\p{L}])(?:(?:sun|mon|tues|wednes|thurs|fri|satur)day|tomorrow)(?![\p{L}])|(?<![\p{L}])ال(?:أحد|احد|اثنين|إثنين|ثلاثاء|أربعاء|اربعاء|خميس|جمعة|جمعه|سبت)(?![\p{L}])|(?<![\p{L}])(?:بكرة|بكره|غدا|غداً)(?![\p{L}])/iu);
 /** A clock time: 10 am, 2:00 pm, 14:00, at 10, noon, الساعة 2, 2 ظهراً. */
 const TIME_RE = /(?<![\d:])\d{1,2}(?::\d{2})?\s*(?:am|pm|a\.m\.|p\.m\.)(?![\p{L}])|(?<![\d:])\d{1,2}:\d{2}(?![\d:])|(?<![\p{L}])at\s+\d{1,2}(?!\d|[,.]\d)|(?<![\p{L}])(?:noon|o'clock)(?![\p{L}])|الساعة\s*\d|(?<![\d:])\d{1,2}\s*(?:صباح|مساء|ظهر|عصر|الصبح|الظهر|العصر)/iu;
 const WEEKDAY_AR = String.raw`ال(?:أحد|احد|اثنين|إثنين|ثلاثاء|أربعاء|اربعاء|خميس)`;
@@ -98,6 +98,9 @@ const TODAY_RE = /(?<![\p{L}])(?:today|tonight)(?![\p{L}])|(?<![\p{L}])اليو�
  *                       «خلاص موعدك»; «الموعد لك» (never «الموعد لك تختاره»)
  * Every form goes through the same denial, future and stock handling. A new single phrase goes to the T26 eval, not here:
  * the regex is the safety net; the prompt and the code-only commit are the control.
+ * Spelling: each sentence is read folded (reply-guard `foldArabic`: no marks, no tatweel, every alef-hamza a bare alef), so
+ * «تمّ الحجز», «تـم الحجز» and «تم تاكيد موعدك» are the rows above. A regex here with a hamza on an alef or a mark in it is
+ * built with `foldedRe`, which folds it the same way; the words stay in their usual spelling.
  */
 const EN_DONE = String.raw`booked|confirmed|reserved|scheduled|arranged|sorted|fixed|set|locked\s+in`;
 const EN_BASE = String.raw`book|confirm|reserve|schedule|arrange|sort|fix|set|lock\s+in|put\s+you\s+down`;
@@ -133,21 +136,21 @@ const AR_THING = String.raw`(?:ال)?(?:موعد|معاين|حجز|زيار|جو
  * A second-person object on the claim word, addressed to the client (a sign, never stock): "booked you (in)", "reserved
  * you a place", "booked it for you", "the villa is booked for you", "put you down", «حجزنا لك», «الشقة محجوزة لك».
  */
-const OBJECT_RE = new RegExp([
+const OBJECT_RE = foldedRe(new RegExp([
   String.raw`(?<![\p{L}])(?:booked|confirmed|reserved|scheduled)\s+(?:you(?:r)?|(?:it|this|that|one)\s+for\s+you|for\s+you)(?![\p{L}])`,
   String.raw`(?<![\p{L}])put\s+you\s+down(?![\p{L}])`,
   String.raw`(?<![\p{L}])(?:got|put|pencil(?:l)?ed|slotted|fitted|squeezed|added)\s+you\s+(?:down|in)(?![\p{L}])`,
   String.raw`(?:${AR_VERB})\s*(?:لك|لكم|عليك)`,
   String.raw`(?:${AR_ADJ})(?:ة|ه)?\s*(?:لك|لكم)`,
-].join('|'), 'iu');
+].join('|'), 'iu'));
 /** The client's own slot: "your slot / place / spot / appointment / viewing time / time slot" (Codex r5), never a bare "your time". */
 const YOUR_SLOT_RE = /(?<![\p{L}])your\s+(?:slot|place|spot|appointment|viewing\s+time|time\s+slot)(?![\p{L}])/iu;
 const ANY_WEEKDAY_EN = String.raw`(?:sun|mon|tues|wednes|thurs|fri|satur)day`;
 const ANY_WEEKDAY_AR = String.raw`ال(?:أحد|احد|اثنين|إثنين|ثلاثاء|أربعاء|اربعاء|خميس|جمعة|جمعه|سبت)`;
 /** A weekday range ("Sunday to Thursday", «من الأحد إلى الخميس»): office hours, never a viewing (Claude r5 P3-2). */
-const WEEKDAY_RANGE_RE = new RegExp(String.raw`(?<![\p{L}])(?:from\s+)?${ANY_WEEKDAY_EN}\s*(?:to|through|till|until|-|–|—)\s*${ANY_WEEKDAY_EN}(?![\p{L}])|(?:من\s+)?(?:يوم\s+)?${ANY_WEEKDAY_AR}\s*(?:إلى|الى|لين|لغاية|حتى|-|–|—)\s*(?:يوم\s+)?${ANY_WEEKDAY_AR}`, 'giu');
+const WEEKDAY_RANGE_RE = foldedRe(new RegExp(String.raw`(?<![\p{L}])(?:from\s+)?${ANY_WEEKDAY_EN}\s*(?:to|through|till|until|-|–|—)\s*${ANY_WEEKDAY_EN}(?![\p{L}])|(?:من\s+)?(?:يوم\s+)?${ANY_WEEKDAY_AR}\s*(?:إلى|الى|لين|لغاية|حتى|-|–|—)\s*(?:يوم\s+)?${ANY_WEEKDAY_AR}`, 'giu'));
 /** A time range ("10:00–19:00", "10 am to 7 pm"); only one longer than two hours is dropped (a viewing is one hour). */
-const TIME_RANGE_RE = /(?<![\d:])(\d{1,2})(?::\d{2})?\s*(am|pm)?\s*(?:-|–|—|to|till|until|إلى|الى|لين|حتى)\s*(\d{1,2})(?::\d{2})?\s*(am|pm)?(?![\d:])/giu;
+const TIME_RANGE_RE = foldedRe(/(?<![\d:])(\d{1,2})(?::\d{2})?\s*(am|pm)?\s*(?:-|–|—|to|till|until|إلى|الى|لين|حتى)\s*(\d{1,2})(?::\d{2})?\s*(am|pm)?(?![\d:])/giu);
 const hour24 = (h, ap) => {
   const n = Number(h) % 12;
   return ap && ap.toLowerCase() === 'pm' ? n + 12 : (ap ? n : Number(h));
@@ -168,7 +171,7 @@ function withoutRanges(s) {
  * «يكون / بيكون / راح يكون (الموعد) محجوز|مؤكد|مثبت|مسجل|مرتب», "once / when / after / until / if it's (your viewing
  * is) <done>", "will / can / could / may / should / must be <done>". «وتم الحجز» (and) stays a claim.
  */
-const FUTURE_RE = new RegExp([
+const FUTURE_RE = foldedRe(new RegExp([
   String.raw`(?<![\p{L}])[وفل]?(?:ي|بي|راح\s+ي|رح\s+ي|حي|سي)تم\s+(?:ال)?(?:${AR_NOUN})\S*`,
   String.raw`(?<![\p{L}])[وفل]?(?:ي|بي|راح\s+ي|رح\s+ي)(?:تأكد|تثبت|تسجل|ترتب|نحجز|تحجز)\s+${AR_THING}\S*`,
   String.raw`(?<![\p{L}])[وفل]?(?:ي|بي|راح\s+ي|رح\s+ي|حي|سي)كون\s+(?:\S+\s+){0,2}?(?:${AR_ADJ})\S*`,
@@ -181,7 +184,7 @@ const FUTURE_RE = new RegExp([
   String.raw`(?:(?<![\p{L}])(?:will|would|can|could|may|might|should|must)|['’]ll)\s+be\s+(?:${EN_DONE})(?![\p{L}])`,
   // "sorted / arranged (it|them|the …) (for you) by|according to|in order|as a" is how a list is laid out, no booking (Claude r9 P3-1)
   String.raw`(?<![\p{L}])(?:arranged|sorted)(?:\s+(?:it|them|these|the\s+\S+))?(?:\s+for\s+you)?\s+(?:by|according\s+to|in\s+order|as\s+an?)(?![\p{L}])`,
-].join('|'), 'giu');
+].join('|'), 'giu'));
 /**
  * How viewings work, in general ("Viewings are scheduled Sunday to Thursday"), never "your viewings are booked": cut
  * out only from a sentence with no booking sign of its own ("Both viewings are booked for Sunday at 10" stays a claim).
@@ -195,14 +198,14 @@ const AND_RE = /(?<![\p{L}])and(?![\p{L}])|و/iu;
  * with a viewing tool in the turn ("fully booked", "confirmed delivery", "the private pool is confirmed"). Read on the
  * claim's clause only: "I've booked it, and visitor parking is available" is a booking.
  */
-const STOCK_RE = /(?<![\p{L}])(?:units?|apartments?|flats?|villas?|homes?|price|prices|delivery|handover|completion|project|pools?|gardens?|parking|elevators?|lifts?|terraces?|balcon(?:y|ies)|amenities|finish(?:ing|es)?|specifications?|gyms?)(?![\p{L}])|الشقق|الشقة|الوحدات|الوحدة|السعر|الأسعار|التسليم|المشروع|الفلل|مسبح|حديقة|موقف|مواقف|مصعد|التشطيب|النادي|الجيم/iu;
+const STOCK_RE = foldedRe(/(?<![\p{L}])(?:units?|apartments?|flats?|villas?|homes?|price|prices|delivery|handover|completion|project|pools?|gardens?|parking|elevators?|lifts?|terraces?|balcon(?:y|ies)|amenities|finish(?:ing|es)?|specifications?|gyms?)(?![\p{L}])|الشقق|الشقة|الوحدات|الوحدة|السعر|الأسعار|التسليم|المشروع|الفلل|مسبح|حديقة|موقف|مواقف|مصعد|التشطيب|النادي|الجيم/iu);
 /**
  * Claim words beyond reply-guard claimsBooking (booked, confirmed, تم الحجز, تم تأكيد, حجزت لك, تأكد الحجز): they need
  * a booking sign. The adjectives «مؤكد / مسجل / مرتب / متأكد» count only next to the booking («موعدك مؤكد», «الموعد
  * مسجل»): «إيه مؤكد», «الصك مسجل», «البيت مرتب» and «أنا متأكدة» are no claims. A first-person past verb is a claim with a
  * booking noun as its object («حجزنا موعدك»), never with another one («رتبت لك الخيارات», «سجلت لك طلبك»).
  */
-const EXTRA_CLAIM_RE = new RegExp([
+const EXTRA_CLAIM_RE = foldedRe(new RegExp([
   String.raw`(?<![\p{L}])(?:reserved|scheduled|arranged|sorted|locked\s+in|set\s+for|fixed\s+for|put\s+you\s+down)(?![\p{L}])`,
   String.raw`(?<![\p{L}])[وف]?(?:محجوز|مثبت)(?:ة|ه)?(?![\p{L}])|(?<![\p{L}])[وف]?انحجز(?:ت)?(?![\p{L}])`,
   String.raw`(?:الموعد|موعدك|المعاينة|معاينتك|الزيارة|زيارتك|الحجز|حجزك)\s+(?:\S+\s+)?(?:مؤكد|مسجل|مرتب|متأكد)(?:ة|ه)?(?![\p{L}])`,
@@ -219,19 +222,19 @@ const EXTRA_CLAIM_RE = new RegExp([
   // a first-person past verb with a booking noun as its object, «لك» or not («حجزنا موعدك», «أكدنا المعاينة»: Codex r9)
   String.raw`(?<![\p{L}])[وف]?(?:${AR_VERB})\s+(?:لك(?:م)?\s+)?(?:ال)?(?:موعد|معاين|حجز|زيار)`,
   String.raw`(?<![\p{L}])[وف]?تأكد\s+${AR_THING}`,
-].join('|'), 'iu');
+].join('|'), 'iu'));
 /**
  * A personal claim form: a claim AND a booking sign on its own (Codex r3, Claude r4). "you're / you are (all)
  * booked|confirmed", "see(ing) you then|on|at|there|tomorrow|<weekday>" (never "see you soon"), at a word start (with
  * «و» / «ف»; «يتم الحجز» is not «تم الحجز»): «تم الحجز», «تم التأكيد», «تم التثبيت», «تم تأكيد الحجز», «تأكد الحجز»,
  * «تم تثبيت|تسجيل|ترتيب الموعد», «حجزت / حجزنا لك», «أكدت / ثبتت / رتبت / سجلت لك الموعد» (never «ثبتنا لك السعر»,
- * «رتبت لك الخيارات»), «انحجز لك», and «(ب)نشوفك» + up
+ * «رتبت لك الخيارات»), «حجزتها / حجزته / حجزناها لك» (the object suffix), «انحجز لك», and «(ب)نشوفك» + up
  * to three words + a weekday, tomorrow, a time, «هناك» or «في المعاينة|الموعد» (never «نشوفك على خير»).
  */
-const PERSONAL_CLAIM_RE = new RegExp([
+const PERSONAL_CLAIM_RE = foldedRe(new RegExp([
   String.raw`(?<![\p{L}])you(?:'re|’re|\s+are)\s+(?:all\s+)?(?:booked|confirmed)(?![\p{L}])`,
   String.raw`(?<![\p{L}])see(?:ing)?\s+you\s+(?:then|on|at|there|tomorrow|(?:sun|mon|tues|wednes|thurs|fri|satur)day)(?![\p{L}])`,
-  String.raw`(?<![\p{L}])[وف]?(?:تم\s+الحجز|تم\s+التأكيد|تم\s+التثبيت|تم\s+تأكيد\s+الحجز|تأكد\s+(?:ال)?حجز|تم\s+(?:ال)?(?:تثبيت|تسجيل|ترتيب)\s+${AR_THING}|(?:حجزت|حجزنا)\s*لك|(?:أكدت|أكدنا|اكدت|اكدنا|ثبتت|ثبتنا|ثبت|رتبت|رتبنا|سجلت|سجّلت|سجلنا|سجّلنا)\s*لك\s+${AR_THING}|انحجز\s*لك)`,
+  String.raw`(?<![\p{L}])[وف]?(?:تم\s+الحجز|تم\s+التأكيد|تم\s+التثبيت|تم\s+تأكيد\s+الحجز|تأكد\s+(?:ال)?حجز|تم\s+(?:ال)?(?:تثبيت|تسجيل|ترتيب)\s+${AR_THING}|(?:حجزت|حجزنا)(?:ها|ه)?\s*لك|(?:أكدت|أكدنا|اكدت|اكدنا|ثبتت|ثبتنا|ثبت|رتبت|رتبنا|سجلت|سجّلت|سجلنا|سجّلنا)\s*لك\s+${AR_THING}|انحجز\s*لك)`,
   String.raw`(?<![\p{L}])ب?نشوفك(?:م)?(?:\s+\S+){0,3}?\s+(?:يوم\s+)?(?:${WEEKDAY_AR}|بكرة|بكره|غدا|غداً|الساعة|هناك|في\s+(?:المعاينة|الموعد))`,
   // the phrasal class (Codex r10): "you've got the slot", "the slot is yours", "that's you sorted", «سجلتك / حطيتك / ضفتك /
   // دخلتك» + up to three words + a booking noun, a day or a time (never «ضفتك على قائمة التحديثات»), «اعتمدت لك الموعد»,
@@ -243,7 +246,7 @@ const PERSONAL_CLAIM_RE = new RegExp([
   String.raw`(?<![\p{L}])[وف]?(?:(?:اعتمدت|اعتمدنا)\s*(?:لك\s+)?${AR_THING}|تم\s+(?:ال)?اعتماد\s+${AR_THING})`,
   String.raw`(?:الموعد|المعاينة|موعدك)\s+(?:صار|صارت)\s+(?:لك|لكم)|(?:صار|صارت)\s+(?:الموعد|المعاينة)\s+(?:لك|لكم)`,
   String.raw`(?<![\p{L}])خلاص\s*[،,]?\s*(?:موعدك|معاينتك|حجزك)`,
-].join('|'), 'iu');
+].join('|'), 'iu'));
 /** "You're all set": a claim, but it needs a booking sign ("You're all set: I've sent you the brochure" is no booking). */
 const ALL_SET_RE = /(?<![\p{L}])you(?:'re|’re|\s+are)\s+all\s+set(?![\p{L}])/iu;
 /**
@@ -254,14 +257,14 @@ const ALL_SET_RE = /(?<![\p{L}])you(?:'re|’re|\s+are)\s+all\s+set(?![\p{L}])/i
  * مسجل|مرتب». «بعد ما» is "after" in Hijazi, so «بعد ما تم الحجز» / «بعد ما حجزت لك» are no denials (the lookbehinds),
  * and «ما تم الاتفاق عليه» ("what was agreed") is none either.
  */
-const GOVERNED_DENIAL_RE = new RegExp([
+const GOVERNED_DENIAL_RE = foldedRe(new RegExp([
   String.raw`(?<![\p{L}])(?:isn['’]t|aren['’]t|wasn['’]t|(?:hasn['’]t|haven['’]t|has\s+not|have\s+not)(?:\s+been)?|didn['’]t|did\s+not|(?:is|are|was)\s+not|not)\s+(?:yet\s+|been\s+|fully\s+|actually\s+)?(?:${EN_PHRASAL_DONE}|${EN_PHRASAL_BASE}|${EN_DONE}|${EN_BASE})(?![\p{L}])(?:\s+(?:it|this|that|the\s+\S+|your\s+\S+))?(?:\s+yet)?`,
   String.raw`(?<![\p{L}])you(?:['’]re|\s+are)\s+not\s+(?:yet\s+)?(?:down|in|on|good)\s+for(?![\p{L}])`,
   String.raw`(?:لم\s+يتم|(?<!بعد\s+)(?<![\p{L}])ما\s+تم|(?:لسه|لسا|للحين)\s+ما(?:\s+تم)?)\s+(?:ال)?(?:${AR_NOUN}|تأكد|انحجز)\S*`,
   String.raw`(?<!بعد\s+)(?<![\p{L}])ما\s+(?:${AR_VERB}|${AR_ENTERED_YOU}|انحجز|تأكد)\S*`,
   String.raw`(?:الحجز|موعدك|الموعد|المعاينة)\s+(?:(?:لسه|لسا|للحين)\s+ما\s+(?:تأكد|تم|تثبت|ترتب|تسجل))`,
   String.raw`(?<![\p{L}])(?:(?:لسه|لسا|للحين)\s+)?(?:مو|مب|مش|غير|ليس|ليست|مهو|ماهو|مهي|ماهي)\s+(?:${AR_ADJ})\S*`,
-].join('|'), 'giu');
+].join('|'), 'giu'));
 /** Sentences: a denial and a claim are read one sentence at a time. */
 const SENTENCE_SPLIT_RE = /[.!?;؟؛\n]+/u;
 
@@ -278,12 +281,13 @@ const signIn = (sentence) => {
  * Whether the answer claims a booking (the safety net; Claude's r4 rule, Codex r1-r4). Sentence by sentence, after the
  * governed denials are cut out: a personal claim form fires on its own; a claim word (or "you're all set") fires with
  * a viewing tool anywhere in the turn, a booking sign in its own sentence, or a sign anywhere in the answer when its
- * own sentence is not about stock, price or delivery ("Sunday at 10 works. It's booked!").
+ * own sentence is not about stock, price or delivery ("Sunday at 10 works. It's booked!"). Each sentence is read on a
+ * folded copy (`foldArabic`); the body that is sent is not changed.
  */
 function claimsABooking(calls, body) {
   const viewingTool = calls.some((c) => c.name === 'viewing_slots' || c.name === 'book_viewing');
   const sentences = String(body ?? '').split(SENTENCE_SPLIT_RE)
-    .map((x) => toAsciiDigits(x.replace(FUTURE_RE, ' ').replace(GOVERNED_DENIAL_RE, ' ')))
+    .map((x) => toAsciiDigits(foldArabic(x).replace(FUTURE_RE, ' ').replace(GOVERNED_DENIAL_RE, ' ')))
     .map((x) => (signIn(x.replace(GENERAL_RE, ' ')) ? x : x.replace(GENERAL_RE, ' ')));
   const answerSign = sentences.some(signIn);
   return sentences.some((s) => {

@@ -27,7 +27,8 @@
  * `readable`), so "85,000<RLM> ريال", "2<thin space>950<thin space>000" and "B08<U+2011>19" are read too.
  * Tool results and earlier replies are read the same way for the amounts and unit refs they allow.
  *
- * `claimsBooking` is the booking-claim check of DESIGN §4.3's safety net, for the commit step.
+ * `claimsBooking` is the booking-claim check of DESIGN §4.3's safety net, for the commit step. It reads Arabic folded
+ * (`foldArabic`), as dana-commit's net does.
  */
 import { toAsciiDigits } from './inventory.mjs';
 import { stripMarkers, plainText } from './actions.mjs';
@@ -88,17 +89,31 @@ const AMOUNT_RE = new RegExp(
   String.raw`(?:\s{0,2}(?<word>${SCALE})(?![\p{L}])|\s{0,2}(?<short>${SHORT_SCALE})(?![\p{L}\d]))?(?:\s{0,2}(?<cur2>${CUR})(?![\p{L}]))?`,
   'dgiu',
 );
-/** A million/billion word no amount above used: "مليون", "مليونين", "a million", "بثلاثة ملايين". */
-const MILLION_WORD_RE = new RegExp(String.raw`(?<![\p{L}\d])(?<pre>[وفبكل])?(?<word>مليونين|ملايين|مليون|مليارات|مليار|millions?|billions?)(?![\p{L}])`, 'dgiu');
-/** A thousand word no amount above used. Alone it is an idiom ("ألف مبروك", "a thousand thanks"). */
-const THOUSAND_WORD_RE = new RegExp(String.raw`(?<![\p{L}\d])(?<pre>[وفبكل])?(?<word>ألفين|الفين|آلاف|الاف|ألوف|ألف|الف|thousands?)(?![\p{L}])`, 'dgiu');
+/**
+ * What an Arabic price word carries in front, as Hijazi writes it («بمليون», «وبمليونين», «المليون», «بالمليونين», «للمليون
+ * ونص», «الخمسين ألف»): «و» or «ف», then «ب» / «ك» / «ل», or the article with or without them. `notOn`: the words the
+ * article is not read on.
+ */
+const arPrefix = (notOn) => String.raw`[وف]?(?:(?:[بك]?ال|لل)(?!${notOn})|[بكل])?`;
+/**
+ * A million/billion word no amount above used: "مليون", "مليونين", "a million", "بثلاثة ملايين", «بالمليونين», «مليوني ريال».
+ * Not the definite plural: «بالملايين» ("in the millions") names no figure.
+ */
+const MILLION_WORD_RE = new RegExp(String.raw`(?<![\p{L}\d])(?<pre>${arPrefix('ملايين|مليارات')})(?<word>مليونين|مليونان|مليوني|مليونا|ملايين|مليون|مليارات|مليار|millions?|billions?)(?![\p{L}])`, 'dgiu');
+/** Two million as a word. «مليونا» is not here: two million before a noun, or one million with its tanween left out, so no value. */
+const TWO_MILLION_WORDS = new Set(['مليونين', 'مليونان', 'مليوني']);
+/** A thousand word no amount above used. Alone it is an idiom ("ألف مبروك", "a thousand thanks"); «بالآلاف» is no figure. */
+const THOUSAND_WORD_RE = new RegExp(String.raw`(?<![\p{L}\d])(?<pre>${arPrefix('آلاف|الاف|ألوف')})(?<word>ألفين|الفين|آلاف|الاف|ألوف|ألف|الف|thousands?)(?![\p{L}])`, 'dgiu');
 const AR_NUMBER_WORDS = String.raw`اثنين|إثنين|اثنان|ثنين|ثلاث|ثلاثة|ثلاثه|تلات|تلاتة|أربع|أربعة|أربعه|اربع|اربعة|اربعه|خمس|خمسة|خمسه|ست|ستة|سته|` +
   String.raw`سبع|سبعة|سبعه|ثمان|ثماني|ثمانية|ثمانيه|تسع|تسعة|تسعه|عشر|عشرة|عشره|عشرين|عشرون|ثلاثين|ثلاثون|أربعين|اربعين|أربعون|خمسين|خمسون|` +
   String.raw`ستين|ستون|سبعين|سبعون|ثمانين|ثمانون|تسعين|تسعون|ميتين|متين|مئتين|مائتين|مئتي|\p{L}{0,6}(?:مية|ميه|مئة|مائة)`;
 const EN_NUMBER_WORDS = String.raw`one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|` +
   String.raw`nineteen|twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety|hundreds?`;
-/** A spelled-out number right before a thousand word: "خمسمية ألف", "بمية وخمسين ألف", "five hundred thousand". */
-const NUMBER_WORD_BEFORE_RE = new RegExp(String.raw`(?:^|[^\p{L}])[وفبكل]?(?:${AR_NUMBER_WORDS}|${EN_NUMBER_WORDS})[\s-]{1,3}$`, 'iu');
+/**
+ * A spelled-out number right before a thousand word: "خمسمية ألف", "بمية وخمسين ألف", «الخمسين ألف», "five hundred thousand".
+ * Never «الاثنين»: with the article it is Monday.
+ */
+const NUMBER_WORD_BEFORE_RE = new RegExp(String.raw`(?:^|[^\p{L}])${arPrefix('اثنين|إثنين')}(?:${AR_NUMBER_WORDS}|${EN_NUMBER_WORDS})[\s-]{1,3}$`, 'iu');
 const CURRENCY_AFTER_RE = new RegExp(String.raw`^\s{0,2}(?:${CUR})(?![\p{L}])`, 'iu');
 const DIGIT_BEFORE_RE = /\d\s{0,2}$/;
 /** A half or a quarter before a scale word ("نص مليون", "بربع مليون", "half a million", "a quarter of a million"). */
@@ -186,8 +201,11 @@ export const guardForms = forms;
 const SPACED_GROUPS_RE = /(?<![\p{L}\d.,]|\p{L}\d*-)(?=(\d{1,3}(?:[ \u00A0\u202F]\d{3})+))\1(?!\d|[.,]\d{3}(?!\d))/gu;
 const joinSpacedGroups = (s) => s.replace(SPACED_GROUPS_RE, (m) => m.replace(/[ \u00A0\u202F]/g, ''));
 
+/** A tatweel only stretches a word («بـمليون», «ريـال»): it is dropped, except a run between two digits ("10ـ12"), which joins no number. */
+const TATWEEL_RE = /(?<![\d\u0640])\u0640+|\u0640+(?![\d\u0640])/g;
+
 function prepare(text) {
-  const s = toAsciiDigits(String(text ?? '')).replace(URL_RE, ' ')
+  const s = toAsciiDigits(String(text ?? '')).replace(URL_RE, ' ').replace(TATWEEL_RE, '')
     .replace(/(?<=\d)،(?=\d)/g, ',') // the Arabic comma of a phone keyboard: "2،800،000", "2،5 مليون"
     .replace(/(?<=\d)['’](?=\d{3}(?!\d))/g, ','); // "3'100'000"; never feet and inches (5'11")
   return joinSpacedGroups(s);
@@ -324,7 +342,7 @@ export function findAmounts(text) {
     const lead = s.slice(Math.max(0, m.index - 24), m.index);
     const fraction = FRACTION_BEFORE_RE.test(lead) || fractionAfter(s.slice(end)) || looseAfter(s.slice(end));
     if (!fraction && !DIGIT_BEFORE_RE.test(s.slice(Math.max(0, m.index - 6), m.index))) {
-      if (w === 'مليون' || w === 'مليونين') {
+      if (w === 'مليون' || TWO_MILLION_WORDS.has(w)) {
         if (!NUMBER_WORD_BEFORE_RE.test(lead)) raw = w === 'مليون' ? 1e6 : 2e6;
       } else if (w === 'million') {
         const one = /(?:^|\s)(?:a|one)\s+$/i.exec(lead);
@@ -514,9 +532,21 @@ export function checkReply(text, ctx = {}) {
   return { ok: hits.length === 0, hits };
 }
 
-const BOOKING_CLAIM_RE = /(?<![\p{L}])(?:booked|confirmed)(?![\p{L}])|تم\s+(?:ال)?حجز|تم\s+تأكيد|حجزت\s+لك|تأكد\s+(?:ال)?حجز/iu;
+/** The Arabic marks a word is read without: the short vowels, the shadda, the sukun, the Quranic marks, and the tatweel. */
+const AR_MARKS_RE = /[\u0610-\u061A\u064B-\u065F\u0670\u06D6-\u06DC\u06DF-\u06E4\u06E7\u06E8\u06EA-\u06ED\u0640]/g;
+/**
+ * Arabic as the booking-claim checks read it (`claimsBooking`, dana-commit `claimsABooking`): the marks and the tatweel
+ * gone and every alef-hamza form a bare alef, so «تمّ الحجز», «تـم الحجز» and «تم تاكيد» read as «تم الحجز» and «تم تأكيد».
+ * NFC first, so a hamza written as a combining mark is its letter. Never «ؤ», «ئ», «ة» or «ى»: «مؤكد» stays «مؤكد».
+ * Only for matching: the text that is sent is never changed.
+ */
+export const foldArabic = (text) => String(text ?? '').normalize('NFC').replace(AR_MARKS_RE, '').replace(/[أإآٱ]/g, 'ا');
+/** A lexicon regex folded as the text is, so its words stay in their usual spelling («تأكيد», «أكدت», «سجّلت»). */
+export const foldedRe = (re) => new RegExp(foldArabic(re.source), re.flags);
+
+const BOOKING_CLAIM_RE = foldedRe(/(?<![\p{L}])(?:booked|confirmed)(?![\p{L}])|تم\s+(?:ال)?حجز|تم\s+تأكيد|حجزت(?:ها|ه)?\s+لك|تأكد\s+(?:ال)?حجز/iu);
 
 /** A text that says a booking is made or confirmed (DESIGN §4.3: only a successful commit may say so). */
 export function claimsBooking(text) {
-  return typeof text === 'string' && BOOKING_CLAIM_RE.test(text);
+  return typeof text === 'string' && BOOKING_CLAIM_RE.test(foldArabic(text));
 }

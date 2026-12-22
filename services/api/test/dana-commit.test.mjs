@@ -950,3 +950,84 @@ test(`regression guard: all ${CORPUS.filter((r) => r.trips).length} corpus claim
   }
   assert.deepEqual(dropped, [], dropped.join('\n'));
 });
+
+/* ---------------- R3 (bona.u04.ar.2): the net reads Arabic as a model may spell it ---------------- */
+
+/*
+ * The claim net folds each sentence before it reads it (reply-guard `foldArabic`): a shadda or another mark, a tatweel and
+ * an alef written with or without its hamza change nothing. The text that goes out is never changed.
+ */
+test('a claim written with a shadda, every mark, a tatweel or no hamza is a claim, and «حجزتها لك» too (bona.u04.ar.2)', async () => {
+  const c = commitWith({ viewing: fakeViewing() });
+  const claims = [
+    'تمّ الحجز يوم الأحد الساعة 10', // a shadda
+    'أبشري، تمّ الحجز يوم الأحد الساعة 10 الصبح ✅',
+    'تمّ تأكيد موعدك',
+    'أكّدت لك الموعد',
+    'ثبّتنا لك الموعد',
+    'موعدك مؤكّد يوم الأحد',
+    'تأكّد الحجز',
+    'تَمَّ الحَجْزُ يوم الأحد', // every mark
+    'تم تاكيد موعدك', // no hamza
+    'تم تاكيد الحجز',
+    'تاكد الحجز يوم الاحد',
+    'تـم الحجز ✅', // a tatweel
+    'تــم تأكيـد موعدك يوم الأحد',
+    'حجزتها لك', // the object suffix
+    'حجزته لك يوم الأحد الساعة 10',
+    'وحجزناها لكم بكرة الساعة 2',
+  ];
+  for (const text of claims) {
+    for (const tools of [[], [NEEDS]]) assert.ok(await caughtWith(c, text, 'ar', tools), `${text} (${tools.length ? 'save_needs' : 'no tool'})`);
+  }
+});
+
+test('a denial or a future form written with marks, a tatweel or no hamza still cuts, and the text goes out as written (bona.u04.ar.2)', async () => {
+  const c = commitWith({ viewing: fakeViewing() });
+  const needName = book({ slot_id: SLOT, listing_id: 'BONA-W003' }, { reserved: false, need_name: true, reason: 'need_name' });
+  const asWritten = [
+    'لم يتمّ الحجز بعد، إيش اسمك الكريم؟',
+    'ما تمّ الحجز للحين، أي اسم أسجّله؟',
+    'لسه مـا تـم الحجز، إيش اسمك؟',
+    'الحجز غير مؤكّد للحين، إيش اسمك الكريم؟',
+    'موعدك غيرُ مؤكد للحين، إيش اسمك؟', // before the fold the denial was not read and the answer was replaced
+    'ما أكّدت لك الموعد للحين',
+    'ما حجزتها لك للحين، إيش اسمك؟',
+    'لسه ما تاكد الموعد، أرسل لي اسمك',
+    'راح يتمّ تأكيد الموعد بعد ما ترسل اسمك',
+    'بيتم تاكيد الموعد بعد ما ترسل اسمك',
+    'نقدر نأكّد لك الموعد بعد ما ترسل اسمك',
+  ];
+  for (const text of asWritten) {
+    for (const tools of [[], [NEEDS], [needName]]) {
+      const out = await c.afterPreSend({ lead: LEAD, turn: brainReply(text, { tools }), text, language: 'ar' });
+      assert.deepEqual(out, { bubbles: [{ kind: 'text', text }] }, `${text} (${tools.map((t) => t.name).join(',') || 'no tool'})`);
+    }
+  }
+});
+
+test('every Arabic corpus row gives the same outcome with no hamza on the alef, with a tatweel in each word and with a mark on each letter (bona.u04.ar.2)', async () => {
+  const c = commitWith({ viewing: fakeViewing() });
+  const L = '[\\u0621-\\u063A\\u0641-\\u064A]'; // an Arabic letter
+  const spellings = [
+    ['no hamza', (s) => s.replace(/[أإآ]/g, 'ا')],
+    ['tatweel', (s) => s.replace(new RegExp(`(?<!${L})(${L})(?=${L})`, 'g'), '$1\u0640')],
+    ['marks', (s) => s.replace(new RegExp(`(${L})(?![\\u064B-\\u0652])`, 'g'), '$1\u064E')],
+  ];
+  const rows = CORPUS.filter((r) => r.lang === 'ar');
+  const wrong = [];
+  let read = 0;
+  for (const row of rows) {
+    for (const [label, respell] of spellings) {
+      const text = respell(row.text);
+      if (text === row.text) continue;
+      read += 1;
+      const out = await c.afterPreSend({ lead: LEAD, turn: brainReply(text), text, language: 'ar' });
+      const tripped = isDeepStrictEqualish(out, { bubbles: [{ kind: 'text', text: BOOKING_FAILED_LINE.ar }], handover: { kind: 'booking_failed' } });
+      const untouched = isDeepStrictEqualish(out, { bubbles: [{ kind: 'text', text }] });
+      if (row.trips ? !tripped : !untouched) wrong.push(`${label} (wants ${row.trips ? 'trip' : 'untouched'}): ${text}`);
+    }
+  }
+  assert.deepEqual(wrong, [], wrong.join('\n'));
+  assert.ok(read >= 2 * rows.length, `${read} spellings of ${rows.length} rows read`);
+});
