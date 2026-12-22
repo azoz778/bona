@@ -256,12 +256,24 @@ test('a missing chat-files folder is fine: store creates it, open and the sweep 
 });
 
 test('text check is linear: crafted "<a<a<a" input of 5 MB is judged fast, and every round-1 refusal still holds', () => {
-  const t0 = Date.now();
-  for (const unit of ['<a', '<a b', '<a on', '<<<<', '<a\ton']) {
-    const big = Buffer.from(unit.repeat(Math.ceil(5_000_000 / unit.length)).slice(0, 5_000_000));
-    try { sniffFile(big, 'x.txt'); } catch (e) { assert.equal(e.code, 'UNSUPPORTED'); }
-  }
-  assert.ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`);
+  // CPU time of this test process (node --test runs each file in its own process), not the wall clock: a loaded CI
+  // runner stretched the old 3000 ms wall-clock limit (3222 ms, bona run 210). Linear means 5 MB costs about 5 times
+  // 1 MB (measured 22 Dec: 1 MB ~60 ms, 5 MB ~330 ms CPU); a superlinear check costs 25 times or more. So the 5 MB run
+  // is compared with a 1 MB run of the same inputs in this test, plus a loose absolute CPU bound.
+  const cpuMs = (size) => {
+    const c0 = process.cpuUsage();
+    for (const unit of ['<a', '<a b', '<a on', '<<<<', '<a\ton']) {
+      const big = Buffer.from(unit.repeat(Math.ceil(size / unit.length)).slice(0, size));
+      try { sniffFile(big, 'x.txt'); } catch (e) { assert.equal(e.code, 'UNSUPPORTED'); }
+    }
+    const c = process.cpuUsage(c0);
+    return (c.user + c.system) / 1000;
+  };
+  cpuMs(100_000); // warm-up: the first call pays for compiling the patterns
+  const one = cpuMs(1_000_000);
+  const five = cpuMs(5_000_000);
+  assert.ok(five < 12 * one + 300, `5 MB took ${Math.round(five)} ms CPU, 1 MB ${Math.round(one)} ms: not linear`);
+  assert.ok(five < 15_000, `5 MB took ${Math.round(five)} ms CPU`);
   const pad = 'x'.repeat(10_000);
   for (const bad of ['#!/bin/sh\necho hi', `${pad}<img src=x onerror=alert(1)>`, `${pad}<SVG onload=1>`, `${pad}<script>1</script>`, `${pad}<!DOCTYPE html>`,
     `${pad} javascript:alert(1)`, `${pad}<body onload=x()>`, '<a <b <c onclick = 1>']) {
