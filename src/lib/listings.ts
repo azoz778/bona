@@ -151,7 +151,8 @@ export function heroListing(): Listing | undefined { return featured()[0] ?? lis
 
 /** Listings whose photographs may illustrate the brand pages (home, /about/, /sell/): newest first, with photos, and never
     one whose photos show another project (`photoNote`). The /about/ and /sell/ photo is that page's og:image and JSON-LD image,
-    so a noted listing would present another project's photos as Bona's (BONA-W019 on /about/, 2026-11-10). */
+    so a noted listing would present another project's photos as Bona's (BONA-W019 on /about/, 2026-11-10; W019's note was
+    dropped on 2026-12-22, PR 204, when its photos turned out to be renders of W019's own villa). */
 export function editorialPool(list: Listing[] = listings): Listing[] {
   return ordered(list).filter(l => l.images?.length && !l.photoNote);
 }

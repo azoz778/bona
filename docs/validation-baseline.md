@@ -70,7 +70,7 @@ out): every step exit 0, 310 s in all, with uv's cache warm (the 2026-12-08 run 
 | `services/intake/test` | 1270 |
 | `services/api/test` | 2634 |
 | `scripts/ci` (python) | 31 |
-| `test` (on dist/) | 178 (5 skipped while the chat is off, see below) |
+| `test` (on dist/) | 178 (5 skipped while the chat is off on 2026-12-11; today's count below) |
 | smoke | 13 in-process + 10 on dist/ |
 
 Four things to know when reading a run:
@@ -83,10 +83,12 @@ Four things to know when reading a run:
 - Three video render tests in `scripts/test/video.test.mjs` are **skipped** under the runner even where `ffmpeg`
   is installed: they look for it at `$BONA_FFMPEG_BIN` or `$HOME/.local/bin/ffmpeg`, and the runner clears both on
   purpose. Run `node --test scripts/test/video.test.mjs` from your own shell to include them.
-- While `site.json → concierge.enabled` is `false` (#106), five dist tests that describe the chat when it is on are
-  **skipped** with that reason (among them `BONA-W019 … concierge chat card` and `shown: the home pages carry the
-  chat panel`), and `smoke-dist` checks the off state instead (no Dana mount, the WhatsApp float). Flip the switch
-  and the same run checks the on state; nothing needs editing.
+- While `site.json → concierge.enabled` is `false` (#106), six dist tests that describe the chat when it is on are
+  **skipped** with that reason (as of 22 Dec 2026: five in `test/concierge-panel.test.mjs`, two of them the talk-button
+  tests of #148, and `shown: the home pages carry the chat panel` in `test/site-chat.test.mjs`; the photo-note
+  chat-card test runs only for a listing with a `photoNote`, and no listing has one since 22 Dec 2026), and
+  `smoke-dist` checks the off state instead (no Dana mount, the WhatsApp float). Flip the switch and the same run
+  checks the on state; nothing needs editing.
 
 ## 2. The three boundaries
 

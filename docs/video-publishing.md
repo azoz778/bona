@@ -182,8 +182,10 @@ The run uses a per-channel lock (`~/bona-data/daily/.video-facebook.lock`). The 
 `bona-video-fb-<date>`.
 
 **Instagram install step.** The Reel run needs more memory and time than the unit template gives, so
-`ops/systemd/bona-daily@instagram.service.d/ig-reel.conf` must be a drop-in of the live unit. `install-daily.sh` installs it. On
-a machine whose units differ from the repo's (check `systemctl --user cat bona-daily@instagram` first), install only the drop-in by hand:
+`ops/systemd/bona-daily@instagram.service.d/ig-reel.conf` must be a drop-in of the live unit. `install-daily.sh` installs it.
+Since PR 199 (22 Dec 2026) the repo's daily units match the owner PC's (node v24.23.0, the IPv4 drop-in). On a
+machine whose units differ from the repo's (check `systemctl --user cat bona-daily@instagram` first), install only
+the drop-in by hand:
 `mkdir -p ~/.config/systemd/user/bona-daily@instagram.service.d && install -m 644 ops/systemd/bona-daily@instagram.service.d/ig-reel.conf ~/.config/systemd/user/bona-daily@instagram.service.d/ && systemctl --user daemon-reload`,
 then check `systemctl --user show bona-daily@instagram -p MemoryMax -p TimeoutStartUSec` (1536M, 25 min).
 

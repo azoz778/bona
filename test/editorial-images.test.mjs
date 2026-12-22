@@ -5,8 +5,9 @@
  * (`photoNote`) must never supply one, wherever intake happens to put it in the newest-first order. Each page labels
  * the photo (alt text) with the listing the photo came from; the page-source test checks that pairing.
  *
- * BONA-W021 pushed BONA-W019 (photoNote) into slot 2, and /about/ published W019's photo as its link preview and
- * page image. These checks run every slot rather than the slots the pages use today, so the next intake cannot do it again.
+ * BONA-W021 pushed BONA-W019 (photoNote at the time; dropped 2026-12-22, PR 204) into slot 2, and /about/ published
+ * W019's photo as its link preview and page image. These checks run every slot rather than the slots the pages use
+ * today, so the next intake cannot do it again.
  *
  *   node --test test/editorial-images.test.mjs      (part of npm run test:dist; the built-page check needs `npm run build`)
  */
