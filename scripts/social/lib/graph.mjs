@@ -108,11 +108,12 @@ export function checkImageUrl(u) {
  *   carouselPollMs   for carousel items and the carousel parent (5 s — more containers per
  *                    post, and Instagram takes longer over them); pollMax polls per container
  *   reelPollMs       for a reel container (10 s, up to reelPollMax = 60 polls: video takes longer);
+ *   now              the clock of the processing deadline (injectable for tests)
  *   uploadTimeoutMs  for the one resumable upload request of a reel's bytes (10 min)
  */
 export function createGraph({
   token, igId, version = process.env.GRAPH_VERSION || DEFAULT_GRAPH_VERSION, dryRun = false,
-  fetch: fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  fetch: fetchImpl = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now,
   log = console.log, progress = (s) => process.stdout.write(s),
   timeoutMs = 30_000, pollMs = 3_000, carouselPollMs = 5_000, pollMax = 40,
   reelPollMs = 10_000, reelPollMax = 60, uploadTimeoutMs = 10 * 60_000,
@@ -159,16 +160,17 @@ export function createGraph({
 
   /** Poll a media container until FINISHED. Throws on ERROR/EXPIRED or after pollMax (or `polls`) polls. */
   async function waitForContainer(cid, label = 'container', { pollMs: every = pollMs, polls = pollMax } = {}) {
-    const started = Date.now();
-    for (let i = 0; i < polls; i++) {
+    const started = now(), limitMs = polls * every;
+    // Two limits: `polls` polls, and an absolute deadline of polls*every (slow status requests count against it too).
+    for (let i = 0; i < polls && now() - started < limitMs; i++) {
       const r = await containerStatus(cid);
       if (r.statusCode === 'FINISHED') return r;
       if (r.statusCode === 'ERROR' || r.statusCode === 'EXPIRED') throw new GraphError(`${label} ${cid} ${r.statusCode}: ${r.status || ''}`, { container: cid, statusCode: r.statusCode });
       if (dryRun) return r;
-      progress(`  ${label} ${cid} ${r.statusCode} (${Math.round((Date.now() - started) / 1000)}s)\r`);
+      progress(`  ${label} ${cid} ${r.statusCode} (${Math.round((now() - started) / 1000)}s)\r`);
       await sleep(every);
     }
-    throw new GraphError(`${label} ${cid} did not finish processing within ${Math.round((polls * every) / 60_000)} minutes`, { container: cid, timeout: true });
+    throw new GraphError(`${label} ${cid} did not finish processing within ${Math.round(limitMs / 60_000)} minutes`, { container: cid, timeout: true });
   }
 
   /**
@@ -271,7 +273,8 @@ export function createGraph({
     const json = await res.json().catch(() => ({}));
     if (!res.ok || json.success !== true) {
       const e = json.debug_info || json.error || {};
-      throw new GraphError(clean(`POST rupload /${cid} → HTTP ${res.status}: ${String(e.message || e.type || res.statusText || 'no success').slice(0, 300)}`),
+      // Scrub the token first, then cut: a cut first could leave a token's prefix that the scrub no longer recognises.
+      throw new GraphError(`POST rupload /${cid} → HTTP ${res.status}: ${clean(String(e.message || e.type || res.statusText || 'no success')).slice(0, 300)}`,
         { method: 'POST', path: `rupload/${cid}`, status: res.status, code: e.code });
     }
   }

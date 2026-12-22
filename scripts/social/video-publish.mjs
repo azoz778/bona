@@ -118,6 +118,9 @@ export async function videoDaily(channel, { dry = false, now = new Date(), root 
     const bytes = fs.readFileSync(again.mp4);
     if (bytes.length !== again.approval.mp4Bytes || sha256(bytes) !== again.approval.mp4Sha256 || again.approval.mp4Sha256 !== pick.approval.mp4Sha256)
       throw new Error(`Video ${pick.id}: the approved MP4 changed during preflight; nothing recorded or sent`);
+    // The count again: captionFromEntry() keeps only the first 30 tags, so a longer list merged meanwhile is refused, not cut.
+    const tagsNow = facebookVideoEntry(again).hashtags?.length ?? 0;
+    if (tagsNow > CAPTION_MAX_HASHTAGS) throw new Error(`video ${pick.id}: the approved caption has ${tagsNow} hashtags (max ${CAPTION_MAX_HASHTAGS}) after the upload`);
     if (captionFromEntry(facebookVideoEntry(again)) !== message) throw new Error(`Video ${pick.id}: the caption changed during preflight; nothing recorded or sent`);
     const base = { channel, date, id, kind: 'video', itemId: pick.id, mp4Sha256: pick.approval.mp4Sha256 };
     record(journal, { ...base, status: 'intent', ...(refused.length ? { passedOver: refused } : {}) });

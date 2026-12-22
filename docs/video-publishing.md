@@ -181,6 +181,12 @@ property path. It checks the Page identity, then the steps run in this order:
 The run uses a per-channel lock (`~/bona-data/daily/.video-facebook.lock`). The id is
 `bona-video-fb-<date>`.
 
+**Instagram install step.** The Reel run needs more memory and time than the unit template gives, so
+`ops/systemd/bona-daily@instagram.service.d/ig-reel.conf` must be a drop-in of the live unit. `install-daily.sh` installs it. On
+a machine whose units differ from the repo's (check `systemctl --user cat bona-daily@instagram` first), install only the drop-in by hand:
+`mkdir -p ~/.config/systemd/user/bona-daily@instagram.service.d && install -m 644 ops/systemd/bona-daily@instagram.service.d/ig-reel.conf ~/.config/systemd/user/bona-daily@instagram.service.d/ && systemctl --user daemon-reload`,
+then check `systemctl --user show bona-daily@instagram -p MemoryMax -p TimeoutStartUSec` (1536M, 25 min).
+
 **Instagram (PR-3b).** `daily-publish.mjs instagram` calls the same `videoDaily()`. Ordered on 21 Dec 2026 by the
 orchestrator after the owner's "Same as you always post, you're supposed to be connected": the Reel goes through
 Bona's own Graph API connection (the system user that posts the daily carousels; its token has
@@ -301,8 +307,9 @@ below, with `"manual":true`), or the automatic run posts the same video again wh
 `autoPublish`. The 21 Dec 2026 hand post of BONA-W012 is recorded that way.
 
 Take the oldest approved video that lists `instagram` and has no Instagram `published` line yet
-(`grep '"channel":"instagram"' ~/bona-data/daily/video.jsonl | grep '"status":"published"'` lists the `itemId`s
-already out; skip those): `~/bona-data/video/approved/<mp4Sha256>.mp4` (the hash is in
+(the videos already out, hand-settled lines included, are what the automatic run counts; list them with
+`node --input-type=module -e "import fs from 'node:fs'; import {publishedVideos} from './scripts/social/lib/video-daily.mjs'; const ev=fs.readFileSync(process.env.HOME+'/bona-data/daily/video.jsonl','utf8').split('\\n').filter(Boolean).map(l=>JSON.parse(l)); const r=publishedVideos(ev,'instagram'); console.log([...r.ids], r.unknown, r.conflicts)"`
+from a repository checkout; skip those, and stop if `unknown` or `conflicts` is not empty): `~/bona-data/video/approved/<mp4Sha256>.mp4` (the hash is in
 `marketing/video/approvals.json`). Print its caption from a repository checkout:
 
 ```bash

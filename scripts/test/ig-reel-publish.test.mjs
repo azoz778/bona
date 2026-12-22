@@ -381,3 +381,19 @@ test('r1: the encode caps its threads (memory) and the copy has a 5 min limit', 
   assert.equal(a[a.lastIndexOf('-threads') + 1], '4', 'encode threads');
   assert.ok(a.lastIndexOf('-threads') > a.indexOf('-c:v'));
 });
+
+test('d1: the token is scrubbed before the 300-character cut, so no piece of it reaches the error', async () => {
+  const long = `${'x'.repeat(285)}${TOKEN}`; // 285 + 32 token characters: a cut at 300 first would leave the token's first 15
+  const net = igFake({ upload: async () => Response.json({ debug_info: { message: long } }, { status: 400 }) });
+  await assert.rejects(createGraph({ token: TOKEN, igId: ACCOUNT.instagram, fetch: net.fetchImpl, log: quiet, progress: quiet }).uploadReel('cont-1', Buffer.from('x')),
+    e => !String(e.message).includes('EAAfi') && String(e.message).endsWith('<token>'));
+});
+
+test('d2: the processing deadline is absolute: slow status requests count against it, not only the sleeps', async () => {
+  let clock = 0, reads = 0;
+  const g = createGraph({ token: TOKEN, igId: ACCOUNT.instagram, now: () => clock, sleep: async () => {}, log: quiet, progress: quiet,
+    fetch: async () => { reads++; clock += 5 * 60_000; return Response.json({ status_code: 'IN_PROGRESS' }); } });
+  // 60 polls of 10 s = 10 min allowed: two 5-minute reads use it all, so 60 polls never happen.
+  await assert.rejects(g.waitForContainer('cont-1', 'reel', { pollMs: 10_000, polls: 60 }), e => e.timeout && /within 10 minutes/.test(e.message));
+  assert.equal(reads, 2);
+});
