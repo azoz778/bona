@@ -275,6 +275,13 @@ export function configuredDests(cfg) {
  * @returns {{ event: object, dests: string[], queued: number }}
  */
 export function enqueueStage(db, lead, { stage, valueSar = null, now = Date.now() } = {}) {
+  // A stage saved again (a double tap, a form resent, a value correction) is not a new conversion:
+  // the platforms could not dedupe it (new event_id) and would count the sale twice. The caller has
+  // already written the history row, so the last two rows both naming this stage mean "no move".
+  const hist = lead?.lead_id ? db.stageHistory(lead.lead_id) : [];
+  if (hist.length >= 2 && hist[hist.length - 1].stage === stage && hist[hist.length - 2].stage === stage) {
+    return { event: { event_id: null, name: 'lead_stage', lead_id: lead.lead_id }, dests: [], queued: 0, repeated: true };
+  }
   const session = lead?.session_id ? db.getSession(lead.session_id) : null;
   const value = Number(valueSar);
   const event = {

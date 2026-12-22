@@ -4566,3 +4566,20 @@ test('dial pages: the owner sees Call on the lead page and Call back on the call
   await withDial(async (ctx) => assert.deepEqual((await pages(ctx)).owner, [[], []], 'switch off'), { on: false });
   await withDial(async (ctx) => assert.deepEqual((await pages(ctx)).owner, [[], []], 'no key'), { key: null });
 });
+
+test('the same stage posted twice queues one conversion; the note and value still save', async () => {
+  await withDash({}, async ({ db, postJson, login }) => {
+    const id = seedLead(db);
+    const { cookie } = await login();
+    const post = (body) => postJson(`/v1/admin/leads/${id}/stage`, body, { cookie, headers: { 'X-Bona-Dash': '1' } });
+    const first = await (await post({ stage: 'won', value_sar: 500000 })).json();
+    assert.deepEqual(first.dests, ['meta', 'ga4', 'snap']);
+    const res = await post({ stage: 'won', value_sar: 450000, note: 'corrected' });
+    assert.equal(res.status, 200);
+    const again = await res.json();
+    assert.deepEqual(again.dests, []);
+    assert.equal(db.getLead(id).value_sar, 450000, 'the corrected value is saved');
+    assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM fanout").get().n, 3, 'three rows, not six');
+    assert.equal(db.db.prepare("SELECT COUNT(*) AS n FROM events WHERE name = 'lead_stage'").get().n, 1);
+  });
+});

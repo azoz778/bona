@@ -422,3 +422,23 @@ test('the owner\'s ad-data switch: off marks due rows skipped (switched_off) and
     db.close();
   }
 });
+
+test('a stage saved twice sends one conversion; a real change of stage sends the new one', () => {
+  const db = seeded({ dests: [] });
+  const save = (stage, n, valueSar = 500000) => {
+    db.setStage(LEAD_ID, stage, { actor: 'owner', valueSar, now: NOW + n });
+    return enqueueStage(db, db.getLead(LEAD_ID), { stage, valueSar, now: NOW + n });
+  };
+  const first = save('won', 1);
+  assert.equal(first.queued, 3);
+  const again = save('won', 2, 450000);
+  assert.equal(again.queued, 0, 'same stage again queues nothing');
+  assert.deepEqual(again.dests, []);
+  assert.equal(db.stageHistory(LEAD_ID).length, 2, 'the history row is still kept');
+  assert.equal(db.recentEvents({ name: 'lead_stage' }).length, 1, 'one event only');
+  const lost = save('lost', 3);
+  assert.equal(lost.queued, 1, 'a real move sends');
+  const back = save('won', 4);
+  assert.equal(back.queued, 3, 'a return to a stage after another stage sends again');
+  db.close();
+});

@@ -40,3 +40,10 @@ test('phoneForms: a Saudi landline matches in its domestic and its 966 form; eve
   for (const one of ['0100000001', '966100000001', '0180000001', '447700900123', '011000000']) assert.deepEqual(phoneForms(one), [one], one);
   for (const none of ['', null, undefined, 42]) assert.deepEqual(phoneForms(none), [], String(none));
 });
+
+test('country code plus trunk zero (+966 05..., +9660 5..., 009660 5...) lands on the same 12 digits (bona.u10)', () => {
+  for (const raw of ['+966 0593296933', '+9660 593296933', '009660 593296933', '966 059 329 6933', '0593296933', '593296933']) {
+    assert.equal(normalisePhone(raw), '966593296933', raw);
+  }
+  assert.equal(normalisePhone('+971 0501234567'), '9710501234567', 'a non-Saudi number stays as typed');
+});
