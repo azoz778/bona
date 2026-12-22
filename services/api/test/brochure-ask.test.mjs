@@ -128,3 +128,86 @@ test('R2 S4: an acknowledged document, or "I can send", is not an ask; the line 
   assert.ok(NOT_ASKS_R2.length >= 12);
   for (const t of NOT_ASKS_R2) assert.equal(detectBrochureRequest(t).asked, false, `should not ask: ${t}`);
 });
+
+/* ---------------- follow-up F1 (Claude C13, Codex C1/C2): an acknowledgement in EITHER word order, possession with words in between ---------------- */
+
+// The reviewer's 22 probe lines that turned into asks at 5c211f79 (Codex C1/C2 lines among them). All were "no" before.
+const ACKS_F1 = [
+  'Thanks for sending me the brochure', 'البروشور وصلني شكرا', 'I already have a copy of the brochure', 'thanks for sending over the brochure',
+  'thanks for sharing the brochure', 'the brochure is great, thanks', 'brochure received', 'brochure received, thanks', 'got it, the pdf is clear',
+  'nice brochure thank you', 'the pdf opened fine thanks', 'thanks, the brochure helps a lot', 'البروشور وصلني', 'البروشور وصل', 'الملف وصل شكرا',
+  'الملف وصلني', 'البروشور حلو شكرا', 'البروشور تمام شكرا', 'شكرا البروشور واضح', 'الله يعطيك العافيه البروشور وصل', 'already have a copy of the pdf',
+  'I have already seen the brochure',
+];
+// The reviewer's other probe lines that must not ask (the last four asked before AND after 5c211f79).
+const NOT_ASKS_F1_PROBE = [
+  'thank you for sending the brochure', 'thanks for the brochures', 'I received your brochure', 'received your brochure thanks', 'thank you for the pdf file',
+  'thanks for the catalogue', 'thanks for the floor plan', 'thanks for the floor plans', 'Thank you for the brochure!', 'many thanks for the brochure',
+  'thank you very much for the brochure', 'شكرا على البروشور', 'مشكور على الملف', 'وصلني البروشور', 'وصل البروشور', 'استلمت البروشور', 'تم الاستلام شكرا',
+  'شكرا عالبروشور', 'يعطيك العافيه على البروشور', 'I already have the brochure', 'I already have a copy', 'I have the brochure already',
+  'I already got a brochure from your colleague', 'I already received the brochure yesterday', 'I have got the brochure', "I've got the brochure",
+  'already saw the pdf', 'I already have the brochure from another agent', 'عندي البروشور',
+  'تم استلام البروشور', 'i already downloaded the brochure', 'عندي نسخه من البروشور', 'البروشور عندي',
+];
+// More of the same kind: the acknowledged document first, then a request for ANOTHER thing (S4 in the other word order).
+const NOT_ASKS_F1_MORE = [
+  'the brochure is great, send me the location', 'brochure received, please send the location', 'the pdf looks very clear, can you send the price',
+  'البروشور وصلني ارسل لي الموقع', 'الملف تمام، ابي الموقع', 'البروشور واضح ابي اشوف الفيلا', 'I have a copy of the brochure', 'thanks for forwarding me the pdf',
+  'got it thanks', 'the brochure is received', 'البروشور معي',
+];
+// Asks that must stay asks next to an acknowledgement: a request word and a document word of their own.
+const ASKS_F1 = [
+  'can I have the brochure', 'may I have the pdf', 'وصلني الرابط بس ابي البروشور', 'brochure please', 'send me the brochure', 'ابي البروشور', 'ارسل لي البروشور',
+  'عندك بروشور؟', 'do you have a brochure?', 'thanks, send me the brochure please', 'the brochure is great, now send me the floor plan please',
+  'البروشور وصلني، ابي الكتالوج', 'can I have a copy of the brochure', 'thanks. brochure?', 'thanks for the link, I need the brochure',
+];
+
+test('F1: an acknowledgement in either word order, or "already have / seen ... brochure", is not an ask (the probe lines)', () => {
+  assert.equal(ACKS_F1.length, 22);
+  for (const t of ACKS_F1) assert.equal(detectBrochureRequest(t).asked, false, `should not ask: ${t}`);
+  for (const t of NOT_ASKS_F1_PROBE) assert.equal(detectBrochureRequest(t).asked, false, `should not ask: ${t}`);
+  for (const t of NOT_ASKS_F1_MORE) assert.equal(detectBrochureRequest(t).asked, false, `should not ask: ${t}`);
+});
+
+test('F1: a request word with its own document word still asks after an acknowledgement', () => {
+  for (const t of ASKS_F1) assert.equal(detectBrochureRequest(t).asked, true, `should ask: ${t}`);
+  assert.equal(detectBrochureRequest('I have already seen the brochure').reason, 'never', 'possession is a refusal (it withdraws an earlier ask)');
+  assert.equal(detectBrochureRequest('brochure received').reason, 'ack', 'an acknowledgement is not a withdrawal');
+});
+
+/* ---------------- follow-up F2 (Claude C14, Codex C3): "I can send / share" is judged per clause ---------------- */
+
+// The reviewer's 6 clear asks missed at 5c211f79 (Codex C3 first), its 2 more probe asks (missed before and after), and more of the kind.
+const ASKS_F2 = [
+  'Please send me the brochure so I can share it with my family', 'send me the brochure so I can share it with my wife',
+  'could you send me the pdf so I could forward it', 'ارسل لي البروشور عشان اقدر ارسله لزوجي', 'ارسل البروشور برسله لاخوي',
+  "I can't open the brochure, can you send it again?",
+  'send the brochure, I will share it with my husband', 'cannot open the pdf please resend',
+  'can you send me the brochure so I can send it to my wife', 'I will send you my details, send me the brochure', 'ارسل لي البروشور وانا ارسل لك رقمي',
+  "I can't open the pdf, please send it again",
+];
+// The client's own send with the document in THAT clause, or a "can't open" with no document word or no resend: still no ask.
+const NOT_ASKS_F2 = [
+  'الملف راح ارسله لك', 'I will send you the brochure and the floor plan', "I can't open the pdf, send me the location", "I can't open it, send it again",
+  'I can share the brochure with my wife', 'I will forward the pdf to my husband', 'اقدر ارسل البروشور لزوجتي', 'برسل البروشور لاخوي',
+];
+
+test('F2: a client-send clause cancels only itself; a request to us in another clause asks', () => {
+  for (const t of ASKS_F2) assert.equal(detectBrochureRequest(t).asked, true, `should ask: ${t}`);
+  for (const t of NOT_ASKS_F2) assert.equal(detectBrochureRequest(t).asked, false, `should not ask: ${t}`);
+  assert.deepEqual(detectBrochureRequest("I can't open the brochure, can you send it again?"), { asked: true, kind: 'strong', reason: 'resend' });
+});
+
+test('F2: the client-send clause cut stays fast on long hostile inputs', () => {
+  const inputs = ['i can share '.repeat(10_000), 'i will send you '.repeat(10_000), 'برسل '.repeat(20_000), `${'x'.repeat(1_990)} i can send`, "can't open the pdf send it ".repeat(5_000)];
+  const t0 = performance.now();
+  for (const t of inputs) detectBrochureRequest(t);
+  assert.ok(performance.now() - t0 < 500, `took ${performance.now() - t0} ms`);
+});
+
+test('F1: possession and acknowledgement spans stay fast on long hostile inputs', () => {
+  const inputs = ['already have '.repeat(10_000), 'i have a copy of '.repeat(5_000), 'brochure is '.repeat(10_000), 'البروشور وصل '.repeat(10_000), 'thanks for sending me '.repeat(5_000)];
+  const t0 = performance.now();
+  for (const t of inputs) detectBrochureRequest(t);
+  assert.ok(performance.now() - t0 < 500, `took ${performance.now() - t0} ms`);
+});

@@ -758,9 +758,10 @@ export function createMcpAction({
     if (BLOCKED_BROCHURES.includes(listing.id)) return { listing };
     // The picker's offered-status rule (property-catalog.mjs getPickerItem): a listing sold or withdrawn meanwhile is not sent (R2 S3).
     if (!OFFERED_STATUS.has(String(listing.status ?? 'available'))) return { refused: refusal('not_found', 'No listing on offer has that file; nothing was sent.') };
-    // A PDF that is not this listing's own brochure or fact sheet is not sent from here (R2 S6).
+    // A PDF that is not this listing's own brochure or fact sheet is not sent from here (R2 S6). With no site base the fact-sheet path is
+    // relative: it is resolved against the request URL, which checkFileUrl already held to Bona's own hosts (F4, Codex C4).
     const sp = siteUrl ?? inventory.siteUrl ?? null;
-    const own = new Set([brochureUrlOn(listing.brochureUrl, sp), factsheetUrl(listing, 'en', sp), factsheetUrl(listing, 'ar', sp)].filter(Boolean).map((u) => new URL(u).pathname.toLowerCase()));
+    const own = new Set([brochureUrlOn(listing.brochureUrl, sp), factsheetUrl(listing, 'en', sp), factsheetUrl(listing, 'ar', sp)].filter(Boolean).map((u) => new URL(u, url).pathname.toLowerCase()));
     if (!own.has(new URL(url).pathname.toLowerCase())) return { refused: refusal('not_allowed', 'This PDF is not the listing\'s brochure; send the listing with property.send.') };
     return { listing };
   }

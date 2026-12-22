@@ -43,7 +43,7 @@ const siteOk = (type, size, body = null) => (url, init) => {
 };
 
 async function withMcp(opts = {}, fn) {
-  const { reply = () => ({ status: 201, body: { key: { id: 'WA-KEY-1' } } }), site = siteOk('application/pdf', 3 * MB), senderWrap = null, withLedger = true, inv = inventory, inboxWrap = null, ledgerWrap = null } = opts;
+  const { reply = () => ({ status: 201, body: { key: { id: 'WA-KEY-1' } } }), site = siteOk('application/pdf', 3 * MB), senderWrap = null, withLedger = true, inv = inventory, inboxWrap = null, ledgerWrap = null, mcpSite = SITE } = opts;
   const s = openDb(':memory:');
   let clock = NOW;
   const now = () => clock;
@@ -67,7 +67,7 @@ async function withMcp(opts = {}, fn) {
   const mcp = createMcpAction({
     db: s, team, inbox: inboxWrap ? inboxWrap(inbox) : inbox, sender, backfill: { refresh: async () => {} }, audit, fanout: null, inventory: inv, ownerTest: null, ownerPhone: OWNER_PHONE, keySha256: KEY_SHA,
     limiter: createLimiter({ capacity: 600, perMs: 60_000, now }), authLimiter: createLimiter({ capacity: 10, perMs: 60_000, now }),
-    now, log: (o) => logs.push(o), ...(withLedger ? { propertyLedger: ledgerWrap ? ledgerWrap(ledger) : ledger } : {}), siteUrl: SITE, fetchImpl,
+    now, log: (o) => logs.push(o), ...(withLedger ? { propertyLedger: ledgerWrap ? ledgerWrap(ledger) : ledger } : {}), siteUrl: mcpSite, fetchImpl,
   });
   const server = http.createServer((req, res) => {
     const p = new URL(req.url, 'http://x').pathname;
@@ -479,6 +479,24 @@ test('file.send pdf: sent by URL (nothing downloaded), needs the picker switch; 
     const other = await act('file.send', { lead_id: 'L-1', url: `${SITE}/docs/price-list.pdf` });
     assert.equal(other.status, 200);
     assert.equal(ledger.listForLead('L-1').length, 1);
+  });
+});
+
+test('F4 (Codex C4, Claude C15): with no site base at all, a listing\'s brochure and fact sheet still go (the own-file paths resolve against the checked URL)', async () => {
+  const noSite = { ...inventory, siteUrl: null };
+  await withMcp({ inv: noSite, mcpSite: null }, async ({ act, on, seedChat, calls, ledger }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends', 'inbox_picker');
+    const out = await act('file.send', { lead_id: 'L-1', url: W3.brochureUrl });
+    assert.equal(out.status, 200, JSON.stringify(out.body));
+    const fs = await act('file.send', { lead_id: 'L-1', url: `${SITE}/listings/${NO_PDF.slug}/factsheet-en.pdf` });
+    assert.equal(fs.status, 200, JSON.stringify(fs.body));
+    assert.deepEqual(mediaCalls(calls).map((c) => c.body.media), [W3.brochureUrl, `${SITE}/listings/${NO_PDF.slug}/factsheet-en.pdf`]);
+    assert.deepEqual(ledger.listForLead('L-1').map((r) => r.listing_id).sort(), [NO_PDF.id, 'BONA-W003'].sort());
+    // A PDF under the listing that is not its own brochure or fact sheet is still refused.
+    const foreign = await act('file.send', { lead_id: 'L-1', url: `${SITE}/listings/${NO_PDF.slug}/other.pdf` });
+    assert.deepEqual([foreign.status, foreign.body.error], [403, 'not_allowed']);
+    assert.equal(mediaCalls(calls).length, 2);
   });
 });
 
