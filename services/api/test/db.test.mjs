@@ -1488,7 +1488,7 @@ test('v13: createAuthSession stores how and where, a fresh sid each time and las
 test('v15: calls.direction is inbound by default and takes only inbound or outbound', () => {
   const s = openDb(':memory:');
   try {
-    assert.equal(SCHEMA_VERSION, 16);
+    assert.equal(SCHEMA_VERSION, 17);
     const col = s.db.prepare('PRAGMA table_info(calls)').all().find((c) => c.name === 'direction');
     assert.ok(col, 'the column exists');
     assert.equal(col.notnull, 1);
@@ -1513,7 +1513,7 @@ test('v15: a v14 file gets the column with every old call inbound, and its rows 
     raw.close();
     const s = openDb(file);
     try {
-      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 16);
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 17);
       assert.deepEqual({ ...s.db.prepare('SELECT call_id, caller_e164, end_reason, seconds, direction FROM calls').get() },
         { call_id: 'bona-20261217-120000-abcdef', caller_e164: '966500000077', end_reason: 'goodbye', seconds: 30, direction: 'inbound' });
       // The ai_ views still read (SQLite refuses a column change that breaks one).
@@ -1545,7 +1545,7 @@ test('v16: a fresh file and a v15 file upgraded end up with the same schema (tab
       const cols = (s, t) => s.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => [c.name, c.type, c.notnull, c.dflt_value]);
       for (const t of ['wa_outbox', 'chat_files', 'chat_property_files']) assert.deepEqual(cols(up, t), cols(fresh, t), t);
       assert.deepEqual(cols(up, 'wa_outbox').slice(-2), [['attach_id', 'TEXT', 0, null], ['staff_media', 'TEXT', 0, null]]);
-      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 16);
+      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 17);
     } finally { up.close(); }
     fresh.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -1588,8 +1588,55 @@ test('v16 rolled back: the v15 code shape (its own inserts and selects on wa_out
       s.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
       const old = new DatabaseSync(file);
       migrate(old, { upTo: 15 });
-      assert.equal(old.prepare('PRAGMA user_version').get().user_version, 16, 'migrate never lowers the version');
+      assert.equal(old.prepare('PRAGMA user_version').get().user_version, 17, 'migrate never lowers the version');
       old.close();
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   } finally { s.close(); }
+});
+
+/* ---------------- v17: ai_leads.waiting leaves out a chat the owner threw out (audit bona.u09.data.1) ---------------- */
+
+test('v17: a v16 file gets the ai_leads view again (same columns; a Not a client chat no longer waits), no lead row changes, and it matches a fresh file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-v17-'));
+  try {
+    const file = path.join(dir, 'bona.db');
+    const raw = new DatabaseSync(file);
+    migrate(raw, { upTo: 16 });
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 16, 'a genuine v16 file');
+    const ins = raw.prepare("INSERT INTO leads (lead_id, created, updated, name, stage, first_inbound_ts, first_reply_ts, inbox_state) VALUES (?, 1000, 1000, ?, 'new', 2000, ?, ?)");
+    ins.run('L-IN', 'In', null, 'in');
+    ins.run('L-NONE', 'No state', null, null);
+    ins.run('L-OUT', 'Not a client', null, 'out');
+    ins.run('L-OUT-ANSWERED', 'Answered, then out', 3000, 'out');
+    const waitingOf = (db) => db.prepare('SELECT lead_id, waiting, wait_since FROM ai_leads ORDER BY lead_id').all().map((r) => [r.lead_id, r.waiting, r.wait_since]);
+    const viewCols = (db) => db.prepare('PRAGMA table_info(ai_leads)').all().map((c) => c.name);
+    const leadRows = (db) => db.prepare('SELECT * FROM leads ORDER BY lead_id').all().map((r) => ({ ...r }));
+    assert.deepEqual(waitingOf(raw), [['L-IN', 1, 2000], ['L-NONE', 1, 2000], ['L-OUT', 1, 2000], ['L-OUT-ANSWERED', 0, null]], 'the v16 view: a thrown-out chat still waits');
+    const colsBefore = viewCols(raw);
+    const leadsBefore = leadRows(raw);
+    raw.close();
+
+    const up = openDb(file);
+    const fresh = openDb(':memory:');
+    try {
+      assert.equal(SCHEMA_VERSION, 17);
+      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 17);
+      assert.deepEqual(waitingOf(up.db), [['L-IN', 1, 2000], ['L-NONE', 1, 2000], ['L-OUT', 0, null], ['L-OUT-ANSWERED', 0, null]]);
+      assert.deepEqual(viewCols(up.db), colsBefore, 'the same columns in the same order: a reader of the v16 view reads this one');
+      assert.deepEqual(leadRows(up.db), leadsBefore, 'the step writes no lead row');
+      const shape = (s) => s.db.prepare("SELECT type, name, sql FROM sqlite_master WHERE type = 'view' ORDER BY name").all().map((r) => ({ ...r, sql: String(r.sql).replace(/\s+/g, ' ').trim() }));
+      assert.deepEqual(shape(up), shape(fresh), 'every view is the one a fresh file has');
+      // The dashboard's own list agrees with the view on the upgraded file.
+      assert.deepEqual(up.waitingLeads({ limit: 500 }).map((l) => l.lead_id), ['L-IN', 'L-NONE']);
+      assert.equal(up.countWaitingLeads(), 2);
+    } finally { up.close(); fresh.close(); }
+
+    // Opening it again changes nothing, and the v16 chain (a code rollback) opens the v17 file without lowering it.
+    const again = new DatabaseSync(file);
+    try {
+      migrate(again, { upTo: 16 });
+      assert.equal(again.prepare('PRAGMA user_version').get().user_version, 17, 'migrate never lowers the version');
+      assert.deepEqual(waitingOf(again), [['L-IN', 1, 2000], ['L-NONE', 1, 2000], ['L-OUT', 0, null], ['L-OUT-ANSWERED', 0, null]]);
+    } finally { again.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

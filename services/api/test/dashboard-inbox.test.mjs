@@ -401,7 +401,8 @@ test('staff see only Bona-inbox leads on the Leads board and list, and on the De
     const desk = await (await h.get('/dashboard', { cookie: staff })).text();
     assert.match(desk, /Waiting on you<\/u><b class="alert"><span class="n">3<\/span>/);
     for (const name of Object.values(STAFF_NEVER)) assert.ok(!desk.includes(name), `Desk: ${name}`);
-    assert.match(await (await h.get('/dashboard', { cookie: boss })).text(), /Waiting on you<\/u><b class="alert"><span class="n">8<\/span>/);
+    // The owner's queue is every lead but the one he threw out (Omar Out, Not a client: schema v17, audit bona.u09.data.1).
+    assert.match(await (await h.get('/dashboard', { cookie: boss })).text(), /Waiting on you<\/u><b class="alert"><span class="n">7<\/span>/);
   });
 });
 

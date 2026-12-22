@@ -36,7 +36,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 16;
+export const SCHEMA_VERSION = 17;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -88,8 +88,30 @@ const aiSwitchesView = (defaults) => `
           CASE WHEN s.key IS NULL THEN NULL WHEN COALESCE(s.updated_by, '') = '' THEN 'unknown' WHEN s.updated_by = 'system' THEN 'system'
             WHEN s.updated_by LIKE 'stop-all:%' THEN 'stop-all' ELSE 'person' END AS changed_by
         FROM defaults d LEFT JOIN settings s ON s.key = d.key`;
-/** The dashboard's waiting rule (WAITING_WHERE below) on a lead row aliased `l`. */
+/** The dashboard's waiting rule as v14 wrote it (first reply and stage only) on a lead row aliased `l`. */
 const AI_WAITING = "(l.first_reply_ts IS NULL AND (l.stage IS NULL OR l.stage NOT IN ('won','lost')))";
+/**
+ * v17: the dashboard's waiting rule (WAITING_WHERE below) on a lead row aliased `l`. A chat the owner threw out
+ * (`inbox_state` 'out': Not a client, every `leaveInbox`) is not waiting. `IS NULL OR` is needed: `NULL <> 'out'` is NULL.
+ */
+const AI_WAITING_V17 = "(l.first_reply_ts IS NULL AND (l.stage IS NULL OR l.stage NOT IN ('won','lost')) AND (l.inbox_state IS NULL OR l.inbox_state <> 'out'))";
+/** The `ai_leads` view under one waiting rule: v14 created it, v17 recreates it with the rule that leaves out a thrown-out chat. */
+const aiLeadsView = (waiting) => `
+        SELECT l.lead_id, l.created, ${isoOf('l.created')} AS created_at, l.updated, ${isoOf('l.updated')} AS updated_at,
+          l.name, l.phone_e164, (l.wa_jid IS NOT NULL OR l.wa_lid IS NOT NULL) AS on_whatsapp,
+          l.channel, l.source, l.medium, l.campaign, l.campaign_id, l.content, l.match_method, l.listing_id,
+          l.interest, l.budget, l.timeline, l.district, l.language, l.notes,
+          l.stage, l.stage_ts, l.value_sar, l.first_inbound_ts, ${isoOf('l.first_inbound_ts')} AS first_inbound_at,
+          l.first_reply_ts, ${isoOf('l.first_reply_ts')} AS first_reply_at, l.legacy_id, l.consent_ads, l.consent_analytics,
+          l.inbox_state, l.inbox_since, l.inbox_via, l.handler_user_id, (SELECT u.name FROM users u WHERE u.user_id = l.handler_user_id) AS handler_name,
+          l.last_msg_ts, ${isoOf('l.last_msg_ts')} AS last_msg_at, l.needs_human, l.last_human_out_ts,
+          l.dana_off, l.dana_test, l.dana_introduced, l.dana_hold_until, l.dana_hold_reason,
+          CASE WHEN ${waiting} THEN 1 ELSE 0 END AS waiting,
+          CASE WHEN ${waiting} THEN COALESCE(l.first_inbound_ts, l.created) END AS wait_since,
+          CASE WHEN ${waiting} THEN ${isoOf('COALESCE(l.first_inbound_ts, l.created)')} END AS wait_since_at,
+          EXISTS (SELECT 1 FROM never_list n WHERE n.phone_e164 = l.phone_e164) AS on_never_list,
+          EXISTS (SELECT 1 FROM users u WHERE u.phone_e164 = l.phone_e164) AS is_team_number
+        FROM leads l`;
 /** lib/inbox/store.mjs RETENTION_MS (5 years; not imported: the inbox store imports this file). A test pins it. */
 const AI_RETENTION_MS = Math.round(5 * 365.25 * 86_400_000);
 /**
@@ -701,22 +723,7 @@ const MIGRATIONS = [
       );
       CREATE INDEX IF NOT EXISTS mcp_action_log_day ON mcp_action_log(action, created);
 
-      CREATE VIEW IF NOT EXISTS ai_leads AS
-        SELECT l.lead_id, l.created, ${isoOf('l.created')} AS created_at, l.updated, ${isoOf('l.updated')} AS updated_at,
-          l.name, l.phone_e164, (l.wa_jid IS NOT NULL OR l.wa_lid IS NOT NULL) AS on_whatsapp,
-          l.channel, l.source, l.medium, l.campaign, l.campaign_id, l.content, l.match_method, l.listing_id,
-          l.interest, l.budget, l.timeline, l.district, l.language, l.notes,
-          l.stage, l.stage_ts, l.value_sar, l.first_inbound_ts, ${isoOf('l.first_inbound_ts')} AS first_inbound_at,
-          l.first_reply_ts, ${isoOf('l.first_reply_ts')} AS first_reply_at, l.legacy_id, l.consent_ads, l.consent_analytics,
-          l.inbox_state, l.inbox_since, l.inbox_via, l.handler_user_id, (SELECT u.name FROM users u WHERE u.user_id = l.handler_user_id) AS handler_name,
-          l.last_msg_ts, ${isoOf('l.last_msg_ts')} AS last_msg_at, l.needs_human, l.last_human_out_ts,
-          l.dana_off, l.dana_test, l.dana_introduced, l.dana_hold_until, l.dana_hold_reason,
-          CASE WHEN ${AI_WAITING} THEN 1 ELSE 0 END AS waiting,
-          CASE WHEN ${AI_WAITING} THEN COALESCE(l.first_inbound_ts, l.created) END AS wait_since,
-          CASE WHEN ${AI_WAITING} THEN ${isoOf('COALESCE(l.first_inbound_ts, l.created)')} END AS wait_since_at,
-          EXISTS (SELECT 1 FROM never_list n WHERE n.phone_e164 = l.phone_e164) AS on_never_list,
-          EXISTS (SELECT 1 FROM users u WHERE u.phone_e164 = l.phone_e164) AS is_team_number
-        FROM leads l;
+      CREATE VIEW IF NOT EXISTS ai_leads AS${aiLeadsView(AI_WAITING)};
 
       CREATE VIEW IF NOT EXISTS ai_touchpoints AS
         SELECT t.id, t.lead_id, t.ts, ${isoOf('t.ts')} AS ts_at, t.channel, t.event_type, t.source, t.medium, t.campaign, t.campaign_id,
@@ -838,6 +845,20 @@ const MIGRATIONS = [
       CREATE INDEX IF NOT EXISTS chat_property_files_lead ON chat_property_files(lead_id, listing_id);
       DROP VIEW IF EXISTS ai_switches;
       CREATE VIEW ai_switches AS${aiSwitchesView(AI_SWITCH_DEFAULTS_V16)};
+    `,
+  },
+  {
+    version: 17,
+    // The waiting queue leaves out a chat the owner threw out (audit bona.u09.data.1, 22 Dec 2026). *Not a client* (and every
+    // other `leaveInbox`: a never-list or colleague number, the owner's test switched off) sets `inbox_state` 'out' and leaves
+    // the stage and `first_reply_ts` as they were, so such a chat stayed "waiting" for ever: at the top of the owner's
+    // oldest-first list, in its count and in `ai_leads.waiting`. WAITING_WHERE (below) has the new test; `ai_leads.waiting`,
+    // `wait_since` and `wait_since_at` follow it (AI_WAITING_V17), so the view is dropped and created again in this one step,
+    // with the same columns in the same order. A view only: no row is written, no table changes, and the v16 code opens a
+    // v17 file (migrate() skips every step at or below user_version). No other ai_ view reads `ai_leads`.
+    sql: `
+      DROP VIEW IF EXISTS ai_leads;
+      CREATE VIEW ai_leads AS${aiLeadsView(AI_WAITING_V17)};
     `,
   },
 ];
@@ -1068,9 +1089,16 @@ export function openDb(file = ':memory:') {
    * while `waitState()` in the renderer (Set.has(null) === false) still considers it
    * waiting. The two layers would disagree about who is owed a reply and the person
    * would simply never appear.
+   *
+   * A chat the owner threw out (`inbox_state` 'out': *Not a client*, every `leaveInbox`) is
+   * owed no reply. The mark leaves `stage` and `first_reply_ts` as they were, so without this
+   * test such a chat waits for ever, at the top of the oldest-first list and in the count.
+   * The same NULL trap: `inbox_state <> 'out'` alone is NULL for a lead no rule has placed.
+   * `ai_leads.waiting` is this rule (AI_WAITING_V17, schema v17; test/ai-views.test.mjs pins the two).
    */
   const WAITING_WHERE = `WHERE first_reply_ts IS NULL
-                           AND (stage IS NULL OR stage NOT IN ('won','lost'))`;
+                           AND (stage IS NULL OR stage NOT IN ('won','lost'))
+                           AND (inbox_state IS NULL OR inbox_state <> 'out')`;
 
   /** `inboxState` and `offset` as for `listLeads`. */
   function waitingLeads({ limit = 50, offset = 0, inboxState = null } = {}) {

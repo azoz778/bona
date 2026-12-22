@@ -46,11 +46,11 @@ const views = (s) => s.db.prepare("SELECT name, sql FROM sqlite_master WHERE typ
 const columnsOf = (s, view) => s.db.prepare(`PRAGMA table_info(${view})`).all().map((c) => c.name);
 const rowsOf = (s, view, where = '', ...args) => s.db.prepare(`SELECT * FROM ${view} ${where}`).all(...args).map((r) => ({ ...r }));
 
-test('v16: the ai_ views are exactly the agreed set, on a file the migrations built', () => {
+test('v17: the ai_ views are exactly the agreed set, on a file the migrations built', () => {
   const { s, done } = tempDb();
   try {
-    assert.equal(SCHEMA_VERSION, 16);
-    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 16);
+    assert.equal(SCHEMA_VERSION, 17);
+    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 17);
     assert.deepEqual(views(s).map((v) => v.name), EXPECTED_VIEWS);
   } finally { done(); }
 });
@@ -145,6 +145,70 @@ test('ai_leads.waiting is the dashboard queue (WAITING_WHERE) and the wait runs 
     assert.equal(rows['W-new'].wait_since, NOW - 20 * HOUR);
     assert.equal(rows['W-null'].wait_since, NOW - DAY, 'no inbound message: from creation');
     assert.equal(rows['N-won'].wait_since, null);
+  } finally { done(); }
+});
+
+test('a chat the owner marked Not a client is not waiting (v17): out of waitingLeads, countWaitingLeads and ai_leads.waiting; a normal chat stays; moved back in, it waits again', () => {
+  const { s, done } = tempDb();
+  try {
+    const inbox = createInboxStore(s, { now: () => NOW });
+    // Four unanswered chats, the oldest first: n hours of wait = 10 - n.
+    const chat = (id, n, inboxState) => s.insertLead({
+      lead_id: id, created: NOW - DAY, updated: NOW - DAY, phone_e164: `96650000005${n}`, wa_jid: `96650000005${n}@s.whatsapp.net`,
+      channel: 'whatsapp', stage: 'new', first_inbound_ts: NOW - (10 - n) * HOUR, inbox_state: inboxState,
+    });
+    chat('NORMAL', 1, 'in');
+    chat('MARKED', 2, 'in');
+    chat('UNSURE', 3, 'unsure');
+    chat('NO-STATE', 4, null);
+    const queue = () => s.waitingLeads({ limit: 50 }).map((l) => l.lead_id);
+    const staffQueue = () => s.waitingLeads({ limit: 500, inboxState: 'in' }).map((l) => l.lead_id);
+    const view = () => Object.fromEntries(rowsOf(s, 'ai_leads').map((r) => [r.lead_id, r]));
+    const viewWaiting = () => Object.values(view()).filter((r) => r.waiting === 1).map((r) => r.lead_id).sort();
+
+    // Before the mark every one of them is owed a reply.
+    assert.deepEqual(queue(), ['NORMAL', 'MARKED', 'UNSURE', 'NO-STATE']);
+    assert.equal(s.countWaitingLeads(), 4);
+    assert.deepEqual(viewWaiting(), ['MARKED', 'NO-STATE', 'NORMAL', 'UNSURE']);
+
+    // Not a client (lib/dashboard/routes.mjs inboxOut): leaveInbox. The stage and the reply clock stay as they were.
+    inbox.leaveInbox('MARKED');
+    const marked = s.getLead('MARKED');
+    assert.deepEqual([marked.inbox_state, marked.stage, marked.first_reply_ts, marked.first_inbound_ts], ['out', 'new', null, NOW - 8 * HOUR]);
+    assert.deepEqual(queue(), ['NORMAL', 'UNSURE', 'NO-STATE'], 'the marked chat is off the list; the others keep their order');
+    assert.equal(s.countWaitingLeads(), 3, 'and off the count');
+    assert.deepEqual(viewWaiting(), ['NO-STATE', 'NORMAL', 'UNSURE'], 'and off ai_leads.waiting');
+    assert.deepEqual([view().MARKED.waiting, view().MARKED.wait_since, view().MARKED.wait_since_at], [0, null, null]);
+    assert.equal(view().MARKED.inbox_state, 'out', 'the row itself is still listed');
+    // A normal chat, one on the Unsure list and one no rule has placed are as before.
+    assert.deepEqual([view().NORMAL.waiting, view().NORMAL.wait_since], [1, NOW - 9 * HOUR]);
+    assert.deepEqual([view().UNSURE.waiting, view()['NO-STATE'].waiting], [1, 1]);
+    assert.deepEqual(staffQueue(), ['NORMAL'], "a staff member's list (inboxState 'in') works as before");
+
+    // The owner's Move to Bona inbox (inboxMove): in again, so it is owed a reply again, timed from its first message.
+    inbox.setInboxState('MARKED', 'in', { since: NOW });
+    assert.deepEqual(queue(), ['NORMAL', 'MARKED', 'UNSURE', 'NO-STATE']);
+    assert.equal(s.countWaitingLeads(), 4);
+    assert.deepEqual([view().MARKED.waiting, view().MARKED.wait_since], [1, NOW - 8 * HOUR]);
+    assert.deepEqual(staffQueue(), ['NORMAL', 'MARKED']);
+    // The view and the dashboard's list agree at the end too.
+    assert.deepEqual(viewWaiting(), s.waitingLeads({ limit: 500 }).map((l) => l.lead_id).sort());
+  } finally { done(); }
+});
+
+test("fifty old Not a client chats do not push a real waiting client off the owner's 50-row list, and the total counts only the client", () => {
+  const { s, done } = tempDb();
+  try {
+    const inbox = createInboxStore(s, { now: () => NOW });
+    const chat = (id, since) => s.insertLead({ lead_id: id, created: since, updated: since, phone_e164: null, channel: 'whatsapp', stage: 'new', first_inbound_ts: since, inbox_state: 'unsure' });
+    for (let i = 0; i < 50; i += 1) chat(`DEAD-${String(i).padStart(2, '0')}`, NOW - 30 * DAY + i);
+    chat('CLIENT', NOW - HOUR);
+    for (let i = 0; i < 50; i += 1) inbox.leaveInbox(`DEAD-${String(i).padStart(2, '0')}`);
+    // routes.mjs overview, the owner's path: waitingLeads({ limit: 50 }) and countWaitingLeads().
+    assert.deepEqual(s.waitingLeads({ limit: 50 }).map((l) => l.lead_id), ['CLIENT']);
+    assert.equal(s.countWaitingLeads(), 1);
+    assert.equal(s.db.prepare('SELECT COUNT(*) AS n FROM ai_leads WHERE waiting = 1').get().n, 1);
+    assert.equal(s.countLeads(), 51, 'no lead row is gone');
   } finally { done(); }
 });
 
@@ -292,7 +356,7 @@ test('v15: a v14 file gets the Call button switch (phone_dial) in ai_switches, o
     raw.close();
     const s = openDb(file);
     try {
-      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 16);
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 17);
       const rows = Object.fromEntries(rowsOf(s, 'ai_switches').map((r) => [r.key, r]));
       assert.deepEqual(Object.keys(rows).sort(), [...SWITCH_KEYS].sort());
       assert.deepEqual([rows.phone_dial.is_on, rows.phone_dial.default_on, rows.phone_dial.changed_by], [0, 0, null]);

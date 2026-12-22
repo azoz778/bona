@@ -1331,7 +1331,8 @@ with a `wa_jid` or a `wa_lid`. Whether it belongs is **stored** in `leads.inbox_
   number* (`owner_added`) put a chat `in` and pull its last 30 days — he vouched for it.
   An added chat is born answered and starts the reply clock at the client's first message
   after the add; a message from before the add that the poller reads late (behind after an
-  outage) does not put it in the waiting queue. *Not a client* puts it `out`: its transcript is purged there and then, and it never comes
+  outage) does not put it in the waiting queue. *Not a client* puts it `out`: its transcript is purged there and then, it is
+  out of the waiting queue and its count (and `ai_leads.waiting`; schema v17) until he moves it back in, and it never comes
   back on its own.
 - *Real-estate chats to check* (D17): a chat with no lead behind it where a message sent or
   received uses one of these property words (`PROPERTY_WORD_FORMS`, `propertyWordsIn`:
