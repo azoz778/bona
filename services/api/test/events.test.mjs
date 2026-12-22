@@ -1,6 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { validateEvent, cleanAttrIds, recordEvent, EVENT_NAMES, SERVER_EVENT_NAMES, MAX_BODY_BYTES, MAX_PROPS_BYTES } from '../lib/events.mjs';
+import {
+  validateEvent, cleanAttrIds, recordEvent, EVENT_NAMES, SERVER_EVENT_NAMES, MAX_BODY_BYTES, MAX_PROPS_BYTES,
+  pruneOld, EVENTS_KEEP_MS, FANOUT_KEEP_MS, AUDIT_KEEP_MS, PRUNE_BATCH, PRUNE_MAX_BATCHES,
+} from '../lib/events.mjs';
 import { openDb } from '../lib/db.mjs';
 
 const NOW = 1757150000000;
@@ -195,4 +198,198 @@ test('event consent snapshot cannot be forged through props or upgraded by later
 test('contact details and prefilled message URLs never enter event props', () => {
  const r=validateEvent(sample({props:{cta:'form_whatsapp',name:'Private',phone:'0500000000',email:'private@example.test',message:'Private needs',text:'Private',url:'https://x/?text=private',href:'https://wa.me/1?text=private'}}),{now:NOW});
  assert.deepEqual(r.event.props,{cta:'form_whatsapp'});
+});
+
+/* ---------------- retention: the daily prune (audit bona.u09.ops.1, 22 Dec 2026) ---------------- */
+
+const DAY = 86_400_000;
+const T = 1_790_500_000_000;
+const OLD = T - EVENTS_KEEP_MS - DAY;
+const KEPT = T - EVENTS_KEEP_MS + DAY;
+const FAN_OLD = T - FANOUT_KEEP_MS - DAY;
+const FAN_NEW = T - FANOUT_KEEP_MS + DAY;
+
+/** A store with one row of every kind the prune must delete or keep. */
+function pruneSeed() {
+  const db = openDb(':memory:');
+  const raw = db.db;
+  const session = (id, lastSeen) => raw.prepare('INSERT INTO sessions (session_id, anon_id, started, last_seen, pages) VALUES (?, ?, ?, ?, 0)').run(id, ANON, lastSeen, lastSeen);
+  const event = (id, ts, sessionId, leadId = null, name = 'page_view') => raw.prepare('INSERT INTO events (event_id, ts, name, anon_id, session_id, lead_id) VALUES (?, ?, ?, ?, ?, ?)')
+    .run(id, ts, name, ANON, sessionId, leadId);
+  const fan = (eventId, dest, status, ts) => raw.prepare('INSERT INTO fanout (event_id, dest, status, attempts, next_at, ts) VALUES (?, ?, ?, 0, ?, ?)').run(eventId, dest, status, ts, ts);
+  const audit = (id, ts, action) => raw.prepare('INSERT INTO audit_log (id, ts, user_id, action, target, meta) VALUES (?, ?, ?, ?, ?, NULL)').run(id, ts, 'USR-1', action, 'LEAD-1');
+
+  // An old visit nobody followed up: its session and both events go.
+  session('old-visit', OLD); event('ev-old-1', OLD, 'old-visit'); event('ev-old-2', OLD - DAY, 'old-visit');
+  // An old visit that became a lead (leads.session_id): the session and its event stay.
+  session('lead-visit', OLD); event('ev-lead-visit', OLD, 'lead-visit');
+  db.insertLead({ lead_id: 'LEAD-1', created: OLD, updated: OLD, phone_e164: '966500000001', session_id: 'lead-visit', channel: 'web', stage: 'new', stage_ts: OLD });
+  // An old event a lead was linked to, in a session no lead names: the event stays, and so does its session.
+  session('linked-visit', OLD); event('ev-linked', OLD, 'linked-visit', 'LEAD-1');
+  // An old click a pending fan-out row still has to send: the row, the event and its session stay.
+  session('pending-visit', OLD); event('ev-pending', OLD, 'pending-visit', null, 'whatsapp_click'); fan('ev-pending', 'meta', 'pending', OLD);
+  // An old session with a recent event (last_seen is the client's clock): the session stays, its old event goes.
+  session('lagging', OLD); event('ev-lag-old', OLD, 'lagging'); event('ev-lag-new', KEPT, 'lagging');
+  // A visit inside the 13 months: all of it stays.
+  session('recent', KEPT); event('ev-recent', KEPT, 'recent');
+  // An old event with no session: it goes.
+  event('ev-no-session', OLD, null, null, 'concierge_chat_start');
+  // Fan-out: done rows past 30 days go, but the newest sent row of a destination stays; pending and recent rows stay.
+  fan('ev-recent', 'meta', 'sent', FAN_OLD - DAY);
+  fan('ev-recent', 'ga4', 'skipped', FAN_OLD);
+  fan('ev-recent', 'snap', 'failed', FAN_OLD);
+  fan('ev-lag-new', 'meta', 'sent', FAN_OLD);
+  fan('ev-lag-new', 'ga4', 'sent', FAN_NEW);
+  fan('ev-lag-new', 'tiktok', 'pending', FAN_OLD);
+  // Audit rows past 13 months go, except a *Not a client* (inbox_out): the poller and the dashboard read its time.
+  audit('AUD-old-login', T - AUDIT_KEEP_MS - DAY, 'login');
+  audit('AUD-old-dana', T - AUDIT_KEEP_MS - DAY, 'dana_chat');
+  audit('AUD-old-out', T - AUDIT_KEEP_MS - DAY, 'inbox_out');
+  audit('AUD-new', T - AUDIT_KEEP_MS + DAY, 'login');
+  return db;
+}
+
+const ids = (db, sql) => db.db.prepare(sql).all().map((r) => Object.values(r).join('/')).sort();
+const pruneState = (db) => ({
+  events: ids(db, 'SELECT event_id FROM events'),
+  sessions: ids(db, 'SELECT session_id FROM sessions'),
+  fanout: ids(db, 'SELECT event_id, dest FROM fanout'),
+  audit: ids(db, 'SELECT id FROM audit_log'),
+});
+
+test('retention: 13 months for events, sessions and audit rows, 30 days for done fan-out rows, 500 rows a statement', () => {
+  assert.equal(EVENTS_KEEP_MS, Math.round(13 * (365.25 / 12) * DAY));
+  assert.ok(EVENTS_KEEP_MS > 395 * DAY && EVENTS_KEEP_MS < 396 * DAY);
+  assert.equal(AUDIT_KEEP_MS, EVENTS_KEEP_MS);
+  assert.equal(FANOUT_KEEP_MS, 30 * DAY);
+  assert.equal(PRUNE_BATCH, 500);
+  assert.equal(PRUNE_MAX_BATCHES, 2000);
+});
+
+test('the prune is off by default: it deletes nothing and counts exactly the rows a run that is on deletes', async () => {
+  const db = pruneSeed();
+  try {
+    const before = pruneState(db);
+    const counts = { fanout: 3, events: 4, sessions: 1, audit: 2, capped: false };
+    assert.deepEqual(await pruneOld(db, { now: T }), { on: false, ...counts }, 'no `on`: off');
+    for (const on of [0, 1, 'true', '1', null]) assert.deepEqual(await pruneOld(db, { now: T, on }), { on: false, ...counts }, `on: ${JSON.stringify(on)} is off`);
+    assert.deepEqual(pruneState(db), before, 'not one row went');
+  } finally { db.close(); }
+});
+
+test('the prune, on: old unlinked rows go; a lead\'s session and events, pending fan-out, the newest sent row and *Not a client* stay', async () => {
+  const db = pruneSeed();
+  try {
+    const lead = { ...db.getLead('LEAD-1') };
+    assert.deepEqual(await pruneOld(db, { now: T, on: true }), { on: true, fanout: 3, events: 4, sessions: 1, audit: 2, capped: false });
+    assert.deepEqual(pruneState(db), {
+      events: ['ev-lag-new', 'ev-lead-visit', 'ev-linked', 'ev-pending', 'ev-recent'],
+      sessions: ['lagging', 'lead-visit', 'linked-visit', 'pending-visit', 'recent'],
+      fanout: ['ev-lag-new/ga4', 'ev-lag-new/meta', 'ev-lag-new/tiktok', 'ev-pending/meta'],
+      audit: ['AUD-new', 'AUD-old-out'],
+    });
+    assert.deepEqual({ ...db.getLead('LEAD-1') }, lead, 'the lead row is not touched');
+    assert.equal(db.getSession('lead-visit').session_id, 'lead-visit', 'the attribution backfill still finds the lead\'s session');
+    // Nothing is left to go: a second run deletes nothing, and an off run counts nothing.
+    assert.deepEqual(await pruneOld(db, { now: T, on: true }), { on: true, fanout: 0, events: 0, sessions: 0, audit: 0, capped: false });
+    assert.deepEqual(await pruneOld(db, { now: T }), { on: false, fanout: 0, events: 0, sessions: 0, audit: 0, capped: false });
+  } finally { db.close(); }
+});
+
+test('the prune deletes in batches with a turn between two, and stops at the batch cap; the next run takes the rest', async () => {
+  const db = openDb(':memory:');
+  try {
+    const ins = db.db.prepare("INSERT INTO events (event_id, ts, name) VALUES (?, ?, 'page_view')");
+    for (let i = 0; i < 7; i += 1) ins.run(`ev-old-${i}`, OLD - i);
+    ins.run('ev-new', KEPT);
+    let turns = 0;
+    const pause = async () => { turns += 1; };
+    // Off, the count is what a run that is on deletes, the cap included (Codex r1 C3).
+    assert.deepEqual(await pruneOld(db, { now: T, batch: 3, maxBatches: 2 }),
+      { on: false, fanout: 0, events: 6, sessions: 0, audit: 0, capped: true }, 'off: 6 of the 7 fit under the cap');
+    assert.deepEqual(await pruneOld(db, { now: T, on: true, batch: 3, maxBatches: 2, pause }),
+      { on: true, fanout: 0, events: 6, sessions: 0, audit: 0, capped: true }, 'two batches of 3, then the cap');
+    assert.equal(turns, 2, 'a turn after each full batch');
+    assert.deepEqual(await pruneOld(db, { now: T, batch: 3 }), { on: false, fanout: 0, events: 1, sessions: 0, audit: 0, capped: false });
+    turns = 0;
+    assert.deepEqual(await pruneOld(db, { now: T, on: true, batch: 3, maxBatches: 2, pause }),
+      { on: true, fanout: 0, events: 1, sessions: 0, audit: 0, capped: false });
+    assert.equal(turns, 0, 'a batch that was not full ends the table');
+    assert.deepEqual(ids(db, 'SELECT event_id FROM events'), ['ev-new']);
+  } finally { db.close(); }
+});
+
+test('capped means rows are left: exactly the cap\'s worth of rows is not capped, off or on (Claude r1 C6)', async () => {
+  const db = openDb(':memory:');
+  try {
+    const ins = db.db.prepare("INSERT INTO events (event_id, ts, name) VALUES (?, ?, 'page_view')");
+    for (let i = 0; i < 6; i += 1) ins.run(`ev-old-${i}`, OLD - i);
+    const caps = { now: T, batch: 3, maxBatches: 2, pause: async () => {} };
+    assert.deepEqual(await pruneOld(db, caps), { on: false, fanout: 0, events: 6, sessions: 0, audit: 0, capped: false });
+    assert.deepEqual(await pruneOld(db, { ...caps, on: true }), { on: true, fanout: 0, events: 6, sessions: 0, audit: 0, capped: false });
+    assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM events').get().n, 0);
+  } finally { db.close(); }
+});
+
+test('a session goes only when no event names it: not while a capped events step left some, nor after its pending row was sent (Codex r1 C1)', async () => {
+  const session = (db, id) => db.db.prepare('INSERT INTO sessions (session_id, anon_id, started, last_seen, pages) VALUES (?, ?, ?, ?, 0)').run(id, ANON, OLD, OLD);
+  const event = (db, id, sessionId) => db.db.prepare("INSERT INTO events (event_id, ts, name, anon_id, session_id) VALUES (?, ?, 'page_view', ?, ?)").run(id, OLD, ANON, sessionId);
+  const orphans = (db) => db.db.prepare('SELECT COUNT(*) AS n FROM events e WHERE NOT EXISTS (SELECT 1 FROM sessions s WHERE s.session_id = e.session_id)').get().n;
+
+  // The events step stops at its cap with two of the visit's three events left: the session waits for them.
+  const db = openDb(':memory:');
+  try {
+    session(db, 'old-visit');
+    for (const id of ['ev-1', 'ev-2', 'ev-3']) event(db, id, 'old-visit');
+    const capped = { now: T, batch: 1, maxBatches: 1, pause: async () => {} };
+    assert.deepEqual(await pruneOld(db, capped), { on: false, fanout: 0, events: 1, sessions: 0, audit: 0, capped: true }, 'off says the same');
+    assert.deepEqual(await pruneOld(db, { ...capped, on: true }), { on: true, fanout: 0, events: 1, sessions: 0, audit: 0, capped: true });
+    assert.ok(db.getSession('old-visit'), 'the session stays while its events are there');
+    assert.equal(orphans(db), 0, 'no event is left without its session');
+    assert.deepEqual(await pruneOld(db, { ...capped, on: true, maxBatches: 10 }), { on: true, fanout: 0, events: 2, sessions: 1, audit: 0, capped: false });
+    assert.equal(db.getSession('old-visit'), null, 'the next run takes the events, then the session');
+  } finally { db.close(); }
+
+  // A pending row the worker sends between two session batches: its event stays this run, so its session stays too.
+  const db2 = openDb(':memory:');
+  try {
+    session(db2, 'a-quiet-visit');
+    session(db2, 'b-pending-visit');
+    event(db2, 'ev-pending', 'b-pending-visit');
+    db2.db.prepare("INSERT INTO fanout (event_id, dest, status, attempts, next_at, ts) VALUES ('ev-pending', 'meta', 'pending', 0, ?, ?)").run(OLD, OLD);
+    let sent = false;
+    const pause = async () => {
+      if (sent) return;
+      sent = true;
+      db2.db.prepare("UPDATE fanout SET status = 'sent' WHERE event_id = 'ev-pending'").run();
+    };
+    const r = await pruneOld(db2, { now: T, on: true, batch: 1, pause });
+    assert.equal(sent, true, 'the worker sent it between two batches');
+    assert.equal(r.sessions, 1);
+    assert.equal(db2.getSession('a-quiet-visit'), null);
+    assert.ok(db2.getEvent('ev-pending'), 'the event stays this run');
+    assert.ok(db2.getSession('b-pending-visit'), 'and so does its session');
+    assert.equal(orphans(db2), 0);
+  } finally { db2.close(); }
+});
+
+test('the newest sent row of a destination is asked again by every batch: a row the worker sends meanwhile is the one kept (Codex r1 C2)', async () => {
+  const db = openDb(':memory:');
+  try {
+    const fan = (eventId, dest, status, ts) => db.db.prepare('INSERT INTO fanout (event_id, dest, status, attempts, next_at, ts) VALUES (?, ?, ?, 0, ?, ?)').run(eventId, dest, status, ts, ts);
+    fan('ev-older-sent', 'meta', 'sent', FAN_OLD - 10 * DAY);
+    fan('ev-filler-1', 'ga4', 'skipped', FAN_OLD - 20 * DAY);
+    fan('ev-filler-2', 'ga4', 'skipped', FAN_OLD - 20 * DAY);
+    fan('ev-late', 'meta', 'pending', FAN_OLD - DAY);
+    let sent = false;
+    const pause = async () => {
+      if (sent) return;
+      sent = true;
+      db.db.prepare("UPDATE fanout SET status = 'sent' WHERE event_id = 'ev-late'").run();
+    };
+    const r = await pruneOld(db, { now: T, on: true, batch: 1, pause });
+    assert.equal(sent, true, 'the worker sent the late row between two batches');
+    assert.equal(r.fanout, 3);
+    assert.deepEqual(ids(db, 'SELECT event_id, dest FROM fanout'), ['ev-late/meta'], 'the newest accepted row stays; the one it replaced goes');
+  } finally { db.close(); }
 });

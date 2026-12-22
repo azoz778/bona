@@ -26,9 +26,10 @@ const HARD_DENY = [
   // keeps newlines): a tax invoice, and a receipt of a transfer, booking or payment. A receipt
   // heading is a line that STARTS with إيصال and goes straight on to what it is for: no other word
   // between them, so «تم إيصال الخدمات قبل استلام الوحدة» and «إيصال الخدمات» + «طرق الدفع» stay
-  // brochure lines (إيصال is also the connection of the utilities).
+  // brochure lines (إيصال is also the connection of the utilities). «الإيصال البنكي» is a heading too; «عربون» only
+  // with «حجز» after it, so a requirement line «إيصال عربون الوحدة» stays a brochure line (PR 230 round 3, C1 + C2).
   '(?:ال)?فاتور[ةه]\\s+(?:ال)?ضريبي[ةه]',
-  '(?:^|[\\r\\n])[^\\S\\r\\n]*[إا]يصال\\s+(?:ال)?(?:تحويل|بنكي|حوالة|حجز|عربون|سداد|دفع|استلام|[إا]يداع)',
+  '(?:^|[\\r\\n])[^\\S\\r\\n]*(?:ال)?[إا]يصال\\s+(?:ال)?(?:تحويل|بنكي|حوالة|حجز|عربون\\s+(?:ال)?حجز|سداد|دفع|استلام|[إا]يداع)',
   'سند قبض', 'سند صرف', 'مبلغ مستلم',
   'شهادة تسجيل',
   'عقد بيع', 'اتفاقية', 'وكالة شرعية',

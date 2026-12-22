@@ -342,6 +342,54 @@ describe('classifyPdf — a receipt heading is a heading, and a reason repeats n
   });
 });
 
+// PR 230 follow-up (Codex r3 C1, C2; triage-r3): a receipt heading with the article is a heading, and «عربون» is a
+// receipt heading only as «عربون حجز». All names and numbers are made up.
+describe('classifyPdf — «الإيصال …» headings, and «إيصال عربون الوحدة» in a requirements list', () => {
+  const doc = (pageText) => pdf({ pages: pageText.length, pageText, text: pageText.join('\n'), embeddedImageCount: 1 });
+  const unit = 'شقة رقم 7 في الدور الثاني، مشروع ريزيدنس المثال، حي المثال، المساحة 180 م2';
+  const fixed = 'looks like a private document ("إيصال") — not published';
+
+  it('C1: refuses a receipt headed الإيصال البنكي, under a company line, alone over تحويل بنكي, and in the file name', () => {
+    const receipts = [
+      `الإيصال البنكي\nالعميل: عميل مثالي\nالجوال: 0551234567\nالمبلغ: 50000 ريال\nالغرض: عربون حجز ${unit}`,
+      `شركة المثال العقارية\nالإيصال البنكي\nالعميل: عميل مثالي\nالمبلغ: 50000 ريال\nالغرض: ${unit}`,
+      `الإيصال\nتحويل بنكي\nالعميل: عميل مثالي\nالغرض: ${unit}`,
+      `الايصال البنكي\nالعميل: عميل مثالي\nالغرض: ${unit}`,
+    ];
+    for (const text of receipts) {
+      const v = classifyPdf(doc([text]));
+      assert.equal(v.ok, false, `${JSON.stringify(text.split('\n')[0])}: ${v.reason}`);
+      assert.equal(v.reason, fixed);
+    }
+    const w = classifyPdf(doc([`${unit}\nالعميل: عميل مثالي`]), { fileName: 'الإيصال البنكي.pdf' });
+    assert.equal(w.ok, false, w.reason);
+    assert.equal(w.reason, fixed);
+  });
+
+  it('C1: still lets brochure lines through that start with الإيصال and name the utilities', () => {
+    for (const line of ['الإيصال للخدمات مجاني\nالدفعة الأولى 10%', 'الإيصال الكهربائي والمائي\nالحجز بعربون']) {
+      const v = classifyPdf(doc([`${unit}\n${line}`]));
+      assert.equal(v.ok, true, `${JSON.stringify(line)}: ${v.reason}`);
+    }
+  });
+
+  it('C2: lets a flyer through whose requirements list has the line «إيصال عربون الوحدة», and still refuses «إيصال عربون حجز»', () => {
+    const flyers = [
+      [`${unit}\nمتطلبات الحجز:\nصورة الهوية الوطنية\nإيصال عربون الوحدة`],
+      ['ريزيدنس المثال', `${unit}\nمتطلبات الحجز:\nإيصال عربون الوحدة`],
+    ];
+    for (const pages of flyers) {
+      const v = classifyPdf(doc(pages));
+      assert.equal(v.ok, true, `${JSON.stringify(pages)}: ${v.reason}`);
+    }
+    for (const heading of ['إيصال عربون حجز', 'إيصال عربون الحجز', 'الإيصال عربون حجز']) {
+      const v = classifyPdf(doc([`${heading}\nمن: عميل مثالي\nالغرض: ${unit}`]));
+      assert.equal(v.ok, false, `${JSON.stringify(heading)}: ${v.reason}`);
+      assert.equal(v.reason, fixed);
+    }
+  });
+});
+
 describe('normaliseArabic', () => {
   // Designer PDFs store Arabic as Presentation Forms-B with tatweel padding.
   // "\u0645\u0634\u0631\u0648\u0639" as Presentation Forms-B with tatweel padding,

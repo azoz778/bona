@@ -125,6 +125,10 @@ export function loadConfig(overrides = {}) {
     gitRemote: raw.BONA_GIT_REMOTE || 'origin',
     gitBranch: raw.BONA_GIT_BRANCH || 'main',
     liveCheckMs: num(raw.BONA_LIVE_CHECK_MS, 600000),
+    // An edit the site shows (remove, hide/show, sold/reserved/available, price) is checked on the live
+    // /social-catalogue.json (index.mjs watchEdit): the copy job to GitHub, deploy.yml's tests, TK sync, build and fact
+    // sheets, and the Pages cache all come before it shows, so it gets an hour, not the brochure's 10 minutes. 0 = off.
+    editLiveCheckMs: num(raw.BONA_EDIT_LIVE_CHECK_MS, 3600000),
     lockWaitMs: num(raw.BONA_LOCK_WAIT_MS, 900000),
     pageReadLongSide: num(raw.BONA_PAGE_READ_LONG_SIDE, 1600),
     // The unit-model price check (lib/model-prices.mjs) pays one confirmation call per page: a

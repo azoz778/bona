@@ -260,6 +260,43 @@ export async function waitForLive(url, { timeoutMs = 600000, intervalMs = 20000,
 }
 
 /**
+ * Does the live catalogue (the `listings` of the site's /social-catalogue.json) show what an edit committed
+ * (bona.u91.flow.2)? `expected` is the listing's entry in the src/data/listings.json that was pushed, or null when the
+ * build left it out (hide, remove, or a site rule such as the land cap): then the id must be gone. `field` is what the
+ * edit changed: 'status' (sold, reserved, available) or 'price' (amount, currency, on request); null = presence only.
+ */
+export function catalogueShows(listings, id, expected, field = null) {
+  const live = listings.find((l) => l?.id === id) ?? null;
+  if (!expected) return live === null;
+  if (!live) return false;
+  if (field === 'status') return live.status === expected.status;
+  if (field === 'price') {
+    const parts = (p) => [p?.amount ?? null, p?.currency ?? null, Boolean(p?.onRequest)];
+    return JSON.stringify(parts(live.price)) === JSON.stringify(parts(expected.price));
+  }
+  return true;
+}
+
+/**
+ * Poll the live catalogue until `check(listings)` is true: true, or false once `timeoutMs` has passed. A failed read,
+ * a body that is not JSON, or one without a `listings` array is "not yet", never a pass.
+ */
+export async function waitForCatalogue(url, check, { timeoutMs = 3600000, intervalMs = 60000, fetchImpl = fetch } = {}) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    try {
+      const res = await fetchImpl(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000) });
+      if (res.status === 200) {
+        const body = await res.json();
+        if (Array.isArray(body?.listings) && check(body.listings)) return true;
+      }
+    } catch { /* not up yet, or not the catalogue */ }
+    await new Promise((r) => setTimeout(r, intervalMs));
+  }
+  return false;
+}
+
+/**
  * Copy a PDF into public/listings/<slug>/brochure.pdf.
  *
  * The pipeline no longer uses this: it stages the BRANDED brochure inside the run's staging

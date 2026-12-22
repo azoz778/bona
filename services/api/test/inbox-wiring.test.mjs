@@ -22,6 +22,7 @@ import { isExcludedLead } from '../lib/team.mjs';
 import { createFakeBrain, brainReply, brainError } from '../lib/brain/fake.mjs';
 import { createGcal } from '../lib/gcal.mjs';
 import { createViewing } from '../lib/viewing.mjs';
+import { EVENTS_KEEP_MS } from '../lib/events.mjs';
 
 const NOW = 1_790_500_000_000;
 const DAY = 86_400_000;
@@ -697,6 +698,47 @@ test('the daily upkeep prunes the real-estate chats to check: open ones after 30
     assert.deepEqual(h.logs.filter((e) => e.evt === 'inbox.maintenance_failed'),
       [{ level: 'error', evt: 'inbox.maintenance_failed', step: 'candidates', name: 'RangeError', code: null }]);
     assert.ok(!JSON.stringify(h.logs).includes('96650000007'), 'no number in the failure either');
+  } finally {
+    await h.close();
+  }
+});
+
+test('the daily upkeep prunes old events and sessions only with BONA_EVENTS_PRUNE on; off, its own line only counts them', async () => {
+  for (const on of [false, true]) {
+    const h = build({ config: { eventsPrune: on } });
+    try {
+      const { app, db } = h;
+      const old = NOW - EVENTS_KEEP_MS - DAY;
+      const session = db.db.prepare('INSERT INTO sessions (session_id, anon_id, started, last_seen, pages) VALUES (?, ?, ?, ?, 0)');
+      const event = db.db.prepare("INSERT INTO events (event_id, ts, name, session_id) VALUES (?, ?, 'page_view', ?)");
+      session.run('old-visit', 'a'.repeat(32), old, old);
+      event.run('ev-old', old, 'old-visit');
+      session.run('lead-visit', 'b'.repeat(32), old, old);
+      event.run('ev-lead', old, 'lead-visit');
+      db.insertLead({ lead_id: 'LEAD-web', created: old, updated: old, phone_e164: '966500000077', session_id: 'lead-visit', channel: 'web', stage: 'new', stage_ts: old });
+
+      const counts = await app.inboxMaintenance();
+      assert.deepEqual(h.logs.filter((e) => e.evt === 'events.prune'),
+        [{ evt: 'events.prune', on, fanout: 0, events: 1, sessions: 1, audit: 0, capped: false }], `on: ${on}`);
+      assert.equal(Boolean(db.getEvent('ev-old')), !on, on ? 'on: the old visit went' : 'off: nothing was deleted');
+      assert.equal(Boolean(db.getSession('old-visit')), !on);
+      assert.ok(db.getEvent('ev-lead') && db.getSession('lead-visit'), 'a lead\'s session and its events stay either way');
+      assert.equal('events' in counts, false, 'the inbox counts are unchanged: the prune has its own line');
+      assert.deepEqual(h.logs.filter((e) => e.evt === 'inbox.maintenance_failed'), []);
+      assert.ok(!JSON.stringify(h.logs).includes('966500000077'), 'counts only');
+    } finally {
+      await h.close();
+    }
+  }
+  // A prune that fails is one maintenance_failed line naming it, and the run still reports.
+  const h = build({ config: { eventsPrune: true } });
+  try {
+    h.db.db.exec('DROP TABLE fanout');
+    const counts = await h.app.inboxMaintenance();
+    assert.equal(counts.codeRows, 0, 'the other steps ran');
+    assert.deepEqual(h.logs.filter((e) => e.evt === 'inbox.maintenance_failed').map((e) => e.step), ['events_prune']);
+    assert.equal(h.logs.some((e) => e.evt === 'events.prune'), false);
+    assert.ok(h.logs.find((e) => e.evt === 'inbox.maintenance'));
   } finally {
     await h.close();
   }

@@ -269,6 +269,9 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     // Ad-platform fan-out carries a lead's hashed phone to Meta / Snap, so by default it
     // waits for the visitor's ads consent (PDPL). Set to 0 only with a different legal basis.
     fanoutRequireConsent: truthy(env.BONA_FANOUT_REQUIRE_CONSENT, true),
+    // The daily prune of old events, site sessions, fan-out and audit rows (lib/events.mjs pruneOld). It deletes live
+    // rows, so it is the owner's yes: only an exact '1' deletes; unset or anything else only logs how many rows it would.
+    eventsPrune: env.BONA_EVENTS_PRUNE === '1',
     dashCookieDays: Number(env.BONA_DASH_COOKIE_DAYS ?? 30),
     // Phone alerts (Web Push, Phase 3): generated once on the VPS by bin/vapid-keys.mjs into
     // ~/.secrets/bona-services.env. Missing → no alerts, everything else unchanged. The
@@ -362,6 +365,7 @@ export function redacted(cfg) {
     maxTurnsPerSession: cfg.maxTurnsPerSession,
     dbFile: cfg.dbFile, eventsRatePerMin: cfg.eventsRatePerMin, enquiryRatePerMin: cfg.enquiryRatePerMin,
     waPoll: cfg.waPoll, waPollMs: cfg.waPollMs, fanoutMs: cfg.fanoutMs, fanoutRequireConsent: cfg.fanoutRequireConsent, dashCookieDays: cfg.dashCookieDays,
+    eventsPrune: cfg.eventsPrune === true,
     hasVapid: Boolean(cfg.vapidPublic && cfg.vapidPrivate),
     // Pixel / measurement ids are printed on every page of the site; the tokens are not.
     metaPixelId: cfg.metaPixelId || null, ga4MeasurementId: cfg.ga4MeasurementId || null, snapPixelId: cfg.snapPixelId || null,

@@ -1488,7 +1488,7 @@ test('v13: createAuthSession stores how and where, a fresh sid each time and las
 test('v15: calls.direction is inbound by default and takes only inbound or outbound', () => {
   const s = openDb(':memory:');
   try {
-    assert.equal(SCHEMA_VERSION, 17);
+    assert.equal(SCHEMA_VERSION, 18);
     const col = s.db.prepare('PRAGMA table_info(calls)').all().find((c) => c.name === 'direction');
     assert.ok(col, 'the column exists');
     assert.equal(col.notnull, 1);
@@ -1513,7 +1513,7 @@ test('v15: a v14 file gets the column with every old call inbound, and its rows 
     raw.close();
     const s = openDb(file);
     try {
-      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 17);
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 18);
       assert.deepEqual({ ...s.db.prepare('SELECT call_id, caller_e164, end_reason, seconds, direction FROM calls').get() },
         { call_id: 'bona-20261217-120000-abcdef', caller_e164: '966500000077', end_reason: 'goodbye', seconds: 30, direction: 'inbound' });
       // The ai_ views still read (SQLite refuses a column change that breaks one).
@@ -1545,7 +1545,7 @@ test('v16: a fresh file and a v15 file upgraded end up with the same schema (tab
       const cols = (s, t) => s.db.prepare(`PRAGMA table_info(${t})`).all().map((c) => [c.name, c.type, c.notnull, c.dflt_value]);
       for (const t of ['wa_outbox', 'chat_files', 'chat_property_files']) assert.deepEqual(cols(up, t), cols(fresh, t), t);
       assert.deepEqual(cols(up, 'wa_outbox').slice(-2), [['attach_id', 'TEXT', 0, null], ['staff_media', 'TEXT', 0, null]]);
-      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 17);
+      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 18);
     } finally { up.close(); }
     fresh.close();
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -1588,7 +1588,7 @@ test('v16 rolled back: the v15 code shape (its own inserts and selects on wa_out
       s.db.exec(`VACUUM INTO '${file.replace(/'/g, "''")}'`);
       const old = new DatabaseSync(file);
       migrate(old, { upTo: 15 });
-      assert.equal(old.prepare('PRAGMA user_version').get().user_version, 17, 'migrate never lowers the version');
+      assert.equal(old.prepare('PRAGMA user_version').get().user_version, 18, 'migrate never lowers the version');
       old.close();
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   } finally { s.close(); }
@@ -1619,8 +1619,8 @@ test('v17: a v16 file gets the ai_leads view again (same columns; a Not a client
     const up = openDb(file);
     const fresh = openDb(':memory:');
     try {
-      assert.equal(SCHEMA_VERSION, 17);
-      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 17);
+      assert.equal(SCHEMA_VERSION, 18);
+      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 18);
       assert.deepEqual(waitingOf(up.db), [['L-IN', 1, 2000], ['L-NONE', 1, 2000], ['L-OUT', 0, null], ['L-OUT-ANSWERED', 0, null]]);
       assert.deepEqual(viewCols(up.db), colsBefore, 'the same columns in the same order: a reader of the v16 view reads this one');
       assert.deepEqual(leadRows(up.db), leadsBefore, 'the step writes no lead row');
@@ -1635,8 +1635,49 @@ test('v17: a v16 file gets the ai_leads view again (same columns; a Not a client
     const again = new DatabaseSync(file);
     try {
       migrate(again, { upTo: 16 });
-      assert.equal(again.prepare('PRAGMA user_version').get().user_version, 17, 'migrate never lowers the version');
+      assert.equal(again.prepare('PRAGMA user_version').get().user_version, 18, 'migrate never lowers the version');
       assert.deepEqual(waitingOf(again), [['L-IN', 1, 2000], ['L-NONE', 1, 2000], ['L-OUT', 0, null], ['L-OUT-ANSWERED', 0, null]]);
+    } finally { again.close(); }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+/* ---------------- v18: an index for the daily prune of done fan-out rows (audit bona.u09.ops.1) ---------------- */
+
+test('v18: a v17 file gets the fan-out index and nothing else, no row changes, and it matches a fresh file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-v18-'));
+  try {
+    const file = path.join(dir, 'bona.db');
+    const raw = new DatabaseSync(file);
+    migrate(raw, { upTo: 17 });
+    assert.equal(raw.prepare('PRAGMA user_version').get().user_version, 17, 'a genuine v17 file');
+    assert.equal(raw.prepare("SELECT 1 FROM sqlite_master WHERE name = 'fanout_done'").get(), undefined, 'no index at v17');
+    raw.prepare("INSERT INTO fanout (event_id, dest, status, attempts, next_at, ts) VALUES ('ev-1', 'meta', 'sent', 1, 1000, 1000)").run();
+    const shape = (db) => db.prepare("SELECT type, name, sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY type, name").all().map((r) => ({ ...r }));
+    const before = shape(raw);
+    const rows = (db) => db.prepare('SELECT * FROM fanout').all().map((r) => ({ ...r }));
+    const rowsBefore = rows(raw);
+    raw.close();
+
+    const up = openDb(file);
+    const fresh = openDb(':memory:');
+    try {
+      assert.equal(SCHEMA_VERSION, 18);
+      assert.equal(up.db.prepare('PRAGMA user_version').get().user_version, 18);
+      const added = shape(up.db).filter((r) => !before.some((b) => b.name === r.name));
+      assert.deepEqual(added, [{ type: 'index', name: 'fanout_done', sql: 'CREATE INDEX fanout_done ON fanout(status, ts)' }], 'one index, nothing else');
+      assert.deepEqual(shape(up.db).filter((r) => r.name !== 'fanout_done'), before, 'every other object is unchanged');
+      const norm = (list) => list.map((r) => ({ ...r, sql: String(r.sql).replace(/\s+/g, ' ').trim() }));
+      assert.deepEqual(norm(shape(up.db)), norm(shape(fresh.db)), 'the same schema as a fresh file');
+      assert.deepEqual(rows(up.db), rowsBefore, 'the step writes no row');
+      const plan = up.db.prepare("EXPLAIN QUERY PLAN SELECT rowid FROM fanout WHERE status IN ('sent', 'skipped', 'failed') AND ts < ?").all(5000);
+      assert.ok(plan.some((p) => /fanout_done/.test(p.detail)), 'the prune\'s search uses it');
+    } finally { up.close(); fresh.close(); }
+
+    // The v17 chain (a code rollback) opens the v18 file without lowering it.
+    const again = new DatabaseSync(file);
+    try {
+      migrate(again, { upTo: 17 });
+      assert.equal(again.prepare('PRAGMA user_version').get().user_version, 18, 'migrate never lowers the version');
     } finally { again.close(); }
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });

@@ -9,6 +9,7 @@
  *
  * The site's `attribution.js` mirrors `EVENT_NAMES` and the id shapes; keep them in step.
  */
+import { FANOUT_DESTS } from './db.mjs';
 
 /** What a browser may send. */
 export const EVENT_NAMES = [
@@ -206,4 +207,116 @@ export function recordEvent(db, event, server = {}) {
     if (inserted && event.event === 'whatsapp_click') db.enqueueFanout(event.event_id, CLICK_FANOUT, { now: received });
     return { inserted };
   });
+}
+
+/* ------------------------------------------------------------------ */
+/* Retention (audit bona.u09.ops.1, 22 Dec 2026)                       */
+/* ------------------------------------------------------------------ */
+
+const DAY_MS = 86_400_000;
+/** Events and site sessions: 13 months (docs/checklists/pdpl.md, "Retention"). */
+export const EVENTS_KEEP_MS = Math.round(13 * (365.25 / 12) * DAY_MS);
+/** A fan-out row that is done (sent, skipped or failed): 30 days. A pending one stays until the worker settles it. */
+export const FANOUT_KEEP_MS = 30 * DAY_MS;
+/** The dashboard's audit log: 13 months, like the events. */
+export const AUDIT_KEEP_MS = EVENTS_KEEP_MS;
+/** Rows per DELETE: each statement holds the write lock for one batch only, and the API serves between two. */
+export const PRUNE_BATCH = 500;
+/** At most this many batches a table in one run (1,000,000 rows); what is left goes in the next day's run. */
+export const PRUNE_MAX_BATCHES = 2000;
+
+const LEAD_SESSIONS = 'SELECT session_id FROM leads WHERE session_id IS NOT NULL';
+const PENDING_FANOUT = "SELECT event_id FROM fanout WHERE status = 'pending' AND event_id IS NOT NULL";
+/**
+ * The newest sent row of each destination, asked again by every statement: a row the fan-out worker sends between two
+ * batches can be the new newest one (Codex r1 C2).
+ */
+const NEWEST_SENT = `SELECT k.id FROM (SELECT (SELECT n.rowid FROM fanout n WHERE n.dest = d.column1 AND n.status = 'sent'
+  ORDER BY n.ts DESC, n.rowid DESC LIMIT 1) AS id FROM (VALUES ${FANOUT_DESTS.map((x) => `('${x}')`).join(', ')}) d) k WHERE k.id IS NOT NULL`;
+/**
+ * What each table loses, as a WHERE on its row `t`, with the values it binds (the cut = the oldest time kept). Kept for
+ * good: a session a lead names (`leads.session_id`: the lead page and the attribution backfill read it), every event
+ * of such a session and every event a lead was linked to (the same two readers), an event a pending fan-out row still
+ * has to send (the worker reads the event and its session), a session that still has an event, every pending fan-out
+ * row, the newest sent row of each destination (the Integrations page's "last accepted"), and every `inbox_out` audit
+ * row (*Not a client*: the poller and the dashboard read its time, with no age limit).
+ *
+ * A session goes only when no event names it any more (Codex r1 C1): not one that stays, not one a capped events step
+ * left for the next run, not one whose pending row was sent meanwhile. Off, nothing was deleted, so its count (`dryWhere`)
+ * asks instead for no event that a whole events step keeps; and a run whose events step is capped deletes no session.
+ */
+const PRUNE_STEPS = [
+  {
+    key: 'fanout', table: 'fanout',
+    where: `t.status IN ('sent', 'skipped', 'failed') AND t.ts < ? AND t.rowid NOT IN (${NEWEST_SENT})`,
+    args: (now) => [now - FANOUT_KEEP_MS],
+  },
+  {
+    key: 'events', table: 'events',
+    where: `t.ts < ? AND t.lead_id IS NULL AND (t.session_id IS NULL OR t.session_id NOT IN (${LEAD_SESSIONS}))
+      AND t.event_id NOT IN (${PENDING_FANOUT})`,
+    args: (now) => [now - EVENTS_KEEP_MS],
+  },
+  {
+    key: 'sessions', table: 'sessions',
+    where: `t.last_seen < ? AND t.session_id NOT IN (${LEAD_SESSIONS})
+      AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = t.session_id)`,
+    args: (now) => [now - EVENTS_KEEP_MS],
+    dryWhere: `t.last_seen < ? AND t.session_id NOT IN (${LEAD_SESSIONS})
+      AND NOT EXISTS (SELECT 1 FROM events e WHERE e.session_id = t.session_id
+        AND (e.ts IS NULL OR e.ts >= ? OR e.lead_id IS NOT NULL OR e.event_id IS NULL OR e.event_id IN (${PENDING_FANOUT})))`,
+    dryArgs: (now) => [now - EVENTS_KEEP_MS, now - EVENTS_KEEP_MS],
+  },
+  {
+    key: 'audit', table: 'audit_log',
+    where: "t.ts < ? AND t.action <> 'inbox_out'",
+    args: (now) => [now - AUDIT_KEEP_MS],
+  },
+];
+
+const nextTurn = () => new Promise((resolve) => setImmediate(resolve));
+
+/**
+ * The daily prune of the first-party records (audit bona.u09.ops.1): events and site sessions older than 13 months,
+ * fan-out rows done and queued more than 30 days ago, audit rows older than 13 months, minus what PRUNE_STEPS keeps. It
+ * deletes only with `on` (BONA_EVENTS_PRUNE=1, off by default: the owner's yes, it deletes live rows); off, it deletes
+ * nothing and only counts the rows a run that is on would delete, the cap included. On, it deletes in batches of
+ * `batch` rows, one statement each, and gives the event loop a turn between two, at most `maxBatches` batches a table;
+ * `capped` says rows are left for the next day's run. Counts only, never a row's content.
+ * @param {ReturnType<import('./db.mjs').openDb>} db
+ * @returns {Promise<{ on: boolean, fanout: number, events: number, sessions: number, audit: number, capped: boolean }>}
+ */
+export async function pruneOld(db, { now = Date.now(), on = false, batch = PRUNE_BATCH, maxBatches = PRUNE_MAX_BATCHES, pause = nextTurn } = {}) {
+  const raw = db.db;
+  const cap = batch * maxBatches;
+  const out = { on: on === true, fanout: 0, events: 0, sessions: 0, audit: 0, capped: false };
+  let eventsLeft = false;
+  for (const s of PRUNE_STEPS) {
+    // The sessions of events a capped step left wait for the run that deletes those events.
+    if (s.key === 'sessions' && eventsLeft) continue;
+    let left = false;
+    if (!out.on) {
+      const where = s.dryWhere ?? s.where;
+      const args = (s.dryArgs ?? s.args)(now);
+      const n = Number(raw.prepare(`SELECT COUNT(*) AS n FROM (SELECT 1 FROM ${s.table} t WHERE ${where} LIMIT ?)`).get(...args, cap + 1).n);
+      out[s.key] = Math.min(n, cap);
+      left = n > cap;
+    } else {
+      const args = s.args(now);
+      const del = raw.prepare(`DELETE FROM ${s.table} WHERE rowid IN (SELECT t.rowid FROM ${s.table} t WHERE ${s.where} LIMIT ?)`);
+      for (let i = 0; ; i += 1) {
+        if (i >= maxBatches) {
+          left = Boolean(raw.prepare(`SELECT 1 AS x FROM ${s.table} t WHERE ${s.where} LIMIT 1`).get(...args));
+          break;
+        }
+        const gone = Number(del.run(...args, batch).changes);
+        out[s.key] += gone;
+        if (gone < batch) break;
+        await pause();
+      }
+    }
+    if (left) out.capped = true;
+    if (s.key === 'events') eventsLeft = left;
+  }
+  return out;
 }

@@ -46,6 +46,7 @@ export async function loadDaemon({ cfg, evo, fakes = {} } = {}) {
     './lib/publish.mjs': {
       assertCleanTree: notFaked('assertCleanTree'), gitPull: notFaked('gitPull'), gitCommitPush: notFaked('gitCommitPush'),
       rebuild: notFaked('rebuild'), resetTree: notFaked('resetTree'), waitForLive: notFaked('waitForLive'),
+      waitForCatalogue: notFaked('waitForCatalogue'),
     },
     './lib/video.mjs': { prepareVideo: notFaked('prepareVideo') },
     './lib/video-match.mjs': { matchVideoToListing: notFaked('matchVideoToListing') },

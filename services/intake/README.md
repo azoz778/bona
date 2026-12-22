@@ -522,6 +522,7 @@ default, so only the ones you want to change need to be present.
 | `BONA_MAX_MODEL_PRICE_PAGES` | `12` | most pages the unit-model price check may confirm on (one call each); more = no model prices |
 | `BONA_MODEL_PRICE_CONCURRENCY` | `2` | unit-model page checks running at once; each is a `claude -p` node process inside the daemon unit's `MemoryMax=2G`, so raise it with care |
 | `BONA_LOCK_WAIT_MS` | `900000` | how long a job waits for `$BONA_DATA/intake.lock` |
+| `BONA_EDIT_LIVE_CHECK_MS` | `3600000` | how long `remove`, `hide`/`show`, `sold`/`reserved`/`available` and `price` wait for the live `/social-catalogue.json` to show the change before the group gets `⚠️ The page is still not answering …` (checked once a minute, detached, outside `intake.lock`); `0` turns the check off |
 | `BONA_PY_CMD` | `uv run --with pymupdf --with pillow python` | argv for the extractor; split on spaces, never shelled |
 | `BONA_BROCHURE_PY_CMD` | `uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf python` | argv for the brochure step (WeasyPrint is pinned — the layout checks were tuned on it; it needs the system Pango libraries) |
 | `BONA_BROCHURE_TIMEOUT_MS` | `600000` | how long `brochure_pdf.py` may take |
@@ -631,7 +632,7 @@ which `validate.mjs --head` stat-checks too).
 | `✋ … not enough usable photos — 2 of 4 (even after cutting 3 photo region(s) out of its own pages)` | the pages were composites, the crops were made, and the ranking step still would not publish enough of them | look in the work dir: `regions/regions.json` is where the model said the photographs were, `images/cNNN.jpg` is what came out |
 | `⚠️ … You've hit your session limit` | Claude Code quota | the saved job retries hourly; the PDF stays in `$BONA_DATA`, send `retry` |
 | `⚠️ Something went wrong …` | any failure: git, build, model | the reason is in the journal — the reply deliberately quotes none of it. The repo is rolled back. |
-| `⚠️ The page is still not answering …` | GitHub Pages did not deploy | the listing IS committed; check the Actions run |
+| `⚠️ The page is still not answering …` | GitHub Pages did not deploy: a new brochure's page is not up after `BONA_LIVE_CHECK_MS`, or an edit (`remove`, `hide`/`show`, a status, `price`) is not on the live `/social-catalogue.json` after `BONA_EDIT_LIVE_CHECK_MS` | the listing or the edit IS committed; check the Actions run |
 | `the publishing clone has N uncommitted path(s)` | something other than the intake wrote to `~/bona-bot` | look at `git status` there yourself; the intake refuses to throw away work that is not its own |
 | `another intake job holds intake.lock` | a `run-once.mjs` is still running | wait, or remove the file if its pid is gone |
 | `⚠️ … spawn claude ENOENT` | the unit's PATH is missing `~/.local/bin` | fix `PATH=` in the unit, `daemon-reload`, restart |

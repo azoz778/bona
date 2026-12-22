@@ -38,7 +38,7 @@ import { corsHeaders, isAllowedOrigin } from './lib/cors.mjs';
 import { isLegacyHost, legacyRedirectUrl } from './lib/legacy.mjs';
 import { createLimiter, clientIp, trustedPeer } from './lib/ratelimit.mjs';
 import { openDb, newId } from './lib/db.mjs';
-import { validateEvent, recordEvent, cleanAttrIds, MAX_BODY_BYTES as MAX_EVENT_BYTES } from './lib/events.mjs';
+import { validateEvent, recordEvent, cleanAttrIds, pruneOld, MAX_BODY_BYTES as MAX_EVENT_BYTES } from './lib/events.mjs';
 import { validateEnquiry } from './lib/enquiry.mjs';
 import { createFanout } from './lib/fanout.mjs';
 import { createPoller } from './lib/wa-poller.mjs';
@@ -964,6 +964,14 @@ export function createApp(options = {}) {
           // A read that broke its promise never to throw ends the catch-up, not the run.
           failed('catchup', err);
         }
+      }
+      // Old events, site sessions, done fan-out rows and audit rows (audit bona.u09.ops.1; lib/events.mjs pruneOld): it
+      // deletes only with BONA_EVENTS_PRUNE=1 (the owner's yes); off, the line says how many rows it would delete. Its
+      // own line, counts only, written on every run; batched, with a turn for the API between two batches.
+      try {
+        upkeepLog({ evt: 'events.prune', ...(await pruneOld(db, { now: t, on: cfg.eventsPrune === true })) });
+      } catch (err) {
+        failed('events_prune', err);
       }
       upkeepLog({ evt: 'inbox.maintenance', ...counts });
       return counts;

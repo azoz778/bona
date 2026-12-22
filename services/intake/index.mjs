@@ -26,7 +26,7 @@ import { log } from './lib/log.mjs';
 import * as msg from './lib/messages.mjs';
 import { processPdf, RejectError, sha256File } from './lib/pipeline.mjs';
 import { withdrawnAdvertising, withdrawnNotice } from '../../scripts/curate/rules.mjs';
-import { assertCleanTree, gitCommitPush, gitPull, rebuild, resetTree, waitForLive } from './lib/publish.mjs';
+import { assertCleanTree, catalogueShows, gitCommitPush, gitPull, rebuild, resetTree, waitForCatalogue, waitForLive } from './lib/publish.mjs';
 import { STOP_GRACE_MS, waitForIdle } from './lib/shutdown.mjs';
 import { createState } from './lib/state.mjs';
 import { seedGroups, pollableGroups, scanDue, waitingConfigured, NO_GROUP_RESCAN_MS } from './lib/groups.mjs';
@@ -508,6 +508,49 @@ function watchLive(jid, url) {
     .catch((err) => log.warn('live.check_failed', { url, error: err.message }));
 }
 
+/**
+ * Detached, like watchLive, for an edit the site shows (remove, hide/show, sold/reserved/available, price): its reply
+ * goes out at the push, so this polls the live /social-catalogue.json until it shows what the commit carries
+ * (`expected`, see committedEntry) and sends msg.notLive when it does not within BONA_EDIT_LIVE_CHECK_MS
+ * (bona.u91.flow.2). Started by publishEdit after the intake lock is released: the worker never waits for a deploy.
+ * A newer edit of the same listing takes over: its deploy carries this commit too, and `sold` then `available` inside
+ * one deploy must not warn that "sold" never showed.
+ */
+const editWatches = new Map(); // listing id -> the newest watch's token
+function watchEdit(jid, id, slug, expected, field) {
+  const url = `${cfg.site}/properties/${slug}/`;
+  const token = Symbol(id);
+  editWatches.set(id, token);
+  Promise.resolve()
+    .then(() => waitForCatalogue(`${cfg.site}/social-catalogue.json`, (listings) => catalogueShows(listings, id, expected, field), { timeoutMs: cfg.editLiveCheckMs }))
+    .then((live) => {
+      const newest = editWatches.get(id) === token;
+      if (newest) editWatches.delete(id);
+      log.info('live.edit_check', { id, field, gone: !expected, live, superseded: !newest });
+      if (!live && newest) return reply(jid, msg.notLive(url, Math.round(cfg.editLiveCheckMs / 60000)));
+      return undefined;
+    })
+    .catch((err) => {
+      if (editWatches.get(id) === token) editWatches.delete(id);
+      log.warn('live.edit_check_failed', { id, error: err.message });
+    });
+}
+
+/**
+ * The listing's entry in the src/data/listings.json of the clone (the file the edit's rebuild wrote and the push
+ * carried): null when the build left the listing out, undefined when the file cannot be read (then nothing is watched).
+ */
+function committedEntry(id) {
+  try {
+    const all = JSON.parse(fs.readFileSync(path.join(cfg.repo, 'src', 'data', 'listings.json'), 'utf8'));
+    if (!Array.isArray(all)) throw new Error('listings.json is not a list');
+    return all.find((l) => l?.id === id) ?? null;
+  } catch (err) {
+    log.warn('live.edit_unreadable', { id, error: err.message });
+    return undefined;
+  }
+}
+
 // ---------------------------------------------------------------- video job
 /**
  * A WhatsApp video. It never mints a listing; it attaches to one `handlePdf` (or
@@ -753,8 +796,10 @@ async function handleVideo({ group, record, video, retryPath }) {
  * Every edit follows the same order as a publish: clean tree, pull, edit, rebuild, push —
  * and on any failure the clone is restored, because the next job has to be able to pull.
  */
-async function publishEdit(jid, id, apply, commitMessage, replyText, { onPushed = null } = {}) {
-  return withLock(cfg.lockPath, async () => {
+async function publishEdit(jid, id, apply, commitMessage, replyText, { onPushed = null, watch = undefined } = {}) {
+  // `watch`: what the edit changes on the site ('status', 'price', or null for on/off the site); undefined = no check.
+  let expected;
+  const done = await withLock(cfg.lockPath, async () => {
     await prepareRepo();
     let res;
     try {
@@ -777,9 +822,15 @@ async function publishEdit(jid, id, apply, commitMessage, replyText, { onPushed 
       err.rolledBack = true;
       throw err;
     }
+    // Read under the lock, before the next job can rebuild the clone: what the site must show once this commit is live.
+    if (watch !== undefined) expected = committedEntry(id);
     await reply(jid, replyText(res));
     return res;
   }, { timeoutMs: cfg.lockWaitMs, label: `command ${id}` });
+  // Pushed (an edit that wrote nothing returned above with `expected` still undefined), and the lock is released.
+  // BONA_EDIT_LIVE_CHECK_MS=0 turns the check off.
+  if (expected !== undefined && cfg.editLiveCheckMs > 0) watchEdit(jid, id, done.listing.slug, expected, watch);
+  return done;
 }
 
 /**
@@ -829,6 +880,7 @@ async function handleCommand({ group, command }) {
         () => { const removed = edits.removeListing(cfg.repo, command.id); return removed?.error ? removed : { listing: removed }; },
         (r) => `intake: remove ${r.listing.title.en} (${command.id})`,
         (r) => msg.removed(command.id, r.listing.title.en),
+        { watch: null },
       );
       if (res?.error) return reply(jid, `✋ ${res.error}`);
       if (res) state.forgetPublished((info) => info.id === command.id);
@@ -856,6 +908,7 @@ async function handleCommand({ group, command }) {
         () => edits.setPriceWithBrochure(cfg.repo, command.id, command, { cfg, workDir }),
         () => `intake: price (${command.id})`,
         (r) => msg.updated(command.id, msg.priceChange(r.listing.price, { onRequest: command.onRequest, modelPricesCleared: r.modelPricesCleared, brochure: r.brochure, id: command.id }), r.listing),
+        { watch: 'price' },
       );
       if (res?.error) return reply(jid, `✋ ${res.error}`);
       return undefined;
@@ -899,6 +952,7 @@ async function handleCommand({ group, command }) {
         () => edits.setStatus(cfg.repo, command.id, command.status),
         () => `intake: ${command.status} (${command.id})`,
         (r) => msg.updated(command.id, `Marked ${command.status}`, r.listing),
+        { watch: 'status' },
       );
       if (res?.error) return reply(jid, `✋ ${res.error}`);
       return undefined;
@@ -911,6 +965,7 @@ async function handleCommand({ group, command }) {
         () => edits.setHidden(cfg.repo, command.id, command.hidden),
         () => `intake: ${command.hidden ? 'hide' : 'show'} (${command.id})`,
         (r) => msg.updated(command.id, command.hidden ? 'Hidden from the site' : 'Published to the site', r.listing),
+        { watch: null },
       );
       if (res?.error) return reply(jid, `✋ ${res.error}`);
       return undefined;

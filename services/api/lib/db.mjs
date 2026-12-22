@@ -36,7 +36,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
 
-export const SCHEMA_VERSION = 17;
+export const SCHEMA_VERSION = 18;
 
 export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost'];
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
@@ -859,6 +859,16 @@ const MIGRATIONS = [
     sql: `
       DROP VIEW IF EXISTS ai_leads;
       CREATE VIEW ai_leads AS${aiLeadsView(AI_WAITING_V17)};
+    `,
+  },
+  {
+    version: 18,
+    // The daily prune of done fan-out rows (lib/events.mjs pruneOld, audit bona.u09.ops.1, 22 Dec 2026) finds them by
+    // status and age; `fanout_due` is (status, next_at), so `ts` had no index. events(ts), sessions(last_seen) and
+    // audit_log(ts) have theirs since v1 and v3. One index only: no row is written, and the v17 code opens a v18 file
+    // (migrate() skips every step at or below user_version).
+    sql: `
+      CREATE INDEX IF NOT EXISTS fanout_done ON fanout(status, ts);
     `,
   },
 ];

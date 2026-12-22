@@ -49,8 +49,8 @@ const rowsOf = (s, view, where = '', ...args) => s.db.prepare(`SELECT * FROM ${v
 test('v17: the ai_ views are exactly the agreed set, on a file the migrations built', () => {
   const { s, done } = tempDb();
   try {
-    assert.equal(SCHEMA_VERSION, 17);
-    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 17);
+    assert.equal(SCHEMA_VERSION, 18);
+    assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 18);
     assert.deepEqual(views(s).map((v) => v.name), EXPECTED_VIEWS);
   } finally { done(); }
 });
@@ -356,7 +356,7 @@ test('v15: a v14 file gets the Call button switch (phone_dial) in ai_switches, o
     raw.close();
     const s = openDb(file);
     try {
-      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 17);
+      assert.equal(s.db.prepare('PRAGMA user_version').get().user_version, 18);
       const rows = Object.fromEntries(rowsOf(s, 'ai_switches').map((r) => [r.key, r]));
       assert.deepEqual(Object.keys(rows).sort(), [...SWITCH_KEYS].sort());
       assert.deepEqual([rows.phone_dial.is_on, rows.phone_dial.default_on, rows.phone_dial.changed_by], [0, 0, null]);

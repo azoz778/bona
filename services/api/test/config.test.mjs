@@ -260,6 +260,18 @@ test('BONA_WEB_CHAT_BRAIN (T28): only an exact "1" puts the website chat on the 
   assert.equal(redacted(cfgOf({})).webChatBrain, false);
 });
 
+/* ---------------- The daily prune of old events (audit bona.u09.ops.1): off by default ---------------- */
+
+test('BONA_EVENTS_PRUNE: only an exact "1" lets the upkeep delete old rows; unset or anything else only counts them', () => {
+  assert.equal(cfgOf({}).eventsPrune, false, 'unset: nothing is deleted');
+  assert.equal(cfgOf({ BONA_EVENTS_PRUNE: '1' }).eventsPrune, true);
+  for (const v of ['', '0', 'true', 'TRUE', 'yes', 'on', ' 1', '1 ', '01', '2']) {
+    assert.equal(cfgOf({ BONA_EVENTS_PRUNE: v }).eventsPrune, false, JSON.stringify(v));
+  }
+  assert.equal(redacted(cfgOf({ BONA_EVENTS_PRUNE: '1' })).eventsPrune, true, 'the start-up line says whether it is on');
+  assert.equal(redacted(cfgOf({})).eventsPrune, false);
+});
+
 test('siteNumbers() (T28 r1, r2): Bona\'s own numbers from site.json (phone, WhatsApp, the licensed advertiser\'s phone) as E.164 digits; the literal only when the file says none', () => {
   assert.deepEqual(siteNumbers(), ['966576267694', '966593296933'], 'the repo\'s own site.json: Bona\'s number and the licensed advertiser\'s (T28 r2)');
   const { file, cleanup } = siteFile({ phone: { e164: '+966 12 000 0001' }, whatsapp: { e164: '+966500000002', wa: '966500000002' } });

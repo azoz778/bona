@@ -572,6 +572,7 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_BRAIN_BACKUP_MODE` | `answer` | `answer` or `handover` (the backup is never called); any other value is `handover` |
 | `BONA_BRAIN_MONTH_ALERT_USD` / `_DAY_STOP_USD` / `_MONTH_STOP_USD` | `40` / `20` / `300` | the month check-in alert and the runaway stops, in $; a value that is not a plain positive number is the default |
 | `BONA_WEB_CHAT_BRAIN` | unset | `1` (exactly) puts the website chat on the brain (PLAN T28); unset or anything else keeps the Retell chat path. Written to `bona-vps.env` only with the owner's OK; rollback = remove the line and restart |
+| `BONA_EVENTS_PRUNE` | unset | `1` (exactly) lets the daily upkeep DELETE old rows (step `events.prune`: events and site sessions older than 13 months, fan-out rows done more than 30 days ago, audit rows older than 13 months; see *Polling and upkeep*). Unset or anything else deletes nothing: the line only counts the rows it would delete. It deletes live data, so it is written to `bona-vps.env` only with the owner's yes; off = remove the line and restart |
 
 Inventory resolution order: `BONA_INVENTORY_FILE` → `$BONA_REPO/src/data/listings.json`
 → the checkout the service is running from. The file's mtime is checked with one cheap
@@ -1542,7 +1543,14 @@ gap). That is how the chats schema v4 put `in` get a thread on day one; one whos
 history comes back empty stays empty and is asked again on the next run. The upkeep also
 prunes the real-estate chats to check: an open one 30 days after its last property message, a
 dismissed one a year after it was dismissed (`candidatesExpired`, `dismissalsExpired` in the
-`inbox.maintenance` line).
+`inbox.maintenance` line). Last, the prune of old first-party records (`lib/events.mjs` `pruneOld`, its own
+`events.prune` line with `on`, `fanout`, `events`, `sessions`, `audit`, `capped`): events and site sessions older than 13
+months, fan-out rows `sent`/`skipped`/`failed` more than 30 days ago, audit rows older than 13 months. It keeps a session a
+lead names and every event of it, every event linked to a lead, a `pending` fan-out row and its event, the newest `sent`
+row of each destination, and every `inbox_out` audit row. It deletes only with `BONA_EVENTS_PRUNE=1` (off by default):
+500 rows a statement, the API served between two, at most 2,000 batches a table a run (`capped`: rows are left for the
+next run; a session goes only once no event names it). Off, the counts are the rows a run that is on would delete,
+the cap included.
 
 #### Phone alerts (Phase 3)
 
