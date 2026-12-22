@@ -36,7 +36,7 @@ Type=oneshot
 WorkingDirectory=%h/bona-publish
 Environment=TZ=Asia/Riyadh
 Environment=NODE_ENV=production
-Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.19.0/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.23.0/bin:/usr/local/bin:/usr/bin:/bin
 ; META_ACCESS_TOKEN, IG_BUSINESS_ID (and optionally GRAPH_VERSION). No "-" prefix on purpose:
 ; a missing token file must FAIL the unit loudly, not silently run in dry-run mode every 15 min.
 ; --live below does the same for a file that exists but has an EMPTY token: exit 1, not dry-run.

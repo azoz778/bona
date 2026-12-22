@@ -12,7 +12,7 @@ Wants=network-online.target
 Type=oneshot
 WorkingDirectory=%h/bona-publish
 Environment=NODE_ENV=production
-Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.19.0/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.23.0/bin:/usr/local/bin:/usr/bin:/bin
 ; BONA_API_BASE, BONA_SWITCHES_TOKEN, optional BONA_SWITCHES_KUMA_PUSH_URL. No "-" prefix: a missing
 ; file must fail the unit loudly (the Kuma monitor then goes down after 3 minutes).
 EnvironmentFile=%h/.secrets/bona-switches.env

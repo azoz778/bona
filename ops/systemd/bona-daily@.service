@@ -7,7 +7,7 @@ Type=oneshot
 WorkingDirectory=%h/bona-publish
 Environment=TZ=Asia/Riyadh
 Environment=NODE_ENV=production
-Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.19.0/bin:/usr/local/bin:/usr/bin:/bin
+Environment=PATH=%h/.local/bin:%h/.nvm/versions/node/v24.23.0/bin:/usr/local/bin:/usr/bin:/bin
 EnvironmentFile=%h/.secrets/bona-meta-graph.env
 ExecStartPre=-/usr/bin/timeout 60 /usr/bin/env bash %h/bona-publish/ops/systemd/sync-publish-tree.sh %h/bona-publish
 ExecStartPre=/usr/bin/env bash %h/bona-publish/ops/systemd/guard-main.sh %h/bona-publish
