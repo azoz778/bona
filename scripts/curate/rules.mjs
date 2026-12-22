@@ -479,6 +479,19 @@ export const WITHDRAWN_ADVERTISING = Object.freeze([
     withdrawnAt: '2026-10-20T18:00:00.000Z',
     reason: 'the developer does not permit advertising Elvira Murjan',
   }),
+  // A duplicate, not a developer's withdrawal: W028 is the same project as W021 (same developer,
+  // same from-price). The owner kept W021 (22 Dec 2026). So this record has NO `names`: W021 is also
+  // "The River", and a name match would take W021 down with W028. id, slug and the brochure's
+  // SHA-256 catch W028 and a re-send of its file, and nothing else.
+  Object.freeze({
+    id: 'BONA-W028',
+    slug: 'the-river-al-salamah',
+    pdfSha256: '3473fbe297e813d6324dd916770ed282cf5f4a483fc59a7b852d7d892280bf0f',
+    names: Object.freeze([]),
+    requestedBy: 'owner',
+    withdrawnAt: '2026-12-21T22:13:00.000Z',
+    reason: 'duplicate of BONA-W021, the owner kept W021',
+  }),
 ]);
 
 /** Where the review register lives, relative to the repository root. */

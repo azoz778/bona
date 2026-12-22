@@ -60,8 +60,9 @@ test('withdrawnAdvertising() catches the project however it comes back, and noth
   assert.equal(hit({ id: 'BONA-W036', slug: 'elviraton-tower', title: { en: 'Elviraton Tower', ar: 'برج' } }), null);
   assert.equal(hit(null), null);
   assert.equal(hit({}), null);
-  // Every other listing the intake holds today stays publishable.
-  for (const name of fs.readdirSync(path.join(ROOT, 'scripts/curate/inbox')).filter((n) => n.endsWith('.json') && n !== '_index.json' && n !== `${W009.slug}.json`)) {
+  // Every other listing the intake holds today stays publishable. (W028's tombstone is withdrawn too,
+  // as a duplicate of W021: scripts/test/withdrawn-duplicate-w028.test.mjs.)
+  for (const name of fs.readdirSync(path.join(ROOT, 'scripts/curate/inbox')).filter((n) => n.endsWith('.json') && n !== '_index.json' && n !== `${W009.slug}.json` && n !== 'the-river-al-salamah.json')) {
     assert.equal(hit(json(`scripts/curate/inbox/${name}`)), null, name);
   }
 });

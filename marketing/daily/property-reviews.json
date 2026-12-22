@@ -2230,5 +2230,26 @@
         }
       }
     ]
+  },
+  "BONA-W028": {
+    "status": "withdrawn",
+    "reviewedAt": "2026-12-21T22:13:00.000Z",
+    "reviewer": "Withdrawn as a duplicate of BONA-W021 (same project The River, same developer, same from-price). The owner answered \"Keep W021\" on 22 Dec 2026. W028 was never reviewed or approved for any social channel and has no post in any ledger. Do not approve it. W021 is not affected.",
+    "withdrawnAdvertising": {
+      "at": "2026-12-21T22:13:00.000Z",
+      "requestedBy": "owner",
+      "reason": "duplicate of BONA-W021, the owner kept W021",
+      "scope": "full takedown",
+      "slug": "the-river-al-salamah",
+      "pdfSha256": "3473fbe297e813d6324dd916770ed282cf5f4a483fc59a7b852d7d892280bf0f",
+      "channels": [
+        "website",
+        "instagram",
+        "facebook",
+        "tiktok",
+        "linkedin"
+      ],
+      "removed": []
+    }
   }
 }
