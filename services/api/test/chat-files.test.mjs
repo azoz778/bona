@@ -225,3 +225,48 @@ test('open refuses a stored path that is a link', () => {
     assert.equal(cf.open(r.file_id), null);
   });
 });
+
+/* ---------------- follow-up: one rule for a linked chat-files folder ---------------- */
+
+test('a chat-files folder that is a link is refused by store, open and the sweep, each logged with a code', () => {
+  withStore(({ cf, dir, tick, logs, s }) => {
+    const good = cf.store({ leadId: 'L', buf: Buffer.from('%PDF-1.4 x') });
+    const root = path.join(dir, 'chat-files');
+    const real = path.join(dir, 'real-files');
+    fs.renameSync(root, real);
+    fs.symlinkSync(real, root);
+    const logged = [];
+    const cf2 = createChatFiles({ db: s, dataDir: dir, now: () => NOW + SWEEP_MIN_AGE_MS * 10, log: (e) => logged.push(e) });
+    assert.equal(cf2.open(good.file_id), null, 'open: not served through a link');
+    assert.throws(() => cf2.store({ leadId: 'L', buf: Buffer.from('%PDF-1.4 y') }), (e) => e.code === 'root_link');
+    assert.deepEqual(fs.readdirSync(real).length, 1, 'nothing written through the link');
+    const sw = cf2.sweepOrphans();
+    assert.equal(sw.removed, 0);
+    assert.deepEqual(logged.map((e) => `${e.evt}:${e.where}`).sort(), ['chat_files.root_link:open', 'chat_files.root_link:store', 'chat_files.root_link:sweep']);
+    for (const e of logged) assert.equal(e.code, 'root_link');
+  });
+});
+
+test('a missing chat-files folder is fine: store creates it, open and the sweep find nothing', () => {
+  withStore(({ cf, dir }) => {
+    assert.equal(cf.sweepOrphans().removed, 0);
+    assert.equal(cf.open('cf-000000000000000000000000'), null);
+    assert.ok(cf.store({ leadId: 'L', buf: Buffer.from('%PDF-1.4 y') }).file_id);
+  });
+});
+
+test('text check is linear: crafted "<a<a<a" input of 5 MB is judged fast, and every round-1 refusal still holds', () => {
+  const t0 = Date.now();
+  for (const unit of ['<a', '<a b', '<a on', '<<<<', '<a\ton']) {
+    const big = Buffer.from(unit.repeat(Math.ceil(5_000_000 / unit.length)).slice(0, 5_000_000));
+    try { sniffFile(big, 'x.txt'); } catch (e) { assert.equal(e.code, 'UNSUPPORTED'); }
+  }
+  assert.ok(Date.now() - t0 < 3000, `took ${Date.now() - t0} ms`);
+  const pad = 'x'.repeat(10_000);
+  for (const bad of ['#!/bin/sh\necho hi', `${pad}<img src=x onerror=alert(1)>`, `${pad}<SVG onload=1>`, `${pad}<script>1</script>`, `${pad}<!DOCTYPE html>`,
+    `${pad} javascript:alert(1)`, `${pad}<body onload=x()>`, '<a <b <c onclick = 1>']) {
+    assert.throws(() => sniffFile(Buffer.from(bad), 'a.txt'), (e) => e.code === 'UNSUPPORTED', bad.slice(-24));
+  }
+  assert.throws(() => sniffFile(Buffer.from('<html>hi</html>', 'utf16le'), 'a.txt'), (e) => e.code === 'UNSUPPORTED');
+  assert.equal(sniffFile(Buffer.from('1 < 2 and a <b and on = 3'), 'ok.txt').mime, 'text/plain');
+});

@@ -95,7 +95,25 @@ function mp4Handlers(b) {
   return sawMoov ? out : null;
 }
 /** Markup and script signatures a plain-text file must not carry anywhere (a renamed page, svg or script). */
-const SCRIPTY = /^#!|<\s*(?:!doctype|html|svg|script|\?xml|iframe|object|embed|body|meta|link\b)|<[a-z][^>]{0,300}\son[a-z]+\s*=|javascript\s*:/i;
+const SCRIPT_TAG = /^\s*(?:!doctype|html|svg|script|\?xml|iframe|object|embed|body|meta|link\b)/i;
+const TAG_HANDLER = /^[a-z][^>]*\son[a-z]+\s*=/i;
+/**
+ * True when the text carries a script or markup signature. Linear in the file: the whole text is tested only for a shebang and
+ * `javascript:`, and each "<" is looked at once, over a bounded stretch (at most 300 characters, never past the next "<"), so
+ * crafted input like "<a<a<a..." cannot make it backtrack.
+ */
+function scriptySignature(text) {
+  if (text.startsWith('#!') || /javascript\s*:/i.test(text)) return true;
+  let i = text.indexOf('<');
+  while (i !== -1) {
+    const next = text.indexOf('<', i + 1);
+    const end = Math.min(next === -1 ? text.length : next, i + 1 + 305);
+    const seg = text.slice(i + 1, end);
+    if (SCRIPT_TAG.test(seg) || TAG_HANDLER.test(seg)) return true;
+    i = next;
+  }
+  return false;
+}
 
 /**
  * @param {Buffer} buf
@@ -147,7 +165,7 @@ export function sniffFile(buf, fileName = '', declaredMime = '') { // eslint-dis
   }
   if (['txt', 'csv'].includes(ext)) {
     // Plain text: no NUL byte and no script or markup signature anywhere in the file (a renamed page, svg or script is not text).
-    if (!b.includes(0) && !SCRIPTY.test(b.toString('utf8'))) {
+    if (!b.includes(0) && !scriptySignature(b.toString('utf8'))) {
       return { mime: ext === 'csv' ? 'text/csv' : 'text/plain', ext, kind: 'document' };
     }
   }
@@ -168,6 +186,20 @@ export function createChatFiles({ db, dataDir, now = () => Date.now(), log = () 
   const plain = (r) => (r ? { ...r, meta: r.meta ? safeJson(r.meta) : null } : null);
   const safeJson = (t) => { try { return JSON.parse(t); } catch { return null; } };
 
+  /**
+   * ONE rule for the storage folder: `true` when it is absent (nothing there yet) or a real directory; `false`, logged with the code
+   * `root_link`, when it is a link or not a directory. Used by store, open and the sweep, so files are never written or served
+   * where the sweep will not delete them.
+   */
+  function rootOk(where) {
+    try {
+      if (fs.lstatSync(root).isDirectory()) return true;
+    } catch (err) {
+      if (err?.code === 'ENOENT') return true;
+    }
+    log({ evt: 'chat_files.root_link', code: 'root_link', where });
+    return false;
+  }
   function ensureDir(dir) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
     fs.chmodSync(dir, 0o700);
@@ -183,6 +215,7 @@ export function createChatFiles({ db, dataDir, now = () => Date.now(), log = () 
     if (!root) throw Object.assign(new Error('no data dir'), { code: 'no_data_dir' });
     if (typeof leadId !== 'string' || !leadId) throw new RangeError('leadId is required');
     if (!Buffer.isBuffer(buf) || buf.length > MAX_FILE_BYTES) throw Object.assign(new Error('file too big'), { code: 'too_big' });
+    if (!rootOk('store')) throw Object.assign(new Error('chat-files folder is a link'), { code: 'root_link' });
     const s = sniffFile(buf, name);
     if (kind === 'voice' && s.kind !== 'voice') throw refuse('not audio');
     const t = now();
@@ -213,6 +246,7 @@ export function createChatFiles({ db, dataDir, now = () => Date.now(), log = () 
     const row = get(fileId);
     const file = row ? absOf(row.rel_path) : null;
     if (!row || !file) return null;
+    if (!rootOk('open')) return null;
     try {
       if (!fs.lstatSync(path.dirname(file)).isDirectory()) return null;
       const st = fs.lstatSync(file);
@@ -254,7 +288,8 @@ export function createChatFiles({ db, dataDir, now = () => Date.now(), log = () 
   function sweepOrphans() {
     const out = { removed: 0, kept: 0, errors: 0 };
     if (!root) return out;
-    try { if (!fs.lstatSync(root).isDirectory()) { log({ evt: 'chat_files.sweep_link', what: 'root' }); return out; } } catch { return out; }
+    if (!rootOk('sweep')) return out;
+    if (!fs.existsSync(root)) return out;
     let known;
     try { known = new Set(prep('SELECT rel_path FROM chat_files').all().map((r) => r.rel_path)); } catch { out.errors += 1; return out; }
     const t = now();

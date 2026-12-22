@@ -286,3 +286,29 @@ test('sendTo with media and no gate is refused, even for a staff row that exists
   assert.equal(h.calls.length, 0);
   h.s.close();
 });
+
+/* ---------------- follow-up: a known send id is answered before the queue is asked ---------------- */
+
+test('a retry of a send id that runs, waits or is finished gets its own answer, never busy and never a second send', async () => {
+  const h = slowHarness();
+  const first = h.sender.replyMedia(h.args({ sendId: SIDS[0] }));
+  await wait();
+  const w1 = h.sender.replyMedia(h.args({ sendId: SIDS[1], leadId: 'L-2', seenRev: 1 }));
+  const w2 = h.sender.replyMedia(h.args({ sendId: SIDS[2], leadId: 'L-3', seenRev: 1 }));
+  await wait();
+  // queue full (one runs, two wait): a different id is busy, the same ids are not
+  assert.equal((await h.sender.replyMedia(h.args({ sendId: SIDS[3], leadId: 'L-4', seenRev: 1 }))).error, 'busy');
+  const rRun = await h.sender.replyMedia(h.args({ sendId: SIDS[0] }));
+  assert.deepEqual([rRun.ok, rRun.duplicate, rRun.uncertain], [false, true, true], 'the running send: its row says pending');
+  const rWait = await h.sender.replyMedia(h.args({ sendId: SIDS[2], leadId: 'L-3', seenRev: 1 }));
+  assert.deepEqual([rWait.ok, rWait.error], [false, 'in_progress'], 'a waiting send has no row yet: in progress');
+  h.release();
+  assert.equal((await first).ok, true);
+  assert.equal((await w1).ok, true);
+  assert.equal((await w2).ok, true);
+  assert.equal(h.calls.length, 3, 'three sends in all, no retry went out');
+  assert.equal(h.s.db.prepare('SELECT COUNT(*) n FROM wa_outbox').get().n, 3, 'no second row');
+  const done = await h.sender.replyMedia(h.args({ sendId: SIDS[0] }));
+  assert.deepEqual([done.ok, done.duplicate, done.status], [true, true, 'accepted']);
+  h.s.close();
+});

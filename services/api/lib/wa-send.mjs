@@ -607,6 +607,7 @@ export function createSender({
   // The slot is taken BEFORE any check, row or file read, so a send that waited decides on the state of the moment it runs.
   // At most MEDIA_MAX_WAITING wait; one more is told "busy" before it reads anything; nobody waits past INTERRUPTED_MS.
   let mediaRunning = false;
+  const mediaQueued = new Set(); // send ids that hold or wait for the slot
   const mediaWaiting = [];
   function takeMediaSlot() {
     if (!mediaRunning) { mediaRunning = true; return Promise.resolve(); }
@@ -644,7 +645,13 @@ export function createSender({
     const early = mediaProblem(shape(media), siteUrl);
     if (early) return { ok: false, error: early };
 
-    try { await takeMediaSlot(); } catch { return { ok: false, error: 'busy' }; }
+    // A send id we already know is answered first, before the queue is asked: its row (running or finished), or "in progress" for a
+    // send still waiting for the slot (no row yet). Never `busy`, never a second send, never a second row. Checked again inside the slot.
+    const known = inbox.getOutbox(sendId);
+    if (known) return answerFor(known, { leadId, userId });
+    if (mediaQueued.has(sendId)) return { ok: false, error: 'in_progress', sendId };
+    mediaQueued.add(sendId);
+    try { await takeMediaSlot(); } catch { mediaQueued.delete(sendId); return { ok: false, error: 'busy' }; }
     try {
       const existing = inbox.getOutbox(sendId);
       if (existing) return answerFor(existing, { leadId, userId });
@@ -683,6 +690,7 @@ export function createSender({
       }
       return finishMedia({ out, ins, lead, jid, userId, text, sendId, media: file });
     } finally {
+      mediaQueued.delete(sendId);
       freeMediaSlot();
     }
   }

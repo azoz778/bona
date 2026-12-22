@@ -2009,3 +2009,17 @@ test('retention removes the file and property rows of a chat with no message, wi
   assert.deepEqual(left('chat_property_files'), ['L-2']);
   s.close();
 });
+
+test('retention: a message-less chat keeps the file and ledger rows newer than the cutoff, even when an older send of it expires', () => {
+  const { s, inbox } = harness();
+  chat(s, 'L-1');
+  inbox.insertOutbox(out({ send_id: 'SND-old', status: 'failed' })); // created NOW
+  const file = (id, created) => s.db.prepare("INSERT INTO chat_files (file_id, lead_id, kind, mime, name, size, rel_path, sha256, created) VALUES (?,'L-1','document','application/pdf','a.pdf',1,?,'x',?)").run(id, `2026-12/${id}`, created);
+  const ledger = (created) => s.db.prepare("INSERT INTO chat_property_files (lead_id, listing_id, mode, origin, status, created) VALUES ('L-1','BONA-W001','link','human','accepted',?)").run(created);
+  file('cf-old000000000000000000000', NOW); ledger(NOW);
+  file('cf-new000000000000000000000', NOW + 3 * DAY); ledger(NOW + 3 * DAY);
+  inbox.retentionPurge(NOW + DAY);
+  assert.deepEqual(s.db.prepare('SELECT file_id FROM chat_files').all().map((r) => r.file_id), ['cf-new000000000000000000000']);
+  assert.deepEqual(s.db.prepare('SELECT created FROM chat_property_files').all().map((r) => r.created), [NOW + 3 * DAY]);
+  s.close();
+});

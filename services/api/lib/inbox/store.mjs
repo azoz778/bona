@@ -863,9 +863,7 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
                    AND NOT EXISTS (SELECT 1 FROM wa_messages m WHERE m.lead_id = wa_outbox.lead_id)`;
       prep(`UPDATE leads SET chat_rev = chat_rev + 1
             WHERE lead_id IN (SELECT lead_id FROM wa_outbox WHERE lead_id IS NOT NULL AND ${due})`).run(cutoff);
-      // The files and property rows of a chat live no longer than its outbox rows: rows here, the bytes in the upkeep sweep.
-      prep(`DELETE FROM chat_files WHERE lead_id IN (SELECT lead_id FROM wa_outbox WHERE lead_id IS NOT NULL AND ${due})`).run(cutoff);
-      prep(`DELETE FROM chat_property_files WHERE lead_id IN (SELECT lead_id FROM wa_outbox WHERE lead_id IS NOT NULL AND ${due})`).run(cutoff);
+      // File and property rows of a chat with no stored message go once they are past the cutoff (never newer ones): rows here, the bytes in the upkeep sweep.
       const noChat = 'created < ? AND NOT EXISTS (SELECT 1 FROM wa_messages m WHERE m.lead_id = {T}.lead_id)';
       prep(`DELETE FROM chat_files WHERE ${noChat.replace('{T}', 'chat_files')}`).run(cutoff);
       prep(`DELETE FROM chat_property_files WHERE ${noChat.replace('{T}', 'chat_property_files')}`).run(cutoff);
