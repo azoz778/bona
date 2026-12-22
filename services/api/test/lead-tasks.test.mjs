@@ -18,6 +18,28 @@ test('serious no-match buyers receive one durable handoff; missing needs stay un
   assert.equal('financing' in b.details,false);assert.equal(db.getLead(id).stage,'new','not silently marked qualified');
  }finally{db.close();}
 });
+test('the public form (phone not verified) fills only empty needs on a lead another channel made; its words stay on the hand-over task; Dana and the concierge still overwrite',()=>{
+ const {db,id}=fixture();try{
+  db.updateLead(id,{channel:'whatsapp'});
+  ensureHandoff(db,{leadId:id,source:'dana',details:{budget:'5m',area:'Al Shati'}});
+  const f=ensureHandoff(db,{leadId:id,source:'form',reason:'Enquiry received',details:{budget:'1',area:'x',property_type:'Villa',timeframe:'Now'}});
+  const lead=db.getLead(id);
+  assert.equal(lead.budget,'5m','the form keeps the stored budget');assert.equal(lead.district,'Al Shati','the form keeps the stored district');
+  assert.equal(lead.interest,'Villa','an empty field is still filled by the form');assert.equal(lead.timeline,'Now');
+  assert.deepEqual([f.details.budget,f.details.area,f.details.property_type],['1','x','Villa'],'staff still see what the form said');
+  assert.deepEqual([tasksForLead(db,id)[0].details.budget,tasksForLead(db,id)[0].details.area],['1','x']);
+  ensureHandoff(db,{leadId:id,source:'dana',details:{budget:'7m'}});assert.equal(db.getLead(id).budget,'7m','Dana still overwrites');
+  ensureHandoff(db,{leadId:id,source:'concierge_chat',details:{area:'Al Rawdah'}});assert.equal(db.getLead(id).district,'Al Rawdah','the concierge still overwrites');
+ }finally{db.close();}
+});
+test('a lead the form made is still corrected by a later form enquiry (PR #101)',()=>{
+ const db=openDb(':memory:');const id='LEAD-20261010-5678abcd';try{
+  db.insertLead({lead_id:id,created:1,updated:1,stage:'new',phone_e164:'966500000001',channel:'form'});
+  ensureHandoff(db,{leadId:id,source:'form',reason:'Enquiry received',details:{budget:'4 million',area:'Al Shati'}});
+  ensureHandoff(db,{leadId:id,source:'form',reason:'Enquiry received',details:{budget:'6 million',area:'Al Rawdah'}});
+  assert.equal(db.getLead(id).budget,'6 million');assert.equal(db.getLead(id).district,'Al Rawdah');
+ }finally{db.close();}
+});
 test('a viewing is only requested by the bot; only an owner action with a time confirms it',()=>{
  const {db,id}=fixture();try{
   ensureHandoff(db,{leadId:id,details:{viewing_requested:true}});ensureHandoff(db,{leadId:id,details:{viewing_requested:true}});

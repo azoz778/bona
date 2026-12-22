@@ -45,7 +45,11 @@ export function ensureHandoff(db, { leadId, source='dana', reason='buyer', detai
    db.db.prepare('UPDATE lead_tasks SET details=?,updated=? WHERE task_id=?').run(JSON.stringify(merged),now,old.task_id);
    task={...old,details:merged,updated:now};
   }else task=addTask(db,{leadId,kind:'handoff',source,reason,details:needs,now});
-  const patch={};for(const [field,key] of [['budget','budget'],['district','area'],['interest','property_type'],['timeline','timeframe']])if(needs[key]&&lead[field]!==needs[key])patch[field]=needs[key];
+  // The public form's phone is not verified (bona.u10.sec.1): on a lead made by another channel (WhatsApp, Dana,
+  // concierge, phone, manual) it only fills an empty need, and its words stay on the task above. A lead the form made
+  // is still corrected by a later form enquiry (PR #101).
+  const fillOnly=source==='form'&&lead.channel!=='form';
+  const patch={};for(const [field,key] of [['budget','budget'],['district','area'],['interest','property_type'],['timeline','timeframe']])if(needs[key]&&lead[field]!==needs[key]&&!(fillOnly&&lead[field]))patch[field]=needs[key];
   if(Object.keys(patch).length)db.updateLead(leadId,patch);
   if(needs.viewing_requested&&!db.db.prepare("SELECT task_id FROM lead_tasks WHERE lead_id=? AND kind='viewing' AND status IN ('requested','confirmed')").get(leadId))addTask(db,{leadId,kind:'viewing',source,reason:'Viewing requested; time not confirmed',details:needs,now});
   return task;
