@@ -14,6 +14,7 @@ import { parse as parseYaml } from 'yaml';
 import { ROOT } from '../ci/validate-baseline.mjs';
 import { PUBLISH_RUNS } from '../ci/publish-guard.mjs';
 import { APEX_MAX_MS, SHADOW_MAX_MS } from '../ci/verify-live.mjs';
+import { STEP_MAX_MS as FACTSHEETS_MAX_MS } from '../factsheets/build.mjs';
 
 const FILE = '.forgejo/workflows/site.yml';
 const TEXT = fs.readFileSync(path.join(ROOT, FILE), 'utf8');
@@ -101,12 +102,15 @@ test(`${FILE}: every push to main (no paths filter), daily at 03:00 UTC (06:00 R
   assert.doesNotMatch(CODE, /pull_request_target|paths-ignore|\bpaths:/);
 });
 
-test(`${FILE}: lane ci, 60 minutes, the checkout and Node of ci.yml unchanged (full history, no stored credentials)`, () => {
+test(`${FILE}: lane ci, 75 minutes, the checkout and Node of ci.yml unchanged (full history, no stored credentials)`, () => {
   assert.equal(DOC.jobs.site['runs-on'], 'ci');
-  // The build (16 to 20 minutes) + the longest verify (apex: 20 minutes, verify-live.mjs APEX_MAX_MS) + 20 to spare: the
-  // verify's own timeout (red, Kuma down) comes before the job limit (cancelled, no Kuma step).
-  assert.equal(DOC.jobs.site['timeout-minutes'], 60);
-  assert.ok(DOC.jobs.site['timeout-minutes'] >= 20 + Math.max(APEX_MAX_MS, SHADOW_MAX_MS) / 60_000 + 15, 'room for the build and the longest verify');
+  // The build (16 to 20 minutes) + the fact sheets (scripts/factsheets/build.mjs STEP_MAX_MS, 11 minutes at most: the
+  // step's hard stop) + the longest verify (apex: 20 minutes, verify-live.mjs APEX_MAX_MS) + 20 to spare: the verify's own
+  // timeout (red, Kuma down) comes before the job limit (cancelled, no Kuma step).
+  assert.equal(DOC.jobs.site['timeout-minutes'], 75);
+  assert.equal(FACTSHEETS_MAX_MS, 11 * 60_000);
+  assert.ok(DOC.jobs.site['timeout-minutes'] >= 20 + FACTSHEETS_MAX_MS / 60_000 + Math.max(APEX_MAX_MS, SHADOW_MAX_MS) / 60_000 + 20,
+    'room for the build, the fact sheets and the longest verify, with 20 minutes to spare');
   const ciUses = CI.jobs.ci.steps.filter((s) => s.uses);
   const uses = STEPS.filter((s) => s.uses);
   assert.deepEqual(uses.map((s) => s.uses), ciUses.map((s) => s.uses), 'the same two actions, pinned to the same commits');
@@ -118,8 +122,10 @@ test(`${FILE}: lane ci, 60 minutes, the checkout and Node of ci.yml unchanged (f
 
 test(`${FILE}: the build is the build job of deploy.yml, the same commands in the same order, the sync fatal`, () => {
   const want = DEPLOY.jobs.build.steps.filter((s) => s.run).map((s) => s.run);
+  // 22 Dec 2026 (PR-5): the fact sheets after the build, non-fatal by `|| true` (the script exits 0 by itself as well).
   assert.deepEqual(want, ['npm ci', 'npm test', 'node --test services/intake/test/*.test.mjs', 'node scripts/sync-listings.mjs',
-    'node scripts/curate/validate.mjs', 'node scripts/og/gen-llms.mjs', 'npm run build', 'npm run test:dist'], 'deploy.yml as read on 16 Dec 2026');
+    'node scripts/curate/validate.mjs', 'node scripts/og/gen-llms.mjs', 'npm run build', 'node scripts/factsheets/build.mjs || true',
+    'npm run test:dist'], 'deploy.yml as read on 22 Dec 2026');
   const runs = STEPS.filter((s) => s.run).map((s) => s.run);
   assert.deepEqual(runs.slice(0, want.length), want);
   const sync = at(runIs('node scripts/sync-listings.mjs'));

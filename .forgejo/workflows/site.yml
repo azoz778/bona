@@ -26,9 +26,10 @@ permissions:
 jobs:
   site:
     runs-on: ci
-    # The build (16 to 20 minutes measured) + the longest verify (20 minutes in apex mode) + 20 minutes to spare, so
-    # verify-live's own timeout ends a slow run (red, Kuma down) before the job limit cancels it (no Kuma step then).
-    timeout-minutes: 60
+    # The build (16 to 20 minutes measured) + the fact sheets (at most 11 minutes: scripts/factsheets/build.mjs
+    # STEP_MAX_MS) + the longest verify (20 minutes in apex mode) + 20 minutes to spare = 71, so 75: verify-live's own
+    # timeout ends a slow run (red, Kuma down) before the job limit cancels it (no Kuma step then).
+    timeout-minutes: 75
     steps:
       - uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -51,6 +52,10 @@ jobs:
       - run: node scripts/curate/validate.mjs
       - run: node scripts/og/gen-llms.mjs
       - run: npm run build
+      # Fact sheets (PR-5), as in deploy.yml: never fatal (the script exits 0 and logs each problem; `|| true` covers a
+      # crash). Without a Chrome on this runner it makes none and says so; the publish goes on.
+      - name: Fact sheets (non-fatal)
+        run: node scripts/factsheets/build.mjs || true
       - run: npm run test:dist
       # {"sha":"<commit>","build":"<run id>-<8 random hex>"}: what verify-live compares and publish-pages-branch reads.
       - name: build.json of this run

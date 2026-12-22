@@ -52,6 +52,7 @@ export const STEPS = [
   { id: 'review-gate', scope: 'repo', title: 'Two-model review gate tests (scripts/ci)', cmd: () => ['python3', '-m', 'unittest', 'discover', '-s', 'scripts/ci', '-p', 'test_*.py', '-v'], needs: 'python3', ci: "python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v" },
   { id: 'listings', scope: 'website', title: 'listings.json against LISTING-SCHEMA.md (scripts/curate/validate.mjs)', cmd: () => ['node', 'scripts/curate/validate.mjs'], ci: 'node scripts/curate/validate.mjs' },
   { id: 'llms', scope: 'website', title: 'llms.txt generation (scripts/og/gen-llms.mjs)', cmd: () => ['node', 'scripts/og/gen-llms.mjs'], ci: 'node scripts/og/gen-llms.mjs' },
+  { id: 'factsheets', scope: 'website', title: 'Fact sheets, dry run: the HTML of every sheet, no Chrome (scripts/factsheets/build.mjs --dry-run)', cmd: () => ['node', 'scripts/factsheets/build.mjs', '--dry-run'], ci: 'node scripts/factsheets/build.mjs --dry-run' },
   { id: 'smoke', scope: 'concierge+intake', title: 'Offline smoke: concierge HTTP routes and intake parsers (scripts/ci/smoke-paths.mjs)', cmd: () => ['node', 'scripts/ci/smoke-paths.mjs'], ci: null },
   { id: 'build', scope: 'website', title: 'Astro build (npm run build)', cmd: () => [NPM, 'run', 'build'], build: true, ci: 'npm run build' },
   { id: 'dist-tests', scope: 'website', title: 'Built-site tests (test/*.test.mjs on dist/)', cmd: () => ['node', '--test', ...testFiles('test')], build: true, ci: 'npm run test:dist' },

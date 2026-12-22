@@ -53,6 +53,12 @@ jobs:
       - run: node scripts/curate/validate.mjs
       - run: node scripts/og/gen-llms.mjs
       - run: npm run build
+      # Fact sheets (PR-5): a PDF in English and in Arabic for each listing without a brochure, printed by the runner's
+      # Chrome into dist/listings/<slug>/factsheet-<lang>.pdf (scripts/factsheets/build.mjs). Never fatal: the script exits 0
+      # whatever happens (each problem is a warning with the listing id) and `|| true` covers a crash, so a PDF problem never
+      # blocks the deploy. Not continue-on-error: no step of this job may carry on past a failure (sync-listings.test.mjs).
+      - name: Fact sheets (non-fatal)
+        run: node scripts/factsheets/build.mjs || true
       # Checks over the built dist/ (structured data, snippets, llms.txt parity, /ig redirect).
       # A failure here stops the artifact upload, so nothing that fails them reaches Pages.
       - run: npm run test:dist

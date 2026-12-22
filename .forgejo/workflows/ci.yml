@@ -38,6 +38,8 @@ jobs:
         run: python3 -m unittest discover -s scripts/ci -p 'test_*.py' -v
       - run: node scripts/curate/validate.mjs
       - run: node scripts/og/gen-llms.mjs
+      # Fact sheets (PR-5): the HTML of every sheet, no Chrome, no network; red when one cannot be rendered.
+      - run: node scripts/factsheets/build.mjs --dry-run
       - run: npm run build
       - run: npm run test:dist
       # The check site.yml runs before it publishes (W009 files, file sizes), so a pull request fails before the merge.

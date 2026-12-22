@@ -27,16 +27,117 @@ export function factsheetUrl(listing, lang, siteUrl) {
 
 /**
  * The PDF a client would get for a listing: `{ source: 'brochure'|'factsheet', url, fileName }`, or `{ source: null }`.
- * A brochure must be an https URL on Bona's site and not held back. A fact sheet is offered only when the caller says the file exists
- * (`factsheetExists(url) === true`; the default says no), because the file is made at build time and may not be there yet.
+ * A brochure must be an https URL on Bona's site and not held back; it wins over a fact sheet. A fact sheet (made at site-build time
+ * for a listing without a brochure, scripts/factsheets/build.mjs) must be on Bona's site too (`brochureUrlOn`), and is offered only
+ * when the caller says the file exists (`factsheetExists(url) === true`; the default says no; createFactsheetCheck().exists asks the
+ * site with a HEAD), because the file may not be there.
  */
 export function pdfFor(listing, lang, { siteUrl = null, factsheetExists = () => false, blocked = BLOCKED_BROCHURES } = {}) {
   if (!listing || (Array.isArray(blocked) ? blocked : [...blocked]).includes(listing.id)) return { source: null };
   const brochure = brochureUrlOn(listing.brochureUrl, siteUrl);
   if (brochure) return { source: 'brochure', url: brochure, fileName: `${listing.id}-brochure.pdf` };
   const fs = factsheetUrl(listing, lang, siteUrl);
-  if (fs && factsheetExists(fs) === true) return { source: 'factsheet', url: fs, fileName: `${listing.id}-fact-sheet-${lang === 'ar' ? 'ar' : 'en'}.pdf` };
+  if (fs && brochureUrlOn(fs, siteUrl) === fs && factsheetExists(fs) === true) {
+    return { source: 'factsheet', url: fs, fileName: `${listing.id}-fact-sheet-${lang === 'ar' ? 'ar' : 'en'}.pdf` };
+  }
   return { source: null };
+}
+
+/** pdfFor after a fresh answer of `check` (createFactsheetCheck) for the fact sheet: what a send path uses before it sends. */
+export async function pdfForChecked(listing, lang, { siteUrl = null, check, blocked = BLOCKED_BROCHURES } = {}) {
+  const fs = factsheetUrl(listing, lang, siteUrl);
+  const there = fs && check ? (await check.check(fs)) === true : false;
+  return pdfFor(listing, lang, { siteUrl, blocked, factsheetExists: (u) => there && u === fs });
+}
+
+/** A fact sheet's path on the site (the only path the check asks about). */
+const FACTSHEET_PATH_RE = /^\/listings\/[a-z0-9-]+\/factsheet-(en|ar)\.pdf$/;
+/** One HEAD per fact-sheet address: its answer is kept 12 h when the file is there, 10 min when not (or the HEAD failed). */
+export const FACTSHEET_CACHE_MS = 12 * 3_600_000;
+export const FACTSHEET_FAIL_CACHE_MS = 10 * 60_000;
+export const FACTSHEET_HEAD_MS = 5_000;
+const FACTSHEET_CACHE_MAX = 500;
+
+/** `url` when it is a fact-sheet address on the configured site's own https origin (and passes brochureUrlOn), else null. */
+function factsheetOnSite(url, siteUrl) {
+  let u;
+  let site;
+  try { u = new URL(String(url)); site = new URL(String(siteUrl ?? '')); } catch { return null; }
+  if (u.href !== url || brochureUrlOn(url, siteUrl) !== url) return null;
+  if (site.protocol !== 'https:' || u.origin !== site.origin || u.search || u.hash) return null;
+  return FACTSHEET_PATH_RE.test(u.pathname) ? url : null;
+}
+
+/**
+ * Whether the site build made a listing's fact sheet: a HEAD on its address must answer 200 with `application/pdf`. Only fact-sheet
+ * addresses on the configured site are asked (any other URL is a no, with no request), no redirect is followed, 5 s at most. A yes is
+ * kept 12 h, a no or a failure only 10 min, so a sheet that the next site build makes shows up soon. Nothing here throws.
+ *   check(url)  -> Promise<boolean>  the answer (cached; one HEAD in flight per address)
+ *   exists(url) -> boolean           pdfFor's `factsheetExists`: the cached answer now; with none it starts the HEAD and says no
+ *   warm(listings) -> Promise        asks for the sheets of the listings that have no brochure, 4 at a time
+ */
+export function createFactsheetCheck({ siteUrl = null, fetchImpl = globalThis.fetch, now = Date.now, log = () => {}, headMs = FACTSHEET_HEAD_MS } = {}) {
+  const cache = new Map();
+  const pending = new Map();
+  const fresh = (url) => {
+    const hit = cache.get(url);
+    return hit && now() - hit.at < hit.ttl ? hit : null;
+  };
+  async function head(url) {
+    const ac = new AbortController();
+    let timer;
+    try {
+      const res = await Promise.race([
+        Promise.resolve().then(() => fetchImpl(url, { method: 'HEAD', redirect: 'error', signal: ac.signal })),
+        new Promise((resolve) => { timer = setTimeout(() => { ac.abort(); resolve(null); }, headMs); }),
+      ]);
+      const type = String(res?.headers?.get?.('content-type') ?? '').split(';')[0].trim().toLowerCase();
+      const ok = Number(res?.status) === 200 && type === 'application/pdf';
+      if (!ok) log({ evt: 'catalog.factsheet_head', status: res ? Number(res.status) || null : 'timeout' });
+      return ok;
+    } catch {
+      log({ evt: 'catalog.factsheet_head', status: 'error' });
+      return false;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  function check(url) {
+    const u = factsheetOnSite(url, siteUrl);
+    if (!u) return Promise.resolve(false);
+    const hit = fresh(u);
+    if (hit) return Promise.resolve(hit.ok);
+    if (pending.has(u)) return pending.get(u);
+    const p = head(u).then((ok) => {
+      const t = now();
+      for (const [k, v] of cache) if (t - v.at >= v.ttl) cache.delete(k);
+      if (cache.size >= FACTSHEET_CACHE_MAX) cache.delete(cache.keys().next().value);
+      cache.set(u, { at: t, ok, ttl: ok ? FACTSHEET_CACHE_MS : FACTSHEET_FAIL_CACHE_MS });
+      return ok;
+    }).finally(() => pending.delete(u));
+    pending.set(u, p);
+    return p;
+  }
+  function exists(url) {
+    const u = factsheetOnSite(url, siteUrl);
+    if (!u) return false;
+    const hit = fresh(u);
+    if (hit) return hit.ok;
+    check(u);
+    return false;
+  }
+  async function warm(listings) {
+    const urls = [];
+    for (const l of Array.isArray(listings) ? listings : []) {
+      if (!l || BLOCKED_BROCHURES.includes(l.id) || (typeof l.brochureUrl === 'string' && l.brochureUrl.trim())) continue;
+      for (const lang of ['en', 'ar']) {
+        const u = factsheetUrl(l, lang, siteUrl);
+        if (u) urls.push(u);
+      }
+    }
+    for (let i = 0; i < urls.length; i += 4) await Promise.all(urls.slice(i, i + 4).map(check));
+  }
+  return { check, exists, warm };
 }
 
 /** The picker's row of one listing. `thumb` is the listing's own thumbnail URL: the page never loads it (a same-origin proxy does). */
