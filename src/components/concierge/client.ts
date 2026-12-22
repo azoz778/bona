@@ -26,7 +26,12 @@ type Item =
 interface ChatState { sessionId: string | null; items: Item[]; greeted: boolean; quickUsed: boolean }
 
 const UI_KEY = 'bona.concierge.ui';
-const chatKey = (locale: string) => `bona.chat.${locale}`;
+/* One saved chat for the tab, whatever the language of the page: a visitor who changes language mid-chat (the header's
+   switch, or the assistant opening an /ar/ page) stays in the same conversation. */
+const CHAT_KEY = 'bona.chat';
+/* Until 22 Dec 2026 the chat was saved once per page language, and coming back to the first language put that older
+   copy over the live chat. A tab can still hold such copies: savedChat() reads them one last time. */
+const OLD_CHAT_KEYS = ['bona.chat.en', 'bona.chat.ar'];
 
 /* What is mirrored into sessionStorage. It can hold what the visitor typed — a phone number, a budget — so it is
    versioned, dropped after two hours, capped, and re-validated item by item before any of it reaches the DOM. */
@@ -52,8 +57,26 @@ const write = (key: string, value: unknown) => {
   try { sessionStorage.setItem(key, JSON.stringify(value)); } catch { /* private mode / quota */ }
 };
 const drop = (key: string) => { try { sessionStorage.removeItem(key); } catch { /* ignore */ } };
-/** One conversation can be saved under both locales (the visitor switched language mid-chat): erase both. */
-const dropChats = () => { for (const l of ['en', 'ar']) drop(chatKey(l)); };
+/** Erases the saved chat, and the copies an older build left under the two language keys. */
+const dropChats = () => { for (const key of [CHAT_KEY, ...OLD_CHAT_KEYS]) drop(key); };
+/** When a saved copy was written; a copy that does not say never wins over another. */
+const savedAtOf = (raw: unknown): number => {
+  const at = raw && typeof raw === 'object' ? (raw as { savedAt?: unknown }).savedAt : null;
+  return typeof at === 'number' && Number.isFinite(at) ? at : -Infinity;
+};
+/** The saved chat. A copy left under a language key is erased; when it is newer than the chat under CHAT_KEY (or there
+    is none) it is moved there first. So the newest copy wins, and an older one never replaces it. */
+function savedChat(): unknown {
+  let newest = read(CHAT_KEY);
+  let moved = false;
+  for (const key of OLD_CHAT_KEYS) {
+    const old = read(key);
+    drop(key);
+    if (savedAtOf(old) > savedAtOf(newest)) { newest = old; moved = true; }
+  }
+  if (moved) write(CHAT_KEY, newest);
+  return newest;
+}
 
 const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** 83 -> "1:23". */
@@ -135,8 +158,10 @@ class Concierge {
     on(this.q('[data-cg-open]'), 'click', () => this.setOpen(true));
     on(this.q('[data-cg-close]'), 'click', () => this.setOpen(false));
     on(this.q('[data-cg-scrim]'), 'click', () => this.setOpen(false));
+    // send() hides the chips itself once it has taken the text. Hiding them here first marked them used for good when
+    // send() then refused the text (a reply or the greeting still on its way), and the chip was lost.
     this.root.querySelectorAll<HTMLButtonElement>('[data-cg-quick-btn]').forEach(btn =>
-      on(btn, 'click', () => { this.hideQuick(); void this.send(btn.dataset.text || btn.textContent || ''); }));
+      on(btn, 'click', () => { this.send(btn.dataset.text || btn.textContent || ''); }));
     on(this.q('[data-cg-new]'), 'click', () => void this.reset());
     on(this.q('[data-cg-retry]'), 'click', () => void this.retry());
     on(this.q('[data-cg-talk]'), 'click', () => this.startTalk());
@@ -148,7 +173,9 @@ class Concierge {
 
     const form = this.q<HTMLFormElement>('[data-cg-form]');
     const input = this.q<HTMLTextAreaElement>('[data-cg-input]');
-    on(form, 'submit', e => { e.preventDefault(); const v = input?.value ?? ''; if (input) { input.value = ''; this.grow(input); } void this.send(v); });
+    // The text box is emptied only when send() took the text: while a reply (or the greeting) is on its way the text
+    // stays in the box. Enter comes through here too (requestSubmit), and a disabled Send button does not stop Enter.
+    on(form, 'submit', e => { e.preventDefault(); if (input && this.send(input.value)) { input.value = ''; this.grow(input); } });
     on(input, 'keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) { e.preventDefault(); form?.requestSubmit(); }
     });
@@ -200,8 +227,8 @@ class Concierge {
 
   /** sessionStorage is not trusted: another version, older than two hours, or a malformed item and it is dropped. */
   private loadChat() {
-    const key = chatKey(this.cfg!.locale);
-    const raw = read(key) as Partial<StoredChat> | null;
+    const key = CHAT_KEY;
+    const raw = savedChat() as Partial<StoredChat> | null;
     const fresh = !!raw && typeof raw === 'object' && raw.v === STATE_VERSION
       && typeof raw.savedAt === 'number' && Number.isFinite(raw.savedAt)
       && Date.now() - raw.savedAt <= STATE_TTL_MS && Array.isArray(raw.items);
@@ -226,7 +253,7 @@ class Concierge {
   private persistChat() {
     if (this.chat.items.length > MAX_ITEMS) this.chat.items = this.chat.items.slice(-MAX_ITEMS);
     const payload: StoredChat = { v: STATE_VERSION, savedAt: Date.now(), ...this.chat };
-    write(chatKey(this.cfg!.locale), payload);
+    write(CHAT_KEY, payload);
   }
 
   setOpen(open: boolean, prefill?: string, focus = true) {
@@ -349,9 +376,16 @@ class Concierge {
     }
   }
 
-  private async send(raw: string) {
+  /** Takes the text and sends it. false = not taken (no text, or a reply or the greeting is still on its way): nothing
+      was shown or sent, so the caller keeps what the visitor typed. The answer is known at once; the reply comes later. */
+  private send(raw: string): boolean {
     const text = (raw || '').trim();
-    if (!text || !this.cfg || this.busy) return;
+    if (!text || !this.cfg || this.busy) return false;
+    void this.deliver(text);
+    return true;
+  }
+
+  private async deliver(text: string) {
     this.hideQuick();
     this.lastSent = text;
     this.push({ t: 'user', text });
@@ -407,7 +441,7 @@ class Concierge {
   private async retry() {
     this.setOffline(false);
     if (!this.chat.greeted) { await this.ensureSession(); return; }
-    if (this.lastSent) { const t = this.lastSent; this.lastSent = ''; await this.send(t); }
+    if (this.lastSent) { const t = this.lastSent; this.lastSent = ''; this.send(t); }
   }
 
   private async reset() {

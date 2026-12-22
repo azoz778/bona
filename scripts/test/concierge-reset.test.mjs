@@ -28,8 +28,11 @@ test('reset() starts a new conversation (epoch) before it clears the old one', (
 });
 
 test('send(): a reply that arrives after a reset is dropped, and the new conversation still gets its greeting', () => {
-  const body = method('send');
-  assert.match(body, /const epoch = this\.epoch;/, 'send() notes its conversation');
+  // send() only says at once whether it took the text (scripts/test/concierge-busy.test.mjs); deliver() is the part
+  // that waits for the reply.
+  assert.match(method('send'), /if \(!text \|\| !this\.cfg \|\| this\.busy\) return false;\s*void this\.deliver\(text\);\s*return true;/);
+  const body = method('deliver');
+  assert.match(body, /const epoch = this\.epoch;/, 'deliver() notes its conversation');
   const reply = body.indexOf("this.push({ t: 'agent'");
   const check = body.lastIndexOf('if (epoch !== this.epoch) return;', reply);
   assert.ok(reply > 0 && check > 0, 'the reply is written only after the check');
@@ -59,15 +62,22 @@ test('ensureSession(): a greeting for an old conversation does not count, and th
   assert.match(body, /finally \{[\s\S]*this\.busy = false;\s*if \(epoch !== this\.epoch\) void this\.ensureSession\(\);/);
 });
 
-test('reset() erases the chat of both languages: the same conversation can be saved under en and ar', () => {
-  assert.match(src, /const dropChats = \(\) => \{ for \(const l of \['en', 'ar'\]\) drop\(chatKey\(l\)\); \};/);
+// One saved chat for both languages since 22 Dec 2026 (scripts/test/concierge-language.test.mjs runs it). A tab can
+// still hold the copies the build before saved per language: "New conversation" erases those too.
+test('reset() erases the saved chat and the copies an older build left under the two language keys', () => {
+  assert.match(src, /\nconst CHAT_KEY = 'bona\.chat';/);
+  assert.match(src, /\nconst OLD_CHAT_KEYS = \['bona\.chat\.en', 'bona\.chat\.ar'\];/);
+  assert.match(src, /const dropChats = \(\) => \{ for \(const key of \[CHAT_KEY, \.\.\.OLD_CHAT_KEYS\]\) drop\(key\); \};/);
   const body = method('reset');
-  assert.match(body, /dropChats\(\);/, 'reset() drops both locales');
-  assert.doesNotMatch(body, /drop\(chatKey\(this\.cfg\.locale\)\)/, 'not only the page locale');
+  assert.match(body, /dropChats\(\);/, 'reset() drops all of them');
+  assert.doesNotMatch(body, /drop\(CHAT_KEY\)/, 'not only the one key');
 });
 
 test('loadChat(): an expired saved chat also ends the one in memory (same-tab navigation)', () => {
   const body = method('loadChat');
+  assert.match(body, /const key = CHAT_KEY;\s*const raw = savedChat\(\)/, 'the one key, whatever the page language');
+  assert.match(method('persistChat'), /write\(CHAT_KEY, payload\);/);
+  assert.doesNotMatch(src, /chatKey/, 'no key per language is left');
   assert.match(body, /if \(!fresh\) \{\s*(?:\/\/[^\n]*\n\s*)?if \(raw\) \{\s*drop\(key\);\s*this\.epoch \+= 1;\s*this\.chat = \{ sessionId: null, items: \[\], greeted: false, quickUsed: false \};\s*\}\s*return;\s*\}/);
 });
 
