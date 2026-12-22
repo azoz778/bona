@@ -30,9 +30,9 @@ describe('classifyPdf — default deny', () => {
     ['a tax invoice', 'Tax Invoice No 00018 — VAT 15% — total SAR 237,199'],
     ['a bank statement', 'Account statement — IBAN SA3410000001400036697006'],
     ['an Arabic receipt', 'سند قبض بمبلغ وقدره خمسون ألف ريال'],
-    ['an ID', 'الهوية الوطنية — تاريخ الميلاد'],
+    ['an ID', 'بطاقة الهوية الوطنية — تاريخ الميلاد'],
     ['a contract', 'This purchase agreement is entered into between the parties'],
-    ['a commercial registration', 'سجل تجاري رقم ٤٠٣٠...'],
+    ['a commercial registration', 'Commercial Registration certificate — سجل تجاري رقم ٤٠٣٠...'],
     ['a payslip', 'Payslip — salary for the month of August'],
   ];
   for (const [label, text] of privateDocs) {
@@ -101,15 +101,18 @@ describe('classifyPdf — brochures with no text layer', () => {
 describe('classifyPdf — sensitive keyword tiers', () => {
   const withProperty = (t) => pdf({ text: `${t} A five bedroom villa in Al Khalidiyah, 600 sqm built-up area, for sale, with a majlis and a floor plan. `.repeat(3) });
 
-  for (const word of ['passport', 'جواز سفر', 'national id', 'الهوية الوطنية', 'كشف حساب', 'bank statement', 'payslip', 'invoice']) {
-    it(`hard-denies "${word}" however much property content surrounds it`, () => {
+  for (const word of ['passport', 'جواز سفر', 'national id', 'بطاقة الهوية', 'كشف حساب', 'bank statement', 'payslip', 'invoice']) {
+    it(`hard-denies "${word}" at the head of the document however much property content follows`, () => {
       const v = classifyPdf(withProperty(word));
       assert.equal(v.ok, false, `${word} must be absolute`);
       assert.match(v.reason, /private document/);
     });
   }
 
-  for (const word of ['صك', 'رخصة', 'عقد إيجار', 'terms and conditions']) {
+  // bona.u21.ar.1: payment, VAT, ID-requirement, receipt/utility and CR-footer wording joined this tier.
+  for (const word of ['صك', 'رخصة', 'عقد إيجار', 'terms and conditions',
+    'تحويل بنكي', 'حوالة بنكية', 'شيك', 'ضريبة القيمة المضافة', 'الرقم الضريبي', 'الهوية الوطنية', 'هوية وطنية',
+    'إيصال', 'فاتورة', 'سجل تجاري', 'the statement']) {
     it(`lets a real brochure through even though it prints "${word}"`, () => {
       const v = classifyPdf(withProperty(word));
       assert.equal(v.ok, true, `${word} must not deny a document that is plainly a brochure`);
@@ -141,10 +144,201 @@ describe('classifyPdf — sensitive keyword tiers', () => {
       assert.ok(HARD_DENY_RE.test(word) && SENSITIVE_RE.test(word));
       assert.ok(!SOFT_DENY_RE.test(word), `${word} must not be in the soft tier`);
     }
-    for (const word of ['صك', 'terms and conditions']) {
+    for (const word of ['صك', 'terms and conditions', 'تحويل بنكي', 'ضريبة القيمة المضافة', 'الهوية الوطنية', 'إيصال', 'سجل تجاري', 'the statement']) {
       assert.ok(SOFT_DENY_RE.test(word) && SENSITIVE_RE.test(word));
       assert.ok(!HARD_DENY_RE.test(word), `${word} must not be in the hard tier`);
     }
+    // "the statement" ends in "e statement"; an e-statement that names itself stays hard.
+    assert.ok(HARD_DENY_RE.test('E-Statement November'));
+  });
+});
+
+// bona.u21.ar.1 — the hard tier used to match anywhere in the whole text, so a real Arabic brochure
+// whose payment page says "تحويل بنكي", whose footer prints its سجل تجاري or whose price page is
+// "معفاة من ضريبة القيمة المضافة" was refused as a private document and its PDF deleted. A hard word
+// now only decides when the document names itself with it (file name, first page, opening text);
+// a private document with no property content of its own is still refused wherever the word is.
+describe('classifyPdf — Arabic brochure wording is not a private document', () => {
+  // A developer's brochure, page by page, the way extract_pdf.py returns it (pageText + joined text).
+  const pagesOf = [
+    'ريزيدنس الروضة — مشروع سكني في حي الروضة، جدة',
+    'فلل وشقق للبيع. فيلا بمساحة ٤٥٠ متراً مربعاً: خمس غرف نوم، مجلس، صالة، مطبخ وست دورات مياه.',
+    'المخطط: الدور الأرضي والدور الأول والسطح. الواجهة الشمالية على شارع بعرض ٢٠ متراً.',
+    'المميزات: مسبح خاص، حديقة، مصعد، غرفة سائق وغرفة خادمة، موقف سيارتين، تشطيب فاخر، ضمان عشر سنوات على الهيكل الإنشائي.',
+  ];
+  const brochure = (line, { onCover = false } = {}) => {
+    const pageText = onCover ? [`${pagesOf[0]} ${line}`, ...pagesOf.slice(1)] : [...pagesOf, line];
+    return pdf({ pages: pageText.length, pageText, text: pageText.join('\n') });
+  };
+  const doc = (pageText, over = {}) => pdf({ pages: pageText.length, pageText, text: pageText.join('\n'), ...over });
+
+  const brochureLines = [
+    ['a payment page', 'طرق الدفع: تحويل بنكي أو شيك مصدق باسم الشركة، أو حوالة بنكية على حساب المشروع.', {}],
+    ['the CR footer printed on every page, cover included', 'شركة الروضة للتطوير العقاري — سجل تجاري رقم ٤٠٣٠١٢٣٤٥٦ — الرقم الضريبي ٣٠٠١٢٣٤٥٦٧٨٩٠٠٣', { onCover: true }],
+    ['a VAT-exempt price line', 'الأسعار معفاة من ضريبة القيمة المضافة، وتخضع لضريبة التصرفات العقارية ٥٪.', {}],
+    ['booking requirements', 'متطلبات الحجز: صورة الهوية الوطنية أو هوية مقيم، وعربون حجز.', {}],
+    ['a utility connection line', 'تم إيصال الخدمات: الكهرباء والمياه والصرف الصحي. عزل حراري يخفض فاتورة الكهرباء.', {}],
+    ['a document-naming word deep inside it', 'المستندات المطلوبة للتعاقد: صورة بطاقة الهوية أو جواز سفر ساري المفعول.', {}],
+  ];
+  for (const [label, line, opts] of brochureLines) {
+    it(`lets a real brochure through with ${label}`, () => {
+      const v = classifyPdf(brochure(line, opts));
+      assert.equal(v.ok, true, v.reason);
+    });
+  }
+
+  it('still refuses a real ID card text', () => {
+    const v = classifyPdf(doc(['المملكة العربية السعودية\nوزارة الداخلية\nبطاقة الهوية الوطنية\nالاسم: محمد عبدالله\nرقم الهوية: ١٠١٢٣٤٥٦٧٨\nتاريخ الميلاد: ١٤٠٥/٠٣/١٢ هـ\nتاريخ الانتهاء: ١٤٥٠/٠١/٠١ هـ\nمكان الإصدار: جدة']));
+    assert.equal(v.ok, false);
+    assert.match(v.reason, /private document/);
+    const noCardWord = classifyPdf(doc(['المملكة العربية السعودية\nوزارة الداخلية\nالهوية الوطنية\nرقم الهوية: ١٠١٢٣٤٥٦٧٨\nتاريخ الميلاد: ١٤٠٥/٠٣/١٢ هـ']));
+    assert.equal(noCardWord.ok, false, 'an ID that only says الهوية الوطنية has no property content: still refused');
+  });
+
+  it('still refuses an Arabic payslip, even one that pays a housing allowance by bank transfer', () => {
+    const v = classifyPdf(doc(['شركة النخبة للمقاولات\nقسيمة راتب — شهر أغسطس ٢٠٢٦\nالموظف: محمد عبدالله\nالراتب الأساسي ١٢٬٠٠٠ ريال\nبدل سكن ٣٬٠٠٠ ريال\nصافي الراتب ١٥٬٠٠٠ ريال — تحويل بنكي']));
+    assert.equal(v.ok, false);
+    assert.match(v.reason, /private document/);
+  });
+
+  it('still refuses a bank statement whose transactions name villas, projects and districts', () => {
+    const txns = 'دفعة حجز فيلا — مشروع ريزيدنس الروضة — حي الروضة — ٥٠٬٠٠٠ ريال\n'.repeat(6);
+    const v = classifyPdf(doc([`مصرف الراجحي\nكشف حساب\nرقم الحساب: ٠١٢٣٤٥٦٧٨٩\nالفترة: ٠١/١١/٢٠٢٦ - ٣٠/١١/٢٠٢٦\n${txns}`, txns]));
+    assert.equal(v.ok, false);
+    assert.match(v.reason, /private document/);
+  });
+
+  it('reads the whole first page as the head, so a statement title printed after its table is still absolute', () => {
+    const txns = 'دفعة حجز فيلا — مشروع ريزيدنس الروضة — حي الروضة — ٥٠٬٠٠٠ ريال\n'.repeat(6);
+    const v = classifyPdf(doc([`${txns}مصرف الراجحي — كشف حساب`, txns]));
+    assert.equal(v.ok, false);
+    assert.match(v.reason, /private document/);
+  });
+
+  it('still refuses a sparse, image-heavy document whose hard word is far from the start', () => {
+    const pageText = ['', '', '', '', '', '', '', '', 'Payslip August 2026 — net pay', '', '', '', '', ''].map((t, i) => t || `صفحة ${i + 1} ${'.'.repeat(30)}`);
+    const v = classifyPdf(doc(pageText, { embeddedImageCount: 40 }));
+    assert.equal(v.ok, false, v.reason);
+  });
+
+  it('still refuses on a hard word in the file name', () => {
+    const v = classifyPdf(brochure('طرق الدفع: تحويل بنكي'), { fileName: 'كشف حساب نوفمبر.pdf' });
+    assert.equal(v.ok, false);
+    assert.match(v.reason, /private document/);
+  });
+});
+
+// Round 2 (Codex r1 C1-C3): private documents that the soft tier let through when they carry three
+// property words. All names and numbers below are made up.
+describe('classifyPdf — invoice and receipt headings, filled-in ID numbers', () => {
+  const doc = (pageText) => pdf({ pages: pageText.length, pageText, text: pageText.join('\n'), embeddedImageCount: 1 });
+  const unit = 'شقة رقم 7 في الدور الثاني، مشروع ريزيدنس المثال، حي المثال، المساحة 180 م2، 3 غرف نوم';
+
+  it('C1: refuses a tax invoice headed الفاتورة الضريبية, or with its heading split over two lines', () => {
+    for (const heading of ['الفاتورة الضريبية', 'فاتورة\nضريبية', 'فاتوره  ضريبيه', 'الفاتورة\n\nالضريبية', 'Tax\nInvoice']) {
+      const v = classifyPdf(doc([`${heading}\nالعميل: عميل مثالي\nعمولة سعي: ${unit}`]));
+      assert.equal(v.ok, false, `${JSON.stringify(heading)}: ${v.reason}`);
+      assert.match(v.reason, /private document/);
+    }
+  });
+
+  it('C2: refuses a receipt headed إيصال تحويل / حجز / سداد / دفع / استلام, with or without the hamza', () => {
+    for (const heading of ['إيصال تحويل بنكي', 'ايصال حجز وحدة سكنية', 'إيصال عربون حجز', 'إيصال\nسداد دفعة', 'ايصال الدفع', 'إيصال استلام مبلغ']) {
+      const v = classifyPdf(doc([`${heading}\nمن: عميل مثالي\nالغرض: ${unit}`]));
+      assert.equal(v.ok, false, `${JSON.stringify(heading)}: ${v.reason}`);
+      assert.match(v.reason, /private document/);
+    }
+  });
+
+  it('C3: refuses a filled-in form with a national ID or Iqama number anywhere, and never repeats the number', () => {
+    const fields = [
+      'رقم الهوية الوطنية: 1098765432', 'رقم الهوية الوطنية: ١٠٩٨٧٦٥٤٣٢', 'رقم الهوية\n1098765432',
+      'رقم الإقامة: 2123456789', 'الهوية الوطنية رقم 1098765432', 'رقم هوية العميل: 1098765432',
+      'National ID No.: 1098765432', 'Iqama No. 2123456789',
+    ];
+    for (const field of fields) {
+      const page1 = `نموذج حجز\n${unit}\n${'تفاصيل الوحدة والدفعات المجدولة. '.repeat(8)}`;
+      const v = classifyPdf(doc([page1, `اسم العميل: عميل مثالي\n${field}\nالتوقيع`]));
+      assert.equal(v.ok, false, `${JSON.stringify(field)}: ${v.reason}`);
+      assert.match(v.reason, /private document/);
+      assert.doesNotMatch(v.reason, /[0-9٠-٩]{4}/, 'the reason must not repeat the number');
+    }
+  });
+
+  it('still lets a brochure through that asks for the ID and prints its CR, FAL and VAT numbers next to it', () => {
+    const cover = [
+      `ريزيدنس المثال — ${unit}`,
+      'تم إيصال الخدمات: الكهرباء والمياه. عزل حراري يخفض فاتورة الكهرباء.',
+      'متطلبات الحجز: صورة الهوية الوطنية مطلوبة. رقم الهوية: ..........',
+      'صورة الهوية الوطنية. سجل تجاري رقم ١٠١٠١٢٣٤٥٦',
+      'الهوية الوطنية\nس.ت 2050123456 — رخصة فال 1100012345 — الرقم الضريبي 300123456789003',
+      'هوية وطنية أو إقامة. للتواصل: 0551234567',
+    ].join('\n');
+    const v = classifyPdf(doc([cover, 'طرق الدفع: تحويل بنكي أو شيك مصدق. the statement of the project.']));
+    assert.equal(v.ok, true, v.reason);
+  });
+});
+
+// Round 3 (Codex r2 C1, C2): a receipt heading is a line that starts with إيصال and goes straight on
+// to what it is for, and a refusal never repeats the document's own text. All names and numbers are
+// made up.
+describe('classifyPdf — a receipt heading is a heading, and a reason repeats no text', () => {
+  const doc = (pageText) => pdf({ pages: pageText.length, pageText, text: pageText.join('\n'), embeddedImageCount: 1 });
+  const unit = 'فيلا في مشروع المثال، حي المثال، المساحة 400 م2، 5 غرف نوم';
+
+  it('C1: lets a one-page flyer through whose utility line (إيصال الخدمات) sits next to a booking or payment word', () => {
+    const lines = [
+      'تم إيصال الخدمات قبل استلام الوحدة',
+      'إيصال الخدمات\nطرق الدفع: كاش أو تمويل بنكي',
+      '- إيصال الخدمات\n- دفعة أولى 10%',
+      'الكهرباء: تم الإيصال\nالدفعة الأولى 10%',
+      'إيصال الكهرباء والمياه\nالحجز بعربون',
+      'تم إيصال التيار الكهربائي\nحجز الوحدة بعربون',
+      'للحجز أرسل إيصال التحويل على الواتساب',
+    ];
+    for (const line of lines) {
+      const v = classifyPdf(doc([`${unit}\n${line}`]));
+      assert.equal(v.ok, true, `${JSON.stringify(line)}: ${v.reason}`);
+    }
+  });
+
+  it('C1: still refuses a receipt heading under a company line, and in the file name', () => {
+    const v = classifyPdf(doc([`شركة المثال العقارية\nإيصال تحويل بنكي\nمن: عميل مثالي\nالغرض: ${unit}`]));
+    assert.equal(v.ok, false, v.reason);
+    for (const fileName of ['ايصال-حجز.pdf', 'إيصال_سداد_عميل.pdf']) {
+      const w = classifyPdf(doc([`${unit}\nتفاصيل`]), { fileName });
+      assert.equal(w.ok, false, `${fileName}: ${w.reason}`);
+    }
+  });
+
+  it('C2: never puts an ID number or a name that sits near إيصال into the reason', () => {
+    const v = classifyPdf(doc([`إيصال\nرقم الهوية:1098765432\nسداد\nالغرض: ${unit}`]));
+    assert.equal(v.ok, false, v.reason);
+    assert.match(v.reason, /private document/);
+    assert.doesNotMatch(v.reason, /[0-9٠-٩]{4}/, 'the reason must not repeat the number');
+    const w = classifyPdf(doc(['ايصال\nالعميل: عميل-مثالي\nسداد\nالمبلغ: 5000 ريال']));
+    assert.equal(w.ok, false, w.reason);
+    assert.doesNotMatch(w.reason, /مثالي/, 'the reason must not repeat the name');
+  });
+
+  it('C2: names a receipt or a tax invoice with a fixed word, on page 1 and further in', () => {
+    const fixed = (word) => `looks like a private document ("${word}") — not published`;
+    assert.equal(classifyPdf(doc([`إيصال سداد\nالعميل: عميل مثالي\n${unit}`])).reason, fixed('إيصال'));
+    assert.equal(classifyPdf(doc([`إيصال\nسداد دفعة\n${unit}`])).reason, fixed('إيصال'));
+    assert.equal(classifyPdf(doc([`الفاتورة الضريبية\nالعميل: عميل مثالي\n${unit}`])).reason, fixed('فاتورة ضريبية'));
+    const filler = 'تفاصيل عامة عن الشركة ورؤيتها وخدماتها للعملاء في المملكة. '.repeat(5);
+    const deep = classifyPdf(doc([filler, 'ايصال سداد\nالعميل: عميل مثالي']));
+    assert.equal(deep.ok, false);
+    assert.equal(deep.reason, 'looks like a legal or financial document ("إيصال") with no property content — not published');
+  });
+
+  it('Claude r2 C5: the property registry number (رقم الهوية العقارية) is not a person\'s ID field', () => {
+    for (const line of ['رقم الهوية العقارية: 1234567890', 'رقم الهوية العقارية للوحدة ١٢٣٤٥٦٧٨٩٠', 'رقم هوية المشروع: 2123456789', 'الهوية البصرية 1098765432']) {
+      const v = classifyPdf(doc([unit, `بيانات الوحدة\n${line}`]));
+      assert.equal(v.ok, true, `${JSON.stringify(line)}: ${v.reason}`);
+    }
+    const id = classifyPdf(doc([unit, 'بيانات العميل\nرقم الهوية: 1098765432']));
+    assert.equal(id.ok, false, 'a person\'s ID number is still refused');
   });
 });
 

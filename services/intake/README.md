@@ -168,11 +168,19 @@ Anything else in the group is ignored, silently.
   certificates, commercial registrations and anything with no property signal are rejected and
   **never copied into the repo** — the download is deleted too. `lib/classify.mjs` does this
   before the AI ever sees the file; the model is a second, independent gate (`reject: true`).
-  The keyword list has two tiers: `passport`, `كشف حساب`, `payslip`, `invoice` and friends are
-  **absolute**, while the words that a real developer's brochure legitimately prints — `صك`,
-  `رخصة`, `عقد إيجار`, "terms and conditions", his company IBAN — only deny a document that
-  has no property content of its own. An IBAN that is the *subject* of the document (in the
-  file name, or in the first line) is absolute.
+  The keyword list has two tiers: the words that name the document itself — `passport`,
+  `بطاقة الهوية`, `كشف حساب`, `قسيمة راتب`, `payslip`, `invoice`, a `(ال)فاتورة (ال)ضريبية`
+  heading, a line that starts with a receipt heading such as `إيصال تحويل` / `إيصال حجز` /
+  `إيصال سداد` and friends — are
+  **absolute** when the document names itself with them: in the file name, on its first page or in
+  its first 200 characters. A filled-in national ID or Iqama number (a label such as `رقم الهوية`
+  followed by a 10-digit number that starts with 1 or 2) is absolute anywhere in the text. Further in (a brochure's "documents needed to reserve" page) they
+  count like the second tier. The words that a real developer's brochure legitimately prints —
+  `صك`, `رخصة`, `عقد إيجار`, "terms and conditions", his company IBAN, the payment page
+  (`تحويل بنكي`, `شيك`), VAT lines (`ضريبة القيمة المضافة`, `الرقم الضريبي`), the booking
+  requirements (`الهوية الوطنية`), `إيصال الخدمات`, `فاتورة الكهرباء` and the `سجل تجاري` footer —
+  only deny a document that has no property content of its own. An IBAN that is the *subject* of
+  the document (in the file name, or in the first line) is absolute.
 - **A brochure with no text layer still gets a hearing.** A Canva/Illustrator PDF with under
   ~40 characters of text per page is not judged locally at all: every page is rendered at
   1600 px and handed to the AI, which reads the specs and the prices off the pages and
