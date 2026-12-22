@@ -38,6 +38,13 @@ export function createLedger({ db, now = () => Date.now() } = {}) {
     return { id: Number(r.lastInsertRowid) };
   }
 
+  /** A row written BEFORE a send (status `uncertain`) is settled after it: a new status, or null = the send definitely did not go, the row is deleted. */
+  function settle(id, status) {
+    if (status === null) { prep('DELETE FROM chat_property_files WHERE id = ?').run(Number(id)); return; }
+    if (!STATUSES.includes(status)) throw new RangeError('bad status');
+    prep('UPDATE chat_property_files SET status = ? WHERE id = ?').run(status, Number(id));
+  }
+
   /** How many sends this chat got since the Riyadh day began, optionally of one origin and mode. */
   function countToday(leadId, { origin = null, mode = null } = {}) {
     const since = riyadhDayStart(now());
@@ -50,5 +57,22 @@ export function createLedger({ db, now = () => Date.now() } = {}) {
 
   const listForLead = (leadId) => prep('SELECT * FROM chat_property_files WHERE lead_id = ? ORDER BY created ASC, id ASC').all(String(leadId ?? '')).map((r) => ({ ...r }));
 
-  return { alreadySent, record, countToday, listForLead };
+  return { alreadySent, record, settle, countToday, listForLead };
+}
+
+/**
+ * Second source for "this brochure already went to this chat" (R1 B6): the outbox. The AI's own document rows carry the caption
+ * `<listing id> brochure` (lib/dana-commit.mjs), so a PDF sent before the ledger existed, or whose ledger write failed, is still known.
+ * (A team member's or the Claude app's file rows keep no listing, so they only count in `staffDocumentSince`.) Throws when unreadable.
+ */
+export function botPdfInOutbox(db, leadId, listingId) {
+  if (!db?.db || !leadId || !/^BONA-W?\d{3,4}$/.test(String(listingId))) return false;
+  return Boolean(db.db.prepare("SELECT 1 FROM wa_outbox WHERE lead_id = ? AND media_kind = 'document' AND status IN ('accepted','pending','uncertain') AND text LIKE ? LIMIT 1")
+    .get(String(leadId), `%${listingId} brochure%`));
+}
+
+/** A document a team member or the Claude app sent (or may have sent) to this chat since `sinceMs`: it counts for the AI's one-PDF-a-day gate. */
+export function staffDocumentSince(db, leadId, sinceMs) {
+  return Boolean(db.db.prepare("SELECT 1 FROM wa_outbox WHERE lead_id = ? AND staff_media = 'document' AND status IN ('accepted','pending','uncertain') AND created >= ? LIMIT 1")
+    .get(String(leadId), sinceMs));
 }

@@ -357,6 +357,12 @@ const errClass = (err) => (err && typeof err === 'object' && typeof err.name ===
  */
 export function createDanaCommit(deps = {}) {
   const { viewing = null, notes = null, inventory = null, maxLinks = DEFAULT_MAX_LINKS, log = () => {} } = deps;
+  // `asked(lead, coversTs, batch)`: did the client's batch (the messages this answer covers) ask for a brochure? (switch `bot_brochure_ask`, lib/brochure-ask.mjs).
+  // The caller answers true while the switch is OFF, so a missing dep and an OFF switch both leave today's behaviour.
+  const asked = typeof deps.asked === 'function' ? deps.asked : null;
+  // `pdfWent(lead, listingId)`: this PDF already went to this chat (any sender), or that cannot be read (switch `bot_brochure_ask`, R1 B4). The caller
+  // answers false while the switch is OFF. A true drops the PDF bubble: the model's text (with the link) stays.
+  const pdfWent = typeof deps.pdfWent === 'function' ? deps.pdfWent : null;
   const siteUrl = deps.siteUrl ?? inventory?.siteUrl ?? null;
   const blocked = new Set(deps.blockedBrochures ?? BLOCKED_BROCHURES);
   const exact = (ref) => {
@@ -382,14 +388,28 @@ export function createDanaCommit(deps = {}) {
    * The brochure documents the turn's send_brochure calls asked for as PDFs, by the inventory's URL: at most
    * MAX_DOCUMENTS (one PDF per chat per day); every other one comes back in `extra`, to go as its link (Codex r11).
    */
-  function brochures(calls) {
+  function brochures(calls, lead = null, coversTs = null, batch = null) {
     const docs = [];
     const extra = [];
+    if (asked && calls.some((c) => c.name === 'send_brochure' && c.ok && c.result?.will_send === 'pdf')) {
+      // The client did not ask (or the check failed): no PDF bubble, the model's text reply stays.
+      let yes = false;
+      try { yes = asked(lead, coversTs, batch) === true; } catch { yes = false; }
+      if (!yes) {
+        say({ evt: 'dana.commit_brochure_not_asked', leadId: lead?.lead_id ?? null });
+        return { docs, extra };
+      }
+    }
     for (const c of calls) {
       if (c.name !== 'send_brochure' || !c.ok || c.result?.will_send !== 'pdf') continue;
       const listing = exact(c.args.listing_id);
       const url = listing ? brochureUrlOn(listing.brochureUrl, siteUrl) : null;
       if (!url || blocked.has(listing.id) || [...docs, ...extra].some((d) => d.listingId === listing.id)) continue;
+      if (pdfWent) {
+        let went = true; // unreadable = drop
+        try { went = pdfWent(lead, listing.id) !== false; } catch { went = true; }
+        if (went) { say({ evt: 'dana.commit_brochure_already_sent', leadId: lead?.lead_id ?? null }); continue; }
+      }
       if (docs.length < MAX_DOCUMENTS) {
         docs.push({ kind: 'document', url, caption: `${listing.id} brochure`, fileName: `${listing.id}-brochure.pdf`, mediaKind: 'document', listingId: listing.id });
       } else {
@@ -425,7 +445,7 @@ export function createDanaCommit(deps = {}) {
     return `${s.trimEnd()}\n\n${lang === 'en' ? 'Location' : 'الموقع'}: ${link}`;
   }
 
-  async function afterPreSend({ lead = null, turn = null, text: answer = '', language = 'ar' } = {}) {
+  async function afterPreSend({ lead = null, turn = null, text: answer = '', language = 'ar', coversTs = null, batch = null } = {}) {
     const lang = language === 'en' ? 'en' : 'ar';
     const calls = turnToolCalls(turn);
     const brainTurn = Array.isArray(turn?.toolCalls);
@@ -462,7 +482,7 @@ export function createDanaCommit(deps = {}) {
       say({ evt: 'dana.commit', leadId, booking: 'claim' });
     }
     if (!booking && !handover) body = withLocation(body, calls, lang);
-    const { docs, extra } = brochures(calls);
+    const { docs, extra } = brochures(calls, lead, coversTs, batch);
     body = withBrochureLinks(body, extra, lang, leadId);
     const first = booking ? { kind: 'text', text: body, bookingId: booking.bookingId } : { kind: 'text', text: body };
     return {

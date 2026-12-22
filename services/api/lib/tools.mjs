@@ -17,6 +17,7 @@ import { normaliseSearchArgs } from './actions.mjs';
 import { toAsciiDigits, exactListing, pinOf } from './inventory.mjs';
 import { ensureHandoff, plausibleName, saveNeeds as saveLeadNeeds } from './lead-tasks.mjs';
 import { createPublishedUnits } from './published-units.mjs';
+import { botPdfInOutbox, staffDocumentSince } from './property-ledger.mjs';
 
 export const TOOL_NAMES = [
   'search_properties', 'show_property', 'search_units', 'create_lead', 'request_human',
@@ -244,6 +245,9 @@ export function createToolHandlers({
   ownerTest = null, viewing = null, notes = null, fetchImpl = (...a) => globalThis.fetch(...a), saveNeeds = saveLeadNeeds,
   brochureHeadMs = BROCHURE_HEAD_MS, brochureCacheMs = BROCHURE_CACHE_MS, brochureFailCacheMs = BROCHURE_FAIL_CACHE_MS,
   blockedBrochures = BLOCKED_BROCHURES,
+  // The brochure rule (switch `bot_brochure_ask`, lib/brochure-ask.mjs): `on()` reads the switch at call time, `asked(lead)` says
+  // whether the client's unanswered messages ask for a brochure, `ledger` is lib/property-ledger.mjs. Null = today's rule only.
+  brochureRule = null,
 }) {
   if (!db) throw new TypeError('createToolHandlers needs the store (db)');
   const blocked = new Set(blockedBrochures);
@@ -593,12 +597,20 @@ export function createToolHandlers({
     for (const [k, v] of pdfPromised) if (t - v.at >= PDF_PROMISE_MS) pdfPromised.delete(k);
     const promised = pdfPromised.get(lead.lead_id);
     if (promised && promised.listingId !== listingId) return true;
-    return Boolean(db.db.prepare("SELECT 1 FROM wa_outbox WHERE lead_id = ? AND media_kind = 'document' AND status IN ('accepted','pending','uncertain') AND created >= ? LIMIT 1")
-      .get(lead.lead_id, t - PDF_PER_CHAT_MS));
+    if (Boolean(db.db.prepare("SELECT 1 FROM wa_outbox WHERE lead_id = ? AND media_kind = 'document' AND status IN ('accepted','pending','uncertain') AND created >= ? LIMIT 1")
+      .get(lead.lead_id, t - PDF_PER_CHAT_MS))) return true;
+    // With the brochure rule ON a document a team member or the Claude app sent counts for the chat's day too (R1 B6); OFF = today's rule.
+    if (!brochureRuleOn()) return false;
+    try { return staffDocumentSince(db, lead.lead_id, t - PDF_PER_CHAT_MS); } catch { return true; }
   }
   /** The assistant has not answered this chat yet (dana-wa's `introduced`): a first message carries no PDF. */
   const firstMessage = (lead) => Number(lead.dana_introduced) !== 1
     && !db.db.prepare("SELECT 1 FROM wa_outbox WHERE lead_id = ? AND sender_kind = 'dana' AND status = 'accepted' LIMIT 1").get(lead.lead_id);
+
+  /** The brochure rule is on: the switch is read at call time (a flip needs no restart); an unreadable switch is OFF. */
+  function brochureRuleOn() {
+    try { return brochureRule?.on?.() === true; } catch { return false; }
+  }
 
   async function send_brochure(args, ctx) {
     const who = waLead(ctx);
@@ -611,6 +623,19 @@ export function createToolHandlers({
     const url = brochureUrlOn(listing.brochureUrl, siteUrl);
     if (!url) return { will_send: false, reason: 'not_on_site', note: NO_BROCHURE_NOTE };
     const link = (reason) => ({ will_send: 'link', reason, url, note: 'Give this link on its own line; no PDF is sent.' });
+    if (brochureRuleOn()) {
+      // (a) Only when the client asked (a doubt is "no": fail closed). (b) Once per home per chat, whoever sent the first.
+      let asked = false;
+      try { asked = brochureRule.asked(who.lead) === true; } catch { asked = false; }
+      if (!asked) return { will_send: false, reason: 'not_asked', note: 'The client did not ask for a brochure: do not offer or promise a PDF. Answer the question; the home\'s page is the link to give.' };
+      let sent = null;
+      try { sent = brochureRule.ledger?.alreadySent(who.lead.lead_id, listing.id, { mode: 'pdf' }) ?? null; } catch { sent = { unreadable: true }; }
+      if (!sent) {
+        // Second source (R1 B6): the AI's own document rows in the outbox, which survive a missing or failed ledger write.
+        try { if (botPdfInOutbox(db, who.lead.lead_id, listing.id)) sent = { outbox: true }; } catch { sent = { unreadable: true }; }
+      }
+      if (sent) return link(sent.unreadable ? 'ledger_unreadable' : 'already_sent');
+    }
     if (firstMessage(who.lead)) return link('first_message');
     if (pdfToday(who.lead, listing.id)) return link('pdf_today');
     // Check-and-set with no await between: the reservation is taken before the HEAD.

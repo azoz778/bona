@@ -8,6 +8,8 @@ import { openDb } from '../lib/db.mjs';
 import { createTeam, isExcludedLead } from '../lib/team.mjs';
 import { createInboxStore } from '../lib/inbox/store.mjs';
 import { createSender } from '../lib/wa-send.mjs';
+import { createLedger } from '../lib/property-ledger.mjs';
+import { createBrochureRule } from '../lib/brochure-ask.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import {
   createDana, languageOf, leadFacts, recentContext, batchText, withLinks, clip, answerFrom,
@@ -992,7 +994,7 @@ const immediate = { batchMs: () => 0, batchDelay: () => 0, typingFloorMs: () => 
 function bh({
   turns = [], auto = true, brainOn = false, configured = true, health = null, lead = {}, evo = null, pacing = immediate, commit,
   link = null, wa = null, retellAnswer = defaultAnswer, retell: withRetell = true, agentId = 'agent_wa', enabled = true, at = T_IN,
-  brain: givenBrain = null, env = ENV, notes: givenNotes = null, backfill = null, notifyHandoff = async () => {},
+  brain: givenBrain = null, env = ENV, notes: givenNotes = null, backfill = null, notifyHandoff = async () => {}, ledger = null, brochureBatch = null,
 } = {}) {
   const s = openDb(':memory:');
   let clock = at;
@@ -1030,6 +1032,8 @@ function bh({
   const build = (b = brain, n = notes) => createDana({
     db: s, inbox, team, sender, retell, inventory, siteUrl: SITE, agentId, brain: b, ownerTest, notes: n, pacing, link, wa, backfill, notifyHandoff,
     ...(commit ? { commit } : {}),
+    ...(ledger ? { propertyLedger: ledger } : {}),
+    ...(brochureBatch ? { brochureBatch } : {}),
     alerts: { notify: (id, o) => { pushed.push([id, o]); return Promise.resolve({}); }, notifyOwners: (o) => { owners.push(o); return Promise.resolve({}); } },
     isExcludedLead: (l) => isExcludedLead(team, s, l), now: () => clock, log: (o) => logs.push(o), batchMs: 0,
     sleep: async (ms) => { slept.push(ms); clock += ms; },
@@ -2329,6 +2333,84 @@ test('T12 r3: one brochure document per chat per day (the tier); a second become
   const media = h.calls.filter((c) => c.url.includes('/sendMedia/'));
   assert.equal(media.length, 1, 'one document a day');
   assert.ok(h.sent().some((t) => t.includes('BONA-W012 brochure') && t.includes(doc.url)), 'the second as its link');
+});
+
+test('bot brochure rule: the ledger row (origin bot) is written only after WhatsApp took the document, or may have; a failed one writes none', async () => {
+  const doc = { kind: 'document', url: 'https://bona.azoz.uk/b/w012.pdf', fileName: 'BONA-W012-brochure.pdf', caption: 'BONA-W012 brochure', mediaKind: 'document', listingId: 'BONA-W012' };
+  const commit = () => fakeCommit((o) => ({ bubbles: [{ kind: 'text', text: o.text }, doc] }));
+  const withLedger = async (evo) => {
+    let ledgerRef = null;
+    const lazy = { record: (o) => ledgerRef.record(o), alreadySent: (...a) => ledgerRef.alreadySent(...a) };
+    const h = bh({ commit: commit(), turns: [brainReply('Here it is.')], evo, ledger: lazy });
+    ledgerRef = createLedger({ db: h.s, now: () => h.now() });
+    await ask(h, 'send me the brochure');
+    const before = ledgerRef.listForLead(LEAD).length;
+    for (const l of h.laters) await l.fn(); // the row is written after the answer was handed on (R1 B5 c)
+    return { h, before, rows: ledgerRef.listForLead(LEAD) };
+  };
+  const ok = await withLedger(null);
+  assert.equal(ok.before, 0, 'R1 B5 c: nothing is written on the answer\'s way');
+  assert.equal(ok.h.calls.filter((c) => c.url.includes('/sendMedia/')).length, 1);
+  assert.deepEqual(ok.rows.map((r) => [r.listing_id, r.mode, r.origin, r.status]), [['BONA-W012', 'pdf', 'bot', 'accepted']]);
+  const unsure = await withLedger((n, body) => (body.mediatype === 'document' ? { status: 500 } : { status: 201, body: { key: { id: `K${n}` } } }));
+  assert.deepEqual(unsure.rows.map((r) => [r.listing_id, r.status]), [['BONA-W012', 'uncertain']], 'a send that may have gone counts as sent');
+  const failed = await withLedger((n, body) => (body.mediatype === 'document' ? { status: 400 } : { status: 201, body: { key: { id: `K${n}` } } }));
+  assert.deepEqual(failed.rows, [], 'a refused document leaves no ledger row');
+  // A ledger that throws never stops the answer.
+  const broken = bh({ commit: commit(), turns: [brainReply('Here it is.')], ledger: { record() { throw new Error('disk full'); } } });
+  assert.equal((await ask(broken, 'send me the brochure')).answered, true);
+  for (const l of broken.laters) await l.fn();
+  assert.ok(broken.logs.some((l) => l.evt === 'dana.ledger_failed'), 'a failing database is a logged miss');
+  // R1 B5 b: a chat that is no longer an open inbox chat when the row would be written gets no row.
+  let ref2 = null;
+  const gone = bh({ commit: commit(), turns: [brainReply('Here it is.')], ledger: { record: (o) => ref2.record(o), alreadySent: () => null } });
+  ref2 = createLedger({ db: gone.s, now: () => gone.now() });
+  await ask(gone, 'send me the brochure');
+  gone.s.db.prepare("UPDATE leads SET inbox_state = 'out' WHERE lead_id = ?").run(LEAD);
+  for (const l of gone.laters) await l.fn();
+  assert.deepEqual(ref2.listForLead(LEAD), [], 'no row for a chat that left the inbox');
+  assert.ok(gone.logs.some((l) => l.evt === 'dana.ledger_skipped' && l.code === 'chat_gone'));
+  // No ledger wired (today's wiring): nothing changes.
+  const none = bh({ commit: commit(), turns: [brainReply('Here it is.')] });
+  assert.equal((await ask(none, 'send me the brochure')).answered, true);
+});
+
+test('bot brochure rule end to end: switch OFF is main\'s answer call for call; ON sends the PDF only when THIS batch asked', async () => {
+  const pdf = { name: 'send_brochure', args: { listing_id: 'BONA-W003' }, result: { will_send: 'pdf', reason: 'ok' } };
+  const play = async ({ wired, on, texts, replies = [brainReply('Sending it now.', { tools: [pdf] })] }) => {
+    const rule = createBrochureRule({ isOn: (k) => hRef.team.isOn(k) });
+    let hRef = null;
+    const commit = danaCommitModule.createDanaCommit({ inventory, siteUrl: SITE, ...(wired ? { asked: (l, t, b) => rule.askedUnlessOff(l, t, b) } : {}) });
+    const h = bh({ commit, turns: replies });
+    hRef = h;
+    if (on) h.team.setSetting('bot_brochure_ask', '1');
+    h.danaRow({ covers: T_IN - HOUR, created: T_IN - HOUR + 1000 }); // introduced already
+    const rs = [];
+    for (const text of texts) { rs.push(await ask(h, text)); h.tick(60_000); }
+    return { h, r: rs.at(-1), media: h.calls.filter((c) => c.url.includes('/sendMedia/')).length, bodies: h.calls.map((c) => c.body) };
+  };
+  const main = await play({ wired: false, on: false, texts: ['what is the price?'] });
+  const off = await play({ wired: true, on: false, texts: ['what is the price?'] });
+  assert.equal(main.media, 1, 'today: the model asked for a PDF, so one goes');
+  assert.deepEqual(off.bodies, main.bodies, 'OFF: the same calls, the same bodies');
+  assert.deepEqual(off.r, main.r, 'OFF: the same answer');
+  const noAsk = await play({ wired: true, on: true, texts: ['what is the price?'] });
+  assert.equal(noAsk.media, 0, 'ON, no ask: no PDF');
+  assert.equal(noAsk.r.answered, true, 'the text reply still goes');
+  const asked = await play({ wired: true, on: true, texts: ['ابي البروشور لو سمحت'] });
+  assert.equal(asked.media, 1, 'ON, asked: one PDF');
+  // R1 B3: an ask in an EARLIER batch that was answered with text only does not allow a PDF in a later, unrelated turn.
+  const later = await play({ wired: true, on: true, texts: ['send me the brochure', 'what is the price?'], replies: [brainReply('Here is the info.'), brainReply('Sending it now.', { tools: [pdf] })] });
+  assert.equal(later.media, 0, 'the old ask was answered; the later turn asked for nothing');
+});
+
+test('R1 B3: the run registers its own batch for the brochure rule while the model runs, and clears it after', async () => {
+  const events = [];
+  const spy = { setBatch: (id, b) => events.push(['set', id, b.map((m) => m.text)]), clearBatch: (id) => events.push(['clear', id]) };
+  const h = bh({ turns: [brainReply('Hello')], brochureBatch: spy });
+  h.danaRow({ covers: T_IN - HOUR, created: T_IN - HOUR + 1000 });
+  await ask(h, 'send me the brochure');
+  assert.deepEqual(events, [['set', LEAD, ['send me the brochure']], ['clear', LEAD]]);
 });
 
 test('T12 r3: during an outage the batch reaches back no further than 24 h', async () => {

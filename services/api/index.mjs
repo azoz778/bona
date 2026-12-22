@@ -70,7 +70,7 @@ import { createDana } from './lib/dana-wa.mjs';
 import { createFundsWatch, fundsOutSince } from './lib/dana-funds.mjs';
 import { createDashboardRoutes } from './lib/dashboard/routes.mjs';
 import { createChatFiles } from './lib/chat-files.mjs';
-import { createLedger } from './lib/property-ledger.mjs';
+import { createLedger, botPdfInOutbox } from './lib/property-ledger.mjs';
 // The module seams of the WhatsApp + email automation (PR-F2b; DESIGN §2, §7.1, §8.4). Each is a
 // stub that keeps today's behaviour until its own PR replaces it (PLAN §1.13).
 import { createOwnerTest } from './lib/owner-test.mjs';
@@ -80,6 +80,7 @@ import { createWaLink } from './lib/wa-link.mjs';
 import { createPacing } from './lib/pacing.mjs';
 import { createPushPolicy } from './lib/push-policy.mjs';
 import { createDanaCommit } from './lib/dana-commit.mjs';
+import { createBrochureRule } from './lib/brochure-ask.mjs';
 import { effectiveStops } from './lib/spend-limits.mjs';
 import { createMail } from './lib/mail/index.mjs';
 import { createBrain, defaultKeyFile, readKey } from './lib/brain.mjs';
@@ -684,14 +685,22 @@ export function createApp(options = {}) {
   const funds = options.funds ?? createFundsWatch({ team, alerts, now: clock, log });
   // The concierge's tool handlers, built before Dana (PR-F2b) so the brain can run them
   // in-process through `runTool` (DESIGN-brain §3.4). Constructing them contacts nothing.
+  // The brochure rule (switch `bot_brochure_ask`, OFF = today's behaviour; lib/brochure-ask.mjs): the assistant sends a property PDF
+  // only when the client's unanswered messages ask for one, and once per home per chat (the ledger, any sender). `askedUnlessOff` answers TRUE while the switch is OFF, so the commit hook changes nothing then; the tool reads `on()` itself.
+  const brochureRule = createBrochureRule({ isOn: (key) => team.isOn(key) });
   tools = createToolHandlers({
     inventory, units, store, db, dataDir: cfg.dataDir, siteUrl: cfg.siteUrl, env: cfg.env, sendWhatsApp, notifyHandoff, ownerTest,
     viewing, notes, fetchImpl, log,
+    brochureRule: { on: brochureRule.on, asked: (lead) => brochureRule.toolAsked(lead), ledger: propertyLedger },
   });
   // Dana's human timing and caps (DESIGN §6.2-6.3, PR-B3). Stub: today's numbers.
   const pacing = options.pacing ?? createPacing({ cfg, now: clock });
   // What an answer becomes after preSend (DESIGN §8.3, PR-B4). Stub: one text bubble.
-  const danaCommit = options.danaCommit ?? createDanaCommit({ viewing, notes, inventory, sender, log });
+  const danaCommit = options.danaCommit ?? createDanaCommit({ viewing, notes, inventory, sender, log, asked: brochureRule.askedUnlessOff,
+    // R1 B4: with the rule ON the commit hook also drops a PDF that already went (ledger of any sender, or the AI's own outbox rows); unreadable = drop.
+    pdfWent: (lead, listingId) => (brochureRule.on()
+      ? Boolean(propertyLedger.alreadySent(lead?.lead_id, listingId, { mode: 'pdf' })) || botPdfInOutbox(db, lead?.lead_id, listingId)
+      : false) });
   // The Ops panel's 24-hour counts of what Dana did (DESIGN §5.4): answers, hand-overs and skips by
   // reason, read off her own journal lines (ids and codes only) as they pass, in memory, so a restart
   // starts them again. Her lines still go to the journal unchanged.
@@ -716,7 +725,7 @@ export function createApp(options = {}) {
   const dana = options.dana ?? createDana({
     db, inbox: inboxStore, team, sender, notifyHandoff, retell: cfg.retellMock && !danaOnMock ? null : retell, alerts, inventory, funds,
     siteUrl: cfg.siteUrl, agentId: cfg.waChatAgentId ?? null, isExcludedLead: excludedLead, backfill, budget, now: clock,
-    brain, ownerTest, pacing, commit: danaCommit, notes, link: waLink, wa, log: danaLog,
+    brain, ownerTest, pacing, commit: danaCommit, notes, link: waLink, wa, log: danaLog, propertyLedger, brochureBatch: brochureRule,
     ...(Number.isFinite(options.danaBatchMs) ? { batchMs: options.danaBatchMs } : {}),
   });
   // What a stored client message sets off (PR-B2). Stub: today's hook — the phone alert, then
@@ -788,7 +797,7 @@ export function createApp(options = {}) {
   const mcpAction = createMcpAction({
     db, team, inbox: inboxStore, sender, backfill, audit, fanout, inventory, ownerTest, ownerPhone: bareJid(wa.ownerJid),
     keySha256: cfg.mcpActionKeySha256, limiter: createLimiter({ capacity: 60, perMs: perMin }),
-    authLimiter: createLimiter({ capacity: 10, perMs: perMin }), now: clock, log,
+    authLimiter: createLimiter({ capacity: 10, perMs: perMin }), now: clock, log, propertyLedger, siteUrl: cfg.siteUrl, fetchImpl,
   });
 
   // The website voice call (12 Dec 2026, lib/webcall.mjs): off unless BONA_WEB_CALL=1. The key is the brain's own file

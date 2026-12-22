@@ -529,6 +529,7 @@ const percentile = (values, p) => {
  * @param {object|null} [o.ownerTest]  lib/owner-test.mjs: `autoMode(lead)`, `active()`, `ownNumberOk()`
  * @param {object|null} [o.pacing]  lib/pacing.mjs createPacing()
  * @param {object|null} [o.commit]  lib/dana-commit.mjs createDanaCommit(): `afterPreSend()`
+ * @param {object|null} [o.propertyLedger]  lib/property-ledger.mjs: a brochure document WhatsApp took (or may have) is written to it
  * @param {object|null} [o.notes]  lib/owner-notes.mjs: `handover`, `stopped`, `alert`
  * @param {object|null} [o.link]  lib/wa-link.mjs: `identityOk()`, `linkStable()` (PR-INT hands it in)
  * @param {{ ownNumberFrom?: string }|null} [o.wa]  lib/wa.mjs waConfig() (PR-INT hands it in)
@@ -537,7 +538,7 @@ const percentile = (values, p) => {
 export function createDana({
   db, inbox, team, sender, retell, alerts = null, inventory, siteUrl, agentId, isExcludedLead, backfill = null, budget = null, funds = null,
   now = () => Date.now(), log = () => {}, batchMs = undefined, notifyHandoff = async () => {},
-  brain = null, ownerTest = null, pacing = null, commit = null, notes = null, link = null, wa = null, sleep = realSleep,
+  brain = null, ownerTest = null, pacing = null, commit = null, notes = null, link = null, wa = null, sleep = realSleep, propertyLedger = null, brochureBatch = null,
   later = (ms, fn) => { const t = setTimeout(() => { Promise.resolve().then(fn).catch(() => {}); }, ms); t.unref?.(); },
 } = {}) {
   if (!db || !inbox || !team) throw new TypeError('createDana needs the store, the inbox store and the team');
@@ -1017,6 +1018,8 @@ export function createDana({
       .filter((m) => !pendingKeys.has(m.key_id));
     const input = brainInput({ rows, batch, pending: pendingAll, hideBefore: againFloor(lead.lead_id) });
     try {
+      // The batch of this run is visible to the brochure rule while the model (and its tools) run: tool time and commit time judge the same messages.
+      safely(() => brochureBatch?.setBatch(lead.lead_id, batch));
       const turn = await brain.turn({
         route: 'wa', leadId: lead.lead_id, language, autoMode: auto, ...input, leadFacts: rawFacts(lead),
         turnContext: { firstReply: !introducedOf(lead), ...reachContext(lead) }, earlierReplies: guardedReplies(lead.lead_id), deadlineMs: 40_000,
@@ -1024,6 +1027,8 @@ export function createDana({
       return turn && typeof turn === 'object' ? turn : { ok: false, code: 'bad_response' };
     } catch {
       return { ok: false, code: 'bad_response' };
+    } finally {
+      safely(() => brochureBatch?.clearBatch(lead.lead_id));
     }
   }
 
@@ -1094,6 +1099,27 @@ export function createDana({
     const error = /^[a-z0-9_-]{1,40}$/.test(String(out.error ?? '')) ? out.error : 'error';
     say({ level: 'warn', evt: 'dana.send_failed', leadId: lead.lead_id, error });
     return { sent: false, error, failure: out.failure === 'evolution' ? 'evolution' : 'local' };
+  }
+
+  /**
+   * The property ledger row of a brochure the assistant sent (origin 'bot'), written only after WhatsApp took the document or
+   * may have (`uncertain` counts as sent: never twice). A ledger that cannot be written is logged and never stops the answer.
+   */
+  function noteBrochureSent(leadId, bubble, r0) {
+    if (!propertyLedger || typeof bubble.listingId !== 'string' || !bubble.listingId) return;
+    // Not on the answer's way (R1 B5 c): the row is written after the answer was handed on, on the next timer turn. A busy or failing
+    // database is a logged miss only (the outbox row of the send is the second source, lib/property-ledger.mjs `botPdfInOutbox`).
+    const status = r0.uncertain ? 'uncertain' : 'accepted';
+    safely(() => later(0, () => {
+      try {
+        // The chat must still be an open inbox chat (R1 B5 b): a chat purged or marked "not a client" since the send began gets no row.
+        const fresh = db.getLead(leadId);
+        if (!fresh || fresh.inbox_state !== 'in' || isExcludedLead(fresh)) { say({ level: 'warn', evt: 'dana.ledger_skipped', leadId, code: 'chat_gone' }); return; }
+        propertyLedger.record({ leadId, listingId: bubble.listingId, mode: 'pdf', origin: 'bot', source: 'brochure', status });
+      } catch (err) {
+        say({ level: 'error', evt: 'dana.ledger_failed', leadId, name: errName(err) });
+      }
+    }));
   }
 
   /** One chat's counted send failures (DESIGN §4.2): Evolution's answers only, read back from the outbox. */
@@ -2131,7 +2157,7 @@ export function createDana({
     let strippedAny = false;
     try {
       committed = commit && typeof commit.afterPreSend === 'function'
-        ? await commit.afterPreSend({ lead: pre.lead, turn, text, language, coversTs })
+        ? await commit.afterPreSend({ lead: pre.lead, turn, text, language, coversTs, batch })
         : { bubbles: [{ kind: 'text', text }] };
       bubbles = (Array.isArray(committed?.bubbles) ? committed.bubbles : []).filter((b) => b && (b.kind === 'text' ? typeof b.text === 'string' && b.text.trim()
         : b.kind === 'document' && typeof b.url === 'string' && typeof b.caption === 'string' && b.caption.trim()))
@@ -2203,6 +2229,7 @@ export function createDana({
             ...(bubble.kind === 'document' ? { document: { url: bubble.url, fileName: typeof bubble.fileName === 'string' ? bubble.fileName : 'brochure.pdf' } } : {}),
           });
           if (r0.sent && bubble.kind === 'text') linksSent += (viaBrain ? linksIn(bubble.text) : (bubble.text.match(LINK_RE) ?? [])).length;
+          if (r0.sent && bubble.kind === 'document') noteBrochureSent(leadId, bubble, r0);
           return r0;
         } finally {
           if (reserve) backlogReserved.delete(leadId);
