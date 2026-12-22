@@ -2220,3 +2220,123 @@ test('a TK price the validator would reject for that listing is not applied, and
     assert.equal(read(dir)[0].price.amount, 1_100_000);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
+
+// ---- a listing TK no longer lists (audit findings bona.u28.cor.1 and bona.u90.flow.2, 22 Dec 2026) -----------------
+// Owner rule 2026-09-05 (src/data/LISTING-SCHEMA.md, "Publication rule"): the site shows only listings that are live in
+// TK's public list. build.mjs applies it on a curate run, but the daily deploy runs only this sync, which logged a listing
+// whose sourceRef TK no longer lists ("sourceRef(s) not in API") and kept it on the site, the social catalogue, the
+// property posts and the assistant as available. Now a full read of TK's list takes it off, as the over-cap rows are.
+// Only a curated listing from TK comes off (a BONA-NNN id with a TK sourceRef): a WhatsApp intake listing (BONA-W###,
+// sourceRef WA-...) is the owner's own and stays. A read that fails or comes back empty still exits 1 and changes nothing,
+// and a list that lost many rows at once, or a removal that would break validate.mjs's floors, takes nothing off and says so.
+/** Real curated listings, as committed: sold.mjs and the withheld list read curated ids, so the fixture takes real ones. */
+const FROM_TK = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/data/listings.json'), 'utf8'))
+  .filter((l) => /^BONA-\d{3}$/.test(l.id)).slice(0, 8).map((l) => [l.id, l.sourceRef]);
+/** 8 listings from TK (the first `featured` featured), `intake` WhatsApp listings, and one listing with no sourceRef. */
+function catalogue({ featured = 7, intake = 20 } = {}) {
+  const fromTk = FROM_TK.map(([id, ref], i) => listing(id, ref, { type: 'apartment', kind: 'apartment', featured: i < featured }));
+  const wa = Array.from({ length: intake }, (_, i) => listing(`BONA-W9${String(i).padStart(3, '0')}`, `WA-20261222-AB${String(i).padStart(4, '0')}`,
+    { type: 'apartment', kind: 'apartment', featured: false }));
+  return [...fromTk, ...wa, listing('BONA-W9900', null, { type: 'villa', kind: 'house', featured: false })];
+}
+/** TK's list without the rows of `gone` (sourceRefs). */
+const tkWithout = (...gone) => FROM_TK.filter(([, ref]) => !gone.includes(ref)).map(([, ref]) => ({ id: ref, status: 'available', price: 'SAR 1,000,000', currency: 'SAR' }));
+/** The real script on a data: list, outside a CI runner unless `ci`: { status, stdout, stderr }. */
+const syncCi = (dir, rows, ci = false) => spawnSync(process.execPath, [path.join(dir, 'scripts/sync-listings.mjs')], {
+  encoding: 'utf8', env: { ...process.env, TK_PUBLIC_API: dataUrl(rows), GITHUB_ACTIONS: ci ? 'true' : '' } });
+const ids = (ls) => ls.map((l) => l.id);
+
+test('a listing TK no longer lists comes off the site; intake listings and a listing without a sourceRef stay', () => {
+  assert.equal(FROM_TK[0][0], 'BONA-005', 'the fixture starts with BONA-005 (VIL-038), the first curated listing on 22 Dec 2026');
+  const all = catalogue();
+  const dir = tree(all);
+  try {
+    const [first, ref] = FROM_TK[0];
+    const r = syncCi(dir, tkWithout(ref));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '', 'no warning: one of 8 is no mass drop, and 6 featured stay');
+    assert.match(r.stdout, new RegExp(`${first} REMOVED — not in TK's list any more \\(sourceRef ${ref}\\)`));
+    assert.match(r.stdout, /, 1 change\(s\) — /);
+    assert.deepEqual(ids(read(dir)), ids(all).filter((id) => id !== first), 'only that listing is off listings.json');
+    for (const l of read(dir).filter((x) => x.id.startsWith('BONA-W'))) assert.ok(l.sourceRef === null || l.sourceRef.startsWith('WA-'), l.id);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('an empty or unreadable TK list takes nothing off: exit 1, listings.json byte for byte', () => {
+  const dir = tree(catalogue());
+  const file = path.join(dir, 'src/data/listings.json');
+  const before = fs.readFileSync(file, 'utf8');
+  try {
+    for (const api of [dataUrl([]), 'data:application/json,[]', 'data:application/json,%7Bnot%20json']) {
+      const r = syncRun(dir, api);
+      assert.equal(r.status, 1, `${api}: exit 1 (stdout: ${r.stdout})`);
+      assert.match(r.stderr, FAILED);
+      assert.doesNotMatch(r.stdout, /REMOVED/);
+      assert.equal(fs.readFileSync(file, 'utf8'), before, `${api}: listings.json is exactly as committed`);
+    }
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('more than a quarter of the listings from TK missing at once: none comes off, the run says so, the deploy goes on', () => {
+  const all = catalogue();
+  const refs = FROM_TK.map(([, ref]) => ref);
+  for (const gone of [refs.slice(5), refs, refs.slice(1)]) { // 3, 8 and 7 of 8
+    const dir = tree(all);
+    try {
+      const rows = refs.length === gone.length ? [{ id: 'VIL-999', status: 'available', price: 'SAR 1,000,000', currency: 'SAR' }] : tkWithout(...gone);
+      if (rows[0].id === refs[0]) rows[0].status = 'reserved';
+      const r = syncCi(dir, rows, true);
+      assert.equal(r.status, 0, r.stderr);
+      assert.match(r.stderr, new RegExp(`^sync HOLD: ${gone.length} of the 8 listings from TK are not in TK's list, more than a quarter at once`));
+      assert.match(r.stderr, /none of them is taken off the site/);
+      for (const ref of gone) assert.match(r.stderr, new RegExp(`\\(${ref}\\)`), `${ref} is named`);
+      assert.match(r.stdout, /^::warning title=TK sync::sync HOLD: /m, 'a warning on the CI run');
+      assert.doesNotMatch(r.stdout, /REMOVED/);
+      const after = read(dir);
+      assert.deepEqual(ids(after), ids(all), `${gone.length} of 8: every listing stays`);
+      if (rows[0].id === refs[0]) assert.equal(after[0].status, 'reserved', 'the other updates of the run still land');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  }
+  // Control: a quarter (2 of 8) is no mass drop: both come off.
+  const dir = tree(all);
+  try {
+    const r = syncCi(dir, tkWithout(refs[6], refs[7]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    assert.deepEqual(ids(read(dir)), ids(all).filter((id) => id !== FROM_TK[6][0] && id !== FROM_TK[7][0]));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a featured listing TK no longer lists stays while taking it off would leave fewer than 6 featured; the rest come off', () => {
+  const all = catalogue({ featured: 6 });
+  const dir = tree(all);
+  try {
+    const r = syncCi(dir, tkWithout(FROM_TK[0][1], FROM_TK[7][1]), true);
+    assert.equal(r.status, 0, `the deploy is not failed: ${r.stderr}`);
+    assert.match(r.stderr, new RegExp(`^sync WARNING: ${FROM_TK[0][0]} \\(${FROM_TK[0][1]}\\) is not in TK's list but stays on the site: it is featured, and taking it off would leave 5 featured listings \\(validate\\.mjs needs 6–9\\)`));
+    assert.match(r.stdout, /^::warning title=TK sync::sync WARNING: /m);
+    assert.match(r.stdout, new RegExp(`${FROM_TK[7][0]} REMOVED — not in TK's list any more`), 'the listing that is not featured comes off');
+    const after = read(dir);
+    assert.deepEqual(ids(after), ids(all).filter((id) => id !== FROM_TK[7][0]));
+    assert.equal(after.filter((l) => l.featured).length, 6);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a removal never takes listings.json under the 24 listings validate.mjs needs: none comes off, the run says so', () => {
+  const small = catalogue({ intake: 15 }); // 8 + 15 + 1 = 24
+  const dir = tree(small);
+  try {
+    const r = syncCi(dir, tkWithout(FROM_TK[7][1]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stderr, /^sync HOLD: taking 1 off would leave 23 listings \(validate\.mjs needs at least 24\), so none of them is taken off the site/);
+    assert.deepEqual(ids(read(dir)), ids(small));
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const ok = catalogue({ intake: 16 }); // 25
+  const dir2 = tree(ok);
+  try {
+    const r = syncCi(dir2, tkWithout(FROM_TK[7][1]));
+    assert.equal(r.status, 0, r.stderr);
+    assert.equal(r.stderr, '');
+    assert.deepEqual(ids(read(dir2)), ids(ok).filter((id) => id !== FROM_TK[7][0]));
+  } finally { fs.rmSync(dir2, { recursive: true, force: true }); }
+});

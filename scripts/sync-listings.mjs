@@ -10,7 +10,8 @@
 // catalogue bona-api reads from it, stay as they were until a run reads the whole list.
 // Only listings with a `sourceRef` matching an API `id` are touched; only `status`, `price.amount`,
 // `price.onRequest` (a row TK sends without a price) and `virtualTourUrl` are ever written, and listings the
-// publication rules keep off the site are dropped; the file is rewritten only if something changed. A price is written
+// publication rules keep off the site are dropped, and so is a listing from TK that TK no longer lists (notInTk, with its
+// guards); the file is rewritten only if something changed. A price is written
 // only when the validator's price rules still pass for that listing (priceProblems).
 // virtualTourUrl is filled from the API's `virtual_tour_url` only when the local value is null
 // (a non-null local value is never overwritten, and an empty API value never clears ours).
@@ -543,6 +544,61 @@ export async function fetchAllRows(api, { fetchPage = fetchJson, pageSize = PAGE
  */
 export const priceProblems = (l) => [...subsidisedPriceProblems(l.price, l.category), ...modelsProblems(l)];
 
+/**
+ * A curated listing from TK: a BONA-NNN id with a TK reference in `sourceRef`. A WhatsApp intake listing (BONA-W###,
+ * sourceRef WA-<date>-<id>) is the owner's own, not TK stock (build.mjs exempts it from the TK rule), and a listing with
+ * no sourceRef has no row on TK's list to miss: neither ever comes off for being absent from TK's list.
+ */
+export const isFromTk = (l) => /^BONA-\d{3}$/.test(String(l?.id ?? '')) && typeof l.sourceRef === 'string'
+  && l.sourceRef.trim() !== '' && !/^WA-/i.test(l.sourceRef.trim());
+/** More than this share of the listings from TK absent from one read of TK's list: none comes off (notInTk). */
+export const MAX_NOT_IN_TK_SHARE = 0.25;
+/** validate.mjs's floors (24–80 listings, 6–9 featured), which the deploy runs next: notInTk never breaks either. */
+export const MIN_LISTINGS = 24;
+export const MIN_FEATURED = 6;
+
+/**
+ * The listings from TK (isFromTk) whose sourceRef is not on a full read of TK's list: { drop, warnings } (`drop` = the
+ * listing objects to take off, `warnings` = lines the run prints). Owner rule 2026-09-05 (src/data/LISTING-SCHEMA.md,
+ * "Publication rule"): the site shows only listings that are live in TK's list. build.mjs applies it, but the daily
+ * deploy runs only this sync, which used to log such a listing ("not in API") and keep it on the site, the social
+ * catalogue, the property posts and the assistant as available (audit findings bona.u28.cor.1, bona.u90.flow.2, 22 Dec
+ * 2026). TK drops a row with any status but available, sold and reserved (withdrawn, rented) before it sends its list.
+ * main() calls this only after fetchAllRows read the whole list: a read that fails or comes back empty exits 1 first.
+ * Guards, so that a list that lost rows by mistake cannot empty the site (none fails the deploy; each says why):
+ * - more than MAX_NOT_IN_TK_SHARE of the listings from TK absent at once: none comes off (HOLD);
+ * - a featured listing stays while taking it off would leave fewer than MIN_FEATURED featured (WARNING);
+ * - the removals would leave fewer than MIN_LISTINGS listings: none comes off (HOLD).
+ * The removal is not committed (the deploy builds from this run's file), so a listing TK lists again is back on the next
+ * run.
+ */
+export function notInTk(listings, tkIds) {
+  const fromTk = listings.filter(isFromTk);
+  const gone = fromTk.filter((l) => !tkIds.has(String(l.sourceRef)));
+  if (!gone.length) return { drop: [], warnings: [] };
+  const hold = (why) => ({ drop: [], warnings: [`sync HOLD: ${why}, so none of them is taken off the site: `
+    + `${gone.map((l) => `${l.id} (${l.sourceRef})`).join(', ')}. Check TK's public list; if TK took them off, curate them off by hand (scripts/curate/build.mjs).`] });
+  if (gone.length > fromTk.length * MAX_NOT_IN_TK_SHARE) {
+    return hold(`${gone.length} of the ${fromTk.length} listings from TK are not in TK's list, more than a quarter at once`);
+  }
+  const drop = [];
+  const warnings = [];
+  let featured = listings.filter((l) => l.featured).length;
+  for (const l of gone) {
+    if (l.featured && featured <= MIN_FEATURED) {
+      warnings.push(`sync WARNING: ${l.id} (${l.sourceRef}) is not in TK's list but stays on the site: it is featured, and taking it off `
+        + `would leave ${featured - 1} featured listings (validate.mjs needs ${MIN_FEATURED}–9). Feature another listing; the next run then takes it off.`);
+      continue;
+    }
+    if (l.featured) featured--;
+    drop.push(l);
+  }
+  if (drop.length && listings.length - drop.length < MIN_LISTINGS) {
+    return hold(`taking ${drop.length} off would leave ${listings.length - drop.length} listings (validate.mjs needs at least ${MIN_LISTINGS})`);
+  }
+  return { drop, warnings };
+}
+
 /** What a failed run prints (stderr) before it exits 1. */
 const failed = (why) => `sync FAILED: ${why}. listings.json is left as it was and this run exits 1, so the deploy stops `
   + 'before it builds: the live site stays as it was until a run reads all of TK\'s list (re-run the deploy once TK answers).';
@@ -676,6 +732,16 @@ async function main() {
     }
     const drop = new Set(overCap.map((l) => l.id));
     listings = listings.filter((l) => !drop.has(l.id));
+  }
+
+  // A listing from TK that TK no longer lists comes off too, by the listing itself (never by position: ids are
+  // positional), unless a guard holds it (notInTk). The rows were all read: a failed or empty read exited 1 above.
+  const gone = notInTk(listings, new Set(byId.keys()));
+  for (const l of gone.drop) changes.push(`${l.id} REMOVED — not in TK's list any more (sourceRef ${l.sourceRef})`);
+  if (gone.drop.length) listings = listings.filter((l) => !gone.drop.includes(l));
+  for (const w of gone.warnings) {
+    console.error(w);
+    if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=TK sync::${w}`);
   }
 
   if (changes.length) {
