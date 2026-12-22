@@ -448,9 +448,14 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
           const phone = r.caller_e164 ?? (r.lead_id ? db.getLead(r.lead_id)?.phone_e164 : null) ?? null;
           const leadIds = new Set(r.lead_id ? [r.lead_id] : []);
           if (phone) {
-            const lead = db.getLeadByPhone(phone);
-            if (lead) leadIds.add(lead.lead_id);
-            rows = q('SELECT * FROM calls WHERE caller_e164 = ?').all(phone);
+            // Every stored spelling of the same number (lib/phone.mjs phoneForms: a landline is '0110000001' from a form
+            // and '966110000001' from the phone line), and nothing wider. A hidden number has no phone: only its own call.
+            const forms = phoneForms(phone);
+            for (const form of forms) {
+              const lead = db.getLeadByPhone(form);
+              if (lead) leadIds.add(lead.lead_id);
+            }
+            rows = q(`SELECT * FROM calls WHERE caller_e164 IN (${forms.map(() => '?').join(', ')})`).all(...forms);
           }
           for (const id of leadIds) rows.push(...q('SELECT * FROM calls WHERE lead_id = ?').all(id));
           if (!rows.some((x) => x.call_id === r.call_id)) rows.push(r);

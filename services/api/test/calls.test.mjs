@@ -222,6 +222,39 @@ test('delete: one call, or every call of the person (their number and their lead
   assert.equal(calls.remove('nope').status, 404);
 }));
 
+test('delete every call of a person: a landline stored in both forms goes in both, nobody else does', () => withStore(({ db, calls }) => {
+  // The phone line records 966110000001; a web-form lead keeps the domestic 0110000001 (lib/phone.mjs phoneForms).
+  db.insertLead({ lead_id: 'LEAD-L', created: T0, updated: T0, phone_e164: '0110000001', stage: 'new' });
+  calls.upsertPhone(record({ call_id: 'bona-20261213-180000-aaaaa1', caller: '+966110000001' }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-181000-aaaaa2', caller: '0110000001' }));
+  calls.addWeb({ callId: 'rtc_u0_Land1', startedAt: T0, seconds: 10, leadId: 'LEAD-L' });
+  // other people: a different landline in both forms, a mobile, a longer number that starts the same
+  calls.upsertPhone(record({ call_id: 'bona-20261213-182000-bbbbb1', caller: '+966110000002' }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-183000-bbbbb2', caller: '0110000002' }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-184000-bbbbb3', caller: '+966500000001' }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-185000-bbbbb4', caller: '+9661100000011' }));
+  assert.deepEqual(calls.remove('bona-20261213-180000-aaaaa1', { scope: 'caller' }), { ok: true, calls: 3, recordings: 0, left: 0 });
+  assert.deepEqual(calls.list().map((c) => c.call_id).sort(), [
+    'bona-20261213-182000-bbbbb1', 'bona-20261213-183000-bbbbb2', 'bona-20261213-184000-bbbbb3', 'bona-20261213-185000-bbbbb4',
+  ]);
+}));
+
+test('delete every call of a person, from the domestic form: the 966 form goes too (no lead needed)', () => withStore(({ calls }) => {
+  calls.upsertPhone(record({ call_id: 'bona-20261213-180000-aaaaa1', caller: '+966110000001' }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-181000-aaaaa2', caller: '0110000001' }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-182000-bbbbb1', caller: '+966110000002' }));
+  assert.equal(calls.remove('bona-20261213-181000-aaaaa2', { scope: 'caller' }).calls, 2);
+  assert.deepEqual(calls.list().map((c) => c.call_id), ['bona-20261213-182000-bbbbb1']);
+}));
+
+test('delete every call of a person: a hidden number matches nothing but its own call', () => withStore(({ calls }) => {
+  calls.upsertPhone(record({ call_id: 'bona-20261213-180000-abcde1', caller: 'hidden' }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-181000-abcde2', caller: 'hidden' }));
+  calls.upsertPhone(record({ call_id: 'bona-20261213-182000-bbbbb1', caller: '+966110000002' }));
+  assert.equal(calls.remove('bona-20261213-180000-abcde1', { scope: 'caller' }).calls, 1);
+  assert.deepEqual(calls.list().map((c) => c.call_id).sort(), ['bona-20261213-181000-abcde2', 'bona-20261213-182000-bbbbb1']);
+}));
+
 test('retention: a recording goes after a year (the row says expired), a call after five, stray files after an hour', () => withStore(({ calls, dir }) => {
   calls.upsertPhone(record());
   calls.storeAudio('bona-20261213-182051-ee74ea', MP3);
