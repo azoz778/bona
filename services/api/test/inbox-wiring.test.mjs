@@ -2158,6 +2158,64 @@ test('T14 identity: an hour of 30-s identity ticks with fetchInstances 503 asks 
   }
 });
 
+test('T14 identity (R3 bona.u05.race.1): proven once and gone stale, the watch asks again every 30 s (the identity half only); an own-number message the poller read meanwhile waits unseen and is stored once the number is proven again', async () => {
+  const h = rig14({ waLink: null, turns: [brainReply('Which district do you like?')] });
+  try {
+    const { app } = h;
+    app.team.setSetting('dana_enabled', '1');
+    app.poller.start = () => true;
+    await app.start(noIntervals);
+    assert.equal(app.waLink.identityOk(), true, 'proven at boot');
+    const CLIENT = '966500000069';
+    h.seedLead('LEAD-20261203-stal0002', CLIENT, { inbox_via: 'own_number', match_method: 'own_number' });
+    const probes = () => h.seen.filter((c) => c.url.includes('/instance/fetchInstances')).length;
+    const numbers = () => h.seen.filter((c) => c.url.includes('/chat/whatsappNumbers/')).length;
+    const stored = () => h.db.db.prepare("SELECT COUNT(*) AS n FROM wa_messages WHERE key_id = 'C-STALE'").get().n;
+
+    // Evolution stops answering the identity check. 31 minutes on, the last answer is stale (IDENTITY_STALE_MS).
+    h.evoState.down = true;
+    h.advance(31 * 60_000);
+    assert.equal(app.waLink.identityOk(), false);
+    assert.equal(app.waLink.identityMismatch(), false, 'stale, not another number');
+    const before = probes();
+    const linkAsks = numbers();
+    await app.ticks.identity();
+    h.advance(30_000);
+    await app.ticks.identity();
+    assert.equal(probes(), before + 2, 'stale: one identity probe a 30-s tick again, not the round\'s 10 min');
+    assert.equal(numbers(), linkAsks, 'never the link half');
+
+    // The poller reads the client's message before the check has answered: it waits, not marked seen.
+    const at = h.now - 60_000;
+    const held = await h.poll(h.rec(CLIENT, 'C-STALE', 'Is the villa still available?', { at }));
+    assert.equal(held.held, 1);
+    assert.equal(stored(), 0);
+    assert.equal(h.db.waSeenHas('C-STALE'), false);
+    assert.equal(h.sendsTo(CLIENT).length, 0);
+
+    // Evolution answers again: the next 30-s tick proves the number, and the poller's next read handles the message.
+    h.evoState.down = false;
+    h.advance(30_000);
+    await app.ticks.identity();
+    assert.equal(app.waLink.identityOk(), true);
+    const handled = await h.poll(h.rec(CLIENT, 'C-STALE', 'Is the villa still available?', { at }));
+    assert.equal(handled.stored, 1);
+    assert.equal(stored(), 1);
+    assert.equal(h.db.waSeenHas('C-STALE'), true);
+    const sends = h.sendsTo(CLIENT).length;
+    assert.ok(sends <= 1, `${sends} answers`);
+
+    // Handed the same record once more: skipped by its id, nothing twice.
+    const again = await h.poll(h.rec(CLIENT, 'C-STALE', 'Is the villa still available?', { at }));
+    assert.equal(again.ignored, 1);
+    assert.equal(stored(), 1);
+    assert.equal(h.sendsTo(CLIENT).length, sends);
+  } finally {
+    h.app.stopTimers();
+    await h.close();
+  }
+});
+
 test('T14 brain: an auth outage seen before the brain is in use is held, then delivered once (note and push) when the owner test turns on without a restart', async () => {
   const AUTH = { status: 401, json: { error: { code: 'invalid_api_key' } } };
   const h = rig14({ realBrain: true, openai: [AUTH, AUTH, AUTH] });

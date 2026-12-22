@@ -1205,7 +1205,8 @@ export function createApp(options = {}) {
   };
   /**
    * The identity watch (PR-INT r1; DESIGN §5.3 stays: no send before the instance is proven). Until it has been
-   * proven once, one link probe a tick (30 s), not the probe's 10 minutes. Whenever it is proven, each chat Dana
+   * proven once, one link probe a tick (30 s), not the probe's 10 minutes; the same while a proven answer has gone
+   * stale (the identity half only, below). Whenever it is proven, each chat Dana
    * refused as `identity` meanwhile is woken for its newest client message; Dana's own rules (freshness included)
    * decide from there, as on main. Nothing at all on a shared number, which the guard never reads.
    */
@@ -1214,6 +1215,10 @@ export function createApp(options = {}) {
     if (wa.ownNumberFrom !== 'instance') return { woken: 0 };
     // The identity half alone (wa-link probeIdentity): no link probe, no Kuma beat, no failure count from this tick.
     if (!identityProven) await (waLink.probeIdentity ? waLink.probeIdentity() : waLink.probe?.());
+    // Proven once and gone stale since (no answer for 30 min: an Evolution outage; the probe's own round comes only
+    // every 10 min): asked again each tick, so the backlog the poller reads meanwhile waits seconds, not minutes
+    // (lib/wa-poller.mjs identityPending). The identity half only. Not while the answer is another number.
+    else if (waLink.identityOk?.() !== true && waLink.identityMismatch?.() !== true) await waLink.probeIdentity?.();
     if (waLink.identityOk?.() !== true) return { woken: 0 };
     identityProven = true;
     let woken = 0;

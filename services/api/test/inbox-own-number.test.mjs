@@ -22,7 +22,7 @@ import { createOwnerNotes } from '../lib/owner-notes.mjs';
 import { createPushPolicy } from '../lib/push-policy.mjs';
 import { leadNote } from '../lib/leads.mjs';
 
-const { createPoller } = pollerModule;
+const { createPoller, LOOKBACK_EVERY_MS, LOOKBACK_MS } = pollerModule;
 
 const NOW = Date.UTC(2026, 11, 3, 9, 0, 0); // Thu 3 Dec 2026, 12:00 Riyadh
 const DAY = 86_400_000;
@@ -118,11 +118,13 @@ function chatReader(pool) {
  * hands in today's PR-F2b stub over the same `sendWhatsApp` instead; `ownerTest: 'stub'`
  * today's stub; `ownerTest: null` / `notes: null` none at all, the older wiring). The poller's
  * exclusion and ingest's emulate PR-A2's override: the owner's number and lid are not team
- * while the fake test is active.
+ * while the fake test is active. `link: true` also hands the poller the identity guard's answer
+ * (lib/wa-link.mjs `identityMismatch`), read from `state.mismatch`; `findMessages` replaces the
+ * queue of windows with a reader of its own.
  */
 function harness({
   env = SPLIT, state = {}, history = [], ownerTest = 'fake', notes = 'fake', dismissedLookup = true, owner = false, cfg = {}, ingestFails = 0,
-  beforeIngest = null,
+  beforeIngest = null, link = false, findMessages = null,
 } = {}) {
   const db = openDb(':memory:');
   let clock = NOW;
@@ -172,13 +174,14 @@ function harness({
   const poller = createPoller({
     db,
     cfg: { env, siteUrl: SITE, waPollMs: 0, waLinkedAt: LINKED_AT, ...cfg },
-    findMessages: async () => ({ records: queue.length ? queue.shift() : [] }),
+    findMessages: findMessages ?? (async () => ({ records: queue.length ? queue.shift() : [] })),
     sendWhatsApp,
     isExcluded: (d) => { calls.excluded.push(d); return !(st.active && st.ownNumberOk && d === OWNER_DIGITS) && team.isExcludedPhone(d); },
     inboxStore: inbox, ingest: pollerIngest, backfill,
     onClientMessage: (leadId, ts) => policy.onClientMessage(leadId, ts),
     ...(ot ? { ownerTest: ot } : {}),
     ...(nt ? { notes: nt } : {}),
+    ...(link ? { link: { identityMismatch: () => st.mismatch === true } } : {}),
     log, now,
   });
   return {
@@ -1675,6 +1678,156 @@ test('Reach: while Bona\'s number is not checked out a reply in a reach chat is 
   h.push([msg({ id: 'RC1', jid: jidOf(53), ts: NOW - 50_000, text: 'yes' })]);
   await h.tick();
   assert.deepEqual(h.rows(a.lead_id), [['OPEN-53', 'out', 'dana']]);
+  assert.deepEqual(h.calls.wake, []);
+  h.close();
+});
+
+/* ---------------- R3 bona.u05.race.1: records read while the identity check is pending ---------------- */
+
+const MIN = 60_000;
+/** The poller's own read over a fixed pool, honouring the window it is asked for, as Evolution does. */
+function windowReader(pool) {
+  const asked = [];
+  return {
+    asked,
+    find: async ({ gte, lte }) => {
+      asked.push({ gte, lte });
+      return { records: pool.filter((r) => r.ts >= gte && r.ts <= lte).sort((a, b) => b.ts - a.ts) };
+    },
+  };
+}
+
+test('R3 identity pending: the backlog read before the identity check has answered again waits unseen, and is handled once the number is proven, each record once', async () => {
+  // Evolution was down for 40 minutes: the cursor stayed where it was and the identity answer went stale
+  // (lib/wa-link.mjs IDENTITY_STALE_MS). It is back, and the poller's tick comes before the check has answered.
+  const pool = [
+    msg({ id: 'V1', jid: jidOf(41), ts: NOW - 35 * MIN, text: 'still there?' }),
+    msg({ id: 'V2', jid: jidOf(41), fromMe: true, pushName: null, ts: NOW - 34 * MIN, text: 'yes, one moment' }),
+    msg({ id: 'R1', jid: jidOf(53), ts: NOW - 30 * MIN, text: 'yes still looking' }),
+    msg({ id: 'S1', jid: STRANGER, ts: NOW - 25 * MIN, text: 'Hi' }),
+  ];
+  const reader = windowReader(pool);
+  const h = harness({ state: { ownNumberOk: false, ownInbox: true }, link: true, findMessages: reader.find, history: pool });
+  seedLead(h, 'LEAD-via', 41, { inbox_state: 'in', inbox_since: NOW - DAY, history_from: NOW - 2 * DAY, inbox_via: 'own_number' });
+  const reach = seedReachChat(h, 53);
+  h.db.waCursorSet('bona2', { lastTs: NOW - 40 * MIN, lastRun: NOW - 40 * MIN, unmatched: 0 });
+  const touched = () => h.db.db.prepare('SELECT COUNT(*) AS n FROM touchpoints').get().n;
+  const touchedBefore = touched();
+
+  const first = await h.tick();
+  assert.deepEqual([first.held, first.unmatched, first.stored, first.joined], [4, 0, 0, 0]);
+  assert.equal(h.messages(), 1, 'only the Reach opener the chat already had');
+  assert.equal(h.db.countLeads(), 2, 'no lead for the stranger, and none written off as unmatched');
+  assert.equal(touched(), touchedBefore, 'nothing merged yet either');
+  assert.deepEqual(h.calls.wake, []);
+  for (const id of ['V1', 'V2', 'R1', 'S1']) assert.equal(h.db.waSeenHas(id), false, `${id} is not marked seen`);
+  assert.equal(h.db.waCursorGet('bona2').last_ts, NOW - 35 * MIN, 'the cursor waits at the oldest of them');
+  assert.equal(h.db.waCursorGet('bona2').unmatched, 0);
+
+  // Twenty seconds on the check has still not answered: read again, left again.
+  h.setClock(NOW + 20_000);
+  const second = await h.tick();
+  assert.deepEqual([second.scanned, second.held, second.stored], [4, 4, 0]);
+  assert.equal(h.messages(), 1);
+
+  // The check answers: Bona's number. The next tick judges each of them, by that answer.
+  h.state.ownNumberOk = true;
+  h.setClock(NOW + 40_000);
+  const third = await h.tick();
+  assert.deepEqual([third.held, third.created, third.joined], [0, 1, 1]);
+  assert.deepEqual(h.rows('LEAD-via').map(([id, dir]) => [id, dir]), [['V1', 'in'], ['V2', 'out']], 'both directions of the own-number chat');
+  assert.deepEqual(h.rows(reach.lead_id), [['OPEN-53', 'out', 'dana'], ['R1', 'in', 'client']]);
+  const stranger = h.leads().find((l) => l.phone_e164 === digitsOf(10));
+  assert.deepEqual([stranger.match_method, stranger.inbox_state, stranger.inbox_via], ['own_number', 'in', 'own_number']);
+  assert.deepEqual(h.rows(stranger.lead_id), [['S1', 'in', 'client']]);
+  assert.deepEqual(h.calls.wake.map(([id]) => id).sort(), ['LEAD-via', reach.lead_id, stranger.lead_id].sort(), 'each client message wakes the assistant once');
+  assert.deepEqual(h.calls.leadEvent.map((e) => [e.leadId, e.why]), [[stranger.lead_id, 'joined']]);
+  for (const id of ['V1', 'V2', 'R1', 'S1']) assert.equal(h.db.waSeenHas(id), true, `${id} is handled`);
+  assert.ok(h.db.waCursorGet('bona2').last_ts > NOW - 25 * MIN, 'and the cursor moves on');
+
+  // A lookback tick is handed all four again: skipped by their ids, nothing twice.
+  h.setClock(NOW + LOOKBACK_EVERY_MS);
+  const fourth = await h.tick();
+  assert.deepEqual([fourth.scanned, fourth.ignored, fourth.stored], [4, 4, 0]);
+  assert.equal(h.messages(), 5);
+  assert.equal(h.calls.wake.length, 3);
+  assert.equal(h.db.countLeads(), 3);
+  noLogLeak(h, digitsOf(41), digitsOf(53), digitsOf(10), 'still looking');
+  h.close();
+});
+
+test('R3 identity pending: a Ref line is a lead at once all the same, and a check that never answers holds the cursor one hour at most', async () => {
+  const pool = [
+    msg({ id: 'REF', jid: jidOf(31), pushName: 'Ali', ts: NOW - 90_000, text: 'Hello\nRef BONA-W003 · K7Q2XR' }),
+    msg({ id: 'S1', jid: STRANGER, ts: NOW - 60_000, text: 'Hi' }),
+  ];
+  const reader = windowReader(pool);
+  const h = harness({ state: { ownNumberOk: false, ownInbox: true }, link: true, findMessages: reader.find, history: pool });
+  seedSession(h);
+  const first = await h.tick();
+  assert.deepEqual([first.created, first.joined, first.held], [1, 1, 1], 'the shared rules need no identity check');
+  assert.equal(h.leads()[0].match_method, 'ref');
+  assert.equal(h.db.waSeenHas('REF'), true);
+  assert.equal(h.db.waSeenHas('S1'), false);
+  assert.equal(h.db.waCursorGet('bona2').last_ts, NOW - 60_000);
+
+  h.setClock(NOW + 2 * HOUR);
+  const late = await h.tick();
+  assert.equal(late.held, 1, 'this tick is a lookback tick, so it still reaches the waiting record');
+  assert.equal(h.db.waCursorGet('bona2').last_ts, NOW + 2 * HOUR - LOOKBACK_MS, 'no further back than an hour');
+  h.setClock(NOW + 2 * HOUR + 20_000);
+  const after = await h.tick();
+  assert.equal(after.scanned, 0, 'out of the next window: the read does not grow for ever');
+  assert.equal(h.db.waSeenHas('S1'), false);
+  assert.equal(h.db.countLeads(), 1);
+  h.close();
+});
+
+test('R3 identity pending: a check that named another number, or a poller handed no link, is the rollback guard as before: held, marked seen, not read again', async () => {
+  for (const link of [true, false]) {
+    const pool = [
+      msg({ id: 'V1', jid: jidOf(41), ts: NOW - 90_000, text: 'still there?' }),
+      msg({ id: 'S1', jid: STRANGER, ts: NOW - 60_000, text: 'Hi' }),
+    ];
+    const reader = windowReader(pool);
+    const h = harness({ state: { ownNumberOk: false, ownInbox: true, mismatch: true }, link, findMessages: reader.find, history: pool });
+    seedLead(h, 'LEAD-via', 41, { inbox_state: 'in', inbox_since: NOW - DAY, history_from: NOW - 2 * DAY, inbox_via: 'own_number' });
+    const first = await h.tick(); // eslint-disable-line no-await-in-loop
+    const what = link ? 'another number' : 'no link';
+    assert.deepEqual([first.held, first.unmatched], [1, 1], what);
+    assert.equal(h.db.waSeenHas('V1'), true, what);
+    assert.equal(h.db.waSeenHas('S1'), true, what);
+
+    // The instance is Bona's number again. What was read under the other number stays out.
+    h.state.ownNumberOk = true;
+    h.state.mismatch = false;
+    h.setClock(NOW + LOOKBACK_EVERY_MS);
+    const later = await h.tick(); // eslint-disable-line no-await-in-loop
+    assert.deepEqual([later.scanned, later.ignored], [2, 2], what);
+    assert.deepEqual(h.rows('LEAD-via'), [], what);
+    assert.equal(h.db.countLeads(), 1, what);
+    assert.deepEqual(h.calls.wake, [], what);
+    h.close();
+  }
+});
+
+test('R3 identity pending: records left waiting are judged by the answer when it is another number: held and marked seen then', async () => {
+  const pool = [
+    msg({ id: 'V1', jid: jidOf(41), ts: NOW - 90_000, text: 'still there?' }),
+    msg({ id: 'S1', jid: STRANGER, ts: NOW - 60_000, text: 'Hi' }),
+  ];
+  const reader = windowReader(pool);
+  const h = harness({ state: { ownNumberOk: false, ownInbox: true }, link: true, findMessages: reader.find, history: pool });
+  seedLead(h, 'LEAD-via', 41, { inbox_state: 'in', inbox_since: NOW - DAY, history_from: NOW - 2 * DAY, inbox_via: 'own_number' });
+  assert.equal((await h.tick()).held, 2);
+  h.state.mismatch = true;
+  h.setClock(NOW + 20_000);
+  const second = await h.tick();
+  assert.deepEqual([second.held, second.unmatched], [1, 1]);
+  assert.equal(h.db.waSeenHas('V1'), true);
+  assert.equal(h.db.waSeenHas('S1'), true);
+  assert.deepEqual(h.rows('LEAD-via'), []);
+  assert.equal(h.db.countLeads(), 1);
   assert.deepEqual(h.calls.wake, []);
   h.close();
 });

@@ -544,7 +544,7 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_RETELL_MOCK` | `0` | `1` answers chat locally, contacts no one |
 | `BONA_WA_NOTIFY` | `1` | `0` stops the WhatsApp lead note and team members' replies from the dashboard inbox; login codes still go |
 | `BONA_WA_POLL` | `1` | the in-process WhatsApp poller defaults to ON inside the process (`lib/config.mjs`); opt out with `BONA_WA_POLL=0` in `bona-services.env`. No unit sets it — an `Environment=` line would override the file (§10) |
-| `BONA_WA_POLL_MS` | `20000` | poll interval; each tick reads the last 2 minutes of `chat/findMessages`. 20 s since Phase 2 of the team inbox (it was 45 s); the VPS sets it in `bona-services.env`, and a value there wins over this default |
+| `BONA_WA_POLL_MS` | `20000` | poll interval; each tick reads the last 2 minutes of `chat/findMessages`, and one tick in 5 minutes reads 1 hour back instead, for a message that WhatsApp hands over late (§10). 20 s since Phase 2 of the team inbox (it was 45 s); the VPS sets it in `bona-services.env`, and a value there wins over this default |
 | `BONA_WA_INSTANCE` | `abdulaziz-personal` | the Evolution instance every read and send uses (poller, backfill, notes, codes, replies, Dana). On the VPS `bona2` (Bona's own WhatsApp) since the 26 Nov 2026 cutover (the first instance, `bona`, was logged out by WhatsApp and deleted); the PC file keeps `abdulaziz-personal` for bona-intake |
 | `BONA_WA_INSTANCE_JID` | unset | that instance's own number (`966576267694@s.whatsapp.net` on the VPS): the chat the poller never reads, the number a sent record's alt may name, outside the shared send budget. Unset or blank = `BONA_OWNER_JID`, the state before the move: removing the line is the rollback. Never defaulted by `provision.mjs`; a value that is not a phone jid is treated as unset (the owner's number; `/health` `ownNumber` = `"invalid"`) and logged at start-up (`wa.instance_jid_invalid`, no value) |
 | `BONA_OWNER_JID` | `966593296933@s.whatsapp.net` | the owner: where lead notes and his login codes go (sent from the instance), the owner account seeded on every start, the one login code that may pass the Sending switch |
@@ -1012,7 +1012,9 @@ note, a login code, a dashboard reply.
 lte: <now> } }` — both bounds, because 2.3.7 ignores the filter without them — read by
 `readWindow`: pages of 100, newest first, up to 5, and a window whose `total` is larger than
 that is split in halves by time instead (below); deduplicated on `key.id` (`wa_seen`,
-pruned after 7 days).
+pruned after 7 days). One tick in 5 minutes (`LOOKBACK_EVERY_MS`) asks from 1 hour behind the
+cursor instead (`LOOKBACK_MS`), for a message that WhatsApp hands over late under the time it
+was sent; `wa_seen` skips what was already handled.
 Groups, status broadcasts and the instance's own chat (`BONA_WA_INSTANCE_JID`, else
 `BONA_OWNER_JID`) are skipped; an `…@lid` chat takes its phone
 from `key.remoteJidAlt` and stores both jids. Evolution is **never** given a webhook: until the

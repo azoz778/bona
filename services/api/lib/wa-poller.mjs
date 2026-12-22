@@ -103,7 +103,11 @@
  * it: never stored, never a lead. The own rule and the test also need the poller's own ask of the
  * identity check (`ownerTest.ownNumberOk`), at the first attempt and again at a retry (fail
  * closed), and a chat that joined under either is left alone while that check fails (the
- * rollback guard): not joined again, not stored, so nobody is woken. Without `ownerTest` there is
+ * rollback guard): not joined again, not stored, so nobody is woken. While that check is only
+ * pending (no answer yet, or a stale one, and not another number: `identityPending`, with `link`
+ * wired), a record of such a chat, and an inbound one nothing matched, is not marked seen
+ * either: the cursor waits for it (an hour at most) and the tick that finds the check answered
+ * judges it. Without `ownerTest` there is
  * no own rule, no test and no command, but the first three holds above still apply on Bona's
  * number (with the inbox wired). On the personal number (`ownNumberFrom` 'owner' or 'invalid')
  * every rule is the shared one above, exactly.
@@ -132,6 +136,18 @@ export const FIRST_RUN_LOOKBACK_MS = 10 * 60_000;
 export const MAX_WINDOW_MS = 10 * 60_000;
 /** Every window reaches this far back behind the cursor: WhatsApp delivery is not instant. */
 export const OVERLAP_MS = 120_000;
+/**
+ * How far behind the cursor a lookback tick reaches instead. WhatsApp hands over a message
+ * that waited (the instance's link was down, a phone was off) under the time it was SENT, so
+ * it lands behind the cursor and its two-minute overlap, where no ordinary tick looks again.
+ * `wa_seen` skips what was already handled, so reading the hour again costs only the read.
+ */
+export const LOOKBACK_MS = 60 * 60_000;
+/**
+ * One tick in this long is a lookback tick (the first one this long after the process's
+ * first tick); every other tick keeps the two-minute overlap, which is what keeps it cheap.
+ */
+export const LOOKBACK_EVERY_MS = 5 * 60_000;
 /**
  * `start()`'s interval when neither it nor `cfg.waPollMs` gives one: lib/config.mjs's default
  * (20 s since the inbox, P2-11). Kept as a copy so this file never loads the config module;
@@ -432,11 +448,15 @@ const NO_EXCLUSIONS = () => false;
  *        under the shared rule, 'joined' for a chat that joined under the own rule or the test
  *        (one call per chat either way) — and the old-chat note through `notes.alert`. Omitted,
  *        the new-enquiry note goes through `sendWhatsApp` exactly as before, and there is no alert.
+ * @param {{ identityMismatch?: () => boolean }} [o.link] lib/wa-link.mjs, read for one answer:
+ *        whether the identity check named ANOTHER number. While `ownerTest.ownNumberOk()` says no
+ *        and this says no too, the check is pending (`identityPending`), and what it would decide
+ *        waits for it. Omitted (older wiring), a failed check is the rollback guard's, as before.
  */
 export function createPoller({
   db, cfg = {}, findMessages = null, sendWhatsApp = null, isExcluded = NO_EXCLUSIONS, log = () => {}, now = () => Date.now(),
   inboxStore = null, ingest = null, backfill = null, fetchImpl = undefined, onClientMessage = null, onUnsureLead = null,
-  ownerTest = null, notes = null,
+  ownerTest = null, notes = null, link = null,
 } = {}) {
   // `createIngest()` hands back `{ ingest }`; the bare function is accepted as well. Every
   // other shape is refused here rather than read as "no inbox": a wiring slip that passes
@@ -492,6 +512,8 @@ export function createPoller({
   const failures = new Map();
   /** Whether this process has asked the store to drop the open rows with a phone (Bona's number, once per start). */
   let prunedPhones = false;
+  /** When this process last read the long reach (`LOOKBACK_MS`); its first tick starts the clock. */
+  let lookedBackAt = null;
   /** `<lead or candidate>:<Riyadh day>` keys this process has raised `old_out_wrote` for: one a chat a day (the ledger keys it the same way). */
   const alerted = new Set();
 
@@ -539,6 +561,26 @@ export function createPoller({
     if (!lead?.inbox_via) return false;
     if (!ownNumberOk()) return true;
     return lead.inbox_via === 'owner_test' && !testActive();
+  }
+  /**
+   * Bona's number, its identity check neither passed nor answered with another number: no
+   * answer yet since the start, or the last one gone stale (an Evolution outage longer than
+   * lib/wa-link.mjs `IDENTITY_STALE_MS`). The first tick after such an outage reads the whole
+   * backlog, often before the check has answered again. What the check decides for a record is
+   * then not decided yet, so the tick leaves that record unseen and does nothing with it (see
+   * the tick). A check that named another number is not pending: those records are the rollback
+   * guard's, held and marked seen as before, and so is every failed check where no `link` is
+   * wired or its answer throws.
+   */
+  function identityPending() {
+    if (!bonaNumber || !inboxOn || !ownerTest || typeof link?.identityMismatch !== 'function') return false;
+    if (ownNumberOk()) return false;
+    try {
+      return link.identityMismatch() !== true;
+    } catch (err) {
+      log({ level: 'warn', evt: 'poll.link_failed', ...errorKind(err) });
+      return false;
+    }
   }
 
   /** The owner's own chat (his personal number, or his lid), seen on this instance. */
@@ -1411,10 +1453,16 @@ export function createPoller({
       const t = now();
       const cursor = db.waCursorGet(instance);
       const since = Number.isFinite(cursor?.last_ts) && cursor.last_ts > 0 ? cursor.last_ts : t - FIRST_RUN_LOOKBACK_MS;
-      const gte = Math.max(0, since - OVERLAP_MS);
+      // One tick in `LOOKBACK_EVERY_MS` reaches `LOOKBACK_MS` behind the cursor, for a message
+      // handed over late under its own, older time; the others keep the two-minute overlap.
+      lookedBackAt ??= t;
+      const lookback = t - lookedBackAt >= LOOKBACK_EVERY_MS;
+      const gte = Math.max(0, since - (lookback ? LOOKBACK_MS : OVERLAP_MS));
       const lte = t;
 
       const answer = await find({ gte, lte, instance });
+      // Counted only once the read came back: a lookback Evolution failed is the next tick's.
+      if (lookback) lookedBackAt = t;
       const records = Array.isArray(answer) ? answer : (answer?.records ?? []);
 
       const tally = {
@@ -1423,6 +1471,8 @@ export function createPoller({
       };
       let maxTs = 0;
       let oldestFailedTs = null;
+      /** The oldest record this tick left for the identity check (`identityPending`). */
+      let oldestPendingTs = null;
       /**
        * Leaves a record exactly where one that throws inside the `try` further down
        * lands: not marked seen, the cursor held back (via `oldestFailedTs`) to include
@@ -1526,7 +1576,14 @@ export function createPoller({
           // before any branch, noise included (`heldAsDismissed`): no lead, no join, nothing stored,
           // and the list's cleanup below never runs for it, so its row is left as he left it.
           held = heldAsDismissed(rec);
-          if (rec.noise) {
+          // While the identity check is pending (`identityPending`), a message of a chat that joined
+          // under the own rule, Reach or the owner's test (`inbox_via`), in either direction, waits
+          // for it untouched: not merged, not stored, not marked seen. The rollback guard would hold
+          // it, and marked seen it would never be read again once the number is proven.
+          let pending = !held && !rec.noise && identityPending() && Boolean(findLead(jidsOf(rec))?.inbox_via);
+          if (pending) {
+            tally.held += 1;
+          } else if (rec.noise) {
             // A reaction, an edit, a delete (lib/evolution.mjs `isNoise`) is no message of
             // its own, whoever sent it: it never goes through the merge (no touchpoint, no
             // `first_inbound_ts`, no reopened add), never answers a lead, never creates one
@@ -1573,7 +1630,13 @@ export function createPoller({
             await inboxAfterInbound(rec, ts, handled, tally);
           } else {
             const out = await handleInbound(rec, ts);
-            if (!out) tally.unmatched += 1;
+            // Nothing matched while the identity check is pending: with the number proven the own
+            // rule may take this very message (a stranger's first "Hi"), so it waits as well.
+            // `handleInbound` wrote nothing for it, so judging it again later repeats nothing.
+            if (!out && identityPending()) {
+              pending = true;
+              tally.held += 1;
+            } else if (!out) tally.unmatched += 1;
             else {
               tally.matched += 1;
               if (out.created) tally.created += 1; else tally.merged += 1;
@@ -1582,6 +1645,12 @@ export function createPoller({
                 await inboxAfterInbound(rec, ts, out, tally);
               }
             }
+          }
+          if (pending) {
+            // Left as it came: the cursor waits for it (below), and the tick that finds the check
+            // answered judges it then, once, by that answer.
+            if (oldestPendingTs === null || ts < oldestPendingTs) oldestPendingTs = ts;
+            continue;
           }
           if (inboxOn && !held) noteCandidateSafely(rec, ts, tally);
           // Remembered once it is safely handled, so a transient store failure costs a
@@ -1630,6 +1699,11 @@ export function createPoller({
       // it is neither retried nor written off — it is simply lost, quietly. The floor still
       // applies, so one poison record can hold the cursor for three ticks, never for ever.
       if (oldestFailedTs !== null) nextTs = Math.max(floor, Math.min(nextTs, oldestFailedTs));
+      // A record left for the identity check stays inside the next window too, so the first tick
+      // after the check has answered reads it again. The backlog of an outage is older than one
+      // window, so this waits up to `LOOKBACK_MS`; no further, or a check that never answers
+      // would widen every tick's read for ever.
+      if (oldestPendingTs !== null) nextTs = Math.max(lte - LOOKBACK_MS, Math.min(nextTs, oldestPendingTs));
       db.waCursorSet(instance, { lastTs: nextTs, lastRun: t, unmatched: (cursor?.unmatched ?? 0) + tally.unmatched });
 
       // What the next window cannot reach will never come back: give up on it out loud
@@ -1643,6 +1717,12 @@ export function createPoller({
           failures.delete(id);
           abandoned += 1;
           if (failure.gap) recordGapSafely(failure.gap, failure.ts);
+          // A record that was tried stays given up on: a lookback tick reaches it again, and
+          // would start over on it. One only put off (`deferRecord`) was never judged, so a
+          // lookback tick may still be its first try.
+          if (failure.attempts > 0) {
+            try { db.waSeenAdd(id, failure.ts); } catch (err) { log({ level: 'warn', evt: 'poll.abandon_seen_failed', ...errorKind(err) }); }
+          }
         }
       }
       if (abandoned) log({ level: 'warn', evt: 'wa.poll.abandoned', count: abandoned });

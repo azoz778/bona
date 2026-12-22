@@ -15,7 +15,7 @@ import path from 'node:path';
 import { openDb } from '../lib/db.mjs';
 import { createTeam } from '../lib/team.mjs';
 import {
-  CLICK_WINDOW_MS, FIRST_RUN_LOOKBACK_MS, MAX_RECORD_ATTEMPTS, MAX_WINDOW_MS, OVERLAP_MS,
+  CLICK_WINDOW_MS, FIRST_RUN_LOOKBACK_MS, LOOKBACK_EVERY_MS, LOOKBACK_MS, MAX_RECORD_ATTEMPTS, MAX_WINDOW_MS, OVERLAP_MS,
   SEEN_TTL_MS, PROPERTY_DOCUMENT_WORD, TK_DOCUMENT_WORD, adMetaOf, adSourceOf, candidateWordsOf, createPoller, isIgnorableChat, jidsOf,
 } from '../lib/wa-poller.mjs';
 import { JOIN_HISTORY_MS, OWNER_HISTORY_MS, createBackfill } from '../lib/inbox/backfill.mjs';
@@ -708,6 +708,118 @@ test('a lone stale message can never freeze the cursor and widen the window for 
   assert.ok(last.lte - last.gte <= MAX_WINDOW_MS + OVERLAP_MS + 45_000, `window is ${(last.lte - last.gte) / 60_000} minutes`);
   assert.equal(h.db.countLeads(), 0);
   h.cleanup();
+});
+
+/* ---------------- the lookback tick (R3 bona.u05.cor.1) ---------------- */
+
+test('a message handed over late, eight minutes old after quiet ticks, is read by the next lookback tick, and only once', async () => {
+  // The instance's link was down: the ticks answered with nothing and the cursor followed the
+  // clock. Once the link is back WhatsApp hands the message over under the time it was SENT,
+  // behind the cursor and its two-minute overlap.
+  const db = openDb(':memory:');
+  const pool = [];
+  const reader = windowReader(pool);
+  let clock = NOW;
+  const poller = createPoller({
+    db, cfg: { env: { BONA_OWNER_JID: OWNER } }, findMessages: reader.find, sendWhatsApp: async () => ({ ok: true }), now: () => clock,
+  });
+  for (let i = 0; i < 4; i += 1) {
+    clock = NOW + i * 20_000;
+    await poller.tick(); // eslint-disable-line no-await-in-loop
+  }
+  assert.equal(db.waCursorGet(INSTANCE).last_ts, clock, 'quiet ticks: the cursor is now');
+  pool.push(msg({ id: 'LATE', ts: clock - 8 * 60_000, text: 'مرحبا بونا' }));
+
+  clock += 20_000;
+  const ordinary = await poller.tick();
+  assert.deepEqual(reader.asked.at(-1), { gte: clock - 20_000 - OVERLAP_MS, lte: clock }, 'an ordinary tick keeps the two-minute overlap');
+  assert.equal(ordinary.scanned, 0);
+  const cursor = db.waCursorGet(INSTANCE).last_ts;
+
+  clock = NOW + LOOKBACK_EVERY_MS;
+  const lookback = await poller.tick();
+  assert.deepEqual(reader.asked.at(-1), { gte: cursor - LOOKBACK_MS, lte: clock }, 'one tick in five minutes reaches an hour behind the cursor');
+  assert.equal(lookback.created, 1, 'and reads the late message');
+  assert.equal(db.countLeads(), 1);
+  assert.equal(db.waSeenHas('LATE'), true);
+
+  clock += 20_000;
+  await poller.tick();
+  assert.equal(reader.asked.at(-1).lte - reader.asked.at(-1).gte <= MAX_WINDOW_MS + OVERLAP_MS, true, 'the tick after it is an ordinary one again');
+
+  clock = NOW + 2 * LOOKBACK_EVERY_MS;
+  const again = await poller.tick();
+  assert.deepEqual([again.scanned, again.ignored, again.created], [1, 1, 0], 'the next lookback tick is handed it again and skips it by its id');
+  assert.equal(db.countLeads(), 1);
+  db.close();
+});
+
+test('a lookback tick Evolution fails is the next tick\'s: the long reach is not skipped for five minutes', async () => {
+  const db = openDb(':memory:');
+  const pool = [];
+  const reader = windowReader(pool);
+  let clock = NOW;
+  let down = false;
+  const poller = createPoller({
+    db, cfg: { env: { BONA_OWNER_JID: OWNER } }, sendWhatsApp: async () => ({ ok: true }), now: () => clock,
+    findMessages: async (w) => { if (down) throw new Error('HTTP 502'); return reader.find(w); },
+  });
+  await poller.tick();
+  pool.push(msg({ id: 'LATE', ts: NOW - 30 * 60_000, text: 'مرحبا بونا' }));
+  clock = NOW + LOOKBACK_EVERY_MS;
+  down = true;
+  assert.equal((await poller.tick()).error, 'HTTP 502');
+  down = false;
+  clock += 20_000;
+  assert.equal((await poller.tick()).created, 1, 'the tick after the failed one reads the hour');
+  db.close();
+});
+
+test('a record that was tried and given up on is not started over by a lookback tick', async () => {
+  // After downtime a record that fails behind `now - MAX_WINDOW_MS` is abandoned after one try
+  // (the (t) case further down). The lookback tick reaches it again: it stays given up on.
+  const stale = msg({ id: 'STALE', ts: NOW - 50 * 60_000, text: 'Ref BONA-W003 · K7Q2XR' });
+  const db = openDb(':memory:');
+  db.waCursorSet(INSTANCE, { lastTs: NOW - 3_600_000, lastRun: NOW - 3_600_000, unmatched: 0 });
+  const reader = windowReader([stale]);
+  const logs = [];
+  let clock = NOW;
+  const poller = createPoller({
+    db: flakyDb(db, Infinity), cfg: { env: { BONA_OWNER_JID: OWNER } }, findMessages: reader.find, log: (o) => logs.push(o), now: () => clock,
+  });
+  await poller.tick();
+  assert.equal(logs.find((l) => l.evt === 'wa.poll.abandoned').count, 1);
+
+  clock = NOW + LOOKBACK_EVERY_MS;
+  const lookback = await poller.tick();
+  assert.ok(reader.asked.at(-1).gte <= stale.ts, 'the lookback tick reaches it');
+  assert.deepEqual([lookback.scanned, lookback.ignored], [1, 1]);
+  assert.equal(logs.filter((l) => l.evt === 'wa.poll.record_failed').length, 1, 'one try, as before');
+  assert.equal(logs.filter((l) => l.evt === 'wa.poll.abandoned').length, 1);
+  db.close();
+});
+
+test('a record that was only put off (the team check failed) and fell out of reach is judged by a lookback tick', async () => {
+  // Never judged, so nothing of it was done: the lookback tick is its first real try.
+  const old = msg({ id: 'OLD', ts: NOW - 50 * 60_000, text: 'مرحبا بونا' });
+  const db = openDb(':memory:');
+  db.waCursorSet(INSTANCE, { lastTs: NOW - 3_600_000, lastRun: NOW - 3_600_000, unmatched: 0 });
+  const reader = windowReader([old]);
+  let clock = NOW;
+  let locked = true;
+  const poller = createPoller({
+    db, cfg: { env: { BONA_OWNER_JID: OWNER } }, findMessages: reader.find, sendWhatsApp: async () => ({ ok: true }), now: () => clock,
+    isExcluded: () => { if (locked) throw new Error('database is locked'); return false; },
+  });
+  await poller.tick();
+  assert.equal(db.waSeenHas('OLD'), false);
+  assert.equal(db.countLeads(), 0);
+
+  locked = false;
+  clock = NOW + LOOKBACK_EVERY_MS;
+  assert.equal((await poller.tick()).created, 1);
+  assert.equal(db.waSeenHas('OLD'), true);
+  db.close();
 });
 
 test('a week-old dedupe row is pruned; a fresh one is not', async () => {
