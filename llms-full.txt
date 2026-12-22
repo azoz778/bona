@@ -306,9 +306,9 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-19): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
 
-## Listings (56 live)
+## Listings (57 live)
 
-Grouped by kind: Houses 18 · Apartments 29 · Land 9.
+Grouped by kind: Houses 18 · Apartments 30 · Land 9.
 
 ## Houses (18) — https://bona-real-estate.com/properties/houses/
 
@@ -697,7 +697,6 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - المميزات: أربع غرف نوم؛ نظام منزل ذكي؛ مصعد ركاب؛ مطبخان مجهزان؛ مسبح خاص في الفناء؛ معيشة بارتفاع مزدوج
 - Brochure: https://bona-real-estate.com/listings/private-villa-al-khalidiyah/brochure.pdf
 - Listed: 2026-10-25
-- Photo note: Architectural visualisations supplied for this villa. / تصورات معمارية مقدمة لهذه الفيلا.
 - Images: /listings/private-villa-al-khalidiyah/01.jpg , /listings/private-villa-al-khalidiyah/02.jpg , /listings/private-villa-al-khalidiyah/03.jpg , /listings/private-villa-al-khalidiyah/04.jpg , /listings/private-villa-al-khalidiyah/05.jpg , /listings/private-villa-al-khalidiyah/06.jpg
 
 A private villa in Al Khalidiyah, Jeddah, on a 323-square-metre plot with approximately 490 square metres of built space. The sitting area and staircase have double-height ceilings, with marble floors and a marble feature wall. A complete smart-home system serves the residence.
@@ -826,7 +825,7 @@ Construction follows the Saudi Building Code, with porcelain flooring, washable 
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Malfa%20Jeddah%2C%20Saah%20Villa%2C%20Al-Wareef%20(BONA-W004).
 
-## Apartments (29) — https://bona-real-estate.com/properties/apartments/
+## Apartments (30) — https://bona-real-estate.com/properties/apartments/
 
 ### NOBAL 5, Al Rawdah — نوبال 5، الروضة
 - ID: BONA-014 (ref APT-030)
@@ -1361,6 +1360,38 @@ Renders show a shared rooftop-level courtyard with a water feature, a glazed gym
 تُظهر التصاميم فناءً مشتركًا على مستوى السطح يضم نافورة مائية، وصالة رياضية زجاجية، ومنطقة ألعاب للأطفال ضمن المشروع.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Elemental%2C%20Al%20Rehab%20(BONA-W018).
+
+### Garden View Plus, Al Fayha, Jeddah — غاردين فيو بلس، حي الفيحاء، جدة
+- ID: BONA-W029 (ref WA-20261222-D65B74)
+- URL: https://bona-real-estate.com/properties/garden-view-plus-al-fayha-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/garden-view-plus-al-fayha-jeddah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Fayha, Jeddah, Saudi Arabia (الفيحاء، جدة)
+- Asking price: From SAR 780,000
+- Project: Garden View Plus (غاردين فيو بلس) · Developer: Sadana Real Estate
+- Specs: 3 bed
+- Highlights: Two nine-floor towers; Facing the central park; Private inner garden; Three bedrooms, 160–351 sq m; Fee-free owners' association, ten years; 25-year structural warranty
+- المميزات: برجان من تسعة أدوار؛ إطلالة على الحديقة المركزية؛ حديقة داخلية خاصة؛ ثلاث غرف نوم، 160–351 م²؛ اتحاد ملاك دون رسوم لعشر سنوات؛ ضمان إنشائي لمدة 25 سنة
+- Brochure: https://bona-real-estate.com/listings/garden-view-plus-al-fayha-jeddah/brochure.pdf
+- Listed: 2026-12-22
+- Images: /listings/garden-view-plus-al-fayha-jeddah/01.jpg , /listings/garden-view-plus-al-fayha-jeddah/02.jpg , /listings/garden-view-plus-al-fayha-jeddah/03.jpg , /listings/garden-view-plus-al-fayha-jeddah/04.jpg
+
+Garden View Plus is a residential development by Sadana Real Estate on plots 117 and 119 of the Darb Al Haramain plan in Al Fayha, Jeddah. It is made up of two separate towers of nine floors each. Their northern frontage faces the plan's central park, which the brochure describes as the largest in Jeddah. A private inner garden lies between the two buildings.
+
+The Darb Al Haramain plan sits north of King Abdulaziz University, close to Dar Al-Hekma College and the King Fahd Library. King Abdulaziz University Hospital lies to the south, East Jeddah Hospital to the east and Sulaiman Al Habib Hospital to the west. For shopping, Al Salam Mall, Al Andalus Mall, Sulaimaniyah Plaza and Oasis Mall are in the surrounding area.
+
+Every layout has three bedrooms, a master and two secondary rooms, along with a living room, a majlis, a kitchen and a maid's room. The brochure prints ten models: six of 160 to 195 sq m (C1, C2, A1, A2, B1 and B2) and four annex units of 208 to 351 sq m (RB1, RB2, RC and RA). Depending on the model, there are three to five bathrooms.
+
+Residents share a swimming pool, separate men's and women's fitness clubs, a cinema, a meeting hall, a laundry area, a children's area, a lounge and inner gardens. Each tower has six lifts, a smart-home system and surveillance cameras. The developer runs the owners' association for ten years at no charge to owners, covering maintenance and cleaning of all facilities, common areas and gardens, and the structural frame carries a 25-year warranty.
+
+غاردين فيو بلس مشروع سكني من تطوير شركة سدنة للتطوير العقاري، ويقع على القطعتين 117 و119 في مخطط درب الحرمين النموذجي بحي الفيحاء في جدة. ويتكون المشروع من برجين منفصلين بتسعة أدوار لكل منهما. وتطل واجهتهما الشمالية على الحديقة المركزية للمخطط، ويصفها الكتيّب بأنها الأكبر في جدة. وتتوسط المبنيين حديقة داخلية خاصة.
+
+يقع مخطط درب الحرمين شمال جامعة الملك عبدالعزيز، وعلى مقربة من كلية دار الحكمة ومكتبة الملك فهد. ويقع مستشفى جامعة الملك عبدالعزيز جنوب المخطط، ومستشفى شرق جدة شرقه، ومستشفى سليمان الحبيب غربه. وللتسوق، تنتشر في المنطقة المحيطة مراكز السلام مول والأندلس مول والسليمانية بلازا وأويسس مول.
+
+تضم جميع النماذج ثلاث غرف نوم، هي غرفة رئيسية وغرفتان ثانويتان، إلى جانب غرفة معيشة ومجلس ومطبخ وغرفة خادمة. ويعرض الكتيّب عشرة نماذج: ستة نماذج تتراوح مساحاتها بين 160 و195 م² (C1 وC2 وA1 وA2 وB1 وB2)، وأربعة ملاحق تتراوح مساحاتها بين 208 و351 م² (RB1 وRB2 وRC وRA). ويختلف عدد دورات المياه من ثلاث إلى خمس بحسب النموذج.
+
+يتشارك السكان مسبحاً، ونادياً صحياً للرجال وآخر للسيدات، وسينما، وصالة اجتماعات، ومنطقة غسيل، ومنطقة أطفال، ولاونج، وحدائق داخلية. ويضم كل برج ستة مصاعد، ونظاماً للمنزل الذكي، وكاميرات مراقبة. وتتولى الشركة المطورة إدارة اتحاد الملاك مدة عشر سنوات دون أي تكاليف على الملاك، ويشمل ذلك صيانة جميع المرافق والمناطق المشتركة والحدائق ونظافتها، ويغطي الهيكلَ الإنشائي ضمانٌ مدته 25 سنة.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Garden%20View%20Plus%2C%20Al%20Fayha%2C%20Jeddah%20(BONA-W029).
 
 ### Araco Jeddah Heights Apartments, Jeddah — شقق أراكو جدة هايتس، جدة
 - ID: BONA-W023 (ref WA-20261117-AC7D06)
