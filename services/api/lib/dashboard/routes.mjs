@@ -1508,6 +1508,8 @@ export function createDashboardRoutes({
         sending: team.sendingEnabled(), notes: team.isOn('owner_notes'), dana: team.danaEnabled(), reach: team.reachEnabled(),
         summary: team.isOn('daily_summary'), ownInbox: team.isOn('own_inbox'), ownerAsClient: team.isOn('owner_as_client'),
         telegramOn: team.isOn('telegram_handoff'), telegramReady,
+        // Since when the PC mirror has not reported, once that is more than 5 minutes (null while it reports).
+        pcStaleSince: team.pcStaleSince(),
       }),
       ops: opsCounts(),
       // The AI spend limits (lib/spend-limits.mjs): the stops in force, the env ceilings, the owner's values, and what the

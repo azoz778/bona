@@ -1245,6 +1245,47 @@ test('pcStatuses: confirmed only when the report holds the current value and is 
   s.close();
 });
 
+test('pcStatuses: a report older than 5 minutes is stale, with the time of that report; a fresh one is not', () => {
+  const { s, team, tick } = teamHarness();
+  const keys = ['post_instagram', 'post_facebook'];
+  const FIVE_MIN = 5 * 60 * 1000;
+  const THREE_DAYS = 3 * 24 * 3600 * 1000;
+  tick(1000);
+  team.savePcReport({ revision: '1', applied: { post_instagram: '1', post_facebook: '1' }, local_off: ['post_facebook'] });
+  const reported = NOW + 1000;
+  tick(FIVE_MIN);
+  assert.deepEqual(team.pcStatuses(keys).post_instagram, { state: 'confirmed', at: reported, localOff: false }, 'exactly 5 minutes old: still fresh');
+  tick(1);
+  assert.deepEqual(team.pcStatuses(keys).post_instagram, { state: 'stale', at: reported, waiting: false, localOff: false });
+  assert.equal(team.pcStaleSince(), reported, 'since when the PC is silent');
+  // Three days without a report, then the owner turns Instagram off: that row still waits, and both say since when.
+  tick(THREE_DAYS);
+  team.setSetting('post_instagram', '0');
+  const st = team.pcStatuses(keys);
+  assert.deepEqual(st.post_instagram, { state: 'stale', at: reported, waiting: true, localOff: false }, 'changed after the last report');
+  assert.deepEqual(st.post_facebook, { state: 'stale', at: reported, waiting: false, localOff: true }, 'the last report had confirmed it');
+  assert.equal(team.pcStaleSince(), reported);
+  // The mirror runs again: its next report ends it.
+  tick(1000);
+  team.savePcReport({ revision: '2', applied: { post_instagram: '0', post_facebook: '1' }, local_off: [] });
+  assert.deepEqual(team.pcStatuses(keys).post_instagram, { state: 'confirmed', at: reported + FIVE_MIN + 1 + THREE_DAYS + 1000, localOff: false });
+  assert.equal(team.pcStaleSince(), null, 'a fresh report: nothing is stale');
+  s.close();
+});
+
+test('pcStaleSince: null without a report, with a fresh one, and with a row that does not read back as a report', () => {
+  const { s, team, tick } = teamHarness();
+  assert.equal(team.pcStaleSince(), null, 'no report yet');
+  team.savePcReport({ revision: '1', applied: {}, local_off: [] });
+  tick(60 * 1000);
+  assert.equal(team.pcStaleSince(), null, 'one minute old');
+  tick(60 * 60 * 1000);
+  assert.equal(team.pcStaleSince(), NOW);
+  s.db.prepare("UPDATE settings SET value = '{not json' WHERE key = 'pc_switch_report'").run();
+  assert.equal(team.pcStaleSince(), null, 'a damaged row reads as no report, as pcStatuses does');
+  s.close();
+});
+
 test('the Claude app switches (mcp_writes, mcp_sends) ship off, are switches, and Stop everything turns them off', () => {
   const { s, team } = teamHarness();
   const owner = team.ensureOwner({ phone: '0500000010', name: 'Owner' });

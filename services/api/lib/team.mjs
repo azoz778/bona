@@ -158,6 +158,11 @@ export const PC_KEYS = Object.freeze([
  * button, 18 Dec 2026) has its row from the start: the API obeys it itself (no ticket while it is off), and it ships off.
  */
 export const PC_ROWS_SHOWN = Object.freeze(['post_instagram', 'post_facebook', 'post_tiktok', 'post_linkedin', 'intake_enabled', 'cold_email_enabled', 'call_alert', 'phone_dial']);
+/**
+ * The mirror reports after each good run, about once a minute. A last report older than this is stale, and the Team page
+ * says so (2026-12-11 design §3: "a PC switch whose last mirror report is older than 5 min").
+ */
+export const PC_REPORT_STALE_MS = 5 * 60 * 1000;
 /** The most a spend counter holds (COUNT: 15 digits of micro-USD). */
 const MAX_SPEND_MICRO = 999_999_999_999_999;
 /**
@@ -662,12 +667,22 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
       return { at, revision: v.revision, applied: v.applied, local_off: v.local_off };
     } catch { return null; }
   }
+  /** Is this report older than PC_REPORT_STALE_MS? Both times are this API's clock: `at` is when the report was received. */
+  const pcReportStale = (report) => Boolean(report) && now() - report.at > PC_REPORT_STALE_MS;
+  /** When the mirror's last report came (ms), only while that report is stale; else null (a fresh report, or none yet). */
+  function pcStaleSince() {
+    const report = pcReport();
+    return pcReportStale(report) ? report.at : null;
+  }
   /**
    * What the Team page says per PC key: 'none' (no report yet), 'confirmed' (the report's value equals the current one
    * and it came after the key's last change; `at` is when), or 'waiting'; `localOff` when the report saw its local stop file.
+   * While the last report is stale, every key is 'stale' instead: `at` is when that report came, and `waiting` says that
+   * it did not confirm the key. So a mirror that has stopped never reads as "confirmed".
    */
   function pcStatuses(keys) {
     const report = pcReport();
+    const stale = pcReportStale(report);
     const now_ = pcSwitches().switches;
     const out = {};
     for (const key of keys) {
@@ -675,13 +690,16 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
       const changed = Number(prep('SELECT updated FROM settings WHERE key = ?').get(key)?.updated);
       const lastChange = Number.isSafeInteger(changed) && changed > 0 ? changed : 0;
       const ok = Object.hasOwn(report.applied, key) && report.applied[key] === now_[key] && report.at > lastChange;
-      out[key] = { state: ok ? 'confirmed' : 'waiting', at: ok ? report.at : null, localOff: report.local_off.includes(key) };
+      const localOff = report.local_off.includes(key);
+      out[key] = stale
+        ? { state: 'stale', at: report.at, waiting: !ok, localOff }
+        : { state: ok ? 'confirmed' : 'waiting', at: ok ? report.at : null, localOff };
     }
     return out;
   }
 
   return {
-    pcSwitches, savePcReport, pcReport, pcStatuses,
+    pcSwitches, savePcReport, pcReport, pcStatuses, pcStaleSince,
     ensureOwner, getUser, getUserByPhone, listUsers, addUser, deactivateUser, reactivateUser, setRole, touchLogin,
     addNever, removeNever, listNever, isExcludedPhone, exceptLid,
     getSetting, setSetting, setSettingWith, addBrainSpend, stopAll, sendingEnabled, repliesEnabled, danaEnabled,

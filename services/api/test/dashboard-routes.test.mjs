@@ -4296,6 +4296,45 @@ test('PC switches: the Team page draws each row with what the PC confirmed, and 
   });
 });
 
+test('PC switches: a report 3 days old gives dated rows and one "Check these" line, counted on every tab; a fresh report gives none', async () => {
+  await withTeamRoutes(async ({ db, team, postForm, login, get }) => {
+    const cookie = await login(OWNER_PHONE);
+    const lineOf = (html, key) => new RegExp(`id="sw-${key}">[\\s\\S]*?<div class="sub pcl"[^>]*>([^<]*)</div>`).exec(html)?.[1];
+    const page = async (tab = 'switches') => (await get(`/dashboard/team/${tab}`, { cookie })).text();
+    const checks = (html) => Number(/href="\/dashboard\/team\/switches"[^>]*>Switches(?: <span class="c">(\d+)<\/span>)?<\/a>/.exec(html)[1] ?? 0);
+    const applied = Object.fromEntries(PC_SHOWN.map((k) => [k, PC_DEFAULT(k)]));
+    team.savePcReport({ revision: team.pcSwitches().revision, applied, local_off: [] });
+    let html = await page();
+    const before = checks(html);
+    assert.match(lineOf(html, 'post_instagram'), /^PC confirmed at \d\d:\d\d$/);
+    assert.doesNotMatch(html, /has not reported|no report since/, 'a fresh report: no warning, no dated line');
+    // The mirror stops: the same report, received three days ago (the row's time is when the API got it).
+    const at = Date.now() - 3 * 24 * 3600 * 1000;
+    db.db.prepare("UPDATE settings SET updated = ? WHERE key = 'pc_switch_report'").run(at);
+    const stamp = new Date(at + 3 * 3600 * 1000).toISOString().replace('T', ' ').slice(0, 16); // Riyadh, +03:00
+    html = await page();
+    for (const key of PC_SHOWN) assert.equal(lineOf(html, key), `PC last confirmed ${stamp}; no report since`, key);
+    assert.match(html, /<b>Check these<\/b>/);
+    assert.ok(html.includes(`<li>The PC has not reported its switches since ${stamp} Riyadh time. `), 'the line names the day and the time');
+    assert.equal(checks(html), before + 1);
+    const people = await page('people');
+    assert.equal(checks(people), before + 1, 'seen from another tab');
+    assert.doesNotMatch(people, /has not reported/, 'the box itself is on the Switches tab only');
+    // The owner turns Instagram off now: the row still waits, and says since when the PC is silent.
+    await postForm('/v1/admin/settings', { _dash: '1', post_instagram: '0' }, { cookie });
+    html = await page();
+    assert.equal(lineOf(html, 'post_instagram'), `waiting for the PC; no report since ${stamp}`);
+    assert.equal(lineOf(html, 'post_facebook'), `PC last confirmed ${stamp}; no report since`);
+    // The mirror runs again: one report ends it.
+    await new Promise((r) => setTimeout(r, 5));
+    team.savePcReport({ revision: team.pcSwitches().revision, applied: { ...applied, post_instagram: '0' }, local_off: [] });
+    html = await page();
+    for (const key of PC_SHOWN) assert.match(lineOf(html, key), /^PC confirmed at \d\d:\d\d$/, key);
+    assert.doesNotMatch(html, /has not reported|no report since/);
+    assert.equal(checks(html), before);
+  });
+});
+
 test('PC switches: Stop everything turns the Call button off, leaves the other PC jobs alone and names them as not stopped from here yet', async () => {
   await withTeamRoutes(async ({ team, audit, owner, postForm, login, get }) => {
     team.setSetting('dana_enabled', '1', { by: owner.user_id });

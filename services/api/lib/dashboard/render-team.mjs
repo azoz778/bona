@@ -85,13 +85,20 @@ ${post('/v1/admin/stop-all', 'Yes, stop everything', { confirm: 'stop' })} <a hr
   return layout({ title: 'Stop everything?', active: '/dashboard/team', me, body });
 }
 
-/** What the PC mirror last confirmed for one key (team.pcStatuses), as the line under its row: the time is the owner's clock. */
+/**
+ * What the PC mirror last confirmed for one key (team.pcStatuses), as the line under its row: the time is the owner's clock.
+ * 'stale' (no report for more than 5 minutes) names the day too: that report may be days old.
+ */
 export function pcLine(status) {
   const known = status && typeof status === 'object' ? status : {};
   const clock = isInstant(known.at) ? new Date(known.at + TZ_OFFSET_MS).toISOString().slice(11, 16) : null;
   let line = 'PC not confirmed yet';
   if (known.state === 'confirmed' && clock) line = `PC confirmed at ${clock}`;
   else if (known.state === 'waiting') line = 'waiting for the PC';
+  else if (known.state === 'stale' && clock) {
+    const since = dateTime(known.at + TZ_OFFSET_MS);
+    line = known.waiting === true ? `waiting for the PC; no report since ${since}` : `PC last confirmed ${since}; no report since`;
+  }
   return known.localOff === true ? `${line}; also stopped on the PC (local file)` : line;
 }
 
@@ -453,7 +460,8 @@ export const CONTROLS = Object.freeze(CONTROL_KEYS.map((k) => SWITCH_ROWS.find((
 /**
  * Switches that are on but cannot act, in the owner's words (2026-12-11 design §3). `s` holds booleans read the same
  * fail-closed way as the switches. Reach's needs come from lib/reach/send.mjs (dana_enabled, sending_enabled) and
- * lib/reach/index.mjs (its list note must be sent: owner_notes).
+ * lib/reach/index.mjs (its list note must be sent: owner_notes). `s.pcStaleSince` is team.pcStaleSince(): when the PC
+ * mirror's last report came (ms) while it is older than 5 minutes, else null.
  */
 export function controlWarnings(s = {}) {
   const out = [];
@@ -473,6 +481,10 @@ export function controlWarnings(s = {}) {
   if (s.telegramOn === true && s.telegramReady !== true) out.push('The Telegram hand-off is on but not set up on the server: nothing is sent.');
   if (s.summary === true && s.ownInbox !== true && s.ownerAsClient !== true) {
     out.push('The daily summary is on but runs only while “Every chat on Bona’s number” or test mode is on.');
+  }
+  // The PC mirror is silent (a PC that is off overnight reads the same): the jobs there run on the files they have.
+  if (isInstant(s.pcStaleSince)) {
+    out.push(`The PC has not reported its switches since ${riyadh(s.pcStaleSince)}. Until it reports again, a change under “On your PC” may not reach the PC: its jobs keep the last values they got. The PC may be off or offline.`);
   }
   return out;
 }

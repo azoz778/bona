@@ -922,6 +922,34 @@ test('On your PC: each row says what the PC confirmed, waits, or has not reporte
   assert.equal((html.match(/class="sub pcl"/g) ?? []).length, PC_ROWS_SHOWN.length);
 });
 
+test('On your PC: a stale report is said with its date under each row and as one "Check these" line; a fresh report adds nothing', () => {
+  // team.pcStatuses' shape while the last report is older than 5 minutes: `at` is when that report came.
+  const stale = (extra = {}) => ({ state: 'stale', at: PC_NOW, waiting: false, localOff: false, ...extra });
+  assert.equal(pcLine(stale()), 'PC last confirmed 2026-12-15 14:05; no report since');
+  assert.equal(pcLine(stale({ waiting: true })), 'waiting for the PC; no report since 2026-12-15 14:05');
+  assert.equal(pcLine(stale({ localOff: true })), 'PC last confirmed 2026-12-15 14:05; no report since; also stopped on the PC (local file)');
+  // The day is the owner's too: 22:30 UTC on the 14th is 01:30 on the 15th in Riyadh.
+  assert.equal(pcLine(stale({ at: Date.UTC(2026, 11, 14, 22, 30) })), 'PC last confirmed 2026-12-15 01:30; no report since');
+  for (const junk of [{ state: 'stale' }, { state: 'stale', at: 'x' }, { state: 'stale', at: -1, waiting: true }]) {
+    assert.equal(pcLine(junk), 'PC not confirmed yet', JSON.stringify(junk));
+  }
+  const pc = { post_instagram: stale({ waiting: true }), post_facebook: stale(), post_tiktok: pcState('confirmed') };
+  const html = teamPage({ me: OWNER, users: [OWNER], ...allState(true), pc });
+  const lineIn = (key) => /<div class="sub pcl"[^>]*>([^<]*)<\/div>/.exec(sw(html, key).block)?.[1];
+  assert.equal(lineIn('post_instagram'), 'waiting for the PC; no report since 2026-12-15 14:05');
+  assert.equal(lineIn('post_facebook'), 'PC last confirmed 2026-12-15 14:05; no report since');
+  assert.equal(lineIn('post_tiktok'), 'PC confirmed at 14:05', 'a fresh report keeps its short line');
+  // The line for the box at the top: `pcStaleSince` is team.pcStaleSince() (when the last report came, or null).
+  const line = 'The PC has not reported its switches since 2026-12-15 14:05 Riyadh time. Until it reports again, a change under “On your PC” may not reach the PC: its jobs keep the last values they got. The PC may be off or offline.';
+  assert.deepEqual(controlWarnings({ pcStaleSince: PC_NOW }), [line]);
+  assert.deepEqual(controlWarnings({ sending: false, dana: true, notes: true, pcStaleSince: PC_NOW }), [
+    'Sending is off, so nothing goes out from Bona’s WhatsApp: AI replies and your notes wait.', line,
+  ]);
+  for (const fresh of [undefined, null, 0, -1, NaN, '1765796700000', true, {}]) {
+    assert.deepEqual(controlWarnings({ sending: true, pcStaleSince: fresh }), [], `no line for ${JSON.stringify(fresh)}`);
+  }
+});
+
 test('On your PC: the toggle follows the state (fails closed), and the off text says what the job does', () => {
   const off = teamPage({ me: OWNER, users: [OWNER], ...allState(false) });
   const fuzzy = teamPage({ me: OWNER, users: [OWNER], ...allState('yes') });
