@@ -1,0 +1,101 @@
+{
+  "version": 2,
+  "format": "cinematic-tour",
+  "listingId": "BONA-W019",
+  "look": "cinematic-tour",
+  "note": "Cinematic-tour ad (the /bona-ad v2 skill; the build is outside this repository, ~/bona-data/video/ads-v2/BONA-W019). approve-ad-v2.mjs checks each cut's MP4 against `cuts`; the publishers re-check this file's sha256 at every post, so any edit needs a new approval. Every spoken and shown fact is from the listing (specs, highlights, price); the area is said as approximate, as the listing says.",
+  "listing": {
+    "slug": "private-villa-al-khalidiyah",
+    "price": {
+      "amount": 6200000,
+      "currency": "SAR",
+      "from": false
+    }
+  },
+  "voice": {
+    "engine": "elevenlabs",
+    "voiceName": "Abdulrahman",
+    "voiceId": "KfYUTAF49N2CPU3iKuMi",
+    "model": "eleven_multilingual_v2"
+  },
+  "spoken": [
+    "ستة مليون وميتين ألف… وفيلا خاصة في حي الخالدية؟ تعال أوريك.",
+    "مسطّح بنائها حوالي أربعمية وتسعين متر.",
+    "فيها أربع غرف نوم، ومسبح خاص في الفناء.",
+    "الصالة والدرج دبل هايت، والأرضيات رخام.",
+    "وفيها مصعد ركاب، ونظام بيت ذكي، ومطبخين مجهزين.",
+    "السعر ستة مليون وميتين ألف ريال.",
+    "تبغى تشوفها؟ راسلنا على الواتس دحين."
+  ],
+  "onScreen": [
+    [
+      "حي الخالدية · جدة",
+      "فيلا خاصة"
+    ],
+    [
+      "مسطح البناء تقريباً",
+      "490 م²",
+      "مساحة الأرض 323 م²"
+    ],
+    [
+      "4 غرف نوم"
+    ],
+    [
+      "مسبح خاص",
+      "في الفناء"
+    ],
+    [
+      "الصالة والدرج",
+      "ارتفاع مزدوج"
+    ],
+    [
+      "أرضيات رخام"
+    ],
+    [
+      "مصعد ركاب",
+      "نظام منزل ذكي",
+      "مطبخان مجهزان"
+    ],
+    [
+      "السعر",
+      "6,200,000",
+      "ريال سعودي"
+    ],
+    [
+      "للتفاصيل والمعاينة",
+      "راسلنا واتساب",
+      "+966 57 626 7694"
+    ]
+  ],
+  "endCard": {
+    "cta": "راسلنا واتساب",
+    "whatsapp": "+966 57 626 7694",
+    "fine": [
+      "المُعلن: عبدالعزيز زيدان",
+      "رخصة فال 1100313556",
+      "الصور تصاميم تصوّرية",
+      "الأسعار المعروضة هي الأسعار المطلوبة وقابلة للتغيير.",
+      "الصوت وحركة الصور مولَّدة بالذكاء الاصطناعي"
+    ]
+  },
+  "cuts": {
+    "tiktok": {
+      "mp4Sha256": "e3b2343fac2976c874f1a0c209b078f72dfa92167f55d7dc2f511f5300348d73",
+      "mp4Bytes": 87489531,
+      "seconds": 27.38,
+      "size": "2160x3840",
+      "opensOn": "entrance crane shot (native 4K)"
+    },
+    "reels": {
+      "mp4Sha256": "fd2e9103ad3a0951dbfbb1c20c4754a71d901b180cd0213b820c79efa6517e77",
+      "mp4Bytes": 89106405,
+      "seconds": 27.38,
+      "size": "2160x3840",
+      "opensOn": "courtyard pool shot"
+    }
+  },
+  "owner": {
+    "post": "22 Dec 2026 03:46 (relayed by the owner check-in tab; he watched both 4K cuts on his screen, and had the Pdf 2 preview of 01:30): \"OK to post\"",
+    "licence": "The listing has no REGA ad licence number: ad-style rule R4, owner waiver of 2026-10-05; the Pdf 2 intro of 22 Dec 01:30 told him so (\"This listing has no REGA ad licence number (your waiver applies).\")."
+  }
+}

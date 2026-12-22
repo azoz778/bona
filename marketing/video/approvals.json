@@ -120,6 +120,119 @@
     "property": null,
     "ownerNote": "REGA ad licence: BONA-W012 has none. Owner 20 Dec 2026, told that the rules block a Saudi property ad without one: \"It's okay, just post the video.\" (ad-style rule R4 holds his waiver of 2026-10-05 for listings without a number.)"
   },
+  "v-ad-bona-w019-reels": {
+    "status": "approved",
+    "reviewer": "Claude bona-ad lane checked every frame of both 4K cuts (frame sheets, end card with all 5 fine lines, -14 LUFS); owner 22 Dec 2026 03:46 via the owner check-in tab w1:p67, after watching both cuts on his screen: OK to post",
+    "reviewedAt": "2026-12-22T03:07:35.501Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "format": "cinematic-tour",
+    "listingId": "BONA-W019",
+    "adId": "ad-bona-w019-v2",
+    "cut": "reels",
+    "look": "cinematic-tour",
+    "channels": [
+      "facebook",
+      "instagram"
+    ],
+    "listing": {
+      "slug": "private-villa-al-khalidiyah",
+      "price": {
+        "amount": 6200000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا خاصة في حي الخالدية",
+    "caption": {
+      "ar": "فيلا خاصة في حي الخالدية\nالخالدية، جدة\nأربع غرف نوم · نظام منزل ذكي · مصعد ركاب\n\n6,200,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/private-villa-al-khalidiyah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#jeddah",
+        "#saudirealestate",
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#الخالدية",
+        "#alkhalidiyah"
+      ]
+    },
+    "scriptSha256": "c5f376e40bd6aff5fa431fd136b002e82a9ece0722baac01ff9e71d8a03b0e11",
+    "captionSha256": "e362d339841c27fc1158f01689a2d3eb2a1d709be4db70e0b0dded779f136768",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Abdulrahman",
+      "voiceId": "KfYUTAF49N2CPU3iKuMi",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "fd2e9103ad3a0951dbfbb1c20c4754a71d901b180cd0213b820c79efa6517e77",
+    "mp4Bytes": 89106405,
+    "durationSec": 27.38,
+    "property": null,
+    "ownerNote": "OK to post"
+  },
+  "v-ad-bona-w019-tiktok": {
+    "status": "approved",
+    "reviewer": "Claude bona-ad lane checked every frame of both 4K cuts (frame sheets, end card with all 5 fine lines, -14 LUFS); owner 22 Dec 2026 03:46 via the owner check-in tab w1:p67, after watching both cuts on his screen: OK to post",
+    "reviewedAt": "2026-12-22T03:07:34.981Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "format": "cinematic-tour",
+    "listingId": "BONA-W019",
+    "adId": "ad-bona-w019-v2",
+    "cut": "tiktok",
+    "look": "cinematic-tour",
+    "channels": [
+      "tiktok"
+    ],
+    "listing": {
+      "slug": "private-villa-al-khalidiyah",
+      "price": {
+        "amount": 6200000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا خاصة في حي الخالدية",
+    "caption": {
+      "ar": "فيلا خاصة في حي الخالدية\nالخالدية، جدة\nأربع غرف نوم · نظام منزل ذكي · مصعد ركاب\n\n6,200,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/private-villa-al-khalidiyah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#jeddah",
+        "#saudirealestate",
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#الخالدية",
+        "#alkhalidiyah"
+      ]
+    },
+    "scriptSha256": "c5f376e40bd6aff5fa431fd136b002e82a9ece0722baac01ff9e71d8a03b0e11",
+    "captionSha256": "e362d339841c27fc1158f01689a2d3eb2a1d709be4db70e0b0dded779f136768",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Abdulrahman",
+      "voiceId": "KfYUTAF49N2CPU3iKuMi",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "e3b2343fac2976c874f1a0c209b078f72dfa92167f55d7dc2f511f5300348d73",
+    "mp4Bytes": 87489531,
+    "durationSec": 27.38,
+    "property": null,
+    "ownerNote": "OK to post"
+  },
   "v-ad-bona-w022-reels": {
     "status": "approved",
     "reviewer": "Owner, 19 Dec 2026 (via the orchestrator): the style of this ad is right, turn automatic video posting on. This Reels cut is the exact copy he was sent on 18 Dec 22:56.",
