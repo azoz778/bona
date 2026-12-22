@@ -69,6 +69,7 @@ import {
   maskPhone, linkPage, linkApprovePage, linkDonePage, linkMismatchPage, linkGonePage, linkLimitedPage,
 } from './render.mjs';
 import { createInboxMediaRoutes, ADMIN_MEDIA_POST, FILE_PATH, THUMB_PATH, PICKER_LIST_PATH } from './inbox-media-routes.mjs';
+import { threadFiles } from './inbox-attach-routes.mjs';
 
 /** Set on every dashboard and admin response, HTML or JSON, success or failure. */
 export const SECURITY_HEADERS = {
@@ -2172,13 +2173,16 @@ export function createDashboardRoutes({
       danaStopped: danaStoppedByStopAll(),
       danaConfigured: Boolean(app?.dana?.configured),
       tools: { attach: team.isOn('inbox_attach'), picker: team.isOn('inbox_picker') },
+      // PR-2: the staff files of this chat (null while the switch is off: the page is then the same bytes as before).
+      files: team.isOn('inbox_attach') ? threadFiles({ db, chatFiles }, lead.lead_id) : null,
       draft,
       ok: inboxOk(ok),
       error: knownError(error),
       now: now(),
       // The same revision the reply form's stale guard carries: what the pulse compares (P3-12).
       pulseToken: String(seenRev),
-    }));
+    }), team.isOn('inbox_attach') ? { 'Content-Security-Policy': PAGE_CSP.replace("media-src 'self'", "media-src 'self' blob:") } : {});
+    // ^ PR-2: the recording's preview plays from a blob: URL; only this page, only while the switch is on, only `media-src`.
   }
 
   /**
@@ -2854,7 +2858,9 @@ export function createDashboardRoutes({
   // The inbox's files and property picker (design-bona.md §2.4): handlers are built by PR-2 / PR-3 (inbox-attach-routes.mjs,
   // inbox-picker-routes.mjs); until then every one of these paths answers what it always did.
   const media = createInboxMediaRoutes({
-    team, deps: { team, inbox, sender, chatFiles, propertyLedger, inventory, db, log, now, cfg, openChat, currentUser, sameOrigin, hasMarker },
+    team, deps: { team, inbox, sender, chatFiles, propertyLedger, inventory, db, log, now, cfg, openChat, currentUser, sameOrigin, hasMarker,
+      // PR-2 (attach + file routes) also needs these:
+      sendJson, audit, refreshChat, securityHeaders: SECURITY_HEADERS },
   });
 
   async function handleAdmin({ req, res, url, p, ip }) {

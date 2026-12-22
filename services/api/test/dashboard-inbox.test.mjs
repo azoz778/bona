@@ -1792,7 +1792,7 @@ const FILE_ROUTES = [
   ['GET', '/v1/admin/inbox/picker'], ['GET', '/dashboard/inbox/LEAD-A/file/cf-0123456789abcdef01234567'], ['GET', '/dashboard/picker-thumb/BONA-W012'],
 ];
 
-test('files and picker routes answer 404 with their switch OFF and still 404 with it ON (the handler is a stub)', async () => {
+test('files and picker routes answer 404 with their switch OFF and the picker\'s still 404 with it ON (its handler is a stub)', async () => {
   await withInbox(async (h) => {
     seedScene(h);
     const boss = await h.boss();
@@ -1801,7 +1801,8 @@ test('files and picker routes answer 404 with their switch OFF and still 404 wit
       : (await h.postJson(p, {}, { cookie: boss })).status);
     const before = [];
     for (const r of FILE_ROUTES) before.push(await hit(r));
-    for (const key of ['inbox_attach', 'inbox_picker']) h.team.setSetting(key, '1');
+    // `inbox_attach` has its handlers since PR-2 (test/dashboard-inbox-attach.test.mjs); only the picker is still a stub here.
+    for (const key of ['inbox_picker']) h.team.setSetting(key, '1');
     const after = [];
     for (const r of FILE_ROUTES) after.push(await hit(r));
     assert.deepEqual(after, before, 'a switch changes nothing until a handler exists');
@@ -1814,7 +1815,16 @@ test('the thread page carries the tools row only while a switch is on, with its 
   await withInbox(async (h) => {
     seedScene(h);
     const boss = await h.boss();
-    const page = async () => { const r = await h.get('/dashboard/inbox/LEAD-A', { cookie: boss }); assert.equal(r.status, 200); assertLocked(r); return r.text(); };
+    const page = async () => {
+      const r = await h.get('/dashboard/inbox/LEAD-A', { cookie: boss });
+      assert.equal(r.status, 200);
+      // With `inbox_attach` on, the thread page (and only it) adds `blob:` to media-src for the recording's preview.
+      if (h.team.isOn('inbox_attach')) {
+        assert.equal(r.headers.get('content-security-policy'), PAGE_CSP.replace("media-src 'self'", "media-src 'self' blob:"));
+        assert.equal(r.headers.get('cache-control'), 'no-store');
+      } else assertLocked(r);
+      return r.text();
+    };
     const off = await page();
     assert.doesNotMatch(off, /data-bona-tools|inbox-tools\.js|inbox-picker\.js/);
     h.team.setSetting('inbox_attach', '1');

@@ -92,6 +92,7 @@ import { createMcpAction } from './lib/mcp-action.mjs';
 import { createMinutes } from './lib/webcall-minutes.mjs';
 import { CODES as BRAIN_CODES } from './lib/brain/errors.mjs';
 import { phonesIn, clipWhole } from './lib/brain/minimise.mjs';
+import { sweepUnsentAttach } from './lib/dashboard/inbox-attach-routes.mjs';
 import { routeToolNames } from './lib/brain/tool-schemas.mjs';
 import { WEB_SOURCE } from './lib/tools.mjs';
 import { createDailySummary, summaryOn, SUMMARY_HOUR, CATCH_UP_BEFORE_HOUR } from './lib/daily-summary.mjs';
@@ -902,6 +903,8 @@ export function createApp(options = {}) {
       step('signin', () => dashboard.signin?.prune?.());
       // Staff files nobody names any more (a purged chat's): the bytes only; the rows went with the purge.
       step('chat_files', () => chatFiles.sweepOrphans());
+      // Uploads stored but never sent (no send row names them), older than the retry window: rows and bytes.
+      step('chat_files_unsent', () => sweepUnsentAttach({ db, chatFiles, now: clock, olderThanMs: cfg.attachPendingMs, log: upkeepLog }));
       const counts = {
         excludedOut,
         purgedChats: retention?.leads ?? null,

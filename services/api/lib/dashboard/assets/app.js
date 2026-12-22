@@ -76,6 +76,8 @@
    * (it holds no words, but a reload would drop the pick): the page holds a draft.
    */
   function drafting() {
+    /* `data-bona-busy`: the inbox's Attach / Voice tools hold a file, a send or a recording; a reload would drop it. */
+    if (document.querySelector('[data-bona-busy]')) return true;
     var active = document.activeElement;
     var fields = document.querySelectorAll('textarea, input:not([type]), input[type=text], input[type=tel], input[type=search]');
     if (Array.prototype.some.call(fields, function (f) { return f.value.trim() !== '' || active === f; })) return true;

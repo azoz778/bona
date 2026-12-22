@@ -6,8 +6,8 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { layout, loginPage, leadDetailPage, knownError, NAV } from '../lib/dashboard/render.mjs';
-import { inboxPage, unsurePage, threadPage, INBOX_OK } from '../lib/dashboard/render-inbox.mjs';
+import { INBOX_FILES_CSS, layout, loginPage, leadDetailPage, knownError, NAV } from '../lib/dashboard/render.mjs';
+import { inboxPage, unsurePage, threadPage, INBOX_OK, fileBlock, sizeLabel } from '../lib/dashboard/render-inbox.mjs';
 
 const NOW = 1_790_500_000_000;
 const HOUR = 3_600_000;
@@ -732,4 +732,76 @@ test('tools slot: a switch on draws a hidden row and only its own script; a CSP-
   assert.match(one, /data-attach="1"/);
   assert.doesNotMatch(one, /data-picker|inbox-picker\.js/);
   assert.doesNotMatch(both, /<script(?![^>]*\bsrc="\/dashboard\/)[^>]*>/, 'no inline script');
+});
+
+/* ---------------- staff files in the thread (PR-2, switch inbox_attach) ---------------- */
+
+const FILE = (over = {}) => ({ file_id: 'cf-0123456789abcdef01234567', kind: 'document', mime: 'application/pdf', name: 'Offer.pdf', size: 123456, ...over });
+
+test('fileBlock: a photo, a voice note, a video and a document each get their own element, from the signed-in file route only', () => {
+  const href = `/dashboard/inbox/${LEAD.lead_id}/file/cf-0123456789abcdef01234567`;
+  assert.match(fileBlock(LEAD.lead_id, FILE({ kind: 'image', name: 'p.jpg' })), new RegExp(`<a class="mf" href="${href}" target="_blank" rel="noopener"><img src="${href}" alt="p\\.jpg" loading="lazy"></a>`));
+  assert.equal(fileBlock(LEAD.lead_id, FILE({ kind: 'voice' })), `<audio class="mf" controls preload="none" src="${href}"></audio>`);
+  assert.equal(fileBlock(LEAD.lead_id, FILE({ kind: 'video' })), `<video class="mf" controls preload="metadata" playsinline src="${href}"></video>`);
+  assert.equal(fileBlock(LEAD.lead_id, FILE()), `<a class="mf doc" href="${href}" download="Offer.pdf"><span class="dn" dir="auto">Offer.pdf</span><span class="ds">121 KB</span></a>`);
+  assert.equal(fileBlock(LEAD.lead_id, null), '');
+  assert.equal(fileBlock(LEAD.lead_id, { kind: 'image' }), '');
+});
+
+test('fileBlock: a hostile name or an odd file id is escaped, never markup', () => {
+  const html = fileBlock(LEAD.lead_id, FILE({ name: EVIL }));
+  assert.ok(!html.includes('<img'), html);
+  assert.match(html, /&lt;img src=x onerror=alert\(1\)&gt;/);
+  assert.ok(!fileBlock(LEAD.lead_id, FILE({ file_id: '"><script>x</script>' })).includes('<script'));
+});
+
+test('sizeLabel: bytes, KB and MB for a person', () => {
+  assert.equal(sizeLabel(12), '12 B');
+  assert.equal(sizeLabel(2048), '2 KB');
+  assert.equal(sizeLabel(5.5 * 1024 * 1024), '5.5 MB');
+  assert.equal(sizeLabel(-1), '');
+  assert.equal(sizeLabel('x'), '');
+});
+
+test('thread: a message sent with a file shows the file instead of the "[document]" label; the caption stays; client media keeps its label', () => {
+  const files = { byKey: new Map([['K-OUT', FILE()]]), byId: new Map() };
+  const html = thread({
+    files, tools: { attach: true },
+    messages: [
+      msg({ key_id: 'K-OUT', direction: 'out', sender_kind: 'staff', sender_user_id: STAFF.user_id, text: 'As asked', media_type: '[document: Offer.pdf]' }),
+      msg({ key_id: 'K-IN', media_type: '[image]', text: null }),
+    ],
+  });
+  assert.match(html, /class="mf doc"/);
+  assert.match(html, /As asked/);
+  assert.ok(!html.includes('[document: Offer.pdf]'));
+  assert.match(html, /<span class="md">\[image\]<\/span>/, 'a client\'s photo is still a label');
+});
+
+test('thread: an unconfirmed send shows its file, found by attach id', () => {
+  const files = { byKey: new Map(), byId: new Map([['cf-0123456789abcdef01234567', FILE({ kind: 'image', name: 'x.jpg' })]]) };
+  const html = thread({ files, outbox: [{ send_id: 'S1', sender_kind: 'staff', user_id: STAFF.user_id, text: null, status: 'uncertain', created: NOW - HOUR, attach_id: 'cf-0123456789abcdef01234567' }] });
+  assert.match(html, /<img src="[^"]*cf-0123456789abcdef01234567"/);
+  assert.match(html, /Not sure it went/);
+});
+
+test('thread: no files prop (or files null) draws the same page as before, with the switch on or off; the files CSS comes only with the switch', () => {
+  const base = thread({ messages: [msg()] });
+  assert.equal(thread({ messages: [msg()], files: null }), base);
+  assert.doesNotMatch(base, /\.bub \.mf/);
+  const on = thread({ messages: [msg()], tools: { attach: true } });
+  assert.match(on, /<style>\/\* ---- staff files in a thread/);
+  assert.match(on, /\.bub a\.doc/);
+});
+
+test('narrow phones (G8): only a button with an icon loses its words; Send, Stop, Cancel and Discard keep theirs', async () => {
+  const narrow = /@media \(max-width:360px\)\{([^}]*\{[^}]*\})\}/.exec(INBOX_FILES_CSS)[1];
+  assert.equal(narrow, '.tools .btn.ico .tl{display:none}');
+  assert.doesNotMatch(INBOX_FILES_CSS, /\.tools \.btn \.tl/);
+  const { readFileSync } = await import('node:fs');
+  const src = readFileSync(new URL('../lib/dashboard/assets/inbox-tools.js', import.meta.url), 'utf8');
+  // The script marks a button `ico` only when it is given an icon, and then names it for a screen reader.
+  assert.match(src, /'class': 'btn ' \+ \(cls \|\| ''\) \+ \(svgPath \? ' ico' : ''\)/);
+  for (const label of ['Send', 'Stop', 'Cancel', 'Discard', 'Clear', 'Remove', 'Send voice note']) assert.match(src, new RegExp(`button\\('${label}', '[a-z]*'\\)`), label);
+  for (const iconic of ['Attach', 'Voice note']) assert.match(src, new RegExp(`button\\('${iconic}', '', '`), iconic);
 });

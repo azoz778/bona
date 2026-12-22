@@ -2021,3 +2021,35 @@ export function logoutPage() {
 export function messagePage({ title, message, me = null }) {
   return layout({ title, chrome: false, me, body: `<div class="login"><h1>Bona</h1><p class="muted">${esc(message)}</p><p><a href="/dashboard">Back to the dashboard</a></p></div>` });
 }
+
+/**
+ * The CSS of staff files in a thread and of the Attach / Voice note tools (switch `inbox_attach`). NOT in the shared stylesheet: the
+ * thread page adds it only while the switch is on, so the page with the switch OFF stays the same bytes as before.
+ */
+export const INBOX_FILES_CSS = `/* ---- staff files in a thread and the Attach / Voice note tools (2026-12-21, switch inbox_attach) ---- */
+.bub .mf{display:block;margin:2px 0 4px;max-width:100%}
+.bub img.mf,.bub a.mf img{display:block;max-width:240px;max-height:240px;width:auto;height:auto;border-radius:8px}
+.bub audio.mf{width:min(260px,100%)}
+.bub video.mf{max-width:min(280px,100%);max-height:320px;border-radius:8px;background:#000}
+.bub a.doc{display:flex;gap:10px;align-items:baseline;justify-content:space-between;padding:8px 10px;border:1px solid var(--bd2);border-radius:8px;min-height:var(--tap);align-items:center}
+.bub a.doc .dn{font-size:13px;font-weight:600;overflow-wrap:anywhere}
+.bub a.doc .ds{font-size:11.5px;color:var(--t4);white-space:nowrap}
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tools[hidden],.tools [hidden]{display:none!important}
+.tools .tqrow{display:flex;gap:8px;flex-wrap:wrap;flex:1 1 100%}
+.tools .tqrow input{flex:1 1 200px;min-width:0}
+.tools .tq{flex:1 1 100%;display:grid;gap:6px;margin:0;padding:0;list-style:none}
+.tools .tq li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 10px;padding:6px 10px;border:1px solid var(--bd);border-radius:8px;font-size:12.5px;align-items:center}
+.tools .tq .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.tools .tq .sz{color:var(--t4);font-size:11.5px}
+.tools .tq .stt{grid-column:1 / -1;font-size:11.5px;color:var(--t3)}
+.tools .tq .stt.bad{color:var(--red)}
+.tools .tq .stt.warn{color:var(--amber)}
+.tools .tq progress{grid-column:1 / -1;width:100%;height:6px}
+.tools .rec{display:flex;gap:8px;align-items:center;flex:1 1 100%}
+.tools .rec .tm{font-variant-numeric:tabular-nums;font-weight:600}
+.tools .rec audio{max-width:100%}
+.tools .tmsg{flex:1 1 100%;margin:0;font-size:12px;color:var(--t3)}
+.tools .tmsg.bad{color:var(--red)}
+@media (max-width:360px){.tools .btn.ico .tl{display:none}}
+`;

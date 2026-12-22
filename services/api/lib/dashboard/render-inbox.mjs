@@ -20,7 +20,7 @@
  * never claims more than "it came from that number".
  */
 import {
-  esc, maskPhone, fullPhone, agoSince, dateTime, layout, knownError, messageFor, stageName, postButton,
+  esc, maskPhone, fullPhone, agoSince, dateTime, layout, knownError, messageFor, stageName, postButton, INBOX_FILES_CSS,
 } from './render.mjs';
 import { MAX_TEXT_LEN } from '../wa-send.mjs';
 import { fundsBanner } from './render-team.mjs';
@@ -328,12 +328,38 @@ function senderLabel(kind, userId, { names }) {
   return 'Bona';
 }
 
-function bubble({ side, label, media = null, text = null, ts, status = '', pending = false }) {
+function bubble({ side, label, media = null, mediaHtml = '', text = null, ts, status = '', pending = false }) {
   return `<div class="bub ${side}${pending ? ' pend' : ''}">` +
     `<span class="who"><bdi>${esc(label)}</bdi></span>` +
-    (media ? `<span class="md">${esc(media)}</span>` : '') +
+    (mediaHtml || (media ? `<span class="md">${esc(media)}</span>` : '')) +
     (text ? `<div class="tx" dir="auto">${esc(text)}</div>` : '') +
     `<span class="at">${esc(dateTime(ts))}</span>${status}</div>`;
+}
+
+/** "1.4 MB" / "230 KB" / "12 B": a file's size for a person. */
+export function sizeLabel(n) {
+  const b = Number(n);
+  if (!Number.isFinite(b) || b < 0) return '';
+  if (b >= 1024 * 1024) return `${(b / 1024 / 1024).toFixed(1)} MB`;
+  if (b >= 1024) return `${Math.round(b / 1024)} KB`;
+  return `${Math.round(b)} B`;
+}
+
+/**
+ * A staff file in a bubble (design-bona.md §2.5): a photo (opens full size in a new tab), a voice note or audio (player), a video
+ * (player) or a document (name and size, a download link). `file` is a `chat_files` row; the bytes come only from the signed-in
+ * file route of this chat. Every value is escaped; the name is shown with `dir="auto"`.
+ */
+export function fileBlock(leadId, file) {
+  if (!file || typeof file.file_id !== 'string') return '';
+  const href = `${threadHref(leadId)}/file/${encodeURIComponent(file.file_id)}`;
+  const name = String(file.name ?? 'file');
+  if (file.kind === 'image') {
+    return `<a class="mf" href="${esc(href)}" target="_blank" rel="noopener"><img src="${esc(href)}" alt="${esc(name)}" loading="lazy"></a>`;
+  }
+  if (file.kind === 'voice') return `<audio class="mf" controls preload="none" src="${esc(href)}"></audio>`;
+  if (file.kind === 'video') return `<video class="mf" controls preload="metadata" playsinline src="${esc(href)}"></video>`;
+  return `<a class="mf doc" href="${esc(href)}" download="${esc(name)}"><span class="dn" dir="auto">${esc(name)}</span><span class="ds">${esc(sizeLabel(file.size))}</span></a>`;
 }
 
 /** A reply the dashboard sent (or tried to) that WhatsApp has not confirmed. */
@@ -384,7 +410,7 @@ export function toolsSlot(tools) {
 export function threadPage({
   me, lead, messages, gaps = [], outbox = [], users = [], sendId, seenTs, seenRev, sendingEnabled, canReply, repliesEnabled = false,
   draft = '', ok = null, error = null, now = Date.now(), hidden = 0, pulseToken = '',
-  danaEnabled = false, danaStopped = false, danaConfigured = false, tools = null,
+  danaEnabled = false, danaStopped = false, danaConfigured = false, tools = null, files = null,
 }) {
   const owner = me?.role === 'owner';
   const people = Array.isArray(users) ? users : [];
@@ -405,6 +431,7 @@ export function threadPage({
         side: m.direction === 'out' ? 'out' : 'in',
         label: senderLabel(m.sender_kind, m.sender_user_id, who),
         media: m.media_type,
+        mediaHtml: files?.byKey instanceof Map ? fileBlock(lead.lead_id, files.byKey.get(m.key_id)) : '',
         text: m.text,
         ts: m.ts,
       }),
@@ -420,6 +447,7 @@ export function threadPage({
       html: bubble({
         side: 'out',
         label: senderLabel(o.sender_kind, o.user_id, who),
+        mediaHtml: files?.byId instanceof Map && o.attach_id ? fileBlock(lead.lead_id, files.byId.get(o.attach_id)) : '',
         text: o.text,
         ts: o.created,
         status: outboxStatus(o),
@@ -519,6 +547,6 @@ ${toolsSlot(tools)}  <label for="r-text">${esc("Reply — it goes from Bona's Wh
     active: '/dashboard/inbox',
     me,
     actions: `<div class="seg"><a href="/dashboard/inbox">← Inbox</a><a href="${esc(threadHref(lead.lead_id))}">Reload</a></div>`,
-    body: `${flash(ok, error)}${head}${pulsed}${note}${reply}${picker}${danaRow}${notClient}`,
+    body: `${tools?.attach === true ? `<style>${INBOX_FILES_CSS}</style>` : ''}${flash(ok, error)}${head}${pulsed}${note}${reply}${picker}${danaRow}${notClient}`,
   });
 }
