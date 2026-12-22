@@ -43,6 +43,33 @@ test('name and phone are the two hard requirements', () => {
   assert.match(r.message, /phone/);
 });
 
+// Audit bona.u26.ar.2: a number copied from WhatsApp or an Arabic contact card carries direction marks. They are not
+// white space, so the phone check refused a number that looks right. The escapes are written out: the marks are invisible.
+test('a phone pasted with invisible marks is accepted as the same number', () => {
+  for (const [label, phone] of [
+    ['LRE … PDF around the number (WhatsApp)', '\u202A+966 50 000 0000\u202C'],
+    ['RLM before, LRM after', '\u200F+966 50 000 0000\u200E'],
+    ['RLE and RLO', '\u202B\u202E+966500000000\u202C'],
+    ['LRO', '\u202D+966500000000\u202C'],
+    ['the isolates LRI, RLI, FSI … PDI', '\u2066\u2067\u2068+966 50 000 0000\u2069'],
+    ['the Arabic letter mark', '\u061C+966500000000'],
+    ['zero-width space, non-joiner and joiner inside', '+966\u200B50\u200C000\u200D0000'],
+    // (white space to the old check already: kept so the strip never costs them)
+    ['a byte-order mark', '\uFEFF+966500000000'],
+    ['no-break spaces', '+966\u00A050\u00A0000\u00A00000'],
+    ['Arabic-Indic digits inside marks', '\u202A٠٥٠٠٠٠٠٠٠٠\u202C'],
+    ['Persian digits after a mark', '\u200F۰۵۰۰۰۰۰۰۰۰'],
+  ]) {
+    const r = validateEnquiry(good({ phone }));
+    assert.equal(r.ok, true, label);
+    assert.equal(r.enquiry.phone, '966500000000', label);
+  }
+  // a mark makes nothing else a phone: letters, too few and too many digits are refused as before
+  for (const phone of ['\u202Acall me\u202C', '\u200F12\u200E', '\u202A+966 50 000 0000 ext 5\u202C', '\u200E' + '1'.repeat(16), '\u200F\u200E']) {
+    assert.equal(validateEnquiry(good({ phone })).ok, false, JSON.stringify(phone));
+  }
+});
+
 test('everything else is optional, defaulted, capped, and never a reason to refuse', () => {
   const r = validateEnquiry({ name: 'Omar', phone: '0500000001', form: 'other', listing_id: 'TK-1', event_id: 'nope', attr: 'x', locale: 'fr', message: 'a'.repeat(3000), interest: 'b'.repeat(500) });
   assert.equal(r.ok, true);

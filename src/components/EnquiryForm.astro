@@ -92,7 +92,7 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
 </form>
 
 <script>
-  import { createEnquirySubmitter } from '../lib/enquiry-client.mjs';
+  import { createEnquirySubmitter, enquiryPhone } from '../lib/enquiry-client.mjs';
   const LISTING_RE = /^BONA-W?\d{3}$/;
   type Attr = { anon_id?: string; session?: { id?: string; ref?: string } | null; first?: unknown; last?: unknown; fbp?: unknown; fbc?: unknown; ga?: unknown; scid?: unknown; ttp?: unknown };
   type Hooks = Window & { bonaMeasurementAllowed?: () => boolean; BONA_API?: string; BONA_ATTR?: Attr; bonaEventId?: () => string; bonaTrack?: (e: string, p?: Record<string, unknown>, o?: { eventId?: string }) => unknown };
@@ -120,7 +120,7 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
       if (!whatsappUrl || (w.bonaMeasurementAllowed && !w.bonaMeasurementAllowed())) return;
       w.bonaTrack?.('whatsapp_click', { cta: 'form_whatsapp' });
       const currentName = field('name')?.value.trim() || '';
-      const currentPhone = (field('phone')?.value || '').replace(/[٠-٩]/g,d=>String(d.charCodeAt(0)-0x660)).replace(/[۰-۹]/g,d=>String(d.charCodeAt(0)-0x6F0)).replace(/[\s\-().]/g,'');
+      const currentPhone = enquiryPhone(field('phone')?.value).digits;
       setError('name', currentName.length < 2 ? labels.errName : '');
       setError('phone', !/^\+?\d{7,15}$/.test(currentPhone) ? labels.errPhone : '');
       if(currentName.length < 2 || !/^\+?\d{7,15}$/.test(currentPhone)) { (form.querySelector('.is-invalid') as HTMLElement | null)?.focus(); return; }
@@ -148,9 +148,9 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
       e.preventDefault();
       if (busy) return;
       const name = field('name')?.value.trim() || '';
-      // Normalise Arabic-Indic (٠-٩) and Persian (۰-۹) digits so AR keyboards validate.
-      const phoneRaw = (field('phone')?.value.trim() || '').replace(/[٠-٩]/g, d => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, d => String(d.charCodeAt(0) - 0x6F0));
-      const phone = phoneRaw.replace(/[\s\-().]/g, '');
+      // Arabic-Indic (٠-٩) and Persian (۰-۹) digits as 0-9 so AR keyboards validate, and none of the invisible marks of a
+      // pasted number (enquiryPhone). phoneRaw is posted to the API; phone is what the check reads.
+      const { text: phoneRaw, digits: phone } = enquiryPhone(field('phone')?.value);
       let ok = true;
       setError('name', ''); setError('phone', '');
       if (name.length < 2) { setError('name', labels.errName); ok = false; }

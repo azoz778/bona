@@ -12,6 +12,11 @@ import { newId } from './db.mjs';
 
 export const FORMS = ['contact', 'sell', 'listing'];
 export const PHONE_RE = /^\+?\d{7,15}$/;
+// The invisible marks of a number pasted from WhatsApp or an Arabic contact card: the direction marks (ALM, LRM, RLM, the
+// embeddings, overrides and isolates) and the zero-width characters. They are not white space, so PHONE_RE refused a
+// number that looks right. The form strips the same set (PHONE_INVISIBLE_RE in src/lib/enquiry-client.mjs; a test
+// there compares the two).
+export const PHONE_INVISIBLE_RE = /[\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
 
 const isObject = (v) => v !== null && typeof v === 'object' && !Array.isArray(v);
 const oneLine = (v, max = 300) => {
@@ -52,7 +57,7 @@ export function validateEnquiry(body) {
   const name = oneLine(body.name, 200);
   if (!name || name.length < 2) return bad('name is required');
 
-  const phoneText = westernDigits(body.phone).replace(/[\s\-().]/g, '');
+  const phoneText = westernDigits(body.phone).replace(PHONE_INVISIBLE_RE, '').replace(/[\s\-().]/g, '');
   const phone = PHONE_RE.test(phoneText) ? normalisePhone(phoneText) : null;
   if (!phone) return bad('phone must be 7 to 15 digits');
 

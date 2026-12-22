@@ -6,28 +6,41 @@ import { westernise } from './price.mjs';
 
 export const CURRENCIES = ['SAR', 'AED', 'EUR', 'USD', 'OMR'];
 
+// The category and period hints read a COPY of the caption in one spelling (parseCaption): a phone keyboard writes
+// "على الخارطه", "علي الخارطة" and "تحت الانشاء" for "على الخارطة" and "تحت الإنشاء". In the copy ة is ه, ى is ي, an
+// alef with a hamza or a madda is ا, and the tatweel and the vowel marks are gone. hints() spells each pattern the
+// same way, so the lists below stay in their dictionary spelling. The caption's text (the prompt) and the price
+// reader keep it as typed.
+const oneSpelling = (s) => s.replace(/[\u0640\u064B-\u065F\u0670]/g, '').replace(/[أإآٱ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+const hint = (re) => new RegExp(oneSpelling(re.source), re.flags);
+const hints = (list) => list.map(([re, value]) => [hint(re), value]);
+
 // JavaScript's \b is ASCII-only, so Arabic alternatives must live in their own patterns
 // without word boundaries — "للإيجار" would never match inside a \b(...)\b group.
-const CATEGORY_HINTS = [
+const CATEGORY_HINTS = hints([
   [/#?\b(for[- ]?rent|rent|rental)\b/i, 'rent'],
   [/(إيجار|للإيجار|للايجار|ايجار)/, 'rent'],
   [/#?\b(off[- ]?plan|under[- ]?construction)\b/i, 'off-plan'],
-  [/(على ?الخارطة|تحت الإنشاء|على الخريطة)/, 'off-plan'],
+  [/(على ?الخارطة|تحت الإنشاء|قيد الإنشاء|على الخريطة)/, 'off-plan'],
   [/#?\b(international|overseas)\b/i, 'international'],
   [/(خارج المملكة|عقار دولي)/, 'international'],
   [/#?\b(for[- ]?sale|sale|buy)\b/i, 'buy'],
   [/(للبيع)/, 'buy'],
-];
+]);
+// "إيجار" is the rent, a lease and the rental income alike, as "rent" and "rental" are. In a caption that has a sale
+// word too ("فيلا للبيع مع عقد إيجار ساري", "عمارة للبيع دخلها الإيجاري ٤٢٠ ألف", "for sale, rental income 420k") only a
+// for-rent phrase or the bot's flag makes a rent; the bare word does not (parseCaption).
+const FOR_RENT_RE = hint(/#(?:rent|rental)\b|#?\bfor[- ]?rent\b|لل[إا]يجار/i);
 
 // For a caption with no price: main's hints, unchanged. (A spaced "/ month" is not read, as main does not
 // read it: three review rounds found it naming installments, notice or a lease option.) A caption naming
 // both periods names neither (parseCaption).
-const PERIOD_HINTS = [
+const PERIOD_HINTS = hints([
   [/\b(per|\/)\s*(year|yr|annum)\b/i, 'year'],
   [/(سنوي|سنويا|سنوياً|\/ ?سنة|في السنة)/, 'year'],
   [/\b(per|\/)\s*(month|mo)\b/i, 'month'],
   [/(شهري|شهريا|شهرياً|\/ ?شهر|في الشهر)/, 'month'],
-];
+]);
 
 // The caption price overrides the PDF's, so it is read STRICTLY: the caption sets a price only when it
 // is nothing but a price. That is one figure ("4.5m", "SAR 4,500,000", "٤٫٥ مليون ريال سعودي"), with its
@@ -250,21 +263,28 @@ const SPELLED_FIGURE_RE = /(?<![A-Za-z])(?:hundreds?|thousands?|millions?)(?![A-
 // Every word of either period, for "names both" (a wider net than the period readers: "annual", "شهور").
 // (CURRENCY_TOKEN_RE is global, so stateful under .test(): a copy without the flag.)
 const CURRENCY_NAMED_RE = new RegExp(CURRENCY_TOKEN_RE.source, 'i');
-const ANY_MONTH_RE = /(?<![A-Za-z])(?:months?|monthly|mo)(?![A-Za-z])|(?:شهر|شهور|أشهر|اشهر)/i;
-const ANY_YEAR_RE = /(?<![A-Za-z])(?:years?|yearly|yr|annum|annual|annually|p\.\s?a\.?)(?![A-Za-z])|(?:سنة|سنوات|سنين|سنوي|عام|سنوياً)/i;
+// (Read on the caption's one-spelling copy, as the period hints are: hint().)
+const ANY_MONTH_RE = hint(/(?<![A-Za-z])(?:months?|monthly|mo)(?![A-Za-z])|(?:شهر|شهور|أشهر|اشهر)/i);
+const ANY_YEAR_RE = hint(/(?<![A-Za-z])(?:years?|yearly|yr|annum|annual|annually|p\.\s?a\.?)(?![A-Za-z])|(?:سنة|سنوات|سنين|سنوي|عام|سنوياً)/i);
 
 export function parseCaption(caption) {
   const text = String(caption || '').trim();
   const tags = [...text.matchAll(/#([A-Za-z0-9_-]{1,32})/g)].map((m) => m[1].toLowerCase());
   const has = (t) => tags.includes(t);
   let category = null;
+  // The category and period hints read the caption in one spelling (oneSpelling); `text` itself stays as typed.
+  const spelled = oneSpelling(text);
+  // A sale word and a rent word together: a rent only from a for-rent phrase or the flag (FOR_RENT_RE). The sale
+  // word is the price reader's, so "بيع" alone counts: it sets no category, and the brochure decides.
+  const bareRent = !SALE_WORD_RE.test(spelled) || FOR_RENT_RE.test(spelled);
   for (const [re, value] of CATEGORY_HINTS) {
-    if (re.test(text)) { category = value; break; }
+    if (value === 'rent' && !bareRent) continue;
+    if (re.test(spelled)) { category = value; break; }
   }
-  const hinted = new Set(PERIOD_HINTS.filter(([re]) => re.test(text)).map(([, value]) => value));
+  const hinted = new Set(PERIOD_HINTS.filter(([re]) => re.test(spelled)).map(([, value]) => value));
   // One period hinted, and the caption names no other ("Rent yearly, payable per month", "annual rent,
   // installments per month" name both: neither).
-  let period = hinted.size === 1 && !(ANY_MONTH_RE.test(text) && ANY_YEAR_RE.test(text)) ? [...hinted][0] : null;
+  let period = hinted.size === 1 && !(ANY_MONTH_RE.test(spelled) && ANY_YEAR_RE.test(spelled)) ? [...hinted][0] : null;
   let price = parsePriceHint(text);
   // The price reader and the category reader must agree on a rent ("#rent_monthly AED 5,000", "Lease
   // AED 2,000", "Rent45,000" are one to the first only), and a sale word must have made a sale category

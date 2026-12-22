@@ -2,6 +2,18 @@
  * Keep retries in this tab under the same event id; never persist a personal draft. */
 /** How long the browser waits for the form's acknowledgement (the server's waits must fit inside it). */
 export const ENQUIRY_TIMEOUT_MS = 8000;
+/** The invisible marks of a number pasted from WhatsApp or an Arabic contact card: the direction marks (ALM, LRM, RLM, the
+ * embeddings, overrides and isolates) and the zero-width characters. They are not white space, so the phone check refused
+ * a number that looks right. The API strips the same set (PHONE_INVISIBLE_RE in services/api/lib/enquiry.mjs). */
+export const PHONE_INVISIBLE_RE = /[\u061C\u200B-\u200F\u202A-\u202E\u2066-\u2069\uFEFF]/g;
+/** The phone field as the form reads it. `text` (posted to the API): without those marks, trimmed, Arabic-Indic (٠-٩) and
+ * Persian (۰-۹) digits as 0-9, so AR keyboards validate. `digits` (what the phone check reads): `text` without spaces,
+ * dashes, brackets and dots. */
+export function enquiryPhone(value) {
+  const text = String(value ?? '').replace(PHONE_INVISIBLE_RE, '').trim()
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0));
+  return { text, digits: text.replace(/[\s\-().]/g, '') };
+}
 export function createEnquirySubmitter({ api, fetchImpl = globalThis.fetch, eventId, timeoutMs = ENQUIRY_TIMEOUT_MS }) {
   let attempt = null;
   let pending = null;

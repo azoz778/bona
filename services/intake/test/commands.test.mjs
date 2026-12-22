@@ -59,6 +59,78 @@ describe('parseCaption', () => {
     assert.equal(parseCaption('off-plan').category, 'off-plan');
     assert.equal(parseCaption('international listing').category, 'international');
   });
+
+  // Audit bona.u20.ar.1: "إيجار" is the rent, a lease and the rental income alike (as "rent" and "rental" are), and
+  // the rent hints are read before the sale ones. The English lease sentence was right already (PR 75, below).
+  it('a sale caption that names a lease or the rental income is no rent', () => {
+    for (const caption of [
+      'فيلا للبيع مع عقد إيجار ساري حتى 2027', // villa for sale with a valid lease until 2027
+      'عمارة للبيع دخلها الإيجاري ٤٢٠ ألف سنوياً', // building for sale, its rental income is 420 thousand a year
+      'عمارة للبيع، الدخل السنوي من الايجار 420 ألف', // the same, "ايجار" typed without its hamza
+      'للبيع عمارة مؤجرة بالكامل، إيجارها السنوي ٤٢٠ ألف ريال سعودي', // for sale, fully let, its yearly rent is ...
+      'Building for sale, annual rental income 420k',
+      'For sale\nNet rent: AED 45,000 per year',
+      '#sale villa, rent income SAR 420,000 per year',
+    ]) {
+      const c = parseCaption(caption);
+      assert.deepEqual([c.category, c.period, c.price], ['buy', null, null], caption);
+    }
+    // the hints between rent and sale still speak first
+    assert.equal(parseCaption('شقق للبيع على الخارطة بعائد إيجاري ٨٪').category, 'off-plan'); // off-plan flats for sale, rental yield 8%
+    assert.equal(parseCaption('Off-plan apartments for sale, rental yield 8%').category, 'off-plan');
+    assert.equal(parseCaption('#international villa for sale, rental income EUR 60k').category, 'international');
+    // "بيع" alone is a sale word to the price reader and no category: the brochure decides
+    assert.equal(parseCaption('بيع فيلا مع عقد إيجار ساري').category, null);
+    // a for-rent phrase or the #rent flag still makes a rent beside a sale word, as before
+    for (const caption of ['للبيع أو للإيجار', 'فيلا للايجار أو للبيع', 'Villa for sale or for rent', '#rent villa, not for sale', 'For-rent now, sale later']) {
+      assert.equal(parseCaption(caption).category, 'rent', caption);
+    }
+    // with no sale word the bare word is a rent as before, with its price and period
+    const c = parseCaption('إيجار 4,500 ريال سعودي شهرياً');
+    assert.deepEqual([c.category, c.period, c.price], ['rent', 'month', { amount: 4500, currency: 'SAR' }]);
+    assert.equal(parseCaption('عقد إيجار سنوي').category, 'rent');
+    assert.equal(parseCaption('rental villa').category, 'rent');
+  });
+
+  // Audit bona.u20.ar.2: a phone keyboard writes ه for ة, ي for ى and leaves the hamza out, and "قيد الإنشاء" (under
+  // construction) was not in the list. The sale word then made the off-plan project a ready sale.
+  it('reads the everyday spellings of off-plan; the sale word beside them makes no sale', () => {
+    for (const caption of [
+      'شقق للبيع على الخارطه شمال الرياض', // ه for ة
+      'للبيع علي الخارطة', // ي for ى
+      'للبيع علي الخارطه', // both
+      'فلل للبيع تحت الانشاء', // no hamza
+      'فلل للبيع تحت الأنشاء', // the hamza on top
+      'شقق للبيع قيد الإنشاء', // the other phrase for "under construction"
+      'شقق للبيع قيد الانشاء',
+      'شقق للبيع على الخريطه',
+      'شقق للبيع علي الخريطة',
+      'للبيع على الخـارطة', // a tatweel
+      'للبيع تحتَ الإنشاءِ', // vowel marks
+      'شقق للبيع على الخارطة', // the dictionary spellings, as before
+      'فلل للبيع تحت الإنشاء',
+      'للبيع علىالخارطة',
+    ]) {
+      const c = parseCaption(caption);
+      assert.equal(c.category, 'off-plan', caption);
+      assert.equal(c.text, caption, 'the text goes on as typed');
+    }
+    assert.equal(parseCaption('مشروع قيد الانشاء').category, 'off-plan'); // with no sale word too
+    // a bare sale word still makes a sale, never null
+    assert.equal(parseCaption('فيلا للبيع في حي الشاطئ').category, 'buy');
+    assert.equal(parseCaption('للبيـع فيلا').category, 'buy');
+    // the other hints read the same copy: rent, international, the period and "names both periods"
+    assert.equal(parseCaption('شقة للأيجار').category, 'rent');
+    assert.equal(parseCaption('للإيـجار').category, 'rent');
+    assert.equal(parseCaption('فيلا للبيع أو للأيجار').category, 'rent'); // the for-rent phrase beside a sale word
+    assert.equal(parseCaption('عقار خارج المملكه').category, 'international');
+    assert.equal(parseCaption('للإيجار شهرى').period, 'month'); // ى for ي
+    assert.equal(parseCaption('للإيجار في السنه').period, 'year');
+    assert.equal(parseCaption('للإيجار شهرى لمدة سنه').period, null);
+    // the price reader keeps the caption as typed: a vowel mark in the sale word is still no caption price
+    assert.deepEqual([parseCaption('للبَيع SAR 450,000').category, parseCaption('للبَيع SAR 450,000').price], ['buy', null]);
+    assert.deepEqual(parseCaption('للبيع SAR 450,000').price, { amount: 450000, currency: 'SAR' });
+  });
 });
 
 describe('parsePriceHint', () => {
@@ -537,8 +609,9 @@ describe('parsePriceHint', () => {
     for (const caption of ['Rent SAR 45,000', 'Rent SAR 60,000', 'للإيجار 45,000 ريال سعودي', '#rent 60,000', 'بيع للإِيجار EUR 450k']) {
       assert.equal(parsePriceHint(caption), null, caption);
     }
-    // a tatweel in the rent word: the price reader sees a rent, the category reader does not, so no price
-    assert.equal(parseCaption('للإيـجار 45,000 ريال سعودي سنوياً').price, null);
+    // a tatweel in the rent word: the price reader saw a rent and the category reader did not, so no price. The
+    // category reader reads a copy without the tatweel now (u20.ar.2): both see the rent, and the price is read
+    assert.deepEqual(parseCaption('للإيـجار 45,000 ريال سعودي سنوياً').price, { amount: 45000, currency: 'SAR' });
     assert.deepEqual(parseCaption('للإيجار 45,000 ريال سعودي سنوياً').price, { amount: 45000, currency: 'SAR' });
     // the price command keeps the listing's category and period: a bare figure only
     for (const command of ['price BONA-W001 rent 45,000', 'price BONA-W001 4.5m for sale', 'price BONA-W001 للبيع 4.5m']) {
