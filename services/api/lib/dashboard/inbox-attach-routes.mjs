@@ -32,8 +32,12 @@ export const MAX_NAME = 120;
 export const ATTACH_PER_MINUTE = 10;
 /** Uploads being read at the same time, in this process (each holds its file in memory until it is stored). */
 export const MAX_READING = 3;
+/** Voice conversions waiting for the one ffmpeg or running, for the whole API; one more is answered `busy`. */
+export const MAX_TRANSCODING = 3;
 /** A stored file whose send was turned away with `busy` waits this long for the page's retry. */
 export const PENDING_TTL_MS = 10 * 60_000;
+/** The daily upkeep waits this much longer than the retry window, so the in-memory expiry always runs first. */
+export const SWEEP_MARGIN_MS = 5 * 60_000;
 const SEND_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 
 /** What each answer says to a person (the page shows `message`; `error` is the stable code). */
@@ -65,6 +69,7 @@ export const MESSAGES = Object.freeze({
   send_uncertain: 'Not sure it went. Check WhatsApp before sending it again.',
   file_missing: 'The stored file could not be read. Send it again.',
   send_failed: 'Not sent. WhatsApp did not take it.',
+  not_sent_retry: 'Not sent. Send it again.',
 });
 
 /** An answer: `{ status, payload, headers }`. */
@@ -100,7 +105,7 @@ export function sweepUnsentAttach({ db, chatFiles, now = () => Date.now(), older
     const rows = db.db.prepare(
       `SELECT file_id FROM chat_files WHERE created < ? AND meta LIKE '%"source":"dashboard"%'
          AND NOT EXISTS (SELECT 1 FROM wa_outbox o WHERE o.attach_id = chat_files.file_id)`,
-    ).all(now() - olderThanMs);
+    ).all(now() - (Number(olderThanMs) > 0 ? Number(olderThanMs) : PENDING_TTL_MS) - SWEEP_MARGIN_MS);
     for (const r of rows) { if (chatFiles.remove(r.file_id)) removed += 1; }
     if (removed) log({ evt: 'chat_files.unsent_swept', removed });
   } catch (err) {
@@ -109,12 +114,12 @@ export function sweepUnsentAttach({ db, chatFiles, now = () => Date.now(), older
   return { removed };
 }
 
-/** A header's text: URI-decoded, control characters out; `null` when it is longer than `max` or not decodable. */
+/** A header's text: URI-decoded, control characters out; `null` when it is longer than `max`, `undefined` when it is not decodable. */
 function headerText(req, name, max) {
   const raw = req.headers[name];
   if (raw === undefined) return '';
   let s;
-  try { s = decodeURIComponent(String(raw)); } catch { return null; }
+  try { s = decodeURIComponent(String(raw)); } catch { return undefined; }
   s = s.replace(/[\u0000-\u001f\u007f]/g, '');
   return s.length > max ? null : s;
 }
@@ -165,12 +170,25 @@ export function createAttachHandlers(deps = {}) {
     }
   }
 
-  /** At most ONE ffmpeg at a time: a second voice note waits for the first (bounded by the reads that are allowed at once). */
+  /** Voice notes waiting for the one ffmpeg or being converted (each holds its buffer, up to 12 MB): at most MAX_TRANSCODING. */
+  let transcoding = 0;
+  /** At most ONE ffmpeg at a time: a second voice note waits for the first. The waiting line itself is bounded by `transcoding`. */
   let transcodeTail = Promise.resolve();
   function oneAtATime(fn) {
     const run = transcodeTail.then(fn, fn);
     transcodeTail = run.then(() => {}, () => {});
     return run;
+  }
+
+  /**
+   * What a sender that THREW means. The outbox row is written right before the provider call with no await between them, so with no
+   * row nothing can have gone: a definite failure. A row: it may have gone. A lookup that throws too: we do not know.
+   */
+  function threwOutcome(sendId) {
+    try {
+      if (!inbox.getOutbox(sendId)) return { ok: false, error: 'send_failed', status: 'failed', noRow: true };
+    } catch { /* unknown */ }
+    return { ok: false, error: 'send_threw', uncertain: true };
   }
 
   const reply = (res, a) => sendJson(res, a.status, a.payload, a.headers);
@@ -247,6 +265,8 @@ export function createAttachHandlers(deps = {}) {
       if (sniffed.kind === 'voice') {
         if (caption) return fail(400, 'voice_caption');
         if (!isOggOpus(buf)) {
+          if (transcoding >= MAX_TRANSCODING) return fail(429, 'busy', { headers: { 'Retry-After': '3' }, payload: { retry_after_s: 3 } });
+          transcoding += 1;
           try {
             buf = await oneAtATime(() => transcode(buf, { ffmpegPath: cfg.env?.BONA_FFMPEG || 'ffmpeg', ...(spawn ? { spawn } : {}) }));
           } catch (err) {
@@ -254,6 +274,8 @@ export function createAttachHandlers(deps = {}) {
             if (err?.code === 'TOO_BIG') return fail(413, 'voice_too_big');
             log({ level: 'warn', evt: 'dash.attach.transcode_failed', code: err?.code ?? 'error' });
             return err?.code === 'FFMPEG_TIMEOUT' ? fail(503, 'voice_failed') : fail(415, 'file_type');
+          } finally {
+            transcoding -= 1;
           }
         }
         if (kind === 'voice' || !fileName) fileName = 'voice-note.ogg';
@@ -303,10 +325,11 @@ export function createAttachHandlers(deps = {}) {
       });
     } catch (err) {
       log({ level: 'error', evt: 'dash.attach.send_threw', code: err?.code ?? err?.name ?? 'error' });
-      out = { ok: false, error: 'send_threw', uncertain: true }; // it may have reached the provider before the throw
+      out = threwOutcome(sendId); // no outbox row: nothing went; a row (or no answer from the lookup): it may have
     }
     if (denied && out.error === 'file_missing') { dropFile(sendId, f.file_id); return denied === 'unauthorised' ? fail(401, 'unauthorised') : fail(404, 'not_found'); }
     const a = mapOutcome(out, { sendId, file: infoOf(f) });
+    if (out.noRow) { a.payload.keep_id = true; a.payload.message = MESSAGES.not_sent_retry; } // nothing went and no row names this id: the page may ask again with the same id
     // What became of the file. busy: kept for the retry. A row names it (accepted, uncertain): kept. Else it was never sent: gone.
     if (a.outcome === 'busy') {
       // kept in `pending`
@@ -349,7 +372,8 @@ export function createAttachHandlers(deps = {}) {
     const seenRev = Number(revText);
     const caption = headerText(req, 'x-bona-caption', MAX_CAPTION);
     const name = headerText(req, 'x-bona-file-name', MAX_NAME);
-    if (caption === null) return refuse(fail(400, 'bad_text'));
+    if (caption === null || caption === undefined) return refuse(fail(400, 'bad_text'));
+    if (name === undefined) return refuse(fail(400, 'bad_name', { payload: { message: 'The file name cannot be read. Rename the file.' } }));
     if (name === null) return refuse(fail(400, 'bad_name'));
     const kind = String(req.headers['x-bona-kind'] ?? 'file') === 'voice' ? 'voice' : 'file';
     if (kind === 'voice' && caption) return refuse(fail(400, 'voice_caption')); // before any byte is read
@@ -368,11 +392,13 @@ export function createAttachHandlers(deps = {}) {
     const known = inbox.getOutbox(sendId);
     if (known) {
       req.resume();
+      // The row's file is described only to the member who sent it, in the chat it was sent to (also when the sender's lookup throws).
+      if (known.user_id !== me.user_id || known.lead_id !== leadId) return reply(res, fail(400, 'bad_send_id'));
       let out;
       try {
         // The sender answers a known id from its row. The stand-in file cannot be loaded, so if the row had vanished nothing would go.
         out = await sender.replyMedia({ sendId, leadId, userId: me.user_id, seenRev, caption: '', feature: 'inbox_attach', media: { type: 'voice', encoding: false }, loadBase64: () => null });
-      } catch { out = { ok: false, error: 'send_threw', uncertain: true }; }
+      } catch { out = { ok: false, error: 'send_threw', uncertain: true }; } // a known send may have gone: never "Not sent" here
       if (out.error === 'file_missing') return reply(res, fail(409, 'bad_send_id'));
       const a = mapOutcome(out, { sendId, file: infoOf(known.attach_id ? chatFiles.get(known.attach_id) : null) });
       a.payload.duplicate = true;

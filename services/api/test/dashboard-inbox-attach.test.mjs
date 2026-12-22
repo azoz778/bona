@@ -512,6 +512,47 @@ test('another member cannot use someone else\'s send id', async () => {
   });
 });
 
+test('another member\'s send id with a sender that throws is 400 bad_send_id and shows no file data (F2)', async () => {
+  let thrower = false;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const boss = await h.boss();
+    const sendId = sid();
+    const a = await h.up(h, { cookie: staff, sendId, name: 'secret-offer.pdf' });
+    assert.equal(a.status, 200);
+    thrower = true;
+    const b = await h.up(h, { cookie: boss, sendId, rev: h.inboxStore.revision('LEAD-A') });
+    assert.equal(b.status, 400);
+    assert.equal(b.json.error, 'bad_send_id');
+    assert.equal(b.json.file, undefined);
+    const text = JSON.stringify(b.json);
+    assert.ok(!/secret-offer|"size"|"kind"|file_id|"id"/.test(text), text);
+    // the owner of the id still gets the answer of the first send
+    const c = await h.up(h, { cookie: staff, sendId });
+    assert.equal(c.status, 202, 'the owner, with the lookup failing, is told "not sure"');
+  }, { wrap: (real) => ({ ...real, replyMedia: (a) => { if (thrower) throw new Error('boom'); return real.replyMedia(a); } }) });
+});
+
+test('R2: a KNOWN send id whose row is gone by the time the sender throws stays 202 "not sure" (never a false "Not sent")', async () => {
+  let thrower = false;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const sendId = sid();
+    assert.equal((await h.up(h, { cookie: staff, sendId })).status, 200);
+    thrower = true;
+    const real = h.inboxStore.getOutbox;
+    let calls = 0;
+    h.inboxStore.getOutbox = (id) => { calls += 1; return calls === 1 ? real(id) : null; }; // known at first, gone after the wait
+    const r = await h.up(h, { cookie: staff, sendId });
+    h.inboxStore.getOutbox = real;
+    assert.equal(r.status, 202);
+    assert.equal(r.json.error, 'send_uncertain');
+    assert.notEqual(r.json.keep_id, true);
+  }, { wrap: (real) => ({ ...real, replyMedia: (a) => { if (thrower) throw new Error('boom'); return real.replyMedia(a); } }) });
+});
+
 /* ---------------- what replyMedia says, and what happens to the file ---------------- */
 
 test('every answer of the sender maps to a clear code; a file that was never sent is deleted, one that may have gone is kept', async () => {
@@ -761,15 +802,54 @@ test('the thread of a chat with no staff files is unchanged when the switch is o
   });
 });
 
-test('a sender that throws is "not sure it went" (202): never a refusal, the file stays', async () => {
+test('a sender that throws BEFORE any outbox row is a definite "Not sent" (503): the file is dropped, nothing can have gone (F1)', async () => {
   await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.up(h, { cookie: staff });
+    assert.equal(r.status, 503);
+    assert.equal(r.json.error, 'send_failed');
+    assert.equal(r.json.message, 'Not sent. Send it again.');
+    assert.equal(r.json.keep_id, true, 'the page may ask again with the same send id');
+    assert.equal(filesOf(h, 'LEAD-A').length, 0);
+    assert.equal(h.rowsOf('SELECT * FROM wa_outbox').length, 0);
+  }, { wrap: (real) => ({ ...real, replyMedia: async () => { throw new Error('boom'); } }) });
+});
+
+test('a sender that throws AFTER its outbox row is "not sure it went" (202): the file stays (F1)', async () => {
+  let H = null;
+  await withApp(async (h) => {
+    H = h;
     seedScene(h);
     const staff = await h.staff();
     const r = await h.up(h, { cookie: staff });
     assert.equal(r.status, 202);
     assert.equal(r.json.error, 'send_uncertain');
     assert.equal(filesOf(h, 'LEAD-A').length, 1);
-  }, { wrap: (real) => ({ ...real, replyMedia: async () => { throw new Error('boom'); } }) });
+  }, {
+    wrap: (real) => ({
+      ...real,
+      replyMedia: async (a) => {
+        H.inboxStore.insertOutbox({ send_id: a.sendId, lead_id: a.leadId, jid: `${CLIENT}@s.whatsapp.net`, user_id: a.userId, sender_kind: 'staff', status: 'pending', attach_id: a.attachId, staff_media: 'document' });
+        throw new Error('boom');
+      },
+    }),
+  });
+});
+
+test('a sender that throws and an outbox lookup that throws too: 202, we do not know, the file stays (F1)', async () => {
+  let armed = false;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const real = h.inboxStore.getOutbox;
+    h.inboxStore.getOutbox = (id) => { if (armed) throw new Error('db locked'); return real(id); };
+    const r = await h.up(h, { cookie: staff });
+    h.inboxStore.getOutbox = real;
+    assert.equal(r.status, 202);
+    assert.equal(r.json.error, 'send_uncertain');
+    assert.equal(filesOf(h, 'LEAD-A').length, 1);
+  }, { wrap: (real) => ({ ...real, replyMedia: async () => { armed = true; throw new Error('boom'); } }) });
 });
 
 test('in_progress: the same send id keeps its stored file and the retry sends it once, with no second read of the body', async () => {
@@ -821,6 +901,11 @@ test('honest texts and order (G12): a long file name, a recording over its own l
     assert.equal(name.status, 400);
     assert.equal(name.json.error, 'bad_name');
     assert.match(name.json.message, /file name is too long/);
+    const undecodable = await h.up(h, { cookie: staff, headers: { 'X-Bona-File-Name': '%E0%A4%A' } });
+    assert.equal(undecodable.status, 400);
+    assert.equal(undecodable.json.error, 'bad_name');
+    assert.match(undecodable.json.message, /file name cannot be read/);
+    assert.doesNotMatch(undecodable.json.message, /too long/);
     const big = await raw(h, '/v1/admin/inbox/LEAD-A/attach', { cookie: staff, claimed: 13 * 1024 * 1024, body: Buffer.alloc(10), extra: ['X-Bona-Kind: voice'] });
     assert.equal(big.status, 413);
     assert.match(big.text, /voice_too_big/);

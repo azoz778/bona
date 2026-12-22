@@ -279,3 +279,71 @@ test('the recorder stops its OWN stream and touches shared state only while it i
   assert.match(SRC, /var token = mic\.begin\(\);/);
   assert.match(SRC, /if \(!mic\.arrived\(token, stream\)\) return;/);
 });
+
+test('F1: a "send_failed" with keep_id (no outbox row) keeps the send id; a plain send_failed does not; a 202 is never shown as "Sent"', async () => {
+  const kept = JSON.parse(JSON.stringify(core.decide(503, { ok: false, error: 'send_failed', message: 'Not sent. WhatsApp did not take it.', keep_id: true }, 1)));
+  assert.equal(kept.kind, 'fail');
+  assert.equal(kept.keepId, true);
+  const plain = JSON.parse(JSON.stringify(core.decide(503, { ok: false, error: 'send_failed', message: 'x' }, 1)));
+  assert.equal(plain.keepId, false);
+  const unsure = JSON.parse(JSON.stringify(core.finishLine([{ state: 'sent' }, { state: 'uncertain' }])));
+  assert.equal(unsure.text, 'Not sure it went. Check WhatsApp before sending it again.');
+  assert.equal(unsure.bad, true);
+  assert.ok(unsure.delayMs > 700, 'the line stays long enough to be read');
+  const ok = JSON.parse(JSON.stringify(core.finishLine([{ state: 'sent' }])));
+  assert.equal(ok.text, 'Sent. Reloading the chat.');
+  assert.equal(ok.delayMs, 700);
+});
+
+test('F3: removing the last file empties the caption (a hidden caption would count as a draft and stop the live reload)', () => {
+  assert.equal(core.captionAfterRemove(0, 'hello'), '');
+  assert.equal(core.captionAfterRemove(1, 'hello'), 'hello');
+  assert.equal(core.captionAfterRemove(0, ''), '');
+});
+
+test('F4: the thread address is built from the reply form\'s action, never from the page address (a refused reply draws the page at the POST address)', () => {
+  assert.equal(core.threadUrl('/v1/admin/inbox/LEAD-A/reply'), '/dashboard/inbox/LEAD-A');
+  assert.equal(core.threadUrl('/v1/admin/inbox/LEAD_b-1/reply'), '/dashboard/inbox/LEAD_b-1');
+  assert.equal(core.threadUrl('/somewhere/else'), null);
+  assert.equal(core.threadUrl(''), null);
+});
+
+test('F4: refreshThread fetches the thread address, also when the page sits at the reply address', () => {
+  assert.match(SRC, /var back = threadUrl\(action\);[\s\S]*?fetch\(back,/);
+  assert.doesNotMatch(SRC, /fetch\(location\.pathname/);
+});
+
+test('R1: the timed reload happens only when nothing new was started meanwhile', () => {
+  const calm = { items: [{ state: 'sent' }, { state: 'uncertain' }], recording: null, preview: null, caption: '', reply: '' };
+  assert.equal(core.mayReload(calm), true);
+  assert.equal(core.mayReload({ ...calm, items: [...calm.items, { state: 'queued' }] }), false, 'a file picked meanwhile');
+  assert.equal(core.mayReload({ ...calm, items: [...calm.items, { state: 'failed' }] }), false, 'a refused file still listed');
+  assert.equal(core.mayReload({ ...calm, caption: ' hello' }), false, 'a caption typed meanwhile');
+  assert.equal(core.mayReload({ ...calm, reply: 'text' }), false, 'a reply typed meanwhile');
+  assert.equal(core.mayReload({ ...calm, recording: {} }), false, 'a recording started meanwhile');
+  assert.equal(core.mayReload({ ...calm, preview: {} }), false, 'a recording preview is open');
+  assert.equal(core.mayReload({ ...calm, caption: '   ' }), true);
+});
+
+test('R3: threadUrl accepts only an id of the server\'s own pattern [A-Za-z0-9_-]{1,64}', () => {
+  for (const bad of ['%2e%2e', '..', '.', 'a.b', '%20x', 'a%2Fb', '', 'x'.repeat(65)]) assert.equal(core.threadUrl(`/v1/admin/inbox/${bad}/reply`), null, bad);
+  assert.equal(core.threadUrl(`/v1/admin/inbox/${'x'.repeat(64)}/reply`), `/dashboard/inbox/${'x'.repeat(64)}`);
+});
+
+test('R4: the caption is emptied when no file is LEFT TO SEND, also when a sent file stays in the queue', () => {
+  assert.equal(core.leftToSend([{ state: 'sent' }, { state: 'uncertain' }]), 0);
+  assert.equal(core.leftToSend([{ state: 'sent' }, { state: 'failed' }, { state: 'queued' }]), 2);
+  const mixed = [{ state: 'sent' }]; // the refused file was just removed
+  assert.equal(core.captionAfterRemove(core.leftToSend(mixed), 'hello'), '');
+  assert.equal(core.captionAfterRemove(core.leftToSend([{ state: 'sent' }, { state: 'failed' }]), 'hello'), 'hello');
+});
+
+test('L1: the caption just sent is emptied only if the field still holds exactly it; the line promises a reload only when one comes', () => {
+  assert.equal(core.captionAfterSend('Floor plan', 'Floor plan'), '');
+  assert.equal(core.captionAfterSend('Floor plan', '  Floor plan '), '');
+  assert.equal(core.captionAfterSend('Floor plan', 'Floor plan 2'), 'Floor plan 2');
+  assert.equal(core.captionAfterSend('', 'typed meanwhile'), 'typed meanwhile');
+  assert.equal(core.finishLine([{ state: 'sent' }], true).text, 'Sent. Reloading the chat.');
+  assert.equal(core.finishLine([{ state: 'sent' }], false).text, 'Sent.');
+  assert.equal(core.finishLine([{ state: 'uncertain' }], false).text, 'Not sure it went. Check WhatsApp before sending it again.');
+});

@@ -113,7 +113,8 @@
     if (err === 'stale') return { kind: 'stale', message: TEXT.stale };
     if (err === 'unauthorised') return { kind: 'stop', message: TEXT.unauthorised };
     if (STOP[err]) return { kind: 'stop', message: msg };
-    if (FAIL[err]) return { kind: 'fail', message: msg };
+    // keep_id: the server found no outbox row for this id, so nothing went and the same id may ask again.
+    if (FAIL[err]) return { kind: 'fail', keepId: err === 'send_failed' && json && body.keep_id === true, message: msg };
     return { kind: 'lost' };
   }
 
@@ -122,6 +123,49 @@
     var m = /<input[^>]*\bname="seen_rev"[^>]*>/.exec(String(html || ''));
     var v = m ? /\bvalue="(\d{1,15})"/.exec(m[0]) : null;
     return v ? Number(v[1]) : null;
+  }
+
+  /** The chat's own thread address (GET) from the reply form's action (POST /v1/admin/inbox/ID/reply), or null. */
+  function threadUrl(action) {
+    var m = /^\/v1\/admin\/inbox\/([A-Za-z0-9_-]{1,64})\/reply$/.exec(String(action || ''));
+    return m ? '/dashboard/inbox/' + m[1] : null;
+  }
+
+  /** How many items still wait to be sent (queued or refused and still listed). */
+  function leftToSend(items) {
+    var n = 0;
+    for (var i = 0; i < items.length; i += 1) { if (items[i].state === 'queued' || items[i].state === 'failed') n += 1; }
+    return n;
+  }
+
+  /** The caption after a file was removed: with no file left the caption row is hidden, so its text must not stay as a draft. */
+  function captionAfterRemove(remaining, value) { return remaining > 0 ? value : ''; }
+
+  /** The line shown when the whole queue is finished (nothing left to send): "Sent" only when nothing is unsure. */
+  function finishLine(items, canReload) {
+    for (var i = 0; i < items.length; i += 1) {
+      if (items[i].state === 'uncertain') return { text: TEXT.unsure, bad: true, delayMs: 4000 };
+    }
+    // The line promises a reload only when one will come.
+    return { text: canReload === false ? 'Sent.' : 'Sent. Reloading the chat.', bad: false, delayMs: 700 };
+  }
+
+  /** The caption field after a send: the text that was just sent is emptied, but only if the field still holds exactly it. */
+  function captionAfterSend(sent, current) {
+    return sent !== '' && String(current).trim() === sent ? '' : current;
+  }
+
+  /**
+   * May the timed reload after a finished send go ahead? Only when nothing new was started in the meantime: no file waiting or refused,
+   * no recording or open preview, no caption and no reply text typed. `st` = { items, recording, preview, caption, reply }.
+   */
+  function mayReload(st) {
+    var items = st.items || [];
+    for (var i = 0; i < items.length; i += 1) {
+      if (items[i].state !== 'sent' && items[i].state !== 'uncertain') return false;
+    }
+    if (st.recording || st.preview) return false;
+    return String(st.caption || '').trim() === '' && String(st.reply || '').trim() === '';
   }
 
   /**
@@ -231,7 +275,7 @@
   var core = {
     MAX_BYTES: MAX_BYTES, MAX_FILES: MAX_FILES, MAX_CAPTION: MAX_CAPTION, MAX_SECONDS: MAX_SECONDS, TEXT: TEXT,
     extOf: extOf, isAudioName: isAudioName, formatSize: formatSize, checkFile: checkFile, newSendId: newSendId,
-    headersFor: headersFor, decide: decide, sendItem: sendItem, parseRev: parseRev, isBusy: isBusy, micGate: micGate, stopStream: stopStream, pickMime: pickMime, extForMime: extForMime, clock: clock
+    headersFor: headersFor, decide: decide, sendItem: sendItem, parseRev: parseRev, finishLine: finishLine, captionAfterSend: captionAfterSend, mayReload: mayReload, threadUrl: threadUrl, captionAfterRemove: captionAfterRemove, leftToSend: leftToSend, isBusy: isBusy, micGate: micGate, stopStream: stopStream, pickMime: pickMime, extForMime: extForMime, clock: clock
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   if (typeof document === 'undefined') return;
@@ -317,7 +361,7 @@
       if (!sending && (it.state === 'queued' || it.state === 'failed')) {
         var rm = button('Remove', '');
         rm.setAttribute('aria-label', 'Remove ' + it.name);
-        rm.addEventListener('click', function () { queue.splice(queue.indexOf(it), 1); draw(); });
+        rm.addEventListener('click', function () { queue.splice(queue.indexOf(it), 1); caption.value = captionAfterRemove(leftToSend(queue), caption.value); draw(); });
         li.appendChild(rm);
       }
       list.appendChild(li);
@@ -378,7 +422,9 @@
      the revision of THAT page. The next tap on Send is theirs; nothing is adopted from the refused answer. */
   async function refreshThread() {
     try {
-      var res = await fetch(location.pathname, { credentials: 'same-origin', headers: { Accept: 'text/html' } });
+      var back = threadUrl(action);
+      if (!back) return;
+      var res = await fetch(back, { credentials: 'same-origin', headers: { Accept: 'text/html' } });
       if (!res.ok) return;
       var html = await res.text();
       var rev = parseRev(html);
@@ -420,9 +466,24 @@
     if (stopped) say(stopped, true);
     draw();
     if (!left.length) {
-      say('Sent. Reloading the chat.');
+      // The caption that was just sent is spent: it must not ride under the next file. One typed or changed meanwhile stays.
+      caption.value = captionAfterSend(text, caption.value);
+      var calm = function () { return mayReload({ items: queue, recording: recording, preview: preview, caption: caption.value, reply: textarea ? textarea.value : '' }); };
+      var fin = finishLine(queue, calm());
+      say(fin.text, fin.bad);
       tools.removeAttribute('data-bona-busy');
-      setTimeout(function () { location.reload(); }, 700);
+      var holdLink = function () {
+        var back = threadUrl(action);
+        if (back && !msg.querySelector('a')) { msg.appendChild(document.createTextNode(' ')); msg.appendChild(el('a', { href: back, text: 'Reload the chat' })); msg.hidden = false; }
+      };
+      if (!calm()) holdLink();
+      setTimeout(function () {
+        if (calm()) { location.reload(); return; }
+        // Something new was started: keep it, and let the member reload by hand.
+        if (!fin.bad) say('Sent.', false);
+        holdLink();
+        refreshBusy();
+      }, fin.delayMs);
     } else if (!stopped) {
       say('Some files were not sent. Remove them or send them again.', true);
     }
@@ -487,6 +548,11 @@
       stopStream(stream);
       micFallback();
       return;
+    }
+    // A new recording replaces the earlier preview: drop its flag and its object URL first, so a failed take leaves "no preview".
+    if (preview) {
+      if (preview.url) { try { URL.revokeObjectURL(preview.url); } catch (e) { /* none */ } }
+      preview = null;
     }
     var chunks = [];
     var started = Date.now();
