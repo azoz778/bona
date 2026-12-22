@@ -159,8 +159,9 @@ export function main(argv, { env = process.env, cwd = process.cwd(), out = conso
     else if (live === sha) out(`publish-pages-branch: ${BRANCH} has a build of the same commit ${short(sha)}: a rebuild`);
     else {
       // No second look at main right before the push (Codex C1 and C6, round 1): main can move after any look. An older
-      // site can never replace a newer one (this rule and the plain push), and this build was the head of main when the
-      // guard looked: a late right answer is right. If main moved on since, its own run pushes the newer site on top.
+      // site can never replace a newer one (this rule and the plain push), and when the guard looked this build was the
+      // head of main, or an ancestor of it with no file of the site changed since (publish-guard.mjs, 22 Dec 2026): a
+      // late right answer is right. If main moved on since with a change of the site, its own run pushes it on top.
       const a = git(cwd, ['merge-base', '--is-ancestor', live, sha], lenv);
       if (a.status === 1) {
         throw new Red(`REFUSED: ${BRANCH} has the build of ${short(live)}, which is not an ancestor of ${short(sha)} (this run). An older build must not replace a newer one.`);

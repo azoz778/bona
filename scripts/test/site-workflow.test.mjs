@@ -13,7 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { parse as parseYaml } from 'yaml';
 import { ROOT } from '../ci/validate-baseline.mjs';
-import { PUBLISH_RUNS } from '../ci/publish-guard.mjs';
+import { PUBLISH_RUNS, SITE_PATHS } from '../ci/publish-guard.mjs';
 import { APEX_MAX_MS, SHADOW_MAX_MS } from '../ci/verify-live.mjs';
 import { STEP_MAX_MS as FACTSHEETS_MAX_MS } from '../factsheets/build.mjs';
 import { STEP_MAX_MS as CHROME_MAX_MS } from '../ci/chrome-for-testing.mjs';
@@ -103,12 +103,15 @@ test(`${FILE}: only the keys this test knows (a new key may change what runs)`, 
   }
 });
 
-test(`${FILE}: every push to main (no paths filter), daily at 03:00 UTC (06:00 Riyadh), and by hand; never a pull request`, () => {
+test(`${FILE}: a push to main that changes a file of the site (paths = SITE_PATHS of publish-guard.mjs), daily at 03:00 UTC (06:00 Riyadh), and by hand; never a pull request`, () => {
   assert.deepEqual(Object.keys(DOC.on).sort(), ['push', 'schedule', 'workflow_dispatch']);
-  assert.deepEqual(DOC.on.push, { branches: ['main'] }, 'only branches: [main]: no paths, paths-ignore, tags');
+  // 22 Dec 2026: the paths filter is the guard's list, entry for entry, so that a run starts for exactly the pushes
+  // whose later run the guard would refuse for a site change (scripts/test/site-paths.test.mjs checks the list).
+  assert.deepEqual(DOC.on.push, { branches: ['main'], paths: [...SITE_PATHS] }, 'branches: [main] and the paths of the guard: no paths-ignore, no tags');
   assert.deepEqual(DOC.on.schedule, [{ cron: '0 3 * * *' }], 'no timezone key: Forgejo reads the cron as UTC');
   assert.ok(DOC.on.workflow_dispatch === null || Object.keys(DOC.on.workflow_dispatch).length === 0, 'no inputs');
-  assert.doesNotMatch(CODE, /pull_request_target|paths-ignore|\bpaths:/);
+  assert.doesNotMatch(CODE, /pull_request_target|paths-ignore|branches-ignore/);
+  assert.equal((CODE.match(/\bpaths:/g) ?? []).length, 1, 'one paths key, on the push trigger');
 });
 
 test(`${FILE}: lane ci, 81 minutes, the checkout and Node of ci.yml unchanged (full history, no stored credentials)`, () => {

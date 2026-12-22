@@ -13,8 +13,24 @@
 # scripts/test/site-workflow.test.mjs pins this file: a change here needs the same change there.
 name: site
 on:
+  # A push to main builds and publishes only when it changes a file the site is built from (22 Dec 2026). Forgejo cancels
+  # the older waiting run of this file at each new push, and the runners take the oldest job first, so with every merge
+  # starting a run (API code too) the site run went to the back of the queue again and again and never built. The list
+  # is SITE_PATHS of scripts/ci/publish-guard.mjs, the same list (scripts/test/site-workflow.test.mjs); what the build
+  # reads is followed by scripts/test/site-paths.test.mjs. A run that waited while main moved on publishes when the
+  # commits since change no file of the list (publish-guard.mjs); else the run of the newer commit publishes.
   push:
-    branches: [main]          # no paths filter: every change to main builds and publishes
+    branches: [main]
+    paths:
+      - '*'
+      - '.forgejo/workflows/site.yml'
+      - 'marketing/daily/**'
+      - 'marketing/page-meta.json'
+      - 'public/**'
+      - 'scripts/**'
+      - 'services/api/lib/tools.mjs'
+      - 'services/intake/assets/fonts/**'
+      - 'src/**'
   schedule:
     - cron: '0 3 * * *'       # UTC (Forgejo's default) = 06:00 Riyadh: refresh the listings from TK and rebuild
   workflow_dispatch:
@@ -78,7 +94,8 @@ jobs:
       # and later the full ref refs/heads/main; both count for schedule (the short one for schedule only), so the daily
       # run keeps publishing after a server upgrade. Any other event (a pull request, a future trigger) does not publish.
       # Forgejo compares these strings without regard to case (a branch Main would pass), so the guard checks the same
-      # four pairs case-sensitively before it asks the server, then proves the commit is the head of main.
+      # four pairs case-sensitively before it asks the server, then proves the commit is the head of main, or an ancestor
+      # of it with no file of the site changed since (22 Dec 2026; the step's name is older).
       - name: Guard (this commit is the head of main on our Git server now)
         if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
         env:                             # explicit, although the runner sets the token in every step anyway
