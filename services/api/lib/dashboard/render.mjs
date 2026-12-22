@@ -2053,3 +2053,49 @@ export const INBOX_FILES_CSS = `/* ---- staff files in a thread and the Attach /
 .tools .tmsg.bad{color:var(--red)}
 @media (max-width:360px){.tools .btn.ico .tl{display:none}}
 `;
+
+/**
+ * The CSS of the inbox's property picker window (switch `inbox_picker`). NOT in the shared stylesheet, like INBOX_FILES_CSS: the thread
+ * page adds it only while the switch is on, so the page with the switch OFF stays the same bytes as before. It carries the few `.tools`
+ * rules the Properties button needs, so it works with or without the Attach tools beside it.
+ */
+export const INBOX_PICKER_CSS = `/* ---- the property picker window (2026-12-21, switch inbox_picker) ---- */
+.tools{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.tools[hidden]{display:none!important}
+@media (max-width:360px){.tools .btn .tl{display:none}}
+.pkr-back{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);display:flex;align-items:flex-end;justify-content:center}
+.pkr{background:var(--panel);color:var(--t1);border:1px solid var(--bd2);width:100%;height:100%;max-height:100dvh;display:flex;flex-direction:column;overflow:hidden}
+.pkr-head{display:flex;align-items:center;gap:10px;padding:10px 12px;border-bottom:1px solid var(--bd)}
+.pkr-head h2{margin:0;font-size:15px;font-weight:600;flex:1;min-width:0}
+.pkr-bar{display:flex;flex-wrap:wrap;gap:8px;padding:10px 12px;border-bottom:1px solid var(--bd)}
+.pkr-bar input{flex:1 1 180px;min-width:0}
+.pkr-seg{display:inline-flex;border:1px solid var(--bd2);border-radius:8px;overflow:hidden}
+.pkr-seg button{background:transparent;color:var(--t2);border:0;border-radius:0;min-height:var(--tap);padding:0 14px;font-weight:500}
+.pkr-seg button[aria-pressed=true]{background:var(--goldt);color:var(--gold)}
+.pkr-body{flex:1;min-height:0;display:flex}
+.pkr-list{flex:1;min-width:0;overflow:auto;margin:0;padding:0;list-style:none}
+.pkr-row{display:grid;grid-template-columns:56px minmax(0,1fr);gap:4px 10px;padding:10px 12px;border-bottom:1px solid var(--bd)}
+.pkr-row.sel{background:var(--l2)}
+.pkr-th{width:56px;height:56px;border-radius:8px;background:var(--l2);object-fit:cover;grid-row:1 / span 2}
+.pkr-tt{font-weight:600;font-size:13.5px;overflow-wrap:anywhere}
+.pkr-meta{font-size:12px;color:var(--t3);display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.pkr-chip{font-size:10.5px;padding:1px 6px;border-radius:99px;border:1px solid var(--bd);color:var(--t3)}
+.pkr-chip.ok{background:var(--greent);color:var(--green);border-color:transparent}
+.pkr-chip.no{background:var(--ambert);color:var(--amber);border-color:transparent}
+.pkr-sent{grid-column:1 / -1;font-size:11.5px;color:var(--amber)}
+.pkr-acts{grid-column:1 / -1;display:flex;gap:8px;flex-wrap:wrap}
+.pkr-acts .btn{flex:1 1 120px}
+.pkr-side{display:none;flex:0 0 340px;border-inline-start:1px solid var(--bd);overflow:auto;padding:12px;flex-direction:column;gap:10px}
+.pkr.confirming .pkr-side{display:flex}
+.pkr-side h3{margin:0;font-size:14px}
+.pkr-side .pkr-what{font-size:12.5px;color:var(--t2);white-space:pre-wrap;overflow-wrap:anywhere;border:1px solid var(--bd);border-radius:8px;padding:8px 10px}
+.pkr-side textarea{width:100%;min-height:90px}
+.pkr-msg{margin:0;padding:6px 12px;font-size:12px;color:var(--t3)}
+.pkr-msg.bad{color:var(--red)}
+.pkr-msg.warn{color:var(--amber)}
+.pkr-empty{padding:18px 12px;color:var(--t3)}
+.pkr-more{display:flex;gap:8px;flex-wrap:wrap}
+.pkr-more .btn{flex:1 1 100px}
+@media (max-width:719px){.pkr.confirming .pkr-list{display:none}.pkr.confirming .pkr-side{flex:1}}
+@media (min-width:720px){.pkr-back{align-items:center}.pkr{width:min(720px,94vw);height:min(640px,90dvh);border-radius:12px}.pkr.confirming{width:min(960px,96vw)}}
+`;

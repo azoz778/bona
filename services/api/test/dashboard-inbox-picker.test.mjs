@@ -1,0 +1,843 @@
+/**
+ * The property picker in a team-inbox chat (2026-12-21 design-bona.md, PR-3), through the real HTTP server over a fake Evolution that
+ * counts every request: the catalogue (`/picker`), the send (`/property`, a PDF by URL or a link) and the thumbnail proxy. The data is
+ * the repo's own public listings; numbers and names are made up here.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { createApp } from '../index.mjs';
+import { openDb } from '../lib/db.mjs';
+import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
+import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
+import { createTeam } from '../lib/team.mjs';
+import { createInboxStore } from '../lib/inbox/store.mjs';
+import { createSender } from '../lib/wa-send.mjs';
+import { SENDS_PER_MINUTE } from '../lib/dashboard/inbox-picker-routes.mjs';
+
+const NOW = 1_790_500_000_000;
+const ENV = { EVOLUTION_API_URL: 'http://evo.test/', EVOLUTION_API_KEY: 'k', BONA_WA_INSTANCE: 'abdulaziz-personal' };
+const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.azoz.uk' });
+const STAFF_PHONE = '966500000001';
+const CLIENT = '966500000077';
+const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(64, 1)]);
+
+// Listings of this repo's public data: a brochure, a held-back brochure, none.
+const WITH_PDF = 'BONA-W003';
+const WITH_PDF_URL = 'https://bona-real-estate.com/listings/al-wareef-townhouse-jeddah/brochure.pdf';
+const HELD = 'BONA-W011';
+const NO_PDF = 'BONA-005';
+
+let sidCounter = 0;
+const sid = () => `pick${String(++sidCounter).padStart(8, '0')}abcdefghijkl`;
+
+async function withApp(fn, { wrap = null, picker = true, attach = false, pickerFetch = null } = {}) {
+  const db = openDb(':memory:');
+  let clock = NOW;
+  const now = () => clock;
+  const logs = [];
+  const log = (e) => logs.push(e);
+  const team = createTeam(db, { now });
+  team.setSetting('inbox_replies', '1');
+  if (picker) team.setSetting('inbox_picker', '1');
+  if (attach) team.setSetting('inbox_attach', '1');
+  const inboxStore = createInboxStore(db, { now });
+  const evo = { calls: [], reply: (n) => ({ status: 201, body: { key: { id: `KEY-${n}` } } }), gate: null };
+  evo.hold = () => {
+    let release; let entered;
+    const released = new Promise((r) => { release = r; });
+    const reached = new Promise((r) => { entered = r; });
+    evo.gate = { released, entered };
+    return { reached, release };
+  };
+  const fetchImpl = async (url, init) => {
+    evo.calls.push({ url, body: JSON.parse(init.body) });
+    const gate = evo.gate;
+    if (gate) { evo.gate = null; gate.entered(); await gate.released; }
+    const r = evo.reply(evo.calls.length);
+    if (r === 'timeout') throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+    return { ok: r.status >= 200 && r.status < 300, status: r.status, text: async () => JSON.stringify(r.body ?? {}) };
+  };
+  const real = createSender({ env: ENV, team, inbox: inboxStore, db, fetchImpl, now, log, siteUrl: 'https://bona.azoz.uk' });
+  const sender = wrap ? wrap(real) : real;
+  const backfill = { configured: true, phoneJidOf: (l) => (l?.phone_e164 ? `${l.phone_e164}@s.whatsapp.net` : null), async history() { return { stored: 0, scanned: 0, truncated: false }; }, async refresh() { return { stored: 0, scanned: 0, truncated: false }; } };
+  const codes = [];
+  const thumbCalls = [];
+  const app = createApp({
+    config: {
+      port: 0, host: '127.0.0.1', siteUrl: 'https://bona.azoz.uk', publicApi: 'https://bona-api.azoz.uk',
+      dataDir: null, inventoryFile: WORKTREE_LISTINGS, origins: DEFAULT_ORIGINS, toolToken: 'a'.repeat(32),
+      retellApiKey: 'test', retellMock: true, chatAgentId: 'agent_chat', voiceAgentId: 'agent_voice',
+      maxBodyBytes: 16 * 1024, chatRatePerMin: 30, tokenRatePerMin: 6, env: ENV, ids: {}, version: '1.0.0',
+      toolRatePerMin: 600, toolAuthFailRatePerMin: 10, allowQueryToken: false, trustedProxies: [],
+      maxChatsPerDay: 300, maxCallsPerDay: 60, maxTurnsPerSession: 40, dashCookieDays: 30,
+      pickerLookup: async () => [{ address: '93.184.216.34', family: 4 }],
+      pickerFetch: pickerFetch ?? (async (u, init) => { thumbCalls.push({ url: u, init }); return { status: 200, headers: new Headers(), arrayBuffer: async () => WEBP.buffer.slice(WEBP.byteOffset, WEBP.byteOffset + WEBP.length) }; }),
+    },
+    inventory, db, team, inboxStore, sender, backfill, now, log,
+    probeRetell: async () => 'ok',
+    sendWhatsApp: async () => ({ ok: true }),
+    sendCode: async ({ text }) => { codes.push(text); return { ok: true }; },
+  });
+  await new Promise((resolve) => app.server.listen(0, '127.0.0.1', resolve));
+  const base = `http://127.0.0.1:${app.server.address().port}`;
+  const go = (p, init = {}) => fetch(base + p, { redirect: 'manual', ...init });
+  const cookieOf = (res, name) => {
+    for (const c of res.headers.getSetCookie()) {
+      const pair = c.split(';')[0];
+      if (pair.slice(0, pair.indexOf('=')) === name && !c.includes('Max-Age=0')) return pair.slice(pair.indexOf('=') + 1);
+    }
+    return null;
+  };
+  const form = (p, fields, cookie) => go(p, { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...(cookie ? { Cookie: cookie } : {}) }, body: new URLSearchParams({ _dash: '1', ...fields }).toString() });
+  async function login(phone) {
+    const before = codes.length;
+    const asked = await form('/dashboard/login/code', { phone });
+    await app.dashboard.auth.flush();
+    assert.equal(codes.length, before + 1);
+    const code = /(\d{6})/.exec(codes.at(-1))[1];
+    const verified = await form('/dashboard/login/verify', { code }, `bona_dash_try=${cookieOf(asked, 'bona_dash_try')}`);
+    return `bona_dash=${cookieOf(verified, 'bona_dash')}`;
+  }
+  const staffUser = team.addUser({ name: 'Sara', phone: STAFF_PHONE, role: 'staff' });
+  const rowsOf = (sql, ...a) => db.db.prepare(sql).all(...a);
+
+  /** GET the catalogue, as inbox-picker.js asks for it. */
+  async function list({ lead = 'LEAD-A', cookie, q, headers = {} } = {}) {
+    const qs = new URLSearchParams({ lead, ...(q === undefined ? {} : { q }) });
+    const res = await go(`/v1/admin/inbox/picker?${qs}`, { headers: { 'X-Bona-Dash': '1', ...(cookie ? { Cookie: cookie } : {}), ...headers } });
+    let json = null;
+    try { json = await res.clone().json(); } catch { json = null; }
+    return { res, json, status: res.status };
+  }
+  /** One send, as inbox-picker.js sends it. */
+  async function send({ lead = 'LEAD-A', cookie, listing = WITH_PDF, mode = 'pdf', lang, caption, sendId = sid(), rev, extra = {}, headers = {}, raw = null, type = 'application/json' } = {}) {
+    const r = rev ?? inboxStore.revision(lead);
+    const body = raw ?? JSON.stringify({ send_id: sendId, seen_rev: r, listing_id: listing, mode, ...(lang ? { lang } : {}), ...(caption === undefined ? {} : { caption }), ...extra });
+    const res = await go(`/v1/admin/inbox/${lead}/property`, {
+      method: 'POST', headers: { 'Content-Type': type, 'X-Bona-Dash': '1', ...(cookie ? { Cookie: cookie } : {}), ...headers }, body,
+    });
+    let json = null;
+    try { json = await res.clone().json(); } catch { json = null; }
+    return { res, json, sendId, status: res.status };
+  }
+  try {
+    await fn({
+      app, db, team, inboxStore, evo, logs, staffUser, go, list, send, rowsOf, thumbCalls, clockTick: (ms) => { clock += ms; },
+      staff: () => login('0500000001'), boss: () => login('0593296933'),
+      get: (p, { cookie } = {}) => go(p, { headers: cookie ? { Cookie: cookie } : {} }),
+    });
+  } finally {
+    await app.dashboard.auth.flush();
+    await new Promise((resolve) => app.server.close(resolve));
+    db.close();
+  }
+}
+
+function seedChat(h, { id, name, phone = CLIENT, jid = phone ? `${phone}@s.whatsapp.net` : null, lid = null, state = 'in', language = null, messages = [] }) {
+  h.db.insertLead({
+    lead_id: id, created: NOW - 3_600_000, updated: NOW - 3_600_000, phone_e164: phone, wa_jid: jid, wa_lid: lid, name, language,
+    channel: 'whatsapp', source: 'meta', medium: 'paid', match_method: state === 'in' ? 'ad_meta' : 'keyword',
+    stage: 'new', stage_ts: NOW - 3_600_000, first_inbound_ts: NOW - 3_600_000,
+    inbox_state: state, inbox_since: state === 'in' ? NOW - 3_600_000 : null,
+  });
+  for (const m of messages) h.inboxStore.upsertMessage({ lead_id: id, jid: jid ?? lid, direction: 'in', sender_kind: 'client', ...m });
+  return id;
+}
+function seedScene(h) {
+  seedChat(h, { id: 'LEAD-A', name: 'Alya Client', language: 'ar', messages: [{ key_id: 'A-1', text: 'hello', ts: NOW + 60_000 }] });
+  seedChat(h, { id: 'LEAD-E', name: 'Eve English', phone: '966500000091', messages: [{ key_id: 'E-1', text: 'Is the villa still free?', ts: NOW + 60_000 }] });
+  seedChat(h, { id: 'LEAD-L', name: 'Layla Lid', phone: null, lid: '123456789012345@lid', messages: [{ key_id: 'L-1', text: 'hi from a lid chat', ts: NOW + 50_000 }] });
+  seedChat(h, { id: 'LEAD-O', name: 'Omar Out', phone: '966500000079', state: 'out' });
+  seedChat(h, { id: 'LEAD-T', name: 'Tariq Team', phone: STAFF_PHONE, messages: [{ key_id: 'T-1', text: 'team words', ts: NOW + 30_000 }] });
+}
+const sentCalls = (h) => h.evo.calls.filter((c) => /sendMedia|sendText/.test(c.url));
+const ledgerOf = (h, lead = 'LEAD-A') => h.rowsOf('SELECT * FROM chat_property_files WHERE lead_id = ? ORDER BY id', lead);
+
+/* ---------------- the switch ---------------- */
+
+test('switch OFF: the list, the send and the thumbnail answer the 404 they always did, and the page has no picker', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const boss = await h.boss();
+    assert.equal((await h.list({ cookie: boss })).status, 404);
+    const s = await h.send({ cookie: boss });
+    assert.equal(s.status, 404);
+    assert.deepEqual(s.json, { error: 'not_found' });
+    assert.equal((await h.get(`/dashboard/picker-thumb/${WITH_PDF}`, { cookie: boss })).status, 404);
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(ledgerOf(h).length, 0);
+    const page = await (await h.get('/dashboard/inbox/LEAD-A', { cookie: boss })).text();
+    assert.doesNotMatch(page, /data-bona-tools|inbox-picker\.js|pkr-/);
+  }, { picker: false });
+});
+
+test('the thread page: picker ON draws the slot, the script and its own style; with attach also on both styles are there once', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const boss = await h.boss();
+    const page = await (await h.get('/dashboard/inbox/LEAD-A', { cookie: boss })).text();
+    assert.match(page, /data-bona-tools data-picker="1" hidden/);
+    assert.match(page, /<script src="\/dashboard\/inbox-picker\.js" defer>/);
+    assert.doesNotMatch(page, /inbox-tools\.js/);
+    assert.equal((page.match(/staff files in a thread and the Attach/g) ?? []).length, 0, 'no attach style while attach is off');
+    assert.equal((page.match(/the property picker window/g) ?? []).length, 1);
+    h.team.setSetting('inbox_attach', '1');
+    const both = await (await h.get('/dashboard/inbox/LEAD-A', { cookie: boss })).text();
+    assert.match(both, /data-attach="1" data-picker="1"/);
+    assert.equal((both.match(/the property picker window/g) ?? []).length, 1);
+    assert.equal((both.match(/staff files in a thread and the Attach/g) ?? []).length, 1);
+  });
+});
+
+/* ---------------- who may ask, and what may be asked ---------------- */
+
+test('signed out, a foreign origin and a missing marker are refused before anything is read or sent', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const boss = await h.boss();
+    assert.equal((await h.list({})).status, 401);
+    assert.equal((await h.list({ cookie: boss, headers: { Origin: 'https://evil.example' } })).status, 403);
+    const noMarker = await h.list({ cookie: boss, headers: { 'X-Bona-Dash': '0' } });
+    assert.equal(noMarker.status, 403);
+    assert.equal(noMarker.json.error, 'forbidden');
+    assert.equal((await h.send({})).status, 401);
+    assert.equal((await h.send({ cookie: boss, headers: { Origin: 'https://evil.example' } })).status, 403);
+    const nm = await h.send({ cookie: boss, headers: { 'X-Bona-Dash': '0' } });
+    assert.equal(nm.status, 403);
+    assert.equal(nm.json.error, 'forbidden');
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(ledgerOf(h).length, 0);
+  });
+});
+
+test('the chat gate: a colleague\'s number, a "Not a client" chat, an unknown chat refuse; a lid-only chat cannot be sent to; replies off refuses', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    for (const lead of ['LEAD-T', 'LEAD-O', 'LEAD-NOPE']) {
+      const l = await h.list({ cookie: staff, lead });
+      assert.equal(l.status, 404, lead);
+      assert.equal(l.json.error, 'not_found');
+      const s = await h.send({ cookie: staff, lead, rev: 0 });
+      assert.equal(s.status, 404, lead);
+      assert.equal(s.json.message, 'This chat is not open for replies.');
+    }
+    const lid = await h.send({ cookie: staff, lead: 'LEAD-L' });
+    assert.equal(lid.status, 409);
+    assert.equal(lid.json.error, 'lid_only');
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(ledgerOf(h, 'LEAD-L').length, 0);
+    h.team.setSetting('inbox_replies', '0');
+    const off = await h.send({ cookie: staff });
+    assert.equal(off.status, 503);
+    assert.equal(off.json.error, 'replies_off');
+    h.team.setSetting('inbox_replies', '1');
+    h.team.setSetting('sending_enabled', '0');
+    const sendingOff = await h.send({ cookie: staff });
+    assert.equal(sendingOff.status, 503);
+    assert.equal(sendingOff.json.error, 'sending_disabled');
+    assert.equal(h.evo.calls.length, 0);
+  });
+});
+
+test('a stale page is refused, nothing is sent and nothing is written to the ledger', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const stale = await h.send({ cookie: staff, rev: h.inboxStore.revision('LEAD-A') - 1 });
+    assert.equal(stale.status, 409);
+    assert.equal(stale.json.error, 'stale');
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(ledgerOf(h).length, 0);
+  });
+});
+
+/* ---------------- the list ---------------- */
+
+test('the list: every offered listing with both languages, the client\'s name and language, no brochure address that is not public', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.list({ cookie: staff });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(r.json.ok, true);
+    assert.equal(r.json.client, 'Alya Client');
+    assert.equal(r.json.lang, 'ar', 'the lead\'s own language');
+    assert.equal(r.res.headers.get('cache-control'), 'no-store');
+    assert.ok(r.json.items.length >= 50, `${r.json.items.length} items`);
+    assert.equal(r.json.ledger, true);
+    const w = r.json.items.find((i) => i.id === WITH_PDF);
+    assert.equal(w.thumb, `/dashboard/picker-thumb/${WITH_PDF}`);
+    assert.equal(w.pdf.en, 'brochure');
+    assert.equal(w.pdf_url.en, WITH_PDF_URL);
+    assert.equal(w.pdf_name.en, `${WITH_PDF}-brochure.pdf`);
+    assert.match(w.url.en, /^https:\/\/bona\.azoz\.uk\/properties\//);
+    assert.match(w.url.ar, /\/ar\/properties\//);
+    assert.match(w.link_text.ar, /https:\/\/bona\.azoz\.uk\/ar\/properties\//);
+    assert.match(w.caption.en, /^Malfa Jeddah/);
+    assert.equal(w.sent, null);
+    const held = r.json.items.find((i) => i.id === HELD);
+    assert.deepEqual([held.held, held.pdf.en, held.pdf.ar, held.pdf_url.en], [true, null, null, null], 'a held brochure is never offered, not even its address');
+    const none = r.json.items.find((i) => i.id === NO_PDF);
+    assert.deepEqual([none.pdf.en, none.pdf.ar, none.pdf_url.en], [null, null, null]);
+    const flat = JSON.stringify(r.json);
+    assert.doesNotMatch(flat, /966\d{9}/, 'no phone number');
+    assert.doesNotMatch(flat, /hello/, 'no message text');
+    const eng = await h.list({ cookie: staff, lead: 'LEAD-E' });
+    assert.equal(eng.json.lang, 'en', 'no stored language: the script of the last client message');
+  });
+});
+
+test('the list searches Arabic and English, an id, a developer; Arabic letters and digits fold; a missing word finds nothing', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const ids = async (q) => (await h.list({ cookie: staff, q })).json.items.map((i) => i.id);
+    assert.ok((await ids('الشاطئ')).includes('BONA-W014'));
+    assert.deepEqual(await ids('W014'), ['BONA-W014']);
+    assert.deepEqual(await ids('bona-w014'), ['BONA-W014']);
+    assert.ok((await ids('Darco')).includes('BONA-W014'));
+    assert.ok((await ids('داركو')).includes('BONA-W014'));
+    assert.ok((await ids('saedan')).includes(WITH_PDF), 'by developer');
+    assert.ok((await ids('فيصل بن سعيدان')).includes(WITH_PDF));
+    assert.ok((await ids('الوريف')).includes(WITH_PDF));
+    assert.deepEqual(await ids('BONA-٠١٤'), ['BONA-014'], 'Arabic digits');
+    assert.deepEqual(await ids('zzzz no such listing'), []);
+    assert.equal((await ids('')).length, (await ids(undefined)).length);
+    assert.equal((await h.list({ cookie: staff, q: 'x'.repeat(5000) })).status, 200, 'a long query is cut, not refused');
+  });
+});
+
+/* ---------------- sending a PDF ---------------- */
+
+test('Send PDF: Evolution gets the brochure by its address on Bona\'s site, a named document with the default caption; one ledger row; the page revision moves', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.send({ cookie: staff, mode: 'pdf', lang: 'en' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual([r.json.ok, r.json.status, r.json.mode, r.json.listing_id], [true, 'accepted', 'pdf', WITH_PDF]);
+    assert.equal(r.json.rev, h.inboxStore.revision('LEAD-A'));
+    assert.equal(r.res.headers.get('cache-control'), 'no-store');
+    const calls = sentCalls(h);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /\/message\/sendMedia\//);
+    assert.equal(calls[0].body.mediatype, 'document');
+    assert.equal(calls[0].body.mimetype, 'application/pdf');
+    assert.equal(calls[0].body.media, WITH_PDF_URL);
+    assert.equal(calls[0].body.fileName, `${WITH_PDF}-brochure.pdf`);
+    assert.match(calls[0].body.caption, /^Malfa Jeddah, Maren Townhouse, Al-Wareef\nPrice on request$/);
+    const led = ledgerOf(h);
+    assert.equal(led.length, 1);
+    assert.deepEqual([led[0].listing_id, led[0].mode, led[0].origin, led[0].actor, led[0].source, led[0].status, led[0].send_id],
+      [WITH_PDF, 'pdf', 'human', h.staffUser.user_id, 'brochure', 'accepted', r.sendId]);
+    const outbox = h.rowsOf('SELECT * FROM wa_outbox WHERE send_id = ?', r.sendId)[0];
+    assert.equal(outbox.status, 'accepted');
+    assert.equal(outbox.media_kind, null, 'the AI\'s PDF caps never see a staff send');
+    const msg = h.rowsOf('SELECT * FROM wa_messages WHERE lead_id = ? AND direction = ?', 'LEAD-A', 'out');
+    assert.equal(msg.length, 1);
+    assert.match(msg[0].media_type, /^\[document: BONA-W003-brochure\.pdf\]$/);
+  });
+});
+
+test('Send PDF: the member\'s own caption replaces the default; the Arabic brochure caption follows the chosen language; the page cannot name a file or an address', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.send({ cookie: staff, mode: 'pdf', lang: 'ar', caption: 'تفضل البروشور', extra: { url: 'https://evil.example/x.pdf', file_name: 'evil.pdf', media: 'https://evil.example/y.pdf', fileName: 'z.pdf' } });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const c = sentCalls(h)[0].body;
+    assert.equal(c.caption, 'تفضل البروشور');
+    assert.equal(c.media, WITH_PDF_URL, 'the server takes the address from the listing');
+    assert.equal(c.fileName, `${WITH_PDF}-brochure.pdf`);
+    const dflt = await h.send({ cookie: staff, listing: 'BONA-W014', mode: 'pdf', lang: 'ar' });
+    assert.equal(dflt.status, 200, JSON.stringify(dflt.json));
+    assert.match(sentCalls(h)[1].body.caption, /^داركو برايم/);
+  });
+});
+
+test('a held-back brochure cannot be sent as a PDF (422, nothing out, no ledger row) but its link can', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.send({ cookie: staff, listing: HELD, mode: 'pdf' });
+    assert.equal(r.status, 422);
+    assert.equal(r.json.error, 'pdf_held');
+    assert.equal(r.json.message, 'The PDF of this property is held back. Send the link instead.');
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(ledgerOf(h).length, 0);
+    const link = await h.send({ cookie: staff, listing: HELD, mode: 'link', lang: 'en' });
+    assert.equal(link.status, 200, JSON.stringify(link.json));
+    const t = sentCalls(h)[0];
+    assert.match(t.url, /sendText/);
+    assert.doesNotMatch(JSON.stringify(t.body), /brochure\.pdf/, 'the link text does not carry the held file');
+    assert.match(t.body.text, /https:\/\/bona\.azoz\.uk\/properties\/sadana-townhouse-al-rawdah/);
+  });
+});
+
+test('a listing with no PDF refuses the PDF route (422 no_pdf) and still sends its link', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf' });
+    assert.equal(r.status, 422);
+    assert.equal(r.json.error, 'no_pdf');
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(ledgerOf(h).length, 0);
+    const link = await h.send({ cookie: staff, listing: NO_PDF, mode: 'link' });
+    assert.equal(link.status, 200, JSON.stringify(link.json));
+    assert.equal(ledgerOf(h)[0].mode, 'link');
+  });
+});
+
+/* ---------------- sending a link ---------------- */
+
+test('Send link: one text with title, price and the page address in the chosen language; the note goes in front; one ledger row of mode link', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.send({ cookie: staff, mode: 'link', lang: 'ar', caption: 'هذا ما تحدثنا عنه' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    const calls = sentCalls(h);
+    assert.equal(calls.length, 1);
+    assert.match(calls[0].url, /sendText/);
+    const text = calls[0].body.text;
+    assert.match(text, /^هذا ما تحدثنا عنه\n\nملفى جدة، تاون هاوس مرن، الوريف\n/);
+    assert.match(text, /https:\/\/bona\.azoz\.uk\/ar\/properties\/al-wareef-townhouse-jeddah/);
+    const led = ledgerOf(h);
+    assert.deepEqual([led.length, led[0].mode, led[0].source, led[0].origin, led[0].status], [1, 'link', 'page', 'human', 'accepted']);
+    const en = await h.send({ cookie: staff, mode: 'link', lang: 'en' });
+    assert.equal(en.status, 200, JSON.stringify(en.json));
+    assert.match(sentCalls(h)[1].body.text, /^Malfa Jeddah[^\n]*\nPrice on request\nhttps:\/\/bona\.azoz\.uk\/properties\//);
+  });
+});
+
+test('without a language the client\'s own is used', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.send({ cookie: staff, lead: 'LEAD-E', mode: 'link' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.match(sentCalls(h)[0].body.text, /\/properties\/al-wareef/);
+    assert.doesNotMatch(sentCalls(h)[0].body.text, /\/ar\/properties/);
+  });
+});
+
+/* ---------------- what the server decides ---------------- */
+
+test('the listing id is checked against the inventory: unknown, malformed, a sold-style odd id, loose text and a slug all fail; nothing is sent', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const unknown = await h.send({ cookie: staff, listing: 'BONA-W999' });
+    assert.equal(unknown.status, 404);
+    assert.equal(unknown.json.error, 'unknown_listing');
+    for (const bad of ['garden villa', 'al-wareef-townhouse-jeddah', '../etc/passwd', 'BONA-W003; DROP', '']) {
+      const r = await h.send({ cookie: staff, listing: bad });
+      assert.equal(r.status, 400, bad);
+      assert.equal(r.json.error, 'bad_listing', bad);
+    }
+    const odd = await h.send({ cookie: staff, raw: JSON.stringify({ send_id: sid(), seen_rev: 1, listing_id: 12345, mode: 'pdf' }) });
+    assert.equal(odd.json.error, 'bad_listing');
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(ledgerOf(h).length, 0);
+  });
+});
+
+test('the body is checked: JSON only, small, a send id of the right shape, a mode, a language, a caption of at most 500', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const code = async (o) => (await h.send({ cookie: staff, ...o })).json?.error;
+    assert.equal((await h.send({ cookie: staff, type: 'text/plain' })).status, 415);
+    assert.equal(await code({ raw: 'not json' }), 'bad_body');
+    assert.equal(await code({ raw: '[]' }), 'bad_body');
+    assert.equal(await code({ raw: 'null' }), 'bad_body');
+    assert.equal(await code({ sendId: 'short' }), 'bad_send_id');
+    assert.equal(await code({ mode: 'file' }), 'bad_mode');
+    assert.equal(await code({ lang: 'fr' }), 'bad_lang');
+    assert.equal(await code({ caption: 'x'.repeat(501) }), 'bad_text');
+    assert.equal(await code({ caption: 12 }), 'bad_text');
+    assert.equal(await code({ rev: 'abc' }), 'bad_seen_rev');
+    const big = await h.send({ cookie: staff, raw: JSON.stringify({ pad: 'x'.repeat(20_000) }) });
+    assert.equal(big.status, 413);
+    assert.equal(big.json.error, 'body_too_big');
+    assert.equal(h.evo.calls.length, 0);
+  });
+});
+
+/* ---------------- idempotency ---------------- */
+
+test('the same send id twice, one after the other: one message, one ledger row, the second answer is the first one marked duplicate', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const sendId = sid();
+    const a = await h.send({ cookie: staff, sendId, mode: 'link' });
+    assert.equal(a.status, 200);
+    const b = await h.send({ cookie: staff, sendId, mode: 'link', rev: a.json.rev });
+    assert.equal(b.status, 200, JSON.stringify(b.json));
+    assert.equal(b.json.ok, true);
+    assert.equal(b.json.duplicate, true);
+    assert.equal(sentCalls(h).length, 1);
+    assert.equal(ledgerOf(h).length, 1);
+    // A PDF the same way
+    const pid = sid();
+    const p1 = await h.send({ cookie: staff, sendId: pid, mode: 'pdf' });
+    const p2 = await h.send({ cookie: staff, sendId: pid, mode: 'pdf', rev: p1.json.rev });
+    assert.deepEqual([p1.status, p2.status, p2.json.duplicate], [200, 200, true]);
+    assert.equal(sentCalls(h).length, 2);
+    assert.equal(ledgerOf(h).length, 2);
+  });
+});
+
+test('a double tap while the first request is still out: both get the one answer, one message, one ledger row', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const gate = h.evo.hold();
+    const sendId = sid();
+    const first = h.send({ cookie: staff, sendId, mode: 'pdf' });
+    await gate.reached;
+    const second = h.send({ cookie: staff, sendId, mode: 'pdf' });
+    await new Promise((r) => setTimeout(r, 30));
+    gate.release();
+    const [a, b] = await Promise.all([first, second]);
+    assert.deepEqual([a.status, b.status], [200, 200], JSON.stringify([a.json, b.json]));
+    assert.equal(b.json.duplicate, true);
+    assert.equal(a.json.duplicate, undefined);
+    assert.equal(sentCalls(h).length, 1);
+    assert.equal(ledgerOf(h).length, 1);
+  });
+});
+
+test('another member cannot reuse someone else\'s send id: it is refused and nothing is sent', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const boss = await h.boss();
+    const sendId = sid();
+    assert.equal((await h.send({ cookie: staff, sendId, mode: 'link' })).status, 200);
+    const other = await h.send({ cookie: boss, sendId, mode: 'link' });
+    assert.equal(other.status, 400);
+    assert.equal(other.json.error, 'bad_send_id');
+    assert.equal(sentCalls(h).length, 1);
+    assert.equal(ledgerOf(h).length, 1);
+  });
+});
+
+test('"busy" keeps the send id: the page retries with the same one and it sends once, with one ledger row', async () => {
+  let busyFirst = true;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const sendId = sid();
+    const a = await h.send({ cookie: staff, sendId, mode: 'pdf' });
+    assert.equal(a.status, 429);
+    assert.equal(a.json.error, 'busy');
+    assert.equal(a.res.headers.get('retry-after'), '3');
+    assert.equal(a.json.send_id, sendId, 'the same id comes back');
+    assert.equal(ledgerOf(h).length, 0, 'nothing went, nothing is written');
+    assert.equal(h.evo.calls.length, 0);
+    const b = await h.send({ cookie: staff, sendId, mode: 'pdf' });
+    assert.equal(b.status, 200, JSON.stringify(b.json));
+    assert.equal(sentCalls(h).length, 1);
+    assert.equal(ledgerOf(h).length, 1);
+    assert.equal(ledgerOf(h)[0].send_id, sendId);
+  }, { wrap: (real) => ({ ...real, replyMedia: async (o) => { if (busyFirst) { busyFirst = false; return { ok: false, error: 'busy' }; } return real.replyMedia(o); } }) });
+});
+
+test('"in_progress" from the sender (a send that still waits) answers 429 with Retry-After, writes nothing, and the same id works after', async () => {
+  let waiting = true;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const sendId = sid();
+    const a = await h.send({ cookie: staff, sendId, mode: 'pdf' });
+    assert.equal(a.status, 429);
+    assert.equal(a.json.error, 'in_progress');
+    assert.equal(a.json.message, 'This is still sending. Wait a moment.');
+    assert.equal(a.res.headers.get('retry-after'), '3');
+    assert.equal(ledgerOf(h).length, 0);
+    const b = await h.send({ cookie: staff, sendId, mode: 'pdf' });
+    assert.equal(b.status, 200, JSON.stringify(b.json));
+    assert.equal(ledgerOf(h).length, 1);
+  }, { wrap: (real) => ({ ...real, replyMedia: async (o) => { if (waiting) { waiting = false; return { ok: false, error: 'in_progress' }; } return real.replyMedia(o); } }) });
+});
+
+test('the member limiter: past the cap a send is refused before the listing is even looked up', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    for (let i = 0; i < SENDS_PER_MINUTE; i += 1) assert.equal((await h.send({ cookie: staff, listing: 'BONA-W999' })).status, 404);
+    const r = await h.send({ cookie: staff, listing: 'BONA-W999' });
+    assert.equal(r.status, 429);
+    assert.equal(r.json.error, 'picker_rate_limited');
+    assert.ok(r.res.headers.get('retry-after'));
+    const boss = await h.boss();
+    assert.equal((await h.send({ cookie: boss, listing: 'BONA-W999' })).status, 404, 'another member has their own allowance');
+  });
+});
+
+/* ---------------- when WhatsApp does not say yes ---------------- */
+
+test('a timeout is "not sure it went": 202, a ledger row marked uncertain, and a retry with the same id sends nothing more and writes nothing more', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    h.evo.reply = () => 'timeout';
+    const sendId = sid();
+    const a = await h.send({ cookie: staff, sendId, mode: 'pdf' });
+    assert.equal(a.status, 202, JSON.stringify(a.json));
+    assert.equal(a.json.error, 'send_uncertain');
+    assert.equal(a.json.message, 'Not sure it went. Check WhatsApp before sending it again.');
+    assert.equal(ledgerOf(h).length, 1);
+    assert.equal(ledgerOf(h)[0].status, 'uncertain');
+    h.evo.reply = (n) => ({ status: 201, body: { key: { id: `KEY-${n}` } } });
+    const b = await h.send({ cookie: staff, sendId, mode: 'pdf' });
+    assert.equal(b.status, 202);
+    assert.equal(sentCalls(h).length, 1);
+    assert.equal(ledgerOf(h).length, 1);
+  });
+});
+
+test('a send WhatsApp turned down writes no ledger row, and the next try is a new send', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    h.evo.reply = () => ({ status: 400, body: { message: 'bad' } });
+    const a = await h.send({ cookie: staff, mode: 'link' });
+    assert.equal(a.status, 503);
+    assert.equal(a.json.error, 'send_failed');
+    assert.equal(ledgerOf(h).length, 0);
+    h.evo.reply = (n) => ({ status: 201, body: { key: { id: `KEY-${n}` } } });
+    const b = await h.send({ cookie: staff, mode: 'link' });
+    assert.equal(b.status, 200);
+    assert.equal(ledgerOf(h).length, 1);
+  });
+});
+
+test('the ledger being unreadable does not stop a send, and the list says so', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    h.db.db.exec('ALTER TABLE chat_property_files RENAME TO chat_property_files_gone');
+    const l = await h.list({ cookie: staff });
+    assert.equal(l.status, 200);
+    assert.equal(l.json.ledger, false);
+    const r = await h.send({ cookie: staff, mode: 'link' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(sentCalls(h).length, 1);
+    assert.ok(h.logs.some((e) => e.evt === 'dash.picker.ledger_failed'));
+  });
+});
+
+/* ---------------- "already sent" ---------------- */
+
+test('the list marks what this chat already got: PDF and link, when and by whom; another chat is not marked', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    assert.equal((await h.send({ cookie: staff, mode: 'pdf' })).status, 200);
+    const sent2 = await h.send({ cookie: staff, mode: 'link', lang: 'en' });
+    assert.equal(sent2.status, 200);
+    const l = await h.list({ cookie: staff });
+    const row = l.json.items.find((i) => i.id === WITH_PDF);
+    assert.deepEqual([row.sent.pdf.by, row.sent.pdf.origin, row.sent.pdf.status, row.sent.link.by], ['Sara', 'human', 'accepted', 'Sara']);
+    assert.equal(typeof row.sent.pdf.at, 'number');
+    assert.equal(l.json.items.find((i) => i.id === 'BONA-W014').sent, null);
+    const other = await h.list({ cookie: staff, lead: 'LEAD-E' });
+    assert.equal(other.json.items.find((i) => i.id === WITH_PDF).sent, null);
+    // the bot's and the Claude app's rows show too, without a name
+    h.db.db.prepare("INSERT INTO chat_property_files (lead_id, listing_id, mode, origin, actor, source, status, send_id, created) VALUES ('LEAD-A','BONA-W014','pdf','bot',NULL,'brochure','accepted',NULL,?)").run(NOW);
+    const l2 = await h.list({ cookie: staff });
+    const bot = l2.json.items.find((i) => i.id === 'BONA-W014').sent.pdf;
+    assert.deepEqual([bot.origin, bot.by], ['bot', null]);
+    // staff may still send it again (the bot may not)
+    assert.equal((await h.send({ cookie: staff, mode: 'pdf', listing: 'BONA-W014' })).status, 200);
+  });
+});
+
+/* ---------------- privacy ---------------- */
+
+test('no client number, name or text and no caption in a log line', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    await h.list({ cookie: staff });
+    await h.send({ cookie: staff, mode: 'link', caption: 'secret caption words' });
+    await h.send({ cookie: staff, mode: 'pdf', caption: 'another secret caption' });
+    h.evo.reply = () => ({ status: 400, body: {} });
+    await h.send({ cookie: staff, mode: 'link', caption: 'failing secret caption' });
+    const flat = JSON.stringify(h.logs);
+    assert.ok(h.logs.some((e) => e.evt === 'dash.picker'), 'a line was written');
+    for (const bad of [CLIENT, '0500000077', 'Alya', 'secret caption', 'another secret', 'failing secret', 'hello']) assert.ok(!flat.includes(bad), `log has ${bad}`);
+    const audit = JSON.stringify(h.rowsOf('SELECT * FROM audit_log'));
+    for (const bad of [CLIENT, 'Alya', 'secret caption']) assert.ok(!audit.includes(bad), `audit has ${bad}`);
+  });
+});
+
+/* ---------------- the thumbnail ---------------- */
+
+test('a thumbnail comes through the proxy: signed in, the listing\'s own file, type from the bytes, private cache, nosniff, nothing of the member on the fetch', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const out = await h.get(`/dashboard/picker-thumb/${WITH_PDF}`);
+    assert.equal(out.status, 302, 'signed out: the page router sends to the login');
+    assert.match(out.headers.get('location'), /login/);
+    assert.equal(h.thumbCalls.length, 0);
+    const r = await h.get(`/dashboard/picker-thumb/${WITH_PDF}`, { cookie: staff });
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'image/webp');
+    assert.equal(r.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(r.headers.get('cache-control'), 'private, max-age=86400');
+    assert.equal(Buffer.from(await r.arrayBuffer()).equals(WEBP), true);
+    assert.equal(h.thumbCalls[0].url, 'https://bona.azoz.uk/listings/al-wareef-townhouse-jeddah/01-thumb.webp');
+    assert.deepEqual(Object.keys(h.thumbCalls[0].init.headers).sort(), ['Accept', 'User-Agent']);
+    assert.equal(JSON.stringify(h.thumbCalls[0].init).includes('bona_dash'), false, 'no cookie of the member');
+    // a remote one (the older listings)
+    const far = await h.get(`/dashboard/picker-thumb/${NO_PDF}`, { cookie: staff });
+    assert.equal(far.status, 200);
+    assert.match(h.thumbCalls.at(-1).url, /^https:\/\/tk-storage\.azoz\.uk\//);
+    // a second ask is served from memory
+    const n = h.thumbCalls.length;
+    await h.get(`/dashboard/picker-thumb/${WITH_PDF}`, { cookie: staff });
+    assert.equal(h.thumbCalls.length, n);
+  });
+});
+
+test('a thumbnail that cannot be had is a plain 404: unknown id, a bad id, a failing host, an image that is not an image', async () => {
+  let mode = 'fail';
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    assert.equal((await h.get('/dashboard/picker-thumb/BONA-W999', { cookie: staff })).status, 404);
+    assert.equal((await h.get('/dashboard/picker-thumb/not-an-id', { cookie: staff })).status, 404);
+    assert.equal((await h.get(`/dashboard/picker-thumb/${WITH_PDF}`, { cookie: staff })).status, 404);
+    mode = 'html';
+    assert.equal((await h.get('/dashboard/picker-thumb/BONA-W006', { cookie: staff })).status, 404);
+  }, {
+    pickerFetch: async () => (mode === 'fail' ? { status: 500, headers: new Headers() }
+      : { status: 200, headers: new Headers({ 'content-type': 'image/webp' }), arrayBuffer: async () => Buffer.from('<html><script>1</script></html>').buffer }),
+  });
+});
+
+test('a sender answer this route does not know is "not sure it went" (202, ledger uncertain), never a refusal; a sender that throws is the same', async () => {
+  let mode = 'unknown';
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const a = await h.send({ cookie: staff, mode: 'pdf' });
+    assert.equal(a.status, 202, JSON.stringify(a.json));
+    assert.equal(a.json.error, 'send_uncertain');
+    assert.equal(ledgerOf(h).length, 1);
+    assert.equal(ledgerOf(h)[0].status, 'uncertain');
+    mode = 'throw';
+    const b = await h.send({ cookie: staff, mode: 'pdf', listing: 'BONA-W014' });
+    assert.equal(b.status, 202, JSON.stringify(b.json));
+    assert.equal(b.json.error, 'send_uncertain');
+    assert.equal(ledgerOf(h).length, 2);
+  }, { wrap: (real) => ({ ...real, replyMedia: async (o) => { await real.replyMedia(o); if (mode === 'throw') throw new Error('boom'); return { ok: false, error: 'something_new', sendId: o.sendId }; } }) });
+});
+
+/* ---------------- fix round 1 ---------------- */
+
+test('C3: the caption loses control characters and bidi override marks before it reaches the provider; line breaks stay', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.send({ cookie: staff, mode: 'pdf', caption: 'Hello\u0000 there‮ evil⁦x⁩\r\nnext line\u0007' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(sentCalls(h)[0].body.caption, 'Hello there evilx\nnext line');
+    const l = await h.send({ cookie: staff, mode: 'link', lang: 'en', caption: 'a‮b\u0000c' });
+    assert.equal(l.status, 200);
+    assert.match(sentCalls(h)[1].body.text, /^abc\n\n/);
+  });
+});
+
+test('P3: no caption in the body = the default built from the listing at send time; what the member SAW must still be it, else 409 and nothing is sent', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const l = await h.list({ cookie: staff });
+    const shown = l.json.items.find((i) => i.id === WITH_PDF).caption.en;
+    const ok = await h.send({ cookie: staff, mode: 'pdf', lang: 'en', extra: { shown } });
+    assert.equal(ok.status, 200, JSON.stringify(ok.json));
+    assert.equal(sentCalls(h)[0].body.caption, shown);
+    // the price changes while the window is open
+    const listing = inventory.exact(WITH_PDF);
+    const was = listing.price;
+    listing.price = { amount: 1_234_000, currency: 'SAR' };
+    try {
+      const changed = await h.send({ cookie: staff, mode: 'pdf', lang: 'en', listing: WITH_PDF, extra: { shown } });
+      assert.equal(changed.status, 409);
+      assert.equal(changed.json.error, 'listing_changed');
+      assert.equal(sentCalls(h).length, 1, 'nothing went');
+      assert.equal(ledgerOf(h).length, 1);
+      const link = await h.send({ cookie: staff, mode: 'link', lang: 'en', extra: { shown: 'old link text' } });
+      assert.equal(link.json.error, 'listing_changed', 'the link text is checked too');
+      // the member sees the new text and sends again: the NEW price goes out, not a stale one
+      const l2 = await h.list({ cookie: staff });
+      const shown2 = l2.json.items.find((i) => i.id === WITH_PDF).caption.en;
+      assert.notEqual(shown2, shown);
+      const again = await h.send({ cookie: staff, mode: 'pdf', lang: 'en', extra: { shown: shown2 } });
+      assert.equal(again.status, 200, JSON.stringify(again.json));
+      assert.equal(sentCalls(h)[1].body.caption, shown2);
+      assert.match(sentCalls(h)[1].body.caption, /1,234,000|1\.234|1234/);
+      // the member's own caption has no default to compare
+      const own = await h.send({ cookie: staff, mode: 'pdf', lang: 'en', caption: 'mine', extra: { shown: 'anything' } });
+      assert.equal(own.status, 200);
+    } finally { listing.price = was; }
+    assert.equal((await h.send({ cookie: staff, mode: 'link', extra: { shown: 5 } })).json.error, 'bad_body');
+  });
+});
+
+test('P4: a send that ends after the chat left the inbox writes no ledger row (and says why in the log)', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    h.evo.reply = (n) => { h.db.updateLead('LEAD-A', { inbox_state: 'out' }); return { status: 201, body: { key: { id: `KEY-${n}` } } }; };
+    const r = await h.send({ cookie: staff, mode: 'link' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(ledgerOf(h).length, 0, 'the purged chat gets no new row');
+    assert.ok(h.logs.some((e) => e.evt === 'dash.picker.ledger_skipped' && e.code === 'chat_gone'));
+    assert.doesNotMatch(JSON.stringify(h.logs), /LEAD-A.*ledger_skipped/);
+  });
+});
+
+test('P5: a finished send id used again for ANOTHER listing or mode is refused (409 send_id_reused), never "accepted"; the same request still gets its first answer', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const sendId = sid();
+    const a = await h.send({ cookie: staff, sendId, mode: 'pdf', listing: WITH_PDF });
+    assert.equal(a.status, 200);
+    for (const [listing, mode] of [['BONA-W014', 'pdf'], [WITH_PDF, 'link'], ['BONA-W014', 'link']]) {
+      const r = await h.send({ cookie: staff, sendId, mode, listing, rev: a.json.rev });
+      assert.equal(r.status, 409, `${listing} ${mode}`);
+      assert.equal(r.json.error, 'send_id_reused');
+    }
+    const same = await h.send({ cookie: staff, sendId, mode: 'pdf', listing: WITH_PDF, rev: a.json.rev });
+    assert.deepEqual([same.status, same.json.duplicate, same.json.listing_id, same.json.mode], [200, true, WITH_PDF, 'pdf']);
+    assert.equal(sentCalls(h).length, 1);
+    assert.equal(ledgerOf(h).length, 1);
+  });
+});
+
+test('P5: while the first request is still out, the same id for another listing is refused too', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const gate = h.evo.hold();
+    const sendId = sid();
+    const first = h.send({ cookie: staff, sendId, mode: 'pdf', listing: WITH_PDF });
+    await gate.reached;
+    const other = await h.send({ cookie: staff, sendId, mode: 'pdf', listing: 'BONA-W014' });
+    assert.equal(other.status, 409);
+    assert.equal(other.json.error, 'send_id_reused');
+    gate.release();
+    assert.equal((await first).status, 200);
+    assert.equal(sentCalls(h).length, 1);
+  });
+});

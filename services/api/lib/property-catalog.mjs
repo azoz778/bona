@@ -159,7 +159,8 @@ export function toPickerItem(listing, { siteUrl = null, factsheetExists = () => 
     held: (BLOCKED_BROCHURES).includes(listing.id),
     url: { en: pageUrl(listing, 'en', siteUrl), ar: pageUrl(listing, 'ar', siteUrl) },
   };
-  item.search = normaliseQuery([item.id, item.slug, item.title.en, item.title.ar, item.district.en, item.district.ar, item.city, item.price.en, item.price.ar].join(' '));
+  item.search = normaliseQuery([item.id, item.slug, item.title.en, item.title.ar, item.district.en, item.district.ar, item.city, item.price.en, item.price.ar,
+    listing.project?.name?.en, listing.project?.name?.ar, listing.project?.developer?.en, listing.project?.developer?.ar].join(' '));
   return item;
 }
 

@@ -20,7 +20,7 @@
  * never claims more than "it came from that number".
  */
 import {
-  esc, maskPhone, fullPhone, agoSince, dateTime, layout, knownError, messageFor, stageName, postButton, INBOX_FILES_CSS,
+  esc, maskPhone, fullPhone, agoSince, dateTime, layout, knownError, messageFor, stageName, postButton, INBOX_FILES_CSS, INBOX_PICKER_CSS,
 } from './render.mjs';
 import { MAX_TEXT_LEN } from '../wa-send.mjs';
 import { fundsBanner } from './render-team.mjs';
@@ -547,6 +547,6 @@ ${toolsSlot(tools)}  <label for="r-text">${esc("Reply — it goes from Bona's Wh
     active: '/dashboard/inbox',
     me,
     actions: `<div class="seg"><a href="/dashboard/inbox">← Inbox</a><a href="${esc(threadHref(lead.lead_id))}">Reload</a></div>`,
-    body: `${tools?.attach === true ? `<style>${INBOX_FILES_CSS}</style>` : ''}${flash(ok, error)}${head}${pulsed}${note}${reply}${picker}${danaRow}${notClient}`,
+    body: `${tools?.attach === true ? `<style>${INBOX_FILES_CSS}</style>` : ''}${tools?.picker === true ? `<style>${INBOX_PICKER_CSS}</style>` : ''}${flash(ok, error)}${head}${pulsed}${note}${reply}${picker}${danaRow}${notClient}`,
   });
 }

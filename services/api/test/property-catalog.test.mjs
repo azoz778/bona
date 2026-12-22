@@ -79,6 +79,13 @@ test('the real inventory builds a list with no throw and no sold item', () => {
   assert.ok(items.every((i) => /^BONA-W?\d{3,5}$/.test(i.id) && i.url.en?.startsWith(SITE)));
 });
 
+test('search also finds a listing by its project and developer, in either language', () => {
+  const withProject = L({ project: { name: { en: 'Malfa Jeddah', ar: 'ملفى جدة' }, developer: { en: 'Faisal Bin Saedan Real Estate', ar: 'فيصل بن سعيدان للتطوير' } } });
+  const items = listPickerItems({ inventory: stub([withProject, L({ id: 'BONA-W052', slug: 'other', title: { en: 'Other', ar: 'اخر' } })]) });
+  for (const q of ['saedan', 'malfa', 'فيصل بن سعيدان', 'ملفي']) assert.deepEqual(searchItems(items, q).map((i) => i.id), ['BONA-W050'], q);
+  assert.ok(!('project' in items[0]), 'the row itself carries no project data');
+});
+
 // PR-5: the fact sheet the site build makes for a listing without a brochure (scripts/factsheets/build.mjs). A HEAD on its address
 // decides; the answer is cached like the brochure size (tools.mjs brochureSize): 12 h for a yes, 10 min for a no.
 const FS_EN = `${SITE}/listings/garden-villa/factsheet-en.pdf`;

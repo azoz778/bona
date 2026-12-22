@@ -1786,28 +1786,23 @@ test('the Team page counts the chats under a Dana test in its "Off" line', async
   });
 });
 
-/* ---------------- files and the property picker, PR-1: stubs only (2026-12-21 design-bona.md) ---------------- */
+/* ---------------- files and the property picker: routes OFF (2026-12-21 design-bona.md) ---------------- */
 
 const FILE_ROUTES = [
   ['POST', '/v1/admin/inbox/LEAD-A/attach'], ['POST', '/v1/admin/inbox/LEAD-A/property'],
   ['GET', '/v1/admin/inbox/picker'], ['GET', '/dashboard/inbox/LEAD-A/file/cf-0123456789abcdef01234567'], ['GET', '/dashboard/picker-thumb/BONA-W012'],
 ];
 
-test('files and picker routes answer 404 with their switch OFF and the picker\'s still 404 with it ON (its handler is a stub)', async () => {
+test('files and picker routes answer 404 with their switches OFF (nothing is a stub any more: the ON cases are in dashboard-inbox-attach and dashboard-inbox-picker)', async () => {
   await withInbox(async (h) => {
     seedScene(h);
     const boss = await h.boss();
     const hit = async ([method, p]) => (method === 'GET'
       ? (await h.get(p, { cookie: boss })).status
       : (await h.postJson(p, {}, { cookie: boss })).status);
-    const before = [];
-    for (const r of FILE_ROUTES) before.push(await hit(r));
-    // `inbox_attach` has its handlers since PR-2 (test/dashboard-inbox-attach.test.mjs); only the picker is still a stub here.
-    for (const key of ['inbox_picker']) h.team.setSetting(key, '1');
-    const after = [];
-    for (const r of FILE_ROUTES) after.push(await hit(r));
-    assert.deepEqual(after, before, 'a switch changes nothing until a handler exists');
-    assert.ok(after.every((s) => s === 404), JSON.stringify(after));
+    const off = [];
+    for (const r of FILE_ROUTES) off.push(await hit(r));
+    assert.ok(off.every((s) => s === 404), JSON.stringify(off));
     assert.equal(h.evo.calls.length, 0);
   });
 });
