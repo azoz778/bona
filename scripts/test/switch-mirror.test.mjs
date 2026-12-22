@@ -121,9 +121,75 @@ test('the API being down keeps the files', async () => {
   try {
     fs.mkdirSync(s.dir, { recursive: true });
     fs.writeFileSync(path.join(s.dir, 'post_tiktok'), '0\n');
-    const r = await runMirror({ env: s.env(base), ...quiet });
+    const waits = [];
+    const r = await runMirror({ env: s.env(base), ...quiet, sleep: async (ms) => { waits.push(ms); } });
     assert.equal(r.ok, false);
+    assert.deepEqual(waits, [5000], 'one more try after 5 s, then it gives up');
     assert.equal(fs.readFileSync(path.join(s.dir, 'post_tiktok'), 'utf8'), '0\n');
+  } finally { s.done(); }
+});
+// ATO-231 follow-up (22 Dec 2026): 12 failed runs in 14 h, each "GET failed (network)" within 1 s of the start and a good
+// run 60 s later. A GET whose fetch THROWS (network, time-out) gets one more try after 5 s; an answer (any http status,
+// a bad body) never does.
+/** A fetch that throws for the first `fails` GETs of /v1/switches and passes everything else to the real fetch. */
+function flakyFetch(fails) {
+  const calls = { get: 0 };
+  const impl = async (url, opts) => {
+    if (String(url).endsWith('/v1/switches') && (opts?.method ?? 'GET') === 'GET') {
+      calls.get += 1;
+      if (calls.get <= fails) throw new TypeError('fetch failed');
+    }
+    return fetch(url, opts);
+  };
+  return { impl, calls };
+}
+test('a GET that fails once on the network is tried again after 5 s, and the run is good', async () => {
+  const s = setup(); const f = await fake(); const flaky = flakyFetch(1); const waits = [];
+  try {
+    const r = await runMirror({ env: s.env(f.base), ...quiet, fetchImpl: flaky.impl, sleep: async (ms) => { waits.push(ms); } });
+    assert.equal(r.ok, true);
+    assert.equal(flaky.calls.get, 2);
+    assert.deepEqual(waits, [5000]);
+    for (const k of SWITCH_KEYS) assert.equal(fs.readFileSync(path.join(s.dir, k), 'utf8'), `${ALL[k]}\n`, k);
+    assert.equal(f.seen.filter((x) => x.method === 'POST').length, 1);
+  } finally { await f.close(); s.done(); }
+});
+test('a GET that fails twice on the network keeps the files, posts nothing and is not a good run', async () => {
+  const s = setup(); const f = await fake(); const flaky = flakyFetch(2); const waits = []; const lines = [];
+  try {
+    fs.mkdirSync(s.dir, { recursive: true });
+    fs.writeFileSync(path.join(s.dir, 'post_tiktok'), '0\n');
+    const r = await runMirror({ env: s.env(f.base), log: (l) => lines.push(l), fetchImpl: flaky.impl, sleep: async (ms) => { waits.push(ms); } });
+    assert.equal(r.ok, false);
+    assert.equal(flaky.calls.get, 2, 'two tries, not three');
+    assert.deepEqual(waits, [5000]);
+    assert.deepEqual(fs.readdirSync(s.dir), ['post_tiktok']);
+    assert.equal(f.seen.length, 0, 'nothing reached the API');
+    assert.equal(lines.at(-1), 'switch-mirror: GET failed (network); files kept');
+  } finally { await f.close(); s.done(); }
+});
+test('an http error or a bad answer is not tried again', async () => {
+  for (const get of [(send) => send(500, { ok: false }), (send) => send(401, { ok: false }), (send) => send(200, { ok: true, switches: ALL })]) {
+    const s = setup(); const f = await fake({ get }); const waits = [];
+    try {
+      const r = await runMirror({ env: s.env(f.base), ...quiet, sleep: async (ms) => { waits.push(ms); } });
+      assert.equal(r.ok, false);
+      assert.equal(f.seen.filter((x) => x.method === 'GET').length, 1);
+      assert.deepEqual(waits, []);
+    } finally { await f.close(); s.done(); }
+  }
+});
+test('the script exits 1 when both tries fail (real 5 s wait)', async () => {
+  const s = setup(); const f = await fake(); const base = f.base; await f.close();
+  try {
+    const { spawnSync } = await import('node:child_process');
+    const script = path.join(here, '..', 'switch-mirror.mjs');
+    const t0 = Date.now();
+    const out = spawnSync(process.execPath, [script], { env: { PATH: process.env.PATH, ...s.env(base) }, encoding: 'utf8', timeout: 40_000 });
+    assert.equal(out.status, 1);
+    assert.ok(Date.now() - t0 >= 4500, 'it waited before the second try');
+    assert.match(out.stdout, /GET failed \(network\); one more try in 5 s/);
+    assert.match(out.stdout, /GET failed \(network\); files kept/);
   } finally { s.done(); }
 });
 test('a missing or short token, or a missing API address, does nothing', async () => {

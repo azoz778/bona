@@ -28,6 +28,11 @@ not know). Only `phone_dial` may be missing: an answer without any other key is 
 - Reading rule, for every job (Node: `scripts/lib/pc-switch.mjs`): file missing = ON (except `phone_dial`: missing = OFF);
   content (trimmed) `1` = ON; anything else, or a read error other than "not found" = OFF. A job is also OFF while its own old local off-file exists
   (`~/bona-line/OFF` for the phone AI; Sellbird's `data/auto-off`). The mirror never writes those; it only reports them.
+- A failed run keeps every file as it is. When the GET's fetch itself fails (network error, refused or reset connection,
+  the 10 s time-out), the mirror tries the GET once more after 5 s and logs `GET failed (network); one more try in 5 s`;
+  only when that try fails too does the run end with exit 1 (`GET failed (network); files kept`). An answer from the API
+  (any http status, a bad body) is never tried again. (22 Dec 2026: 12 runs in 14 h had failed on one short network
+  error each, and the run 60 s later was good every time.)
 
 ## Install (by the owner or the lead, later; nothing here is installed yet)
 

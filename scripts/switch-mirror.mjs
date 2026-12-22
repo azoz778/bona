@@ -84,11 +84,32 @@ function kumaUrl(raw) {
   } catch { return null; }
 }
 
+/** The wait before the second try of a GET whose fetch threw. */
+export const GET_RETRY_MS = 5_000;
+
+/**
+ * GET /v1/switches. When the fetch itself throws (network error, refused or reset connection, the 10 s time-out), ONE
+ * more try after GET_RETRY_MS; an answer (any http status, any body) is returned as it is and never tried again.
+ * ATO-231 follow-up, 22 Dec 2026: 12 runs in 14 h failed with "GET failed (network)" within 1 s of the start, and the
+ * run 60 s later was good each time. Worst case with the retry: 10 + 5 + 10 s for the GETs, inside the unit's 45 s
+ * together with the report (10 s) and the Kuma push (10 s) only when not all of them time out.
+ */
+async function getSwitches(fetchImpl, url, headers, sleep, log) {
+  const once = () => fetchImpl(url, { headers, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+  try {
+    return await once();
+  } catch {
+    log(`switch-mirror: GET failed (network); one more try in ${GET_RETRY_MS / 1000} s`);
+    await sleep(GET_RETRY_MS);
+    return once();
+  }
+}
+
 /**
  * One mirror run. Returns { ok, changed? }. Never throws.
- * `kuma(url)` and `fetchImpl` are replaceable for tests.
+ * `kuma(url)`, `fetchImpl` and `sleep(ms)` are replaceable for tests.
  */
-export async function runMirror({ env = process.env, fetchImpl = fetch, kuma = null, log = console.log } = {}) {
+export async function runMirror({ env = process.env, fetchImpl = fetch, kuma = null, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)) } = {}) {
   const base = apiBase(env);
   const token = String(env.BONA_SWITCHES_TOKEN || '');
   if (!base) { log('switch-mirror: BONA_API_BASE missing or not https; nothing done'); return { ok: false }; }
@@ -96,7 +117,7 @@ export async function runMirror({ env = process.env, fetchImpl = fetch, kuma = n
   const headers = { authorization: `Bearer ${token}` };
   let revision, switches, served;
   try {
-    const res = await fetchImpl(`${base}/v1/switches`, { headers, redirect: 'error', signal: AbortSignal.timeout(10_000) });
+    const res = await getSwitches(fetchImpl, `${base}/v1/switches`, headers, sleep, log);
     if (!res.ok) { log(`switch-mirror: GET failed (http ${res.status}); files kept`); return { ok: false }; }
     const json = await res.json();
     if (json?.ok !== true || !validRevision(json.revision) || !json.switches || typeof json.switches !== 'object') throw new Error('shape');
