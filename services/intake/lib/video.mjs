@@ -317,7 +317,7 @@ const jobTs = (j) => {
  * @param {object[]} jobs                           every job record in the state file (state.raw.jobs values)
  * @param {(messageId:string)=>({id:string}|null)} publishedBy   state.publishedByMessage — which listing a PDF message published
  * @param {{windowSec?:number, tieSec?:number}} [opts]
- * @returns {{kind:'attach', listingId:string, pdfMessageId:string, deltaSec:number}
+ * @returns {{kind:'attach', listingId:string, pdfMessageId:string, deltaSec:number, pdfTs:number}
  *         | {kind:'wait', pdfMessageId:string}
  *         | {kind:'ambiguous', listingIds:string[]}
  *         | {kind:'none'}}
@@ -333,7 +333,7 @@ export function pickListingForVideo(video, jobs, publishedBy, { windowSec = MATC
     const t = jobTs(j);
     if (!Number.isFinite(t)) continue;
     const delta = Math.abs(t - ts);
-    if (delta <= windowSec) near.push({ job: j, delta });
+    if (delta <= windowSec) near.push({ job: j, delta, t });
   }
   if (!near.length) return { kind: 'none' };
   near.sort((a, b) => a.delta - b.delta);
@@ -350,7 +350,35 @@ export function pickListingForVideo(video, jobs, publishedBy, { windowSec = MATC
   const best = resolved[0];
   const rivals = resolved.filter((r) => r.listingId !== best.listingId && r.delta - best.delta <= tieSec);
   if (rivals.length) return { kind: 'ambiguous', listingIds: [best.listingId, ...new Set(rivals.map((r) => r.listingId))] };
-  return { kind: 'attach', listingId: best.listingId, pdfMessageId: best.job.id, deltaSec: best.delta };
+  // `pdfTs`: when that brochure was sent, so the caller can tell "sent before the clip" from "after".
+  return { kind: 'attach', listingId: best.listingId, pdfMessageId: best.job.id, deltaSec: best.delta, pdfTs: best.t };
+}
+
+/**
+ * Should a clip the burst rule is about to attach wait ONE poll first?
+ *
+ * The owner sometimes sends the clip seconds BEFORE its brochure. A poll that falls between
+ * the two hands over the clip alone, and the nearest brochure the state knows is then an
+ * OLDER one, of another listing. Attaching to it puts the walkthrough on the wrong page, and
+ * no command takes a video off again. So a clip handled within one poll of being sent, whose
+ * nearest brochure was sent before it, is parked until its group has been polled once more
+ * (`pollHold` on the job = when the hold was taken; wakeParkedClip() brings it back). Once
+ * per clip (`pollHeld`), and never for an older clip: a brochure sent seconds after that one
+ * has been polled already.
+ * @param {{ts:number}} video        the clip's send time (unix seconds)
+ * @param {object} pick              pickListingForVideo()'s answer
+ * @param {object|null} job          the clip's durable job
+ * @param {{now?:number, pollMs:number}} opts
+ * @returns {boolean}
+ */
+export function holdClipForPoll(video, pick, job, { now = Date.now(), pollMs } = {}) {
+  if (pick?.kind !== 'attach' || !job || job.pollHeld) return false;
+  // Held already and handled again before its poll came (a replay after a restart): still held.
+  if (job.pollHold) return true;
+  const ts = Number(video?.ts);
+  const pdfTs = Number(pick.pdfTs);
+  if (!Number.isFinite(ts) || !Number.isFinite(pdfTs) || pdfTs >= ts) return false;
+  return now / 1000 - ts <= pollMs / 1000;
 }
 
 /**
@@ -362,16 +390,25 @@ export function pickListingForVideo(video, jobs, publishedBy, { windowSec = MATC
  * 2026-09-06: ids, not a timestamp cursor).
  * @param {object} job                  the parked video job
  * @param {object[]} jobs               every job record (state.raw.jobs values)
- * @param {{now?:number, waitMs:number}} opts
+ * @param {{now?:number, waitMs:number, polledAt?:number}} opts   `polledAt` = when the latest poll of
+ *                                      the clip's group started (ms); only a clip held for one poll needs it
  * @returns {{wake:boolean, reason:string, seen?:string[]}}  `seen` = the new wakeSeen to persist
  */
-export function wakeParkedClip(job, jobs, { now = Date.now(), waitMs } = {}) {
+export function wakeParkedClip(job, jobs, { now = Date.now(), waitMs, polledAt = 0 } = {}) {
   if (!job?.waitSince) return { wake: false, reason: 'not-parked' };
   if (now - Date.parse(job.waitSince) > waitMs) return { wake: true, reason: 'expired' };
   if (job.waitingFor) {
     const target = (jobs || []).find((j) => j?.id === job.waitingFor);
     if (target && target.status === 'pending') return { wake: false, reason: 'brochure-still-publishing' };
     return { wake: true, reason: target ? `brochure-${target.status}` : 'brochure-gone' };
+  }
+  // A clip held for one poll (holdClipForPoll): back once its group has been polled AFTER the
+  // hold was taken. That poll has written down any brochure sent just behind the clip; the
+  // poll that brought the clip itself started before the hold and does not count.
+  if (job.pollHold) {
+    return polledAt > Date.parse(job.pollHold)
+      ? { wake: true, reason: 'poll-hold-over' }
+      : { wake: false, reason: 'poll-hold' };
   }
   // Brochure jobs that appeared since the clip was parked (inclusive: same-millisecond `at`
   // counts) and have not woken it before.

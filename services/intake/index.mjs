@@ -18,7 +18,7 @@ import { loadConfig, missingRequired } from './lib/env.mjs';
 import { createEvolutionClient, documentOf, fileLengthOf, isFromOwner, isOwnerGroup, messageTs, oldestFirst, textOf, videoOf } from './lib/evolution.mjs';
 import { findListingId, HELP_TEXT, parseCaption, parseCommand } from './lib/commands.mjs';
 import * as edits from './lib/edits.mjs';
-import { pickListingForVideo, prepareVideo, wakeParkedClip } from './lib/video.mjs';
+import { holdClipForPoll, pickListingForVideo, prepareVideo, wakeParkedClip } from './lib/video.mjs';
 import { candidateListings, matchVideoToListing } from './lib/video-match.mjs';
 import { listInbox } from './lib/listing.mjs';
 import { withLock } from './lib/lock.mjs';
@@ -122,17 +122,34 @@ function isPdf(doc) {
 }
 
 async function pollGroup(group, { since = null } = {}) {
+  const startedAt = Date.now();
   // After a pause: page back to the pause cursor, so a brochure sent while paused is not lost
   // even when more than one page of messages came in meanwhile.
   const records = since === null
     ? (await evo.findMessages(group.id, { pageSize: 30 })).records
     : await fetchSince(evo, group.id, since);
+  polledAt.set(group.id, startedAt);
   // Oldest first, so a brochure's job exists before the clip sent seconds after it is
   // handled. A record with no usable timestamp keeps the API's own order, reversed —
   // Evolution is newest-first — instead of the old `Number(x || 0)` comparator, which
   // collapsed to "whatever sort() felt like" and could hand the clip in before its PDF
   // (Codex review, 2026-09-06).
   const fresh = oldestFirst(records.filter((r) => r?.key?.id && !state.hasSeen(r.key.id)));
+  // The WHOLE batch is written down before the worker starts. enqueue() used to start it on
+  // the first record, and handleVideo() picks its listing before its first await: a clip sent
+  // seconds before its brochure, both in one poll, was matched while that brochure was not a
+  // job yet, and went to an older brochure's listing (no command takes a video off again).
+  recordingBatch = true;
+  try {
+    recordBatch(group, fresh);
+  } finally {
+    recordingBatch = false;
+    if (queue.length) drain(); // also when a record threw: what was queued before it still starts now
+  }
+}
+
+/** One poll's new records, oldest first: each job is made durable and queued. Nothing starts here. */
+function recordBatch(group, fresh) {
   for (const record of fresh) {
     if (!isFromOwner(record, cfg.ownerJid)) {
       state.markSeen(record.key.id);
@@ -270,11 +287,12 @@ function requeueWaitingVideos() {
   for (const job of state.pendingJobs()) {
     if (job.kind !== 'video' || !job.waitSince) continue; // a parked clip carries waitSince
     if (currentJobId === job.id || queue.some((q) => q.record?.key?.id === job.id)) continue;
-    const w = wakeParkedClip(job, Object.values(state.raw.jobs || {}), { waitMs: cfg.videoWaitMin * 60 * 1000 });
+    const w = wakeParkedClip(job, Object.values(state.raw.jobs || {}), { waitMs: cfg.videoWaitMin * 60 * 1000, polledAt: polledAt.get(job.jid) ?? 0 });
     if (!w.wake) continue;
     // `wakeSeen`: the brochure jobs this clip has already been woken for, so one rejected PDF
     // cannot wake it again on every poll (lib/video.mjs wakeParkedClip).
-    state.updateJob(job.id, { waitingFor: null, ...(w.seen ? { wakeSeen: w.seen } : {}) });
+    // `pollHeld`: a clip held for one poll has had it; it is never held a second time.
+    state.updateJob(job.id, { waitingFor: null, ...(w.seen ? { wakeSeen: w.seen } : {}), ...(job.pollHold ? { pollHold: null, pollHeld: true } : {}) });
     log.info('video.requeue', { id: job.id, reason: w.reason, pdf: job.waitingFor ?? null });
     enqueue(videoJobFromState(job));
   }
@@ -296,10 +314,15 @@ async function peekWhilePaused() {
 }
 
 // ---------------------------------------------------------------- queue
+/** True while pollGroup() writes a batch down: enqueue() then leaves the worker to pollGroup(). */
+let recordingBatch = false;
+/** Group jid -> when its latest poll started (ms). A clip held for one poll comes back after a newer one. */
+const polledAt = new Map();
+
 function enqueue(job) {
   queue.push(job);
   log.info('queue.push', { kind: job.kind, id: job.record?.key?.id, depth: queue.length });
-  drain();
+  if (!recordingBatch) drain();
 }
 
 /** The job drain() is handling right now — so requeueWaitingVideos() never double-queues it. */
@@ -569,6 +592,17 @@ async function handleVideo({ group, record, video, retryPath }) {
       state.finishJob(messageId, 'rejected');
       log.info('video.ambiguous', { id: messageId, listings: pick.listingIds });
       await reply(jid, msg.videoAmbiguous(pick.listingIds));
+      return;
+    }
+    if (holdClipForPoll({ ts }, pick, job, { pollMs: cfg.pollMs })) {
+      // The nearest brochure was sent BEFORE this just-sent clip: its own brochure may be
+      // seconds behind it and not polled yet. Wait for one more poll of the group, without a
+      // word (lib/video.mjs holdClipForPoll); requeueWaitingVideos() brings the clip back.
+      if (!job.pollHold) {
+        const heldAt = new Date().toISOString();
+        state.updateJob(messageId, { pollHold: heldAt, waitingFor: null, waitSince: job.waitSince || heldAt });
+      }
+      log.info('video.held_one_poll', { id: messageId, pdf: pick.pdfMessageId, deltaSec: pick.deltaSec });
       return;
     }
     if (pick.kind === 'attach') {

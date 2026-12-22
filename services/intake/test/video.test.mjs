@@ -15,6 +15,8 @@ import { createState } from '../lib/state.mjs';
 import { messageTs, oldestFirst } from '../lib/evolution.mjs';
 import * as edits from '../lib/edits.mjs';
 import * as msg from '../lib/messages.mjs';
+import { holdClipForPoll } from '../lib/video.mjs';
+import { loadDaemon } from './daemon-harness.mjs';
 
 const JID = '120363135705763548@g.us';
 const T0 = 1757160847; // 2026-09-06 14:14:07 +03 — the Knightsbridge brochure
@@ -361,6 +363,299 @@ describe('poll ordering and timestamps — the brochure is handled before the cl
     assert.match(fn, /edits\.addVideo\(cfg\.repo, id, \{ file: prepared\.file, poster: prepared\.poster \}\)/, 'paths, never bytes');
     assert.match(fn, /prepared\.reason === 'too-large'[\s\S]{0,120}videoStillTooLarge/, 'a clip that will not fit is refused, not committed');
     assert.ok(!/fs\.readFileSync\(videoPath\)/.test(fn), 'the clip is never read into a Buffer');
+  });
+});
+
+// bona.u20.race.1 — the owner sometimes sends the clip seconds BEFORE its brochure. A poll that
+// falls between the two brings the clip alone, and the nearest brochure the state knows is an
+// older one, of another listing. No command takes a video off a listing again.
+describe('holdClipForPoll — a just-sent clip waits one poll before it takes an OLDER brochure', () => {
+  const POLL = 20000;
+  const WAIT = 30 * 60 * 1000;
+  const at = (sec) => new Date(sec * 1000).toISOString();
+  const now = (T0 + 5) * 1000; // the clip is handled 5 s after it was sent
+  const older = { kind: 'attach', listingId: 'BONA-W010', pdfMessageId: 'PDF_OLD', deltaSec: 300, pdfTs: T0 - 300 };
+  const clipJob = (extra = {}) => ({ id: 'VID', jid: JID, kind: 'video', status: 'pending', ts: T0, ...extra });
+
+  it('pickListingForVideo says when the brochure it attaches to was sent', () => {
+    const pick = pickListingForVideo({ ts: T0, jid: JID }, [job('PDF_OLD', T0 - 300, 'done')], publishedBy({ PDF_OLD: { id: 'BONA-W010', slug: 'o' } }));
+    assert.equal(pick.kind, 'attach');
+    assert.equal(pick.pdfTs, T0 - 300);
+  });
+
+  it('holds a clip handled within one poll of being sent, when its nearest brochure was sent before it', () => {
+    assert.equal(holdClipForPoll({ ts: T0 }, older, clipJob(), { now, pollMs: POLL }), true);
+    assert.equal(holdClipForPoll({ ts: T0 }, older, clipJob(), { now: (T0 + 20) * 1000, pollMs: POLL }), true, 'exactly one poll old still counts');
+  });
+
+  it('does not hold an older clip, a clip whose brochure came after it, a pick that attaches nothing, or a clip that had its poll', () => {
+    assert.equal(holdClipForPoll({ ts: T0 }, older, clipJob(), { now: (T0 + 21) * 1000, pollMs: POLL }), false, 'older than one poll: a brochure sent just behind it is polled already');
+    assert.equal(holdClipForPoll({ ts: T0 }, { ...older, pdfTs: T0 + 3 }, clipJob(), { now, pollMs: POLL }), false, 'the brochure came after the clip: that is its brochure');
+    assert.equal(holdClipForPoll({ ts: T0 }, { ...older, pdfTs: T0 }, clipJob(), { now, pollMs: POLL }), false, 'the same second is not "before"');
+    for (const kind of ['wait', 'none', 'ambiguous']) assert.equal(holdClipForPoll({ ts: T0 }, { kind }, clipJob(), { now, pollMs: POLL }), false, kind);
+    assert.equal(holdClipForPoll({ ts: T0 }, older, clipJob({ pollHeld: true }), { now, pollMs: POLL }), false, 'once per clip');
+    assert.equal(holdClipForPoll({ ts: T0 }, older, null, { now, pollMs: POLL }), false, 'no durable job to park');
+    assert.equal(holdClipForPoll({ ts: T0 }, { ...older, pdfTs: undefined }, clipJob(), { now, pollMs: POLL }), false, 'no send time for the brochure');
+  });
+
+  it('a clip still on hold stays held when it is handled again before its poll (a replay after a restart)', () => {
+    assert.equal(holdClipForPoll({ ts: T0 }, older, clipJob({ pollHold: at(T0 + 5) }), { now: (T0 + 400) * 1000, pollMs: POLL }), true);
+  });
+
+  it('wakeParkedClip brings a held clip back after a NEWER poll of its group, not after the poll that brought it', () => {
+    const held = clipJob({ waitSince: at(T0 + 5), pollHold: at(T0 + 5) });
+    const opts = { now: (T0 + 6) * 1000, waitMs: WAIT };
+    assert.deepEqual(wakeParkedClip(held, [], { ...opts, polledAt: (T0 + 4) * 1000 }), { wake: false, reason: 'poll-hold' });
+    assert.deepEqual(wakeParkedClip(held, [], { ...opts, polledAt: (T0 + 5) * 1000 }), { wake: false, reason: 'poll-hold' }, 'the same millisecond is still its own poll');
+    assert.deepEqual(wakeParkedClip(held, [], opts), { wake: false, reason: 'poll-hold' }, 'no poll yet in this run (just restarted)');
+    assert.deepEqual(wakeParkedClip(held, [], { ...opts, polledAt: (T0 + 25) * 1000 }), { wake: true, reason: 'poll-hold-over' });
+    // A brochure job written down after the hold does not wake it early: only the poll does.
+    const later = [{ ...job('PDF_LATER', T0 + 8, 'pending'), at: at(T0 + 9) }];
+    assert.deepEqual(wakeParkedClip(held, later, { ...opts, now: (T0 + 10) * 1000, polledAt: (T0 + 4) * 1000 }), { wake: false, reason: 'poll-hold' });
+    assert.equal(wakeParkedClip(held, [], { now: (T0 + 5) * 1000 + WAIT + 1, waitMs: WAIT }).reason, 'expired', 'the wait limit still ends it');
+  });
+});
+
+// The same, end to end: index.mjs's own pollGroup / enqueue / drain / handlePdf / handleVideo on a
+// temp clone and a temp state file (test/daemon-harness.mjs). Fakes: WhatsApp, git, the brochure
+// pipeline, the content matcher and ffmpeg. P1 is a brochure published 5 minutes earlier.
+describe('index.mjs on fakes — a clip sent seconds before its brochure goes to THAT brochure', () => {
+  const GROUP = { id: JID };
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+  const nowSec = () => Math.floor(Date.now() / 1000);
+  const NEW = { id: 'BONA-W011', slug: 'new-villa' };
+
+  async function world(run) {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-video-daemon-'));
+    try {
+      const repo = path.join(tmp, 'repo');
+      const data = path.join(tmp, 'data');
+      const inbox = path.join(repo, 'scripts', 'curate', 'inbox');
+      fs.mkdirSync(inbox, { recursive: true });
+      fs.mkdirSync(data, { recursive: true });
+      const cfg = {
+        repo, data, intakeDir: path.join(data, 'intake'), statePath: path.join(data, 'intake-state.json'), lockPath: path.join(data, 'intake.lock'),
+        ownerJid: '966500000000@s.whatsapp.net', sendReplies: true, pollMs: 20000, lockWaitMs: 5000, liveCheckMs: 1000,
+        gitRemote: 'origin', gitBranch: 'main', maxPdfMb: 150, maxVideoMb: 25, maxVideoInputMb: 200,
+        videoWindowMin: 15, videoWaitMin: 30, videoMatchListings: 15, videoMatchConfidence: 0.75,
+      };
+      const writeListing = (id, slug) => fs.writeFileSync(path.join(inbox, `${slug}.json`), JSON.stringify({ id, slug, title: { en: slug, ar: slug }, images: [], videos: [], price: { onRequest: true } }));
+      const w = {
+        cfg,
+        sent: [],        // every reply to the group
+        commits: [],     // every commit message "pushed"
+        modelCalls: [],  // every content-matcher call
+        publishAs: {},   // PDF message id -> the listing the fake pipeline publishes for it
+        chat: [],        // newest first, the way Evolution answers
+        videosOf: (slug) => JSON.parse(fs.readFileSync(path.join(inbox, `${slug}.json`), 'utf8')).videos,
+        say: (id, ts, message) => w.chat.unshift({ key: { id, fromMe: true, remoteJid: JID }, messageTimestamp: ts, message }),
+        sendPdf: (id, ts) => w.say(id, ts, { documentMessage: { mimetype: 'application/pdf', fileName: `${id}.pdf`, fileLength: 2048 } }),
+        sendClip: (id, ts) => w.say(id, ts, { videoMessage: { mimetype: 'video/mp4', fileLength: 4096 } }),
+        /** A brochure sent at `ts` and published long before the daemon under test starts. */
+        publishedEarlier(ts, { messageId = 'P1', id = 'BONA-W010', slug = 'older-villa' } = {}) {
+          writeListing(id, slug);
+          const s = createState(cfg.statePath);
+          s.addJob({ id: messageId, jid: JID, fileName: `${messageId}.pdf`, ts });
+          s.markSeen(messageId);
+          s.completePublish({ sha: crypto.createHash('sha256').update(messageId).digest('hex'), messageId, id, slug, url: `https://bona.invalid/properties/${slug}/` });
+        },
+        /** A daemon on this clone and state file; call it again for "after a restart". */
+        boot: () => loadDaemon({ cfg, evo, fakes }),
+      };
+      const evo = {
+        findMessages: async () => ({ records: [...w.chat], pages: 1 }),
+        sendText: async (jid, text) => { w.sent.push(text); },
+        downloadMedia: async (key) => ({ buffer: Buffer.from(`bytes of ${key.id}`), fileName: `${key.id}.pdf` }),
+      };
+      const fakes = {
+        './lib/pipeline.mjs': {
+          processPdf: async ({ meta }) => {
+            const p = w.publishAs[meta.messageId];
+            writeListing(p.id, p.slug);
+            return { id: p.id, slug: p.slug, url: `https://bona.invalid/properties/${p.slug}/`, listing: { id: p.id, slug: p.slug, title: { en: p.slug }, images: [], price: { onRequest: true } }, warnings: [] };
+          },
+        },
+        './lib/publish.mjs': {
+          assertCleanTree: async () => ({ recovered: false }),
+          gitPull: async () => {},
+          rebuild: async () => {},
+          gitCommitPush: async (r, message) => { w.commits.push(message); return { sha: 'f'.repeat(40), staged: [] }; },
+          resetTree: async () => true,
+          waitForLive: async () => true,
+        },
+        './lib/video.mjs': {
+          // ffmpeg's stand-in: the "transcoded" clip is the download, copied.
+          prepareVideo: async ({ input, outDir }) => {
+            fs.mkdirSync(outDir, { recursive: true });
+            const file = path.join(outDir, 'clip.mp4');
+            fs.copyFileSync(input, file);
+            return { ok: true, file, poster: null, bytes: fs.statSync(file).size, width: 1280, height: 720, durationSec: 5, passes: [] };
+          },
+        },
+        './lib/video-match.mjs': {
+          candidateListings: () => [{ id: 'BONA-W010', slug: 'older-villa', title: 'older-villa', place: '', project: '', thumbs: [] }],
+          matchVideoToListing: async ({ videoPath }) => {
+            w.modelCalls.push(videoPath);
+            return { kind: 'ambiguous', listingId: null, confidence: 0.2, candidates: ['BONA-W010'], frames: 4, why: 'not sure' };
+          },
+        },
+      };
+      await run(w);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+    }
+  }
+
+  it('clip, then its brochure 3 s later, both in ONE poll: the clip waits for that brochure and lands on its listing', async () => {
+    await world(async (w) => {
+      const t = nowSec();
+      w.publishedEarlier(t - 300);
+      w.sendClip('V2', t - 5);
+      w.sendPdf('P2', t - 2);
+      w.publishAs.P2 = NEW;
+      const d = await w.boot();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.deepEqual(w.videosOf('older-villa'), [], 'nothing goes onto the listing of the brochure sent 5 minutes earlier');
+      assert.equal(d.state.getJob('P2').status, 'done');
+      assert.equal(d.state.getJob('V2').status, 'pending');
+      assert.equal(d.state.getJob('V2').waitingFor, 'P2', 'the clip saw its own brochure, although the brochure came second in the batch');
+      await d.tick(GROUP); // the next poll: that brochure has answered
+      await d.idle();
+      assert.equal(d.state.getJob('V2').listingId, 'BONA-W011');
+      assert.equal(w.videosOf('new-villa').length, 1);
+      assert.deepEqual(w.videosOf('older-villa'), []);
+      assert.deepEqual(w.commits.filter((c) => c.startsWith('intake: video')), ['intake: video (BONA-W011)']);
+      assert.ok(w.sent.some((x) => /Matched to the brochure sent within 3 s/.test(x)), w.sent.join(' | '));
+      assert.equal(w.modelCalls.length, 0);
+    });
+  });
+
+  it('catch-up after a pause: an old clip and the brochure sent 3 s after it are one batch, and the clip is not turned away', async () => {
+    await world(async (w) => {
+      const t = nowSec() - 40 * 60; // both were sent 40 minutes ago, while intake was paused
+      w.sendClip('V2', t);
+      w.sendPdf('P2', t + 3);
+      w.publishAs.P2 = NEW;
+      const d = await w.boot();
+      await d.tick(GROUP, { since: t - 300 });
+      await d.idle();
+      assert.equal(d.state.getJob('V2').status, 'pending', 'not closed with "Which listing is this video for?"');
+      assert.equal(d.state.getJob('V2').waitingFor, 'P2');
+      assert.equal(w.modelCalls.length, 0, 'and no model call is spent on a clip whose brochure is in the same batch');
+      await d.tick(GROUP);
+      await d.idle();
+      assert.equal(d.state.getJob('V2').listingId, 'BONA-W011');
+      assert.equal(w.videosOf('new-villa').length, 1);
+      assert.ok(!w.sent.some((x) => x.startsWith('✋')), w.sent.join(' | '));
+      assert.equal(w.modelCalls.length, 0);
+    });
+  });
+
+  it('clip alone in one poll, its brochure in the NEXT one: held one poll without a word, then matched to its own brochure', async () => {
+    await world(async (w) => {
+      const t = nowSec();
+      w.publishedEarlier(t - 300);
+      w.sendClip('V2', t - 1);
+      const d = await w.boot();
+      await d.tick(GROUP); // tick() also runs requeueWaitingVideos(): the poll that brought the clip must not release it
+      await d.idle();
+      assert.deepEqual(w.videosOf('older-villa'), [], 'not attached to the brochure sent 5 minutes before it');
+      assert.ok(d.state.getJob('V2').pollHold, 'parked for one poll');
+      assert.equal(d.state.getJob('V2').status, 'pending');
+      assert.deepEqual(w.sent, [], 'a wait of one poll says nothing to the group');
+      await sleep(5);
+      w.sendPdf('P2', t + 2);
+      w.publishAs.P2 = NEW;
+      await d.tick(GROUP);
+      await d.idle();
+      const clip = d.state.getJob('V2');
+      assert.equal(clip.listingId, 'BONA-W011');
+      assert.equal(clip.pollHold, null);
+      assert.equal(clip.pollHeld, true);
+      assert.equal(w.videosOf('new-villa').length, 1);
+      assert.deepEqual(w.videosOf('older-villa'), []);
+      assert.equal(w.modelCalls.length, 0);
+    });
+  });
+
+  it('held clip and no brochure follows: one more poll, then it goes to the older brochure as before, held only once', async () => {
+    await world(async (w) => {
+      const t = nowSec();
+      w.publishedEarlier(t - 300);
+      w.sendClip('V2', t - 1);
+      const d = await w.boot();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.deepEqual(w.videosOf('older-villa'), []);
+      assert.ok(d.state.getJob('V2').pollHold);
+      await sleep(5);
+      await d.pollGroup(GROUP);  // nothing new
+      d.requeueWaitingVideos();  // its enqueue() starts the worker by itself: only a poll batch holds it back
+      await d.idle();
+      const clip = d.state.getJob('V2');
+      assert.equal(clip.listingId, 'BONA-W010');
+      assert.equal(clip.pollHeld, true);
+      assert.equal(w.videosOf('older-villa').length, 1);
+      assert.ok(w.sent.some((x) => /Matched to the brochure sent within 299 s/.test(x)), w.sent.join(' | '));
+      assert.equal(d.events.filter((e) => e.event === 'video.held_one_poll').length, 1);
+    });
+  });
+
+  it('a restart while the clip is held: the start-up replay keeps it parked until its group has been polled', async () => {
+    await world(async (w) => {
+      const t = nowSec();
+      w.publishedEarlier(t - 300);
+      w.sendClip('V2', t - 1);
+      const first = await w.boot();
+      await first.tick(GROUP);
+      await first.idle();
+      assert.ok(first.state.getJob('V2').pollHold);
+      await sleep(5);
+      const d = await w.boot(); // a new daemon on the same state file
+      d.replayPendingJobs();    // main() does this before its first poll
+      await d.idle();
+      assert.deepEqual(w.videosOf('older-villa'), [], 'the replay does not attach it before a poll');
+      assert.ok(d.state.getJob('V2').pollHold);
+      w.sendPdf('P2', t + 2);
+      w.publishAs.P2 = NEW;
+      await d.tick(GROUP);
+      await d.idle();
+      assert.equal(d.state.getJob('V2').listingId, 'BONA-W011');
+      assert.deepEqual(w.videosOf('older-villa'), []);
+    });
+  });
+
+  it('brochure first, clip 12 s later, one batch: as before, attached as soon as the brochure is published, no hold', async () => {
+    await world(async (w) => {
+      const t = nowSec() - 120; // the usual order; the batch is handled two minutes after it was sent
+      w.publishedEarlier(t - 600);
+      w.sendPdf('P2', t - 12);
+      w.sendClip('V2', t);
+      w.publishAs.P2 = NEW;
+      const d = await w.boot();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.equal(d.state.getJob('V2').listingId, 'BONA-W011');
+      assert.equal(d.state.getJob('V2').pollHold, undefined);
+      assert.deepEqual(w.videosOf('older-villa'), []);
+      assert.ok(w.sent.some((x) => /Matched to the brochure sent within 12 s/.test(x)), w.sent.join(' | '));
+    });
+  });
+
+  it('a record that cannot be written down does not strand the jobs queued before it', async () => {
+    await world(async (w) => {
+      const t = nowSec();
+      w.sendPdf('P2', t - 4);
+      w.sendPdf('BAD', t - 2);
+      w.publishAs.P2 = NEW;
+      const d = await w.boot();
+      const addJob = d.state.addJob;
+      d.state.addJob = (j) => { if (j.id === 'BAD') throw new Error('disk full'); return addJob(j); };
+      await assert.rejects(() => d.pollGroup(GROUP), /disk full/);
+      await d.idle();
+      assert.equal(d.state.getJob('P2').status, 'done', 'the worker was started for what the batch had queued');
+    });
   });
 });
 

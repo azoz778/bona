@@ -127,7 +127,11 @@ Nothing about this service is exposed to the internet: it makes outbound calls o
       brochure is still being published — or has not arrived yet — the clip is parked (one
       line back: "Got the video — it will be added once … is published") and attached the
       moment the listing exists; if two different listings were published from brochures
-      equally close, the bot asks which one instead of guessing.
+      equally close, the bot asks which one instead of guessing. A clip handled within one
+      poll (`BONA_POLL_MS`) of being sent, whose nearest brochure was sent *before* it, first
+      waits for one more poll, without a reply (`pollHold` on the job, `holdClipForPoll`):
+      the owner sometimes sends the clip seconds before its brochure, and that brochure has
+      to be seen before an older one is taken.
    3. **the content matcher** (`lib/video-match.mjs`), for a clip with no id and no brochure
       anywhere near it: ffmpeg pulls 3–4 evenly spaced frames out of the clip and **one**
       extra `claude -p` — under the same confinement as everything else — looks at them
