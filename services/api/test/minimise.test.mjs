@@ -677,3 +677,18 @@ test('T28 fix round 5 (Claude r4 Low): clipWhole\'s check moves the cut back whe
   assert.equal(kept, head, 'the cut moves back to the start of that run');
   assert.equal(/\d/.test(minimise(kept)), false);
 });
+
+test('crafted text of dates or of U+2029-joined digits is masked in linear time (u06.ai.2)', () => {
+  // 200 rows x 8,000 chars, as brain inboxTurn joins them: the old date scan and run copies needed minutes.
+  const dates = Array.from({ length: 200 }, () => '1/1/2026 '.repeat(888));
+  const seps = Array.from({ length: 200 }, () => '3 '.repeat(4000));
+  for (const rows of [dates, seps]) {
+    const t0 = process.hrtime.bigint();
+    const out = minimiseParts(rows);
+    const ms = Number(process.hrtime.bigint() - t0) / 1e6;
+    assert.equal(out.length, rows.length);
+    assert.ok(ms < 5000, `took ${ms} ms`);
+  }
+  // the masks themselves stay: dates are left alone, the long digit run is one account number
+  assert.equal(minimise('visit 1/1/2026 or 3/4/2027'), 'visit 1/1/2026 or 3/4/2027');
+});

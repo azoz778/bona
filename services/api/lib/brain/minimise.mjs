@@ -272,7 +272,12 @@ function splitsIntoAmounts(run, gaps) {
 /** Where the phone, ID and account numbers of `s` (a probe text) are: [{ start, end, mask }], in order. */
 function numberCuts(s) {
   const dates = [...s.matchAll(DATE_RE)].map((m) => [m.index, m.index + m[0].length]);
-  const inDate = (at) => dates.some(([a, b]) => at >= a && at < b);
+  // The dates and the groups are both in text order and the dates never overlap: one sweep, not a scan of every date per group.
+  let di = 0;
+  const inDate = (at) => {
+    while (di < dates.length && dates[di][1] <= at) di += 1;
+    return di < dates.length && at >= dates[di][0];
+  };
   const groups = [...s.matchAll(/\d+/g)].map((m) => ({ start: m.index, end: m.index + m[0].length, digits: m[0], date: inDate(m.index) }));
   const cuts = [];
   for (let i = 0; i < groups.length;) {
@@ -320,7 +325,8 @@ function numberCuts(s) {
           // Two of a client's messages that are each an amount in thousands groups stay two amounts ("ميزانيتي
           // 500.000", our question, "600.000", Claude r15 F2); a line break inside one message joins as before.
           // A whole clear phone the two make together wins ("966.551" then "234.567", Codex r13).
-          const apart = gap.includes(PART_SEP) && !plus && thousandsEnd(groups.slice(i, j), gaps, 0) === j - 1 - i && startsThousands(s, groups, j)
+          // An amount in thousands groups has at most 3 groups: test that before slicing the run (no copy per gap).
+          const apart = gap.includes(PART_SEP) && !plus && j - i <= 3 && thousandsEnd(groups.slice(i, j), gaps, 0) === j - 1 - i && startsThousands(s, groups, j)
             && !lineCompletes(s, groups, j, digits);
           if (lineStartsNumber(s, groups, j, gap.includes('+')) || (best && !goesOn) || apart) break;
         }
@@ -476,7 +482,11 @@ function residual(s, groups, cuts) {
 /** Every match of `re` in the probe: its span, then the span blanked so no later mask reads it again. */
 function takeMatches(p, re, mask) {
   const found = [...p.text.matchAll(re)].map((m) => ({ start: m.index, end: m.index + m[0].length, mask }));
-  for (const c of found) p.text = p.text.slice(0, c.start) + '#'.repeat(c.end - c.start) + p.text.slice(c.end);
+  // One rebuild of the probe text for all matches (found is in text order and never overlaps).
+  let out = '';
+  let at = 0;
+  for (const c of found) { out += p.text.slice(at, c.start) + '#'.repeat(c.end - c.start); at = c.end; }
+  if (found.length) p.text = out + p.text.slice(at);
   return found;
 }
 
