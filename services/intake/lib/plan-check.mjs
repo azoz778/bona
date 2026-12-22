@@ -181,3 +181,25 @@ export async function checkPlanImages(plans, { ask, batch = PLAN_CHECK_BATCH, co
   });
   return res;
 }
+
+/**
+ * The same check for the photographs of a gallery (audit finding bona.u19.ai.1): a photo cut from a brochure can carry
+ * another agency's phone number, watermark or logo as well as a plan can, and the ranking step judges most of them as
+ * small contact-sheet tiles. `photos` is `[{ index, file }]` (index = the candidate's; file = the photo as the gallery
+ * would serve it); the calls, the parser and every rule are checkPlanImages' own, so a photo is `clean` only on ONE
+ * well-formed clean answer about it, in a reply that answers every image of its call.
+ * @returns {Promise<{clean:number[], leftOut:Array<{index:number, found:string[], flagged:boolean}>, unchecked:number[],
+ *   fatal:boolean, calls:number, errors:string[]}>}  candidate indexes by verdict: `leftOut` = flagged, or no clear
+ *   answer (`flagged: false`); `unchecked` = its call failed, was never sent, or could not be read
+ */
+export async function checkPhotoImages(photos, opts = {}) {
+  const res = await checkPlanImages((Array.isArray(photos) ? photos : []).map((p) => ({ model: p.index, file: p.file })), opts);
+  return {
+    clean: res.clean,
+    leftOut: res.dirty.map(({ model, found, flagged }) => ({ index: model, found, flagged })),
+    unchecked: res.unchecked,
+    fatal: res.fatal,
+    calls: res.calls,
+    errors: res.errors,
+  };
+}

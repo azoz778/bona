@@ -11,6 +11,9 @@
 //   3. AI contract          (validateAiResult + copyProblems)  <- the real brochure/not-brochure gate
 //   3b. withdrawn advertising (the project's name, as the model read it off the brochure — in the
 //       title, the project, or anywhere in the copy it wrote: a brochure with no text layer)
+//   3d. gallery-photo contact check (every photo the run would publish is looked at by a second model for
+//       a phone number, a logo, a watermark …; one it cannot clear is left out, a check that cannot
+//       finish publishes nothing — plan-check.mjs checkPhotoImages)
 //   4. TAQEEM cross-check   (a price is published only when the NUMBER is actually printed;
 //                            every unit-model price is confirmed on its page image, model-prices.mjs)
 //   5. checkListing         (mirror of scripts/curate/validate.mjs)
@@ -32,7 +35,7 @@ import { BROCHURE_FILE, brochureFileIn, brochureUrlFor, buildBrandedBrochure } f
 import { classifyPdf } from './classify.mjs';
 import { writeConfinement } from './confine.mjs';
 import { buildContactSheets } from './contact-sheet.mjs';
-import { askPlanContacts, buildPrompt, confirmModelPrices, confirmPriceEvidence, runListingAi } from './claude.mjs';
+import { askPhotoContacts, askPlanContacts, buildPrompt, confirmModelPrices, confirmPriceEvidence, runListingAi } from './claude.mjs';
 import { floorPlanTargets, removeListingImages, writeFloorPlans, writeListingImages } from './images.mjs';
 import {
   addWarningCode, buildListing, checkListing, enrichHeadline, enrichMetaFor, findByPdfSha, findInbox, inboxIds, isSlug, listingDirProblem, mergeEnrichment, recordFileProblem, unitsSheetFor,
@@ -41,7 +44,7 @@ import {
 } from './listing.mjs';
 import { log } from './log.mjs';
 import { saysRoof } from '../../../scripts/curate/rooms.mjs';
-import { checkPlanImages } from './plan-check.mjs';
+import { checkPhotoImages, checkPlanImages } from './plan-check.mjs';
 import { ABROAD_CURRENCIES, alignHeadline, checkModelPrices, countryCurrency, homeCurrency, isFigure, modelPriceCurrency } from './model-prices.mjs';
 import { extractPdf, renderPdfPages } from './pdf.mjs';
 import { compositePages, cropPhotoRegions, modelFlagsComposites } from './photo-regions.mjs';
@@ -494,6 +497,57 @@ const withdrawnInAnswer = (listing, sha256, withdrawals) =>
   withdrawnAdvertising({ ...listing, _intake: { pdfSha256: sha256 } }, withdrawals)
   ?? withdrawnNamedIn(stringsIn(listing), withdrawals);
 
+/** What a contact check's finding word says in a warning (plan-check.mjs PLAN_FINDINGS): a floor plan's, a photo's. */
+const PLAN_WORDS = { phone: 'a phone number', email: 'an email address', website: 'a website', social: 'a social-media handle', qr: 'a QR code', logo: 'a logo or brand name', price: 'a price' };
+
+/**
+ * The gallery-photo contact check (audit finding bona.u19.ai.1). The ranking step judges most candidates as 440×320
+ * contact-sheet tiles, where a footer phone number, a watermark or a small logo cannot be read — and a page it keeps
+ * as a photo (a page render, or one bitmap covering its page) carries that page's footer. So every photo a run would
+ * publish, whatever its source, is looked at by a second model as a floor plan is (4c): the same pixels at the size
+ * the gallery serves (writeListingImages into the work dir, never the repo), up to 12 per call, 2 calls at a time,
+ * each under a name carrying its index in that call (plan-check.mjs: the plan check's parser and rules), none after
+ * a quota error of its own. A photo stays a pick only on one well-formed "clean" answer about it: one that is
+ * flagged, got no clear answer, could not be prepared or could not be checked is not in `picks`.
+ * @returns {Promise<{picks: object[], check: {photos:number, clean:number, calls:number, fatal:boolean, errors:string[],
+ *   leftOut:Array<{index:number, found:string[], flagged:boolean}>, unchecked:number[], skipped:Array<{index:number, error:string}>}}>}
+ *   `picks`: the clean ones in their order, ranked again from 1; `check`: what happened, by candidate index
+ */
+async function checkGalleryPhotos({ candidates, picks, workDir, cfg, settingsPath }) {
+  const dir = path.join(workDir, 'photo-check');
+  fs.rmSync(dir, { recursive: true, force: true });
+  const written = await writeListingImages(candidates, picks, dir, 'photo-check');
+  let callNo = 0;
+  // As the plan check's `ask` (r7 #1): each photo is shown under image-<its index in the call>.jpg, in a folder of its
+  // own per call — NN.jpg counts from 1 and the indexes from 0. A throw here is a failed call, its photos unchecked.
+  // This is the run's first second-model check, so no earlier quota error is to be honoured here; after one of its
+  // own, checkPlanImages starts no further call.
+  const ask = async (images) => {
+    callNo += 1;
+    const callDir = path.join(dir, `call-${callNo}`);
+    fs.mkdirSync(callDir, { recursive: true });
+    const shown = images.map(({ index, file }) => {
+      const named = path.join(callDir, `image-${index}.jpg`);
+      try { fs.linkSync(file, named); } catch { fs.copyFileSync(file, named); }
+      return { index, file: named };
+    });
+    const res = await askPhotoContacts({
+      images: shown, bin: cfg.claudeBin, model: cfg.claudeModel, cwd: workDir, addDirs: [workDir], settingsPath,
+    });
+    log.info('intake.photo_check', { photos: images.length, error: res.error, fatal: res.fatal });
+    return res;
+  };
+  const res = await checkPhotoImages(written.map((p) => ({ index: p.index, file: p.file })), { ask });
+  const clean = new Set(res.clean);
+  const check = {
+    photos: written.length, clean: res.clean.length, calls: res.calls, fatal: res.fatal, errors: res.errors,
+    leftOut: res.leftOut, unchecked: res.unchecked, skipped: written.skipped ?? [],
+  };
+  // Which candidate was left out and for what, in the journal: the finding words only (PLAN_FINDINGS), never what it read.
+  log.info('intake.photo_checked', { photos: check.photos, clean: check.clean, leftOut: check.leftOut, unchecked: check.unchecked.length, skipped: check.skipped.length, fatal: check.fatal });
+  return { picks: picks.filter((p) => clean.has(p.index)).map((p, i) => ({ ...p, rank: i + 1 })), check };
+}
+
 export class RejectError extends Error {
   constructor(reason, stage) {
     super(reason);
@@ -815,6 +869,68 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   }
   reportMoneyText(report, money.dropped);
 
+  // The photo gate's refusal (5.), worded in one place: a publish the photo check (3d) takes under the minimum is
+  // refused with it at once. What that check took away comes first — without it the run had enough.
+  const tooFewPhotos = () => {
+    const lost = [
+      report.photoCheck?.leftOut.length ? `${report.photoCheck.leftOut.length} left out by the contact check` : null,
+      report.photoCheck?.skipped.length ? `${report.photoCheck.skipped.length} could not be processed` : null,
+    ].filter(Boolean);
+    const why = [...lost, cropped
+      ? `even after cutting ${cropped.crops.length} photo region(s) out of its own pages`
+      : (extraction.rendered ? 'the PDF has no extractable photographs, only page renders' : 'the rest were floor plans, logos or duplicates')].join('; ');
+    return `not enough usable photos — ${picks.length} of ${cfg.minImages} needed (${why})`;
+  };
+
+  // --- 3d. the gallery-photo contact check (bona.u19.ai.1) ------------------------
+  // Every pick is checked, a page render and a bitmap covering its page with the rest: nothing reaches the gallery,
+  // or a dry run's preview, without a clean answer about it (checkGalleryPhotos). It runs here, before the price
+  // checks and long before the photo gate (5.): a photo it leaves out can still take the run under the minimum, a run
+  // it stops costs no price call, and a quota that runs out in a later check leaves the photos checked. A check that
+  // could not finish (a quota, a failed call) publishes nothing: the run is refused, to try again later — a dry run
+  // says so and previews only what was checked. Not on an enrichment (it publishes no photo), and not when the picks
+  // are already too few — the photo gate's own condition, so that run is refused there and no call is spent on it.
+  if (!enrich && picks.length && !(picks.length < cfg.minImages)) {
+    report.stage = 'photo-check';
+    const checked = await checkGalleryPhotos({ candidates: extraction.candidates, picks, workDir, cfg, settingsPath: confinement.file });
+    const pc = checked.check;
+    report.photoCheck = pc;
+    picks = checked.picks;
+    if (pc.skipped.length) {
+      // The staging's own words (6.): a photo that could not be prepared here was never checked, so it is left out
+      // now — a later write that succeeds can never stage it (as a plan, r5 #6).
+      if (!report.warningCodes.includes('images-skipped')) report.warningCodes.push('images-skipped');
+      report.warnings.push(`${pc.skipped.length} photo(s) could not be processed and were left out`);
+      log.warn('intake.images_skipped', { skipped: pc.skipped });
+    }
+    if (pc.leftOut.length) {
+      // ONE line, grouped by reason; a photo is named by the brochure page it came from.
+      const pageOf = new Map(extraction.candidates.map((c) => [c.index, c.page]));
+      const byReason = new Map();
+      for (const { index, found, flagged } of pc.leftOut) {
+        const what = !flagged ? 'no clear answer from the check'
+          : `shows ${found.length ? found.map((w) => PLAN_WORDS[w]).join(', ') : 'contact or brand details'}`;
+        byReason.set(what, [...(byReason.get(what) ?? []), Number.isInteger(pageOf.get(index)) ? `page ${pageOf.get(index)}` : `image ${index}`]);
+      }
+      const n = pc.leftOut.length;
+      report.warnings.push(`${n} photo${n === 1 ? '' : 's'} left out of the gallery by the contact check (${[...byReason].map(([what, names]) => `${names.join(', ')}: ${what}`).join('; ')})`);
+    }
+    if (pc.unchecked.length) {
+      const reason = `the gallery photos could not be checked for contact or brand details (${pc.fatal ? 'the AI quota ran out' : 'the check failed'}) — try again later`;
+      if (!dryRun) {
+        // An unfinished check is ours, not the brochure's: run-once reports it as a failure to run again.
+        const err = new RejectError(reason, 'images');
+        err.retryable = true;
+        throw err;
+      }
+      report.blocked = reason;
+    } else if (!dryRun && picks.length < cfg.minImages) {
+      // The photo gate (5.) would refuse this publish after every price check: refused here, before one is paid for.
+      // A dry run goes on to its preview, and the gate blocks it with the same words.
+      throw new RejectError(tooFewPhotos(), 'images');
+    }
+  }
+
   // --- 4. TAQEEM cross-check ---------------------------------------------------
   // A price may only be published when the number is really printed. The model is not
   // trusted to have read one: look it up in the text layer and in the caption, and for a
@@ -856,7 +972,8 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   // Set by the first second-model call that hits a quota or session limit (the unit-model check, or
   // a printed() call below): every later call would fail the same way, so none is made, and what
   // could not be checked is worded "try again later" — the brochure is not blamed for our quota.
-  let quotaHit = false;
+  // It starts set when the gallery-photo check (3d) hit the quota: only a dry run gets here then.
+  let quotaHit = report.photoCheck?.fatal === true;
   /**
    * Doubt (r14): the text blocks a figure's doubt is read in — every text page that is no subsidy page, and the owner's
    * caption, whose text the text layer's evidence reads too (Codex r14 #1: "plot size 4,500 sq ft" in a caption).
@@ -1266,7 +1383,6 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   // that shows a contact, a logo or a price is left out (its model shows no plan; the listing is never blocked),
   // and one that could not be checked (a quota, a failed call) is left out "for now" — on an enrichment that is
   // an unfinished check (enrichListing). Nothing after a quota error.
-  const PLAN_WORDS = { phone: 'a phone number', email: 'an email address', website: 'a website', social: 'a social-media handle', qr: 'a QR code', logo: 'a logo or brand name', price: 'a price' };
   const modelName = (i) => String(ai.models?.[i]?.name?.en ?? `model ${i + 1}`).replace(/\s+/g, ' ').trim().slice(0, 60);
   // Why each model's plan was left out, by model position — for the named plan losses of an enrichment (r6 #5).
   const planWhy = new Map();
@@ -1489,11 +1605,9 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   report.stage = 'listing';
   report.picks = picks;
   report.excluded = (ai.images || []).filter((im) => im.exclude).map((im) => ({ index: im.index, reason: im.reason }));
-  if (picks.length < cfg.minImages) {
-    const why = cropped
-      ? `even after cutting ${cropped.crops.length} photo region(s) out of its own pages`
-      : (extraction.rendered ? 'the PDF has no extractable photographs, only page renders' : 'the rest were floor plans, logos or duplicates');
-    const reason = `not enough usable photos — ${picks.length} of ${cfg.minImages} needed (${why})`;
+  // A dry run whose photo check could not finish (3d) is blocked for that, whatever is left: its reason stays.
+  if (picks.length < cfg.minImages && !report.photoCheck?.unchecked.length) {
+    const reason = tooFewPhotos();
     // A dry run is a preview: show the owner what WOULD have been published and why it
     // cannot be, instead of hiding the listing behind an early exit.
     if (!dryRun) throw new RejectError(reason, 'images');

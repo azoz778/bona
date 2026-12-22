@@ -700,7 +700,8 @@ if (mode === 'extract') {
     const file = 'images/c' + String(index).padStart(3, '0') + '.jpg';
     // cfg.broken: candidates written as bytes no decoder reads (a truncated or hostile image).
     const abs = (cfg.broken ?? []).includes(index) ? (put(file), fs.writeFileSync(path.join(outDir, file), 'not an image'), brokenFiles.push(path.join(outDir, file)), path.join(outDir, file)) : put(file);
-    return { index, file, abs, width: 1200, height: 900, page: 1 + index, source: 'embedded', coverage: 0.5 };
+    // cfg.candidateOverrides: { [index]: { source, coverage } } — a page render, or one bitmap covering its page.
+    return { index, file, abs, width: 1200, height: 900, page: 1 + index, source: 'embedded', coverage: 0.5, ...((cfg.candidateOverrides ?? {})[index] ?? {}) };
   });
   fs.writeFileSync(new URL('./broken.json', import.meta.url), JSON.stringify(brokenFiles));
   out = { ok: true, pages: cfg.pageText.length, text: cfg.pageText.join('\\n'), pageText: cfg.pageText, candidates,
@@ -793,6 +794,36 @@ if (prompt.includes('the floor-plan images to check>>>')) {
   if (cfg.planReply === 'malformed') lines[0] = JSON.stringify({ index: 0, clean: 'yes', found: '' });
   if (cfg.planReply === 'missing') lines.shift();
   rawResult = cfg.planReply === 'prose' ? 'All the plans look fine to me.' : lines.join('\\n');
+} else if (prompt.includes('the gallery photos to check>>>')) {
+  // The gallery-photo contact check (bona.u19.ai.1) — one JSON line per image. cfg.photoCheck: null = every photo
+  // clean; 'quota' / true = the call fails (a quota, or another error); { '03': 'phone' } = the photo the run would
+  // publish third (photo-check/03.jpg) shows it. cfg.photoReply: 'duplicate' = the first image's record comes twice;
+  // 'from-one' = each record numbered index + 1, and none about the last.
+  const fenced = prompt.split('<<<BONA-UNTRUSTED-DATA: the gallery photos to check>>>')[1].split('<<<END ')[0];
+  const images = fenced.split('\\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l));
+  // Which photo each file shown is, as its pixels would tell a model (the check reads a link named by its index in
+  // the call): the NN.jpg with the same inode in the folder above its call folder.
+  const up = (f) => f.slice(0, f.lastIndexOf('/'));
+  const photoOf = (file) => {
+    const ino = fs.statSync(file).ino;
+    const dir = up(up(file));
+    return fs.readdirSync(dir).find((f) => /^\\d+\\.jpg$/.test(f) && fs.statSync(dir + '/' + f).ino === ino) ?? file.split('/').pop();
+  };
+  const photos = images.map((im) => photoOf(im.file));
+  fs.appendFileSync(log, JSON.stringify({ tool: 'claude-photo-check', files: photos, shown: images.map((im) => im.file), indexes: images.map((im) => im.index) }) + '\\n');
+  if (cfg.photoCheck === 'quota' || cfg.photoCheck === true) {
+    const quota = cfg.photoCheck === 'quota';
+    process.stdout.write(JSON.stringify({ is_error: true, api_error_status: quota ? 429 : null, result: quota ? "You've hit your session limit" : 'boom' }));
+    process.exit(1);
+  }
+  const dirty = (cfg.photoCheck && typeof cfg.photoCheck === 'object') ? cfg.photoCheck : {};
+  const lines = images.map((im, k) => {
+    const base = photos[k].replace(/\\.jpg$/, '');
+    return JSON.stringify({ index: cfg.photoReply === 'from-one' ? im.index + 1 : im.index, clean: !dirty[base], found: dirty[base] ?? '' });
+  });
+  if (cfg.photoReply === 'from-one') lines.pop();
+  if (cfg.photoReply === 'duplicate') lines.push(lines[0]);
+  rawResult = lines.join('\\n');
 } else if (prompt.includes('For each numbered model')) {
   // The unit-model check (claude.mjs confirmModelPrices): one call per page, every model on it,
   // one JSON line per model inside the fence.
@@ -919,14 +950,14 @@ const answer = ({ price, priceEvidence = null, subsidisedPriceEvidence = null, u
 const PRICE = { amount: 319015, currency: 'SAR', from: true, period: null, onRequest: false, subsidisedAmount: 270425 };
 const BROCHURE = ['مشروع سكني — شقق بغرفتي نوم وثلاث غرف نوم في حي الحمدانية', LOCATION_PAGE, PRICE_PAGE, 'غرفة نوم 03', PRICE_PAGE];
 
-async function rig({ pageText = BROCHURE, listing, confirm = [], confirmSub = null, confirmFail = null, modelConfirm = null, modelConfirmFail = null, modelConfirmDelayMs = 0, failPageDir = null, broken = [], brochureFail = false, printedIn = 'SAR', facts = null, cfgExtra = {}, build = '', candidateCount = 6, planCheck = null, planReply = null, healOnPlanCheck = false, links = [], rents = [] }) {
+async function rig({ pageText = BROCHURE, listing, confirm = [], confirmSub = null, confirmFail = null, modelConfirm = null, modelConfirmFail = null, modelConfirmDelayMs = 0, failPageDir = null, broken = [], brochureFail = false, printedIn = 'SAR', facts = null, cfgExtra = {}, build = '', candidateCount = 6, planCheck = null, planReply = null, healOnPlanCheck = false, links = [], rents = [], photoCheck = null, photoReply = null, candidateOverrides = null }) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'bona-price-pages-')));
   const bin = path.join(dir, 'bin');
   fs.mkdirSync(bin);
   const photo = path.join(bin, 'photo.jpg');
   const sharp = (await import('sharp')).default;
   await sharp({ create: { width: 1200, height: 900, channels: 3, background: '#4a6b8a' } }).jpeg().toFile(photo);
-  fs.writeFileSync(path.join(bin, 'fake.json'), JSON.stringify({ photo, pageText, listing, confirm, confirmSub, confirmFail, modelConfirm, modelConfirmFail, modelConfirmDelayMs, failPageDir, broken, brochureFail, printedIn, facts, candidateCount, planCheck, planReply, healOnPlanCheck, links, rents }));
+  fs.writeFileSync(path.join(bin, 'fake.json'), JSON.stringify({ photo, pageText, listing, confirm, confirmSub, confirmFail, modelConfirm, modelConfirmFail, modelConfirmDelayMs, failPageDir, broken, brochureFail, printedIn, facts, candidateCount, planCheck, planReply, healOnPlanCheck, links, rents, photoCheck, photoReply, candidateOverrides }));
   fs.writeFileSync(path.join(bin, 'fake-py.mjs'), FAKE_PY);
   fs.writeFileSync(path.join(bin, 'fake-claude.mjs'), FAKE_CLAUDE);
   fs.writeFileSync(path.join(bin, 'fake-brochure.mjs'), FAKE_BROCHURE);
@@ -4152,15 +4183,18 @@ describe('processPdf: the floor-plan contact check (r4)', { timeout: 600000 }, (
     } finally { r.cleanup(); }
   });
 
-  it('r6 #6: no plan call is spent on a publish whose photo staging drops a corrupt photo below the minimum', async () => {
-    // Exactly 4 picks (the minimum) pass the pick-count gate; one cannot be decoded when the photos are staged.
+  it('r6 #6: no plan call is spent on a publish that a corrupt photo takes below the minimum', async () => {
+    // Exactly 4 picks (the minimum) pass the pick-count gate; one cannot be decoded. Since the gallery-photo check
+    // (bona.u19.ai.1) the photos are prepared for that check first, so the run is refused there, in the photo gate's
+    // words and before anything is staged (until then: when the photos were staged, 'validate', "(3 of 4 needed)").
     const four = withPlans(2);
     for (const im of four.images.slice(4, 6)) { im.exclude = true; im.rank = null; im.hero = false; }
     const r = await rig({ listing: four, candidateCount: 8, broken: [2] });
     try {
-      await assert.rejects(r.publish(), (err) => err.stage === 'validate' && err.message === 'not enough usable photos (3 of 4 needed)');
+      await assert.rejects(r.publish(), (err) => err.stage === 'images'
+        && err.message === 'not enough usable photos — 3 of 4 needed (1 could not be processed; the rest were floor plans, logos or duplicates)');
       assert.equal(planCalls(r).length, 0);
-      assert.deepEqual(fs.readdirSync(path.join(path.dirname(r.pdfPath), 'work', 'publish')), [], 'the stage dir is removed');
+      assert.equal(fs.existsSync(path.join(path.dirname(r.pdfPath), 'work', 'publish')), false, 'nothing is staged');
       assert.equal(fs.existsSync(path.join(r.repo, 'public', 'listings')), false);
     } finally { r.cleanup(); }
   });
@@ -4331,6 +4365,187 @@ describe('processPdf: the floor-plan contact check (r4)', { timeout: 600000 }, (
       const report = await r.run();
       assert.equal(planCalls(r).length, 0);
       assert.equal(report.planCheck ?? null, null);
+    } finally { r.cleanup(); }
+  });
+});
+
+// Audit finding bona.u19.ai.1 (22 Dec 2026): the gallery photos went up on the ranking model's judgement alone — most
+// of them seen as 440×320 contact-sheet tiles, where a footer phone number or a small logo cannot be read. Every photo a
+// run would publish is now checked by a second model, as the floor plans are (r4): the same parser, the same rules.
+describe('processPdf: the gallery-photo contact check (bona.u19.ai.1)', { timeout: 600000 }, () => {
+  const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
+  const SLUG = 'jeddah-heights-al-hamdaniyah';
+  const photoCalls = (r) => r.calls().filter((c) => c.tool === 'claude-photo-check');
+  const priceCalls = (r) => r.calls().filter((c) => c.tool === 'claude-confirm');
+  const names = (n) => Array.from({ length: n }, (_, k) => `${String(k + 1).padStart(2, '0')}.jpg`);
+  const srcs = (n) => names(n).map((f) => `/listings/${SLUG}/${f}`);
+  const pubDir = (r) => path.join(r.repo, 'public', 'listings', SLUG);
+  const workOf = (r) => path.join(path.dirname(r.pdfPath), 'work');
+  const published = (r) => fs.readdirSync(pubDir(r)).filter((f) => /^\d+\.jpg$/.test(f)).sort();
+  const nothingPublished = (r) => {
+    assert.equal(fs.existsSync(path.join(r.repo, 'public', 'listings')), false, 'no photo in the repo');
+    assert.equal(fs.existsSync(path.join(r.repo, 'scripts', 'curate', 'inbox')), false, 'no listing record');
+    assert.equal(fs.existsSync(path.join(workOf(r), 'publish')), false, 'nothing staged either');
+  };
+  /** Six photos (candidates 0…5, pages 1…6), ranked in that order; the headline and Sakani prices are read off page 3. */
+  const priced = () => answer({ price: PRICE, priceEvidence: { page: 3, quote: '319,015' }, subsidisedPriceEvidence: { page: 3, quote: '270,425' } });
+
+  it('every photo is asked about in one call, as the gallery will serve it, under a name carrying its index in the call', async () => {
+    const r = await rig({ listing: answer({ price: ON_REQUEST }) });
+    try {
+      const report = await r.publish();
+      const calls = photoCalls(r);
+      assert.equal(calls.length, 1, 'one call for the six photos');
+      assert.deepEqual(calls[0].files, names(6));
+      assert.deepEqual(calls[0].shown.map((f) => path.basename(f)), calls[0].indexes.map((i) => `image-${i}.jpg`));
+      for (const f of calls[0].shown) assert.ok(f.startsWith(path.join(workOf(r), 'photo-check') + path.sep), `${f} is in the work dir, not the repo`);
+      // The pixels the check read are the pixels that were published: the same bytes, file by file.
+      assert.deepEqual(published(r), names(6));
+      for (const f of names(6)) {
+        assert.ok(fs.readFileSync(path.join(workOf(r), 'photo-check', f)).equals(fs.readFileSync(path.join(pubDir(r), f))), `${f}: checked and published bytes differ`);
+      }
+      assert.deepEqual([report.photoCheck.photos, report.photoCheck.clean, report.photoCheck.leftOut, report.photoCheck.unchecked, report.photoCheck.fatal], [6, 6, [], [], false]);
+      assert.ok(!report.warnings.some((w) => /contact check/.test(w)), report.warnings.join(' | '));
+    } finally { r.cleanup(); }
+  });
+
+  it('a flagged photo is dropped: the listing goes up without it, and the reply names its page and what it shows', async () => {
+    const r = await rig({ listing: answer({ price: ON_REQUEST }), photoCheck: { '03': 'phone, logo' } });
+    try {
+      const report = await r.publish();
+      assert.equal(photoCalls(r).length, 1);
+      assert.deepEqual(report.images.map((im) => im.candidate), [0, 1, 3, 4, 5], 'the third pick (candidate 2) is not in the gallery');
+      assert.deepEqual(report.listing.images.map((im) => im.src), srcs(5));
+      assert.deepEqual(report.listing._intake.images.map((im) => im.candidate), [0, 1, 3, 4, 5]);
+      assert.deepEqual(published(r), names(5), 'five photo files, numbered again from 01');
+      assert.deepEqual(report.photoCheck.leftOut, [{ index: 2, found: ['phone', 'logo'], flagged: true }]);
+      assert.ok(report.warnings.includes('1 photo left out of the gallery by the contact check (page 3: shows a phone number, a logo or brand name)'), report.warnings.join(' | '));
+      assert.match(msg.published(report), /5 photos/);
+    } finally { r.cleanup(); }
+  });
+
+  it('a page kept as a photo — a page render, a bitmap covering its page — is checked like the rest: published when clean, never when flagged', async () => {
+    const candidateOverrides = { 4: { source: 'render', coverage: 1 }, 5: { coverage: 0.9 } };
+    const ok = await rig({ listing: answer({ price: ON_REQUEST }), candidateOverrides });
+    try {
+      const report = await ok.publish();
+      assert.deepEqual(photoCalls(ok).map((c) => c.files), [names(6)], 'both whole pages were asked about');
+      assert.deepEqual(report.images.map((im) => im.candidate), [0, 1, 2, 3, 4, 5], 'a clean render is not banned');
+    } finally { ok.cleanup(); }
+    const r = await rig({ listing: answer({ price: ON_REQUEST }), candidateOverrides, photoCheck: { '05': 'phone', '06': 'logo' } });
+    try {
+      const report = await r.publish();
+      assert.deepEqual(report.images.map((im) => im.candidate), [0, 1, 2, 3]);
+      assert.deepEqual(published(r), names(4));
+      assert.ok(report.warnings.includes('2 photos left out of the gallery by the contact check (page 5: shows a phone number; page 6: shows a logo or brand name)'), report.warnings.join(' | '));
+    } finally { r.cleanup(); }
+  });
+
+  it('a check that fails, or hits the quota, refuses the run: nothing is published, and no price check is paid for', async () => {
+    for (const photoCheck of ['quota', true]) {
+      const r = await rig({ listing: priced(), confirm: [319015, 270425], photoCheck });
+      try {
+        await assert.rejects(r.publish(), (err) => err.name === 'RejectError' && err.stage === 'images' && err.retryable === true
+          && err.reason === `the gallery photos could not be checked for contact or brand details (${photoCheck === 'quota' ? 'the AI quota ran out' : 'the check failed'}) — try again later`);
+        assert.equal(photoCalls(r).length, 1, String(photoCheck));
+        assert.equal(priceCalls(r).length, 0, 'refused before the price checks');
+        nothingPublished(r);
+      } finally { r.cleanup(); }
+    }
+  });
+
+  it('a reply that cannot be read against the images asked (numbered from 1, one short) leaves every photo unchecked: refused, to try again', async () => {
+    const r = await rig({ listing: answer({ price: ON_REQUEST }), photoCheck: { '02': 'phone' }, photoReply: 'from-one' });
+    try {
+      await assert.rejects(r.publish(), (err) => err.stage === 'images' && err.retryable === true && /could not be checked/.test(err.reason) && /the check failed/.test(err.reason));
+      nothingPublished(r);
+    } finally { r.cleanup(); }
+  });
+
+  it('a duplicate record is no clear answer: that photo is left out, worded as such', async () => {
+    const r = await rig({ listing: answer({ price: ON_REQUEST }), photoReply: 'duplicate' });
+    try {
+      const report = await r.publish();
+      assert.deepEqual(report.images.map((im) => im.candidate), [1, 2, 3, 4, 5]);
+      assert.ok(report.warnings.includes('1 photo left out of the gallery by the contact check (page 1: no clear answer from the check)'), report.warnings.join(' | '));
+    } finally { r.cleanup(); }
+  });
+
+  it('a photo the check leaves out can take the run under the minimum: refused in the photo gate\'s words, before any price check; a dry run says the same', async () => {
+    const four = priced();
+    for (const im of four.images.slice(4, 6)) { im.exclude = true; im.rank = null; im.hero = false; }
+    const r = await rig({ listing: four, confirm: [319015, 270425], photoCheck: { '02': 'website' } });
+    const reason = 'not enough usable photos — 3 of 4 needed (1 left out by the contact check; the rest were floor plans, logos or duplicates)';
+    try {
+      await assert.rejects(r.publish(), (err) => err.stage === 'images' && err.reason === reason && !err.retryable);
+      assert.equal(priceCalls(r).length, 0, 'refused before the price checks');
+      nothingPublished(r);
+      const dry = await r.run();
+      assert.equal(dry.blocked, reason);
+      assert.ok(dry.warningCodes.includes('not-enough-photos'));
+      assert.deepEqual(dry.picks.map((p) => p.index), [0, 2, 3]);
+      assert.deepEqual(dry.listingPreview.images.map((im) => im.src), srcs(3));
+    } finally { r.cleanup(); }
+  });
+
+  it('dry-run parity: the preview shows the gallery a publish gives — the same photos, numbered again from 01', async () => {
+    // The hero itself is flagged: the next photo becomes the cover.
+    const r = await rig({ listing: answer({ price: ON_REQUEST }), photoCheck: { '01': 'logo' } });
+    try {
+      const dry = await r.run();
+      assert.equal(photoCalls(r).length, 1, 'a dry run asks too');
+      assert.equal(dry.blocked, undefined);
+      assert.deepEqual(dry.picks.map((p) => [p.index, p.rank]), [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
+      assert.deepEqual(dry.listingPreview.images.map((im) => im.src), srcs(5));
+      assert.deepEqual(dry.listingPreview._intake.images.map((im) => [im.n, im.candidate]), [[1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]);
+      assert.match(msg.dryRunSummary(dry), /5 photos would be published/);
+      assert.ok(dry.warnings.includes('1 photo left out of the gallery by the contact check (page 1: shows a logo or brand name)'), dry.warnings.join(' | '));
+      assert.equal(fs.existsSync(path.join(r.repo, 'public', 'listings')), false, 'a dry run writes its check files to the work dir only');
+      const live = await r.publish();
+      assert.deepEqual(live.listing.images.map((im) => im.src), dry.listingPreview.images.map((im) => im.src));
+      assert.deepEqual(live.listing._intake.images, dry.listingPreview._intake.images);
+    } finally { r.cleanup(); }
+  });
+
+  it('a dry run whose check could not finish is blocked for that, previews no unchecked photo, and after a quota asks for no price', async () => {
+    for (const photoCheck of ['quota', true]) {
+      const r = await rig({ listing: priced(), confirm: [319015, 270425], photoCheck });
+      try {
+        const dry = await r.run();
+        assert.equal(dry.ok, true);
+        assert.equal(dry.blocked, `the gallery photos could not be checked for contact or brand details (${photoCheck === 'quota' ? 'the AI quota ran out' : 'the check failed'}) — try again later`);
+        assert.deepEqual(dry.picks, [], 'no unchecked photo in the preview');
+        assert.deepEqual(dry.listingPreview.images, []);
+        assert.ok(!dry.warningCodes.includes('not-enough-photos'), 'the brochure is not blamed for our check');
+        assert.match(msg.dryRunSummary(dry), /❌ It would NOT publish: the gallery photos could not be checked/);
+        // Nothing after a quota error (the price is "on request" for now); a failed call stops nothing else.
+        assert.equal(priceCalls(r).length, photoCheck === 'quota' ? 0 : 2, String(photoCheck));
+        assert.equal(dry.listingPreview.price.onRequest === true, photoCheck === 'quota', String(photoCheck));
+      } finally { r.cleanup(); }
+    }
+  });
+
+  it('no call is spent on a run whose picks are already too few: the photo gate refuses it as before', async () => {
+    const three = answer({ price: ON_REQUEST });
+    for (const im of three.images.slice(3, 6)) { im.exclude = true; im.rank = null; im.hero = false; }
+    const r = await rig({ listing: three });
+    try {
+      await assert.rejects(r.publish(), (err) => err.stage === 'images' && err.reason === 'not enough usable photos — 3 of 4 needed (the rest were floor plans, logos or duplicates)');
+      const dry = await r.run();
+      assert.ok(dry.blocked);
+      assert.equal(dry.photoCheck ?? null, null);
+      assert.equal(photoCalls(r).length, 0);
+    } finally { r.cleanup(); }
+  });
+
+  it('a later check that hits the quota leaves the photos checked: the listing still goes up, its price on request for now', async () => {
+    const r = await rig({ listing: priced(), confirm: [], confirmFail: 'quota' });
+    try {
+      const report = await r.publish();
+      assert.equal(photoCalls(r).length, 1, 'asked before the price checks');
+      assert.deepEqual(report.images.map((im) => im.candidate), [0, 1, 2, 3, 4, 5]);
+      assert.equal(report.listing.price.onRequest, true);
+      assert.ok(report.warnings.some((w) => /price could not be checked/.test(w) && /try again later/.test(w)), report.warnings.join(' | '));
     } finally { r.cleanup(); }
   });
 });

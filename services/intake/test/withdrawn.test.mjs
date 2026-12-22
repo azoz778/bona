@@ -215,10 +215,15 @@ const cfg = JSON.parse(fs.readFileSync(new URL('./fake.json', import.meta.url), 
 const log = new URL('./calls.jsonl', import.meta.url);
 const prompt = fs.readFileSync(0, 'utf8');
 const regions = prompt.includes('Your only job is to say WHERE the photographs are');
+// The gallery-photo contact check (bona.u19.ai.1): every photo asked about is clean here — one JSON line per image.
+const photos = prompt.includes('the gallery photos to check>>>');
 const seen = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').split('\\n').filter(Boolean).map((l) => JSON.parse(l)).filter((c) => c.tool === 'claude-listing').length : 0;
-fs.appendFileSync(log, JSON.stringify({ tool: regions ? 'claude-regions' : 'claude-listing' }) + '\\n');
+fs.appendFileSync(log, JSON.stringify({ tool: photos ? 'claude-photo-check' : regions ? 'claude-regions' : 'claude-listing' }) + '\\n');
 const answer = regions ? cfg.regions : cfg.listings[Math.min(seen, cfg.listings.length - 1)];
-process.stdout.write(JSON.stringify({ is_error: false, result: JSON.stringify(answer), total_cost_usd: 0, duration_ms: 1, num_turns: 1, session_id: 'fake' }));
+const result = photos
+  ? prompt.split('the gallery photos to check>>>')[1].split('<<<END ')[0].split('\\n').filter((l) => l.startsWith('{')).map((l) => JSON.stringify({ index: JSON.parse(l).index, clean: true, found: '' })).join('\\n')
+  : JSON.stringify(answer);
+process.stdout.write(JSON.stringify({ is_error: false, result, total_cost_usd: 0, duration_ms: 1, num_turns: 1, session_id: 'fake' }));
 `;
 
 const TEXT = 'Townhouse project in Al-Murjan district, Jeddah. Villa with 5 bedroom suites, 6 bathroom, 400 sqm built-up area. Off-plan, from the developer.';
@@ -290,7 +295,8 @@ describe('processPdf, end to end: a re-exported Elvira brochure (new bytes) is r
       assert.equal(report.stage, 'dry-run');
       assert.equal(report.listingPreview.title.en, ORDINARY.en);
       assert.ok(!report.warnings.some((w) => /withdrawn/i.test(w)), report.warnings.join(' | '));
-      assert.deepEqual(r.calls(), ['py-extract', 'claude-listing']);
+      // The reading, then the gallery-photo contact check (bona.u19.ai.1): a dry run asks about its photos too.
+      assert.deepEqual(r.calls(), ['py-extract', 'claude-listing', 'claude-photo-check']);
     } finally { r.cleanup(); }
   });
 
@@ -333,6 +339,22 @@ describe('processPdf, end to end: a re-exported Elvira brochure (new bytes) is r
       assert.ok(fs.readdirSync(path.join(r.workDir, 'images')).some((f) => /^c00[6-9]\.jpg$/.test(f)), 'the crops were cut');
       assert.equal(fs.existsSync(path.join(r.workDir, 'publish')), false, 'no photo or brochure staged');
       assert.deepEqual(r.repoFiles(), before_);
+    } finally { r.cleanup(); }
+  });
+
+  it('the rescue round is kept, and the gallery-photo check (bona.u19.ai.1) asks once, after it, about the second reading\'s photos', async () => {
+    // The same brochure with an ordinary second reading: four crops and one ordinary photo make the gallery.
+    const candidates = [...Array.from({ length: 4 }, () => ({ page: 1, coverage: 0.4 })), { page: 2, coverage: 1 }, { page: 3, coverage: 1 }];
+    const regions = { views: [0, 1].map((view) => ({ view, photos: [{ box: [0.02, 0.02, 0.48, 0.98], room: 'exterior' }, { box: [0.52, 0.02, 0.98, 0.98], room: 'living' }] })) };
+    const round1 = modelAnswer({ title: ORDINARY, keep: [0, 1], drop: [[2, 'logo'], [3, 'floor plan'], [4, 'a collage of photos and text'], [5, 'a collage of photos and text']] });
+    const round2 = modelAnswer({ title: ORDINARY, keep: [6, 7, 8, 9, 0], drop: [[1, 'duplicate']] });
+    const r = await rig({ candidates, listings: [round1, round2], regions });
+    try {
+      const report = await processPdf({ pdfPath: r.pdfPath, cfg: r.cfg, caption: {}, workDir: r.workDir, dryRun: true });
+      assert.deepEqual(r.calls().filter((c) => c.startsWith('claude')), ['claude-listing', 'claude-regions', 'claude-listing', 'claude-photo-check']);
+      assert.equal(report.blocked, undefined);
+      assert.deepEqual(report.picks.map((p) => p.index), [6, 7, 8, 9, 0], 'the crops lead the gallery, all checked');
+      assert.deepEqual([report.photoCheck.photos, report.photoCheck.clean, report.photoCheck.leftOut, report.photoCheck.unchecked], [5, 5, [], []]);
     } finally { r.cleanup(); }
   });
 

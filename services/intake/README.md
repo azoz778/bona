@@ -345,6 +345,18 @@ Anything else in the group is ignored, silently.
 - **Real Arabic**, checked for Arabic script in every `ar` field.
 - **4–10 photos.** A PDF that yields fewer than four publishable photographs is rejected
   rather than published thin.
+- **Every gallery photo is checked for contact and brand details.** The ranking model sees most
+  candidates as small contact-sheet tiles, where a footer phone number, a watermark or a small logo
+  cannot be read — and a page it keeps as a photo (a page render, or one bitmap covering its page)
+  carries that page's footer. So before the price checks and the 4-photo gate, a second model looks
+  at every photo the run would publish, at its published size (12 per call, 2 calls at a time; a dry
+  run too), for a phone number, email, website, social handle, QR code, logo / watermark / company
+  name or price (`lib/plan-check.mjs` `checkPhotoImages`: the floor-plan check's parser and rules;
+  the question is `askPhotoContacts` in `lib/claude.mjs`). A flagged photo, or one without exactly
+  one well-formed "clean" answer, is left out, and a warning names its page and what it shows; if
+  that leaves fewer than four, the run is refused. A check that cannot finish (a quota, a failed
+  call) publishes nothing: "try again later". A page render is not banned — it is published when the
+  check finds it clean. `--enrich` publishes no photo, so it makes no such call.
 - **A withdrawn project stays withdrawn.** When a developer withdraws the permission to
   advertise a project (BONA-W009, Elvira Murjan, 2026-10-20), it is a full takedown, recorded in
   `scripts/curate/rules.mjs` `WITHDRAWN_ADVERTISING` and as a `withdrawnAdvertising` flag on its
@@ -597,7 +609,7 @@ so pointing `--repo` at a working checkout with uncommitted changes in it is saf
 | `$BONA_DATA/intake/<date>/<msgid>.mp4` | the downloaded clip, exactly as WhatsApp sent it (kept for a replay; never committed) |
 | `$BONA_DATA/intake/<date>/<msgid>-video/` | the transcode: `clip.mp4` (deleted once it is in the repo) and `poster.jpg` |
 | `$BONA_DATA/intake/<date>/<msgid>-match/` | the content matcher: `frames/`, `listings/` (the candidates' thumbnails, copied in so the confined model can read them), `sheets/`, `prompt.txt`, `match.json` |
-| `$BONA_DATA/intake/<date>/<msgid>/` | the run's work dir: `prompt.txt`, `ai.json`, `images/`, `pages/`, `sheets/`, `regions/` (only when photo regions were cropped), `publish/<slug>/` (staging), `claude-settings.json` (the model's confinement) |
+| `$BONA_DATA/intake/<date>/<msgid>/` | the run's work dir: `prompt.txt`, `ai.json`, `images/`, `pages/`, `sheets/`, `regions/` (only when photo regions were cropped), `photo-check/` (the photos as the contact check read them), `publish/<slug>/` (staging), `claude-settings.json` (the model's confinement) |
 | `$BONA_DATA/intake-state.json` | seen message ids, greeted groups, published PDF hashes, job records |
 | `$BONA_DATA/intake.lock` | the publish lock (daemon + run-once) |
 
@@ -614,6 +626,8 @@ which `validate.mjs --head` stat-checks too).
 | `✋ Not published — looks like a private document ("IBAN")` | the default-deny gate | correct: that PDF is not a brochure |
 | `✋ … not a property brochure` (AI gate) | a scan, certificate or site plan without property details | send the real brochure |
 | `✋ … not enough usable photos — 0 of 4` | the PDF has no extractable photographs (only page renders) or they are all plans/logos | send a brochure with real photos, or the photos themselves |
+| `✋ … not enough usable photos — 3 of 4 needed (2 left out by the contact check; …)` | the gallery-photo contact check found a phone number, a logo, a watermark … on photos the ranking kept, and too few are left | correct: those pictures carry another company's details. `intake.photo_checked` in the journal says which candidate shows what (`photo-check/` in the work dir has the pictures); send the photos themselves, or a brochure without the footer |
+| `✋ … the gallery photos could not be checked for contact or brand details (…) — try again later` | the photo check's call failed or the AI quota ran out; nothing was published | send `retry` (or the PDF again) later |
 | `✋ … not enough usable photos — 2 of 4 (even after cutting 3 photo region(s) out of its own pages)` | the pages were composites, the crops were made, and the ranking step still would not publish enough of them | look in the work dir: `regions/regions.json` is where the model said the photographs were, `images/cNNN.jpg` is what came out |
 | `⚠️ … You've hit your session limit` | Claude Code quota | the saved job retries hourly; the PDF stays in `$BONA_DATA`, send `retry` |
 | `⚠️ Something went wrong …` | any failure: git, build, model | the reason is in the journal — the reply deliberately quotes none of it. The repo is rolled back. |

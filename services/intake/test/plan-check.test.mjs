@@ -3,7 +3,7 @@
 // any plan file reaches the repo. A plan is published only on ONE well-formed `clean: true` answer.
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { checkPlanImages, parsePlanReply, PLAN_CHECK_BATCH, PLAN_CHECK_CONCURRENCY, planVerdicts } from '../lib/plan-check.mjs';
+import { checkPhotoImages, checkPlanImages, parsePlanReply, PLAN_CHECK_BATCH, PLAN_CHECK_CONCURRENCY, planVerdicts } from '../lib/plan-check.mjs';
 
 const line = (o) => JSON.stringify(o);
 
@@ -269,5 +269,50 @@ describe('checkPlanImages — batches of 12, two at a time, nothing new after a 
   it('no plans: no call', async () => {
     const res = await checkPlanImages([], { ask: async () => { throw new Error('must not be called'); } });
     assert.deepEqual([res.calls, res.clean, res.unchecked], [0, [], []]);
+  });
+});
+
+// Audit finding bona.u19.ai.1: the gallery photos get the same check. A photo is known by its candidate index — the
+// picks 4, 9, 2 are asked about as images 0, 1, 2 of the call, and each verdict comes back under its candidate.
+describe('checkPhotoImages — the same check for the gallery photos (bona.u19.ai.1)', () => {
+  const photos = (indexes) => indexes.map((index, k) => ({ index, file: `/w/photo-check/${String(k + 1).padStart(2, '0')}.jpg` }));
+  const replyOf = (found = {}, extra = []) => async (images) => ({
+    reply: [...images.map((im) => line({ index: im.index, clean: !found[im.index], found: found[im.index] ?? '' })), ...extra].join('\n'), error: null, fatal: false,
+  });
+
+  it('a flagged photo is left out by its candidate index, with what it shows; the clean ones stay', async () => {
+    const asked = [];
+    const ask = async (images) => { asked.push(images); return replyOf({ 1: 'phone, logo' })(images); };
+    const res = await checkPhotoImages(photos([4, 9, 2]), { ask });
+    assert.deepEqual(asked, [[{ index: 0, file: '/w/photo-check/01.jpg' }, { index: 1, file: '/w/photo-check/02.jpg' }, { index: 2, file: '/w/photo-check/03.jpg' }]], 'one call, numbered from 0');
+    assert.deepEqual(res, { clean: [4, 2], leftOut: [{ index: 9, found: ['phone', 'logo'], flagged: true }], unchecked: [], fatal: false, calls: 1, errors: [] });
+  });
+
+  it('no clear answer about a photo (a duplicate record) leaves it out, not flagged', async () => {
+    const res = await checkPhotoImages(photos([4, 9]), { ask: replyOf({}, [line({ index: 0, clean: true, found: '' })]) });
+    assert.deepEqual([res.clean, res.leftOut, res.unchecked], [[9], [{ index: 4, found: [], flagged: false }], []]);
+  });
+
+  it('a checker error leaves every photo unchecked — never clean; a quota is fatal and stops every later call', async () => {
+    const failed = await checkPhotoImages(photos([4, 9, 2]), { ask: async () => ({ reply: '', error: 'claude -p timed out', fatal: false }) });
+    assert.deepEqual([failed.clean, failed.leftOut, failed.unchecked, failed.fatal, failed.errors], [[], [], [4, 9, 2], false, ['claude -p timed out']]);
+    const threw = await checkPhotoImages(photos([4]), { ask: async () => { throw new Error('boom'); } });
+    assert.deepEqual([threw.clean, threw.unchecked], [[], [4]]);
+    let n = 0;
+    const thirty = Array.from({ length: 30 }, (_, k) => k);
+    const quota = await checkPhotoImages(photos(thirty), { ask: async () => { n += 1; return { reply: '', error: 'session limit', fatal: true }; }, concurrency: 1 });
+    assert.equal(n, 1, 'nothing is sent after a quota error');
+    assert.deepEqual([quota.clean, quota.unchecked, quota.fatal], [[], thirty, true]);
+  });
+
+  it('a reply that says nothing about one photo asked leaves the whole call unchecked (the plan check\'s r8 #1 rule)', async () => {
+    const res = await checkPhotoImages(photos([4, 9]), { ask: async () => ({ reply: line({ index: 0, clean: true, found: '' }), error: null, fatal: false }) });
+    assert.deepEqual([res.clean, res.leftOut, res.unchecked], [[], [], [4, 9]]);
+  });
+
+  it('no photos: no call', async () => {
+    const res = await checkPhotoImages([], { ask: async () => { throw new Error('must not be called'); } });
+    assert.deepEqual(res, { clean: [], leftOut: [], unchecked: [], fatal: false, calls: 0, errors: [] });
+    assert.deepEqual((await checkPhotoImages(undefined, { ask: async () => { throw new Error('must not be called'); } })).calls, 0);
   });
 });
