@@ -34,7 +34,7 @@ delete.
 | `review-gate` | repo | `scripts/ci/test_*.py`: the two-model review gate that guards `main` |
 | `listings` | website | `scripts/curate/validate.mjs`: `src/data/listings.json` against `LISTING-SCHEMA.md`, withdrawn advertising, forbidden copy |
 | `llms` | website | `scripts/og/gen-llms.mjs` regenerates `public/llms*.txt` from the data files |
-| `factsheets` | website | `scripts/factsheets/build.mjs --dry-run`: the HTML of the fact sheet of every listing without a brochure, in English and Arabic, no Chrome, no network; red when one cannot be rendered (the deploy prints them with Chrome after the build, never fatal) |
+| `factsheets` | website | `scripts/factsheets/build.mjs --dry-run`: the HTML of the fact sheet of every listing without a brochure, in English and Arabic, no Chrome, no network; red when one cannot be rendered (the deploy prints them with Chrome after the build, never fatal; on our CI the site job gets that Chrome from the step before it, see §3) |
 | `smoke` | concierge + intake | `scripts/ci/smoke-paths.mjs`: boots the real concierge API in-process on 127.0.0.1 with an explicit config and a scripted Retell, drives `/health`, a chat session, a chat turn, one Retell tool webhook (with and without its token) and `/v1/chat/end`; runs the intake caption and command parsers and the shared forbidden-copy rules on fixed inputs. The global fetch is replaced by one that refuses every host but the loopback |
 | `build` | website | `astro build`: every static page (EN + AR) from the data files, no remote image fetch (`astro:assets` is not used) |
 | `dist-tests` | website | `test/*.test.mjs` on `dist/`: JSON-LD, hreflang, units tables, the IG redirect, withdrawn pages absent, and the focused regression baseline from #83 (`test/regression-baseline.test.mjs`: Dana's lifecycle and mount, one synthetic intake fixture; alone as `npm run test:regression`, see `docs/qa/regression-baseline.md`) |
@@ -156,6 +156,7 @@ production.
 | `sqlite` via `node:sqlite` (Node 24), `bona.db` and its migrations | concierge | `services/api/lib/db.mjs` |
 | Kuma monitors (health, WhatsApp link probe) | concierge | `services/README.md` §8 |
 | The Git server's CI runner (label `ci`; the job is root, so the bona-api suite runs as user `tester`) | PR check | `.forgejo/workflows/ci.yml` |
+| Chrome for Testing 159.0.8154.112 linux64 from `storage.googleapis.com` (size and sha256 pinned) and the Ubuntu apt mirror of the job container: the runner image has no Chrome, so the site job's step before the fact sheets fetches that build, installs its libraries inside the job container (`apt-get satisfy` of its `deb.deps`), checks `--version` and names it in `BONA_FACTSHEET_CHROME`. Never fatal: if any part fails, the run log has one `Chrome for Testing` warning and the fact sheets say `no_chrome`. A new Chrome = a new pin (version, URL, size, sha256) in the script and its test | website (fact sheets, site job) | `scripts/ci/chrome-for-testing.mjs`, `.forgejo/workflows/site.yml` |
 | GitHub-hosted runners | the deploy (`deploy.yml`) | `.github/workflows/deploy.yml` |
 
 ## 4. Account-only dependencies (a credential or a console only the owner holds)

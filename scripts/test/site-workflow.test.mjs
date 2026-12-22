@@ -1,7 +1,8 @@
 // .forgejo/workflows/site.yml: the website build on our own CI, and the publish of the built files to the branch
 // gh-pages on OUR Git server, from where the copy job on the main PC takes it to GitHub (DESIGN D4, owner 16 Dec 2026:
 // "our own CI builds the site"; DESIGN-v5, owner 17 Dec 2026: "Copy job"). This file pins what the review checked. The
-// build is the build job of .github/workflows/deploy.yml, step for step; the publish steps run only for main and never
+// build is the build job of .github/workflows/deploy.yml, step for step (plus one step of its own since 22 Dec 2026: a
+// pinned Chrome for Testing for the fact sheets, CHROME_STEP); the publish steps run only for main and never
 // for a pull request; the job token, IndexNow and Kuma appear only in the steps that need them; no GitHub credential
 // at all; nothing is forced and nothing carries on past a failure. Read with the `yaml` parser
 // (a line reader missed YAML spellings, see validate-baseline.test.mjs) and, for the words that must not appear at all,
@@ -15,6 +16,7 @@ import { ROOT } from '../ci/validate-baseline.mjs';
 import { PUBLISH_RUNS } from '../ci/publish-guard.mjs';
 import { APEX_MAX_MS, SHADOW_MAX_MS } from '../ci/verify-live.mjs';
 import { STEP_MAX_MS as FACTSHEETS_MAX_MS } from '../factsheets/build.mjs';
+import { STEP_MAX_MS as CHROME_MAX_MS } from '../ci/chrome-for-testing.mjs';
 
 const FILE = '.forgejo/workflows/site.yml';
 const TEXT = fs.readFileSync(path.join(ROOT, FILE), 'utf8');
@@ -48,6 +50,13 @@ function evalIf(expr, event, ref) {
 }
 const runIs = (cmd) => (s) => s.run === cmd;
 const text = (s) => JSON.stringify(s);
+
+/**
+ * The one step site.yml has that deploy.yml has not (22 Dec 2026): a pinned Chrome for Testing for the fact sheets,
+ * because the runner image has none (scripts/ci/chrome-for-testing.mjs). Exactly this name and run, nothing else.
+ */
+const CHROME_STEP = { name: 'Chrome for Testing for the fact sheets (pinned, non-fatal)', run: 'node scripts/ci/chrome-for-testing.mjs || true' };
+const FACTSHEETS_RUN = 'node scripts/factsheets/build.mjs || true';
 
 /** Where the job runs and its own token: what publish-pages-branch.mjs and verify-live.mjs check and use (pages-git.mjs). */
 const JOB_ENV = { FORGEJO_SERVER_URL: '${{ forgejo.server_url }}', FORGEJO_REPOSITORY: '${{ forgejo.repository }}', FORGEJO_TOKEN: '${{ forgejo.token }}' };
@@ -102,15 +111,18 @@ test(`${FILE}: every push to main (no paths filter), daily at 03:00 UTC (06:00 R
   assert.doesNotMatch(CODE, /pull_request_target|paths-ignore|\bpaths:/);
 });
 
-test(`${FILE}: lane ci, 75 minutes, the checkout and Node of ci.yml unchanged (full history, no stored credentials)`, () => {
+test(`${FILE}: lane ci, 81 minutes, the checkout and Node of ci.yml unchanged (full history, no stored credentials)`, () => {
   assert.equal(DOC.jobs.site['runs-on'], 'ci');
-  // The build (16 to 20 minutes) + the fact sheets (scripts/factsheets/build.mjs STEP_MAX_MS, 11 minutes at most: the
-  // step's hard stop) + the longest verify (apex: 20 minutes, verify-live.mjs APEX_MAX_MS) + 20 to spare: the verify's own
-  // timeout (red, Kuma down) comes before the job limit (cancelled, no Kuma step).
-  assert.equal(DOC.jobs.site['timeout-minutes'], 75);
+  // The build (16 to 20 minutes) + the Chrome for the fact sheets (scripts/ci/chrome-for-testing.mjs STEP_MAX_MS, 6
+  // minutes at most: its hard stop) + the fact sheets (scripts/factsheets/build.mjs STEP_MAX_MS, 11 minutes at most: the
+  // step's hard stop) + the longest verify (apex: 20 minutes, verify-live.mjs APEX_MAX_MS) + 20 to spare = 77, so 81: the
+  // verify's own timeout (red, Kuma down) comes before the job limit (cancelled, no Kuma step).
+  assert.equal(DOC.jobs.site['timeout-minutes'], 81);
+  assert.equal(CHROME_MAX_MS, 6 * 60_000);
   assert.equal(FACTSHEETS_MAX_MS, 11 * 60_000);
-  assert.ok(DOC.jobs.site['timeout-minutes'] >= 20 + FACTSHEETS_MAX_MS / 60_000 + Math.max(APEX_MAX_MS, SHADOW_MAX_MS) / 60_000 + 20,
-    'room for the build, the fact sheets and the longest verify, with 20 minutes to spare');
+  assert.ok(DOC.jobs.site['timeout-minutes'] >= 20 + CHROME_MAX_MS / 60_000 + FACTSHEETS_MAX_MS / 60_000
+    + Math.max(APEX_MAX_MS, SHADOW_MAX_MS) / 60_000 + 20,
+    'room for the build, the Chrome, the fact sheets and the longest verify, with 20 minutes to spare');
   const ciUses = CI.jobs.ci.steps.filter((s) => s.uses);
   const uses = STEPS.filter((s) => s.uses);
   assert.deepEqual(uses.map((s) => s.uses), ciUses.map((s) => s.uses), 'the same two actions, pinned to the same commits');
@@ -124,10 +136,19 @@ test(`${FILE}: the build is the build job of deploy.yml, the same commands in th
   const want = DEPLOY.jobs.build.steps.filter((s) => s.run).map((s) => s.run);
   // 22 Dec 2026 (PR-5): the fact sheets after the build, non-fatal by `|| true` (the script exits 0 by itself as well).
   assert.deepEqual(want, ['npm ci', 'npm test', 'node --test services/intake/test/*.test.mjs', 'node scripts/sync-listings.mjs',
-    'node scripts/curate/validate.mjs', 'node scripts/og/gen-llms.mjs', 'npm run build', 'node scripts/factsheets/build.mjs || true',
+    'node scripts/curate/validate.mjs', 'node scripts/og/gen-llms.mjs', 'npm run build', FACTSHEETS_RUN,
     'npm run test:dist'], 'deploy.yml as read on 22 Dec 2026');
-  const runs = STEPS.filter((s) => s.run).map((s) => s.run);
-  assert.deepEqual(runs.slice(0, want.length), want);
+  // The one step deploy.yml has not (22 Dec 2026): the pinned Chrome, once, directly before the fact sheets, exactly its
+  // name and run (no env, no if, no id), non-fatal by `|| true` (the script exits 0 by itself as well).
+  assert.ok(!want.includes(CHROME_STEP.run), 'deploy.yml stays as it is');
+  const chrome = STEPS.filter((s) => String(s.run ?? '').includes('chrome-for-testing'));
+  assert.equal(chrome.length, 1, 'one Chrome step');
+  assert.deepEqual(chrome[0], CHROME_STEP, 'exactly its name and run: no env, no if, no id, no with');
+  const at0 = STEPS.indexOf(chrome[0]);
+  assert.equal(STEPS[at0 + 1]?.run, FACTSHEETS_RUN, 'directly before the fact sheets');
+  assert.ok(at0 > at(runIs('npm run build')), 'after the build');
+  const runs = STEPS.filter((s) => s.run && s !== chrome[0]).map((s) => s.run);
+  assert.deepEqual(runs.slice(0, want.length), want, 'without that one step, the commands of deploy.yml in its order');
   const sync = at(runIs('node scripts/sync-listings.mjs'));
   assert.ok(sync > 0, 'the TK sync runs, and its step is exactly that command: no || and no ; true');
   for (const s of STEPS.slice(0, at(runIs('npm run test:dist')) + 1)) assert.equal(s.if, undefined, `${text(s)}: no if on a build step`);

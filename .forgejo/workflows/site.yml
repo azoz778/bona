@@ -1,6 +1,7 @@
 # The website, built on our own CI (owner, 16 Dec 2026: our own CI builds the site, so no build time on GitHub's
 # machines). Design: DESIGN D3 + D4 of r7/own-ci (16 Dec), changed by DESIGN-v5 (17 Dec, the owner's choice "Copy job").
-# The build is the build job of .github/workflows/deploy.yml, step for step. The result goes to the branch gh-pages of
+# The build is the build job of .github/workflows/deploy.yml, step for step, plus one step of its own: a pinned Chrome
+# for Testing for the fact sheets (22 Dec 2026, see that step). The result goes to the branch gh-pages of
 # azoz778/bona on OUR Git server as one new commit (scripts/ci/publish-pages-branch.mjs, with the job's own token). The
 # copy job on the main PC (HomeLab-Plan git-server/github-copy, copy.conf line `bona gh-pages`) copies that branch to
 # GitHub with the owner's sign-in, as it copies main; GitHub Pages serves it from there once the owner switches Pages to
@@ -26,10 +27,11 @@ permissions:
 jobs:
   site:
     runs-on: ci
-    # The build (16 to 20 minutes measured) + the fact sheets (at most 11 minutes: scripts/factsheets/build.mjs
-    # STEP_MAX_MS) + the longest verify (20 minutes in apex mode) + 20 minutes to spare = 71, so 75: verify-live's own
+    # The build (16 to 20 minutes measured) + the Chrome for the fact sheets (at most 6 minutes:
+    # scripts/ci/chrome-for-testing.mjs STEP_MAX_MS) + the fact sheets (at most 11 minutes: scripts/factsheets/build.mjs
+    # STEP_MAX_MS) + the longest verify (20 minutes in apex mode) + 20 minutes to spare = 77, so 81: verify-live's own
     # timeout ends a slow run (red, Kuma down) before the job limit cancels it (no Kuma step then).
-    timeout-minutes: 75
+    timeout-minutes: 81
     steps:
       - uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -52,8 +54,17 @@ jobs:
       - run: node scripts/curate/validate.mjs
       - run: node scripts/og/gen-llms.mjs
       - run: npm run build
+      # The one step deploy.yml has not (22 Dec 2026). The runner image of the 'ci' lane has no Chrome, so the fact
+      # sheets below made none (factsheet.no_chrome); the decision of 22 Dec 2026 is to fix it here, not on the runner
+      # hosts. The script fetches ONE pinned Chrome for Testing build from storage.googleapis.com (version, size and
+      # sha256 fixed in the script; no npx, which would pull npm packages that are not pinned into a step that holds
+      # the job token), installs its libraries inside this job's container only (apt-get, thrown away with the
+      # container), proves it with --version and only then names it to the next step (BONA_FACTSHEET_CHROME). Never
+      # fatal: every failure is one warning and exit 0 (`|| true` covers a crash); then the fact sheets find no Chrome.
+      - name: Chrome for Testing for the fact sheets (pinned, non-fatal)
+        run: node scripts/ci/chrome-for-testing.mjs || true
       # Fact sheets (PR-5), as in deploy.yml: never fatal (the script exits 0 and logs each problem; `|| true` covers a
-      # crash). Without a Chrome on this runner it makes none and says so; the publish goes on.
+      # crash). Without a Chrome (the step above failed) it makes none and says so; the publish goes on.
       - name: Fact sheets (non-fatal)
         run: node scripts/factsheets/build.mjs || true
       - run: npm run test:dist
