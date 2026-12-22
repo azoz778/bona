@@ -23,7 +23,7 @@ const villa = {
   location: { district: { en: 'Al Khalidiyah', ar: 'الخالدية' }, city: { en: 'Jeddah', ar: 'جدة' } },
   price: { amount: 6700000, currency: 'SAR', from: false, period: null, onRequest: false },
   specs: { beds: 5, baths: 8, areaSqm: 640, plotSqm: null },
-  licence: { adNumber: '7200123456', adExpiry: '2027-05-01' },
+  licence: { adNumber: '7200123456', adExpiry: '2099-05-01' },
 };
 
 test('renderAqar: Arabic block first, then English, with every mandatory line', () => {
@@ -34,13 +34,13 @@ test('renderAqar: Arabic block first, then English, with every mandatory line', 
   assert.ok(ar.includes('السعر: 6,700,000 ر.س'));
   assert.ok(ar.includes('5 غرف · 8 دورات مياه · 640 م²'));
   assert.ok(ar.includes('الموقع: الخالدية، جدة'));
-  assert.ok(ar.includes('رخصة الإعلان العقاري: 7200123456 — سارية حتى 2027-05-01'));
+  assert.ok(ar.includes('رخصة الإعلان العقاري: 7200123456 — سارية حتى 2099-05-01'));
   assert.ok(ar.includes('المُعلن: عبدالعزيز زيدان — رخصة فال 1100313556'));
   assert.ok(ar.includes('https://bona.azoz.uk/ar/properties/contemporary-villa-al-khalidiyah/?utm_source=aqar&utm_medium=portal&utm_campaign=listing&utm_content=BONA-005'));
   assert.ok(en.startsWith('Contemporary Villa, Al Khalidiyah\n'));
   assert.ok(en.includes('Villa For sale'));
   assert.ok(en.includes('Price: SAR 6,700,000'));
-  assert.ok(en.includes('Advertising licence: 7200123456 · valid until 2027-05-01'));
+  assert.ok(en.includes('Advertising licence: 7200123456 · valid until 2099-05-01'));
   assert.ok(en.includes('Advertiser: Abdulaziz Zaidan — FAL licence 1100313556'));
   assert.ok(en.includes('https://bona.azoz.uk/properties/contemporary-villa-al-khalidiyah/?utm_source=aqar&utm_medium=portal&utm_campaign=listing&utm_content=BONA-005'));
   assert.ok(text.endsWith('\n'));
@@ -116,5 +116,42 @@ test('main writes one file per available listing and --list prints the licence s
   assert.match(lines.join('\n'), /BONA-007\s+available\s+buy\s+pending/);
 
   assert.throws(() => main(['--id', 'BONA-999'], { listingsFile, siteFile, log: () => {} }), /no listing with id BONA-999/);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+// LOW wave bona-1-P4 (bona.u29.cor.1): an expired ad licence was exported as "valid until <past
+// date>" and the footers counted only "pending", so the owner could paste it into a portal.
+test('an expired ad licence is not "valid": the line says expired and both footers count it', () => {
+  const expired = { ...villa, id: 'BONA-008', slug: 'expired-licence', licence: { adNumber: '7200999999', adExpiry: '2026-06-01' } };
+  assert.equal(licenceStatus(expired), 'expired');
+  assert.equal(licenceLine(expired, 'en'), 'Advertising licence: 7200999999 · expired 2026-06-01, do not post');
+  assert.equal(licenceLine(expired, 'ar'), 'رخصة الإعلان العقاري: 7200999999 — انتهت في 2026-06-01، لا يُنشر الإعلان');
+
+  const text = renderAqar(expired, site);
+  assert.equal(text.includes('valid until'), false, 'the English block must not call it valid');
+  assert.equal(text.includes('سارية حتى'), false, 'the Arabic block must not call it valid');
+  assert.ok(text.includes('expired 2026-06-01, do not post'));
+  assert.ok(text.includes('انتهت في 2026-06-01'));
+
+  // A licence that ends today is still valid: the same rule as licenceStatus.
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal(licenceLine({ licence: { adNumber: '1', adExpiry: today } }, 'en'), `Advertising licence: 1 · valid until ${today}`);
+  assert.equal(licenceLine({ licence: { adNumber: '1' } }, 'en'), 'Advertising licence: 1', 'no expiry date: as before');
+
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-portal-'));
+  const listingsFile = path.join(dir, 'listings.json');
+  const siteFile = path.join(dir, 'site.json');
+  fs.writeFileSync(listingsFile, JSON.stringify([villa, expired, { ...villa, id: 'BONA-007', slug: 'no-licence', licence: null }]));
+  fs.writeFileSync(siteFile, JSON.stringify(site));
+  const lines = [];
+  const res = main(['--out', path.join(dir, 'out')], { listingsFile, siteFile, log: (s) => lines.push(s) });
+  assert.equal(res.written.length, 3);
+  assert.match(lines.join('\n'), /\(2 marked "licence pending" or "expired"/, 'the expired one counts as not ready');
+  assert.equal(fs.readFileSync(path.join(dir, 'out/aqar/BONA-008.txt'), 'utf8').includes('valid until'), false);
+
+  lines.length = 0;
+  main(['--list'], { listingsFile, siteFile, log: (s) => lines.push(s) });
+  assert.match(lines.join('\n'), /BONA-008\s+available\s+buy\s+expired/);
+  assert.match(lines.join('\n'), /3 listing\(s\); 2 without a valid ad licence or Wafi number/);
   fs.rmSync(dir, { recursive: true, force: true });
 });

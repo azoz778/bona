@@ -15,7 +15,8 @@
    Prices are printed only as the site prints them — "السعر عند الطلب" / "Price on request" when
    there is none (TAQEEM); the export never estimates. A listing without an ad licence or a Wafi
    number is exported with "رخصة الإعلان: قيد الإصدار" and must not be posted until the number
-   exists (docs/checklists/rega-ad-licences.md). Node 22+. */
+   exists (docs/checklists/rega-ad-licences.md); an ad licence whose expiry date has passed is
+   exported as "expired ..., do not post" and must not be posted either. Node 22+. */
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -87,10 +88,17 @@ export function specsLine(listing, locale) {
 /**
  * The REGA line. Ad licence (with expiry) wins; a Wafi project licence is the off-plan
  * equivalent; otherwise the listing is marked "licence pending" so nobody posts it by mistake.
+ * An ad licence whose expiry date has passed (the same test as licenceStatus) is not "valid
+ * until": the line says "expired ... do not post", so it cannot be pasted into a portal as valid.
  */
 export function licenceLine(listing, locale) {
   const l = listing.licence ?? {};
   if (l.adNumber) {
+    if (licenceStatus(listing) === 'expired') {
+      return locale === 'ar'
+        ? `رخصة الإعلان العقاري: ${l.adNumber} — انتهت في ${l.adExpiry}، لا يُنشر الإعلان`
+        : `Advertising licence: ${l.adNumber} · expired ${l.adExpiry}, do not post`;
+    }
     const until = l.adExpiry ? (locale === 'ar' ? ` — سارية حتى ${l.adExpiry}` : ` · valid until ${l.adExpiry}`) : '';
     return locale === 'ar' ? `رخصة الإعلان العقاري: ${l.adNumber}${until}` : `Advertising licence: ${l.adNumber}${until}`;
   }
@@ -146,6 +154,11 @@ function block(listing, site, locale) {
   return lines.filter((l) => l != null && l !== '').join('\n');
 }
 
+/** Listings that must not be posted: no licence yet ("pending") or an expired ad licence. */
+export function notReadyCount(listings) {
+  return listings.filter((l) => !['ad-licence', 'wafi'].includes(licenceStatus(l))).length;
+}
+
 /** Pure: the Aqar text for one listing — Arabic block, blank line, English block. */
 export function renderAqar(listing, site) {
   return `${block(listing, site, 'ar')}\n\n${block(listing, site, 'en')}\n`;
@@ -183,8 +196,8 @@ export function main(argv = process.argv.slice(2), { listingsFile, siteFile, log
   if (opts.list) {
     log(`${'id'.padEnd(10)} ${'status'.padEnd(10)} ${'category'.padEnd(13)} ${'licence'.padEnd(11)} title`);
     for (const l of listings) log(`${l.id.padEnd(10)} ${String(l.status).padEnd(10)} ${String(l.category).padEnd(13)} ${licenceStatus(l).padEnd(11)} ${l.title?.en ?? ''}`);
-    const pending = listings.filter((l) => licenceStatus(l) === 'pending').length;
-    log(`\n${listings.length} listing(s); ${pending} without an ad licence or Wafi number (do not post those yet)`);
+    const notReady = notReadyCount(listings);
+    log(`\n${listings.length} listing(s); ${notReady} without a valid ad licence or Wafi number (do not post those yet)`);
     return { written: [], listings };
   }
 
@@ -199,8 +212,8 @@ export function main(argv = process.argv.slice(2), { listingsFile, siteFile, log
     written.push(file);
   }
   if (!opts.stdout) {
-    const pending = listings.filter((l) => licenceStatus(l) === 'pending').length;
-    log(`portal-export: ${written.length} file(s) → ${path.relative(root, outDir)}/  (${pending} marked "licence pending" — not to be posted yet)`);
+    const notReady = notReadyCount(listings);
+    log(`portal-export: ${written.length} file(s) → ${path.relative(root, outDir)}/  (${notReady} marked "licence pending" or "expired" — not to be posted yet)`);
   }
   return { written, listings };
 }
