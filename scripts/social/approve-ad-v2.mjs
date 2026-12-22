@@ -19,7 +19,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './lib/fonts.mjs';
-import { AD_KIND, CUTS, CUT_CHANNELS, AD_VALID_DAYS, adApprovalId, adRecordProblems, adScriptPath, adVoicePin, liveListing, listingDriftProblems, priceKey } from './lib/ad-approval.mjs';
+import { AD_KIND, CUTS, CUT_CHANNELS, AD_VALID_DAYS, adApprovalId, adRecordProblems, adScriptPath, adVoicePin, liveListing, listingDriftProblems, loadAdCatalogue, priceKey } from './lib/ad-approval.mjs';
 import { hashtagsFor } from './lib/listing.mjs';
 import { captionFor, probeDuration } from './make-ad.mjs';
 import { approvedDirFor, fileSha256, loadApprovals } from './lib/video-approval.mjs';
@@ -74,7 +74,7 @@ export function manifestProblems(m, l, { policy, site, style }) {
 }
 
 /** The record for one cut, after every check; stored as approve-ad.mjs stores it. `now`, `listings` and `probe` are test hooks. */
-export function approveAdV2(o, { now = new Date(), listings, probe = probeDuration } = {}) {
+export function approveAdV2(o, { now = new Date(), listings, probe = probeDuration, catalogue } = {}) {
   const root = o.root ?? REPO_ROOT;
   const policy = loadPolicy(root);
   if (!CUTS.includes(o.cut)) throw new Error(`--cut must be one of ${CUTS.join(', ')}`);
@@ -135,13 +135,16 @@ export function approveAdV2(o, { now = new Date(), listings, probe = probeDurati
   };
   const shape = adRecordProblems(id, record);
   if (shape.length) throw new Error(`the record would be malformed:\n- ${shape.join('\n- ')}`);
-  const approvedFile = storeAdApproval({ id, record, mp4, approvals, root, approvedDir: o.approvedDir ?? approvedDirFor(), now, policy });
+  const approvedFile = storeAdApproval({ id, record, mp4, approvals, root, approvedDir: o.approvedDir ?? approvedDirFor(), now, policy, catalogue });
   return { id, approval: record, approvedFile };
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const r = approveAdV2(parseArgs(process.argv.slice(2)));
+    // The live catalogue, read once: the publishers check the listing against the live site too (null = unreadable = refused).
+    const { catalogue: fetchCatalogue } = await import('./property-publish.mjs');
+    const catalogue = await loadAdCatalogue(() => fetchCatalogue(fetch, new Date()), { log: console.error });
+    const r = approveAdV2(parseArgs(process.argv.slice(2)), { catalogue });
     console.log(JSON.stringify({ id: r.id, channels: r.approval.channels, approvedFile: r.approvedFile, mp4Sha256: r.approval.mp4Sha256, reviewedAt: r.approval.reviewedAt }, null, 2));
   } catch (e) {
     console.error(`approve-ad-v2: ${e.message}`);

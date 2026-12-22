@@ -153,13 +153,13 @@ export function approvalRecordProblems(id, a) {
  * script_invalid, quote_missing, script_changed, caption_changed, approval_expired,
  * mp4_missing, mp4_changed.
  */
-export function videoEligibility(id, { approvals, root = REPO_ROOT, now = new Date(), approvedDir = approvedDirFor(), policy = loadPolicy(root) } = {}) {
+export function videoEligibility(id, { approvals, root = REPO_ROOT, now = new Date(), approvedDir = approvedDirFor(), policy = loadPolicy(root), catalogue } = {}) {
   const reasons = [];
   const no = (code, detail = '') => reasons.push({ code, detail });
   const a = (approvals ?? loadApprovals(root))[id];
   if (!a || a.status !== 'approved') return { ok: false, reasons: [{ code: 'not_approved', detail: id }] };
   // A listing ad is checked against its listing, its committed ad script and its own caption (lib/ad-approval.mjs).
-  if (a.kind === AD_KIND) return adEligibility(id, a, { root, now, approvedDir, policy });
+  if (a.kind === AD_KIND) return adEligibility(id, a, { root, now, approvedDir, policy, catalogue });
 
   const file = path.join(root, 'marketing', 'video', 'scripts', `${id}.json`);
   let script = null;

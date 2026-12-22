@@ -39,7 +39,8 @@ import {
   ledgerPath, lockPath, readLedgerStrict, reelLicenceLines, REPAIR_REASON, renderedStrings,
 } from './lib/browser-daily.mjs';
 import { VIDEO_CONFIRM_MS, VIDEO_POST_MARGIN_MS, checkVideo, loadVideoRules, pickVideo, videoLane } from './lib/video-daily.mjs';
-import { approvedDirFor, fileSha256 } from './lib/video-approval.mjs';
+import { approvedDirFor, fileSha256, loadApprovals } from './lib/video-approval.mjs';
+import { AD_KIND, hasAdApprovals, loadAdCatalogue } from './lib/ad-approval.mjs';
 import { loadPolicy } from './lib/video-script.mjs';
 
 // IPv6 to Cloudflare from this WSL host resets ~1 in 4 connections (ops/systemd ipv4first drop-in);
@@ -248,9 +249,14 @@ export async function run(channel, opts = {}, deps = null) {
     // A video day: the oldest approved video not yet published on this channel that passes checkVideo() (approval,
     // validDays, channel, kind, script and caption hashes, MP4 bytes and size), with no render and no catalogue.
     const approvedDir = approvedDirFor(data);
+    // A listing ad is also checked against the live site (TK status and price reach it only in CI): the catalogue is read
+    // once here and again in the pre-click recheck; only when an ad is approved at all.
+    let liveCat;
+    const adCatalogue = async at => hasAdApprovals(loadApprovals(root)) ? loadAdCatalogue(() => deps.catalogue(deps.fetchImpl ?? fetch, at), { log }) : undefined;
     if (video) {
+      liveCat = await adCatalogue(now);
       // The approval must outlast the click (VIDEO_POST_MARGIN_MS, as at the intent): one that ends sooner is passed over now.
-      const { pick, refused } = pickVideo(channel, { root, now: new Date(+now + VIDEO_POST_MARGIN_MS), approvedDir, events, policy: loadPolicy(root) });
+      const { pick, refused } = pickVideo(channel, { root, now: new Date(+now + VIDEO_POST_MARGIN_MS), approvedDir, events, policy: loadPolicy(root), catalogue: liveCat });
       for (const r of refused) log(`${channel}: video ${r.id} is not usable (${r.reasons.join(', ')}); passed over`);
       if (!pick) {
         const row = { channel, date, id: entryId(channel, date), status: 'skipped-no-approved-video', refused };
@@ -316,13 +322,14 @@ export async function run(channel, opts = {}, deps = null) {
     // A video's approval at instant `t`, from the files as they are now (approvals.json, the script, the policy, the
     // approved MP4): null while it still holds with the same MP4 and caption, else why not.
     const videoChanged = t => {
-      const again = checkVideo(itemId, { channel, root, now: t, approvedDir, policy: loadPolicy(root) });
+      const again = checkVideo(itemId, { channel, root, now: t, approvedDir, policy: loadPolicy(root), catalogue: liveCat });
       if (!again.ok || again.approval.mp4Sha256 !== choice.video.approval.mp4Sha256 || captionFor(channel, { kind: 'video', video: again }, {}) !== caption)
         return `${itemId} changed (${again.reasons.map(r => r.code).join(', ') || 'MP4 or caption'})`;
       return null;
     };
     const recheck = async () => {
       if (choice.kind === 'video') {
+        if (choice.video.approval.kind === AD_KIND) liveCat = await adCatalogue(clock());
         const why = videoChanged(new Date(+clock() + VIDEO_POST_MARGIN_MS));
         if (why) throw new Error(`${why} during preflight; nothing recorded or sent`);
         if (fileSha256(files[0]) !== choice.video.approval.mp4Sha256) throw new Error(`${itemId}: the work copy of the MP4 changed during preflight`);
@@ -353,7 +360,7 @@ export async function run(channel, opts = {}, deps = null) {
       // wait and checks come after this, so the approval must last VIDEO_POST_MARGIN_MS beyond now.
       if (choice.kind === 'video') {
         let why;
-        try { why = videoChanged(new Date(+t + VIDEO_POST_MARGIN_MS)); } catch (e) { why = `${itemId}: ${e.message}`; }
+        try { if (choice.video.approval.kind === AD_KIND) liveCat = await adCatalogue(t); why = videoChanged(new Date(+t + VIDEO_POST_MARGIN_MS)); } catch (e) { why = `${itemId}: ${e.message}`; }
         if (why) { log(`${channel}: ${why} during the upload; not posted, nothing recorded`); return `${why} during the upload`; }
       }
       appendRecord(ledger, { ...base, status: 'intent', caption, ...(choice.passedOver?.length ? { passedOver: choice.passedOver } : {}) });

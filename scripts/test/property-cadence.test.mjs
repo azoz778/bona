@@ -280,8 +280,9 @@ test('daily-publish.mjs on an off day of the committed policy: "Not a property d
   const off = ['13', '14', '15', '16', '17', '18', '19'].map(d => new Date(`2026-12-${d}T17:30:00Z`)).find(d => !isPostingDay(rules, d));
   if (!off) { t.skip('the committed policy posts every day'); return; }
   const home = tmp('bona-cadence-home-');
-  // Any fetch in the child process (catalogue, Graph, heartbeat) ends it with status 9.
-  const noNetwork = 'data:text/javascript,globalThis.fetch=async()=>{process.stderr.write("NETWORK CALL\\n");process.exit(9)}';
+  // Any fetch in the child process (Graph, heartbeat, ...) ends it with status 9. The one allowed read is the live catalogue
+  // (listing ads are checked against the live site on a video day); it is answered 503 here, so no ad can go out.
+  const noNetwork = 'data:text/javascript,globalThis.fetch=async(u)=>String(u).endsWith("/social-catalogue.json")&&new Response("down",{status:503})||(process.stderr.write("NETWORK CALL\\n"),process.exit(9))';
   try {
     for (const channel of ['instagram', 'facebook']) {
       const r = spawnSync(process.execPath, ['--import', noNetwork, path.join(ROOT, 'scripts/social/daily-publish.mjs'), channel, '--dry-run'],

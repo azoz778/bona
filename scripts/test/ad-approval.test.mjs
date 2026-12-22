@@ -8,7 +8,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { REPO_ROOT } from '../social/lib/fonts.mjs';
 import { scratchRoot } from './video-fixture.mjs';
-import { AD_KIND, CUT_CHANNELS, adApprovalId, adRecordProblems, adCaption } from '../social/lib/ad-approval.mjs';
+import { AD_KIND, CUT_CHANNELS, adApprovalId, adRecordProblems, adCaption, adEligibility, loadAdCatalogue, hasAdApprovals } from '../social/lib/ad-approval.mjs';
+import { catalogue as liveCatalogue } from '../social/property-publish.mjs';
 import { approvalRecordProblems } from '../social/lib/video-approval.mjs';
 import { checkVideo, pickVideo, videoRules } from '../social/lib/video-daily.mjs';
 import { loadPolicy } from '../social/lib/video-script.mjs';
@@ -30,6 +31,8 @@ const REAL_STYLE = fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/ad-styl
 const FX_POLICY = (() => { const { adTts, ...p } = JSON.parse(fs.readFileSync(path.join(REPO_ROOT, 'marketing/video/policy.json'), 'utf8')); return JSON.stringify({ ...p, autoPublish: ['facebook', 'tiktok'] }, null, 2); })();
 const FX_STYLE = (() => { const st = JSON.parse(REAL_STYLE); st.looks['gallery-gold'].status = 'accepted'; return JSON.stringify(st, null, 2); })();
 const NOW = new Date('2026-12-19T17:40:00Z'); // Sat 20:40 Riyadh, a video day
+/** The live site's catalogue as the publishers read it (the committed listings are not enough: TK status and price reach the site in CI only). */
+const catalogue = (listings = [W022], generatedAt = '2026-12-19T06:00:00Z') => ({ version: 1, generatedAt, advertiser: {}, listings });
 
 /** A scratch repository root (policy, site, listings, the W022 ad script, empty approvals) and a data folder. */
 function fixture({ listing = W022 } = {}) {
@@ -63,9 +66,9 @@ function cutFolder(fx, cut, { bytes = Buffer.from(`fake mp4 of the ${cut} cut`),
   }));
   return ad;
 }
-const approve = (fx, cut, extra = {}) => approveAd({ ad: cutFolder(fx, cut, extra.folder), cut, reviewer: 'Fixture reviewer', root: fx.root, approvedDir: fx.approvedDir, ...extra.o }, { now: new Date('2026-12-19T09:00:00Z') });
+const approve = (fx, cut, extra = {}) => approveAd({ ad: cutFolder(fx, cut, extra.folder), cut, reviewer: 'Fixture reviewer', root: fx.root, approvedDir: fx.approvedDir, ...extra.o }, { now: new Date('2026-12-19T09:00:00Z'), catalogue: extra.cat === undefined ? catalogue() : extra.cat });
 const register = (fx) => JSON.parse(fs.readFileSync(path.join(fx.root, 'marketing/video/approvals.json'), 'utf8'));
-const check = (fx, id, channel, now = NOW) => checkVideo(id, { channel, approvals: register(fx), root: fx.root, now, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root) });
+const check = (fx, id, channel, now = NOW, cat = catalogue()) => checkVideo(id, { channel, approvals: register(fx), root: fx.root, now, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root), catalogue: cat });
 const codes = (c) => c.reasons.map((r) => r.code);
 
 test('the policy knows listing ads; automatic posting is ON again since 20 Dec 2026 (owner: "OK, post it" on BONA-W012), Instagram too since PR-3b', () => {
@@ -172,7 +175,7 @@ test('pickVideo: the ad goes out on its channel once, and a stale ad is passed o
   const fx = fixture();
   approve(fx, 'tiktok');
   approve(fx, 'reels');
-  const opts = { root: fx.root, now: NOW, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root), approvals: register(fx) };
+  const opts = { root: fx.root, now: NOW, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root), approvals: register(fx), catalogue: catalogue() };
   assert.equal(pickVideo('tiktok', opts).pick.id, 'v-ad-bona-w022-tiktok');
   assert.equal(pickVideo('facebook', opts).pick.id, 'v-ad-bona-w022-reels');
   const done = [{ channel: 'facebook', id: 'bona-video-fb-2026-12-19', status: 'published', kind: 'video', itemId: 'v-ad-bona-w022-reels' }];
@@ -191,4 +194,99 @@ test('ad record shape: id, cut and channels must agree; a non-ad record still ma
   assert.ok(adRecordProblems('v-ad-bona-w022-tiktok', { ...approval, channels: ['facebook'] }).some((p) => /made for tiktok only/.test(p)));
   assert.ok(adRecordProblems('v-ad-bona-w022-tiktok', { ...approval, listing: { slug: '' } }).some((p) => /listing.slug/.test(p)));
   assert.ok(approvalRecordProblems('v-x', { ...approval, kind: 'buyer-answer' }).some((p) => /listingId must be null/.test(p)));
+});
+
+// ------------------------------------------------------------------ the live site (R3 u90.flow.3)
+test('a listing the live catalogue shows as sold, re-priced or moved is not eligible, though the committed listing still is', () => {
+  const fx = fixture();
+  const { id } = approve(fx, 'tiktok');
+  assert.ok(check(fx, id, 'tiktok').ok, 'both agree: eligible');
+  // TK status and price are applied in CI only: the committed file still says available at the approved price.
+  const sold = check(fx, id, 'tiktok', NOW, catalogue([{ ...W022, status: 'sold' }]));
+  assert.equal(sold.ok, false);
+  assert.ok(codes(sold).includes('listing_unavailable'));
+  const priced = check(fx, id, 'tiktok', NOW, catalogue([{ ...W022, price: { ...W022.price, amount: W022.price.amount + 1 } }]));
+  assert.ok(codes(priced).includes('price_changed'));
+  assert.ok(codes(check(fx, id, 'tiktok', NOW, catalogue([{ ...W022, slug: 'moved' }]))).includes('listing_changed'));
+  assert.ok(codes(check(fx, id, 'tiktok', NOW, catalogue([]))).includes('listing_gone'));
+  // The committed check stays: a listing the file no longer shows as available is refused whatever the site says.
+  setListing(fx, { ...W022, status: 'sold' });
+  assert.ok(codes(check(fx, id, 'tiktok')).includes('listing_unavailable'));
+});
+
+test('no catalogue, or one older than 48 hours, means no ad (fail closed); 47 hours is fine', () => {
+  const fx = fixture();
+  const { id } = approve(fx, 'tiktok');
+  for (const cat of [undefined, null, {}, catalogue([W022], '2026-12-17T17:39:00Z'), catalogue([W022], 'not a date')]) {
+    const c = checkVideo(id, { channel: 'tiktok', approvals: register(fx), root: fx.root, now: NOW, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root), catalogue: cat });
+    assert.deepEqual(codes(c), ['catalogue_unavailable'], JSON.stringify(cat));
+  }
+  assert.ok(check(fx, id, 'tiktok', NOW, catalogue([W022], '2026-12-17T18:40:00Z')).ok);
+  const a = register(fx)[id];
+  assert.equal(adEligibility(id, a, { root: fx.root, now: NOW, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root) }).ok, false, 'adEligibility without a catalogue');
+});
+
+test('approve-ad refuses a listing the live site shows as sold, and an unreadable catalogue', () => {
+  const fx = fixture();
+  assert.throws(() => approve(fx, 'tiktok', { cat: catalogue([{ ...W022, status: 'sold' }]) }), /tiktok would refuse it: .*listing_unavailable/);
+  assert.throws(() => approve(fx, 'tiktok', { cat: null }), /catalogue_unavailable/);
+  assert.deepEqual(register(fx), {});
+});
+
+test('pickVideo passes over an ad whose listing the live catalogue shows as sold', () => {
+  const fx = fixture();
+  approve(fx, 'tiktok');
+  const opts = { root: fx.root, now: NOW, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root), approvals: register(fx) };
+  assert.equal(pickVideo('tiktok', { ...opts, catalogue: catalogue() }).pick.id, 'v-ad-bona-w022-tiktok');
+  const r = pickVideo('tiktok', { ...opts, catalogue: catalogue([{ ...W022, status: 'sold' }]) });
+  assert.equal(r.pick, null);
+  assert.ok(r.refused[0].reasons.includes('listing_unavailable'));
+  assert.equal(pickVideo('tiktok', opts).pick, null, 'no catalogue given: no ad');
+});
+
+test('the live catalogue is read with an injected fetch; a failed or stale read gives null (no ad)', async () => {
+  const body = (generatedAt) => JSON.stringify({ version: 1, generatedAt, advertiser: { fal: '1' }, listings: [W022] });
+  const ok = async () => new Response(body('2026-12-19T06:00:00Z'), { status: 200, headers: { 'content-type': 'application/json' } });
+  const got = await loadAdCatalogue(() => liveCatalogue(ok, NOW));
+  assert.equal(got.listings[0].id, 'BONA-W022');
+  const logs = [];
+  const down = async () => { throw new Error('network down'); };
+  assert.equal(await loadAdCatalogue(() => liveCatalogue(down, NOW), { log: (m) => logs.push(m) }), null);
+  assert.match(logs[0], /network down/);
+  const old = async () => new Response(body('2026-12-10T06:00:00Z'), { status: 200, headers: { 'content-type': 'application/json' } });
+  assert.equal(await loadAdCatalogue(() => liveCatalogue(old, NOW)), null);
+  assert.equal(hasAdApprovals({ a: { kind: 'district-guide', status: 'approved' } }), false);
+  assert.equal(hasAdApprovals({ a: { kind: AD_KIND, status: 'approved' } }), true);
+});
+
+test('videoDaily (dry run): an ad whose listing TK sold is passed over; with the live catalogue unchanged it is ready; an unreadable catalogue posts no ad', async () => {
+  const { videoDaily } = await import('../social/video-publish.mjs');
+  const { ACCOUNT } = await import('../social/lib/property-daily.mjs');
+  const fx = fixture();
+  approve(fx, 'reels');
+  const wall = new Date('2026-12-19T20:40:00+03:00');
+  const run = async (live) => {
+    const seen = [];
+    const fetchImpl = async (url) => {
+      const u = new URL(url); seen.push(u.pathname);
+      if (u.pathname === '/social-catalogue.json') return live === 'down' ? new Response('no', { status: 503 }) : new Response(JSON.stringify(live), { status: 200, headers: { 'content-type': 'application/json' } });
+      if (u.pathname === '/v23.0/me') return Response.json({ id: 'system-user', name: 'bona-poster' });
+      if (u.pathname === `/v23.0/${ACCOUNT.facebook}` && u.searchParams.get('fields') === 'id,name,access_token') return Response.json({ id: ACCOUNT.facebook, name: 'Bona Real Estate', access_token: 'PAGE-TOKEN' });
+      if (u.pathname === `/v23.0/${ACCOUNT.facebook}`) return Response.json({ id: ACCOUNT.facebook, name: 'Bona Real Estate', link: 'https://www.facebook.com/bona', fan_count: 0, is_published: true });
+      throw new Error(`unexpected request ${u.pathname}`);
+    };
+    const r = await videoDaily('facebook', { dry: true, now: wall, clock: () => wall, root: fx.root, approvedDir: fx.approvedDir, fetchImpl, legacyTimersDisabled: () => true, log: () => {},
+      env: { BONA_DATA: fx.data, META_ACCESS_TOKEN: 'EAAfixtureTokenNotReal0000000000', FB_PAGE_ID: ACCOUNT.facebook } });
+    return { r, seen };
+  };
+  const fresh = catalogue([W022], '2026-12-19T12:00:00Z');
+  const ready = await run(fresh);
+  assert.equal(ready.r.status, 'ready');
+  assert.equal(ready.seen.filter((p) => p === '/social-catalogue.json').length, 1, 'read once in the preflight');
+  const sold = await run(catalogue([{ ...W022, status: 'sold' }], '2026-12-19T12:00:00Z'));
+  assert.equal(sold.r.status, 'skipped-no-approved-video');
+  assert.deepEqual(sold.r.refused[0].reasons, ['listing_unavailable']);
+  const down = await run('down');
+  assert.equal(down.r.status, 'skipped-no-approved-video');
+  assert.deepEqual(down.r.refused[0].reasons, ['catalogue_unavailable']);
 });

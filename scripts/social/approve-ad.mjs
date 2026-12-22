@@ -15,7 +15,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { REPO_ROOT } from './lib/fonts.mjs';
-import { AD_KIND, CUTS, CUT_CHANNELS, AD_VALID_DAYS, adApprovalId, adRecordProblems, adScriptPath, adVoicePin, priceKey } from './lib/ad-approval.mjs';
+import { AD_KIND, CUTS, CUT_CHANNELS, AD_VALID_DAYS, adApprovalId, adRecordProblems, adScriptPath, adVoicePin, loadAdCatalogue, priceKey } from './lib/ad-approval.mjs';
 import { adScriptProblems, listingFor } from './lib/ad-script.mjs';
 import { hashtagsFor } from './lib/listing.mjs';
 import { captionFor } from './make-ad.mjs';
@@ -49,7 +49,7 @@ export function parseArgs(argv) {
 const readText = (f) => fs.readFileSync(f, 'utf8');
 
 /** The record for one cut, after every check. Exported for the tests; `now` and `listings` are test hooks. */
-export function approveAd(o, { now = new Date(), listings } = {}) {
+export function approveAd(o, { now = new Date(), listings, catalogue } = {}) {
   const root = o.root ?? REPO_ROOT;
   const policy = loadPolicy(root);
   if (!CUTS.includes(o.cut)) throw new Error(`--cut must be one of ${CUTS.join(', ')}`);
@@ -127,16 +127,17 @@ export function approveAd(o, { now = new Date(), listings } = {}) {
   const shape = adRecordProblems(id, record);
   if (shape.length) throw new Error(`the record would be malformed:\n- ${shape.join('\n- ')}`);
 
-  const dest = storeAdApproval({ id, record, mp4, approvals, root, approvedDir: o.approvedDir ?? approvedDirFor(), now, policy });
+  const dest = storeAdApproval({ id, record, mp4, approvals, root, approvedDir: o.approvedDir ?? approvedDirFor(), now, policy, catalogue });
   return { id, approval: record, approvedFile: dest };
 }
 
 /**
  * The last steps of an ad approval (approve-ad and approve-ad-v2): copy the MP4 to the approved folder (a fresh .part,
  * verified, renamed over the destination entry, as approve-video.mjs does), check that the publishers accept the record
- * on every channel it is approved for, and write it into approvals.json. Returns the approved file.
+ * on every channel it is approved for, and write it into approvals.json. Returns the approved file. `catalogue` is the live
+ * site's catalogue (the publishers check it too: a listing that TK sold or re-priced cannot be approved); null/missing = refused.
  */
-export function storeAdApproval({ id, record, mp4, approvals, root, approvedDir, now, policy }) {
+export function storeAdApproval({ id, record, mp4, approvals, root, approvedDir, now, policy, catalogue }) {
   // The approved copy: a fresh .part, verified, renamed over the destination entry (as approve-video.mjs does).
   assertNotRam(approvedDir);
   fs.mkdirSync(approvedDir, { recursive: true, mode: 0o700 });
@@ -154,7 +155,7 @@ export function storeAdApproval({ id, record, mp4, approvals, root, approvedDir,
   // The publishers must accept it as it stands, on every channel it is approved for.
   const next = { ...approvals, [id]: record };
   for (const channel of record.channels) {
-    const c = checkVideo(id, { channel, approvals: next, root, now, approvedDir, policy });
+    const c = checkVideo(id, { channel, approvals: next, root, now, approvedDir, policy, catalogue });
     if (!c.ok) throw new Error(`${channel} would refuse it: ${c.reasons.map((r) => `${r.code}${r.detail ? ` (${r.detail})` : ''}`).join(', ')}`);
   }
   const sorted = Object.fromEntries(Object.entries(next).sort(([a], [b]) => a.localeCompare(b)));
@@ -164,7 +165,10 @@ export function storeAdApproval({ id, record, mp4, approvals, root, approvedDir,
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const r = approveAd(parseArgs(process.argv.slice(2)));
+    // The live catalogue, read once: the publishers check the listing against the live site too (null = unreadable = refused).
+    const { catalogue: fetchCatalogue } = await import('./property-publish.mjs');
+    const catalogue = await loadAdCatalogue(() => fetchCatalogue(fetch, new Date()), { log: console.error });
+    const r = approveAd(parseArgs(process.argv.slice(2)), { catalogue });
     console.log(JSON.stringify({ id: r.id, channels: r.approval.channels, approvedFile: r.approvedFile, mp4Sha256: r.approval.mp4Sha256, reviewedAt: r.approval.reviewedAt }, null, 2));
   } catch (e) {
     console.error(`approve-ad: ${e.message}`);

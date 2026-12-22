@@ -455,9 +455,11 @@ test('TikTok video caption: ≤ 2,200 characters, tags trimmed first, then the E
 });
 
 // ------------------------------------------------------------------ daily-publish.mjs, as the timer runs it
-const noNetwork = 'data:text/javascript,globalThis.fetch=async()=>{process.stderr.write("NETWORK CALL\\n");process.exit(9)}';
-function daily(channel, when, home) {
-  return spawnSync(process.execPath, ['--import', noNetwork, path.join(ROOT, 'scripts/social/daily-publish.mjs'), channel, '--dry-run'],
+const noNetwork = 'data:text/javascript,globalThis.fetch=async(u)=>String(u).endsWith("/social-catalogue.json")&&new Response("down",{status:503})||(process.stderr.write("NETWORK CALL\\n"),process.exit(9))';
+// Any fetch at all ends the child (the blocked-channel test below): its Instagram run reaches the property path's catalogue read.
+const noNetworkAtAll = 'data:text/javascript,globalThis.fetch=async()=>{process.stderr.write("NETWORK CALL\\n");process.exit(9)}';
+function daily(channel, when, home, net = noNetwork) {
+  return spawnSync(process.execPath, ['--import', net, path.join(ROOT, 'scripts/social/daily-publish.mjs'), channel, '--dry-run'],
     { cwd: home, encoding: 'utf8', env: { PATH: process.env.PATH, HOME: home, BONA_DATA: path.join(home, 'data'), BONA_DAILY_TEST_NOW: when.toISOString() } });
 }
 test('daily-publish.mjs on a committed video day: no property post; each automatic channel looks for a video; exit 0; no network; nothing written', () => {
@@ -486,13 +488,13 @@ test('daily-publish.mjs: an unsettled Facebook video blocks the next non-video d
     const journal = path.join(home, 'data', 'daily', 'video.jsonl');
     const line = JSON.stringify({ channel: 'facebook', date: '2026-12-12', id: 'bona-video-fb-2026-12-12', kind: 'video', itemId: ONE.id, status: 'intent', at: '2026-12-12T17:31:00Z' }) + '\n';
     fs.writeFileSync(journal, line);
-    const fb = daily('facebook', other, home);
+    const fb = daily('facebook', other, home, noNetworkAtAll);
     assert.equal(fb.status, 1, fb.stdout);
     assert.match(fb.stderr, /Daily facebook failed/);
     assert.doesNotMatch(fb.stdout + fb.stderr, /NETWORK CALL|Not a property day|Ready after/);
     assert.equal(fs.readFileSync(journal, 'utf8'), line, 'nothing written');
     // Instagram does not read Facebook's video attempts.
-    const ig = daily('instagram', other, home);
+    const ig = daily('instagram', other, home, noNetworkAtAll);
     assert.doesNotMatch(ig.stderr, /Daily instagram failed/);
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 });

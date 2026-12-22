@@ -112,11 +112,13 @@ export function captionProblems(caption, policy) {
  * the kind allowed by the policy and equal to the script's, no listing bound, and the caption
  * carrying the broker line with the AI-voice line last. A listing ad (kind "listing-ad") is bound to
  * its listing instead, which adEligibility() re-checks, and its approved Arabic caption must carry the
- * advertiser line, the listing's link and price, and the AI-voice line last (adCaptionProblems()).
+ * advertiser line, the listing's link and price, and the AI-voice line last (adCaptionProblems()). `catalogue` is the live
+ * site's catalogue (fetched once per run by the publisher): a listing ad needs it, fresh, with its listing still available
+ * at the approved price and slug; without it no ad is usable (fail closed).
  * Returns { ok, reasons, approval, script, mp4, caption }.
  */
-export function checkVideo(id, { channel, approvals, root = REPO_ROOT, now = new Date(), approvedDir, policy = loadPolicy(root) }) {
-  const e = videoEligibility(id, { approvals, root, now, approvedDir, policy });
+export function checkVideo(id, { channel, approvals, root = REPO_ROOT, now = new Date(), approvedDir, policy = loadPolicy(root), catalogue }) {
+  const e = videoEligibility(id, { approvals, root, now, approvedDir, policy, catalogue });
   const reasons = [...e.reasons];
   const a = e.approval;
   const ad = a?.kind === AD_KIND;
@@ -150,7 +152,7 @@ export function checkVideo(id, { channel, approvals, root = REPO_ROOT, now = new
  * (publishedVideos().unknown / .conflicts).
  * Older ones that fail are passed over and returned in `refused` (id and reason codes). { pick, refused }.
  */
-export function pickVideo(channel, { root, now = new Date(), approvedDir, events = [], policy = loadPolicy(root), approvals = loadApprovals(root) }) {
+export function pickVideo(channel, { root, now = new Date(), approvedDir, events = [], policy = loadPolicy(root), approvals = loadApprovals(root), catalogue }) {
   const { ids: done, unknown, conflicts } = publishedVideos(events, channel);
   // Fail closed: a published video whose id cannot be told could be any of them, so none may go out.
   if (unknown.length) throw Object.assign(new Error(`${channel}: a published video line names no video (${unknown.map(e => `${e.id} ${e.date}`).join(', ')}); add its "itemId" (the v-… id of the video that went out) before any video posts again (docs/video-publishing.md)`), { uncertain: true });
@@ -161,7 +163,7 @@ export function pickVideo(channel, { root, now = new Date(), approvedDir, events
     .sort((x, y) => at(x) - at(y) || x.localeCompare(y));
   const refused = [];
   for (const id of ids) {
-    const c = checkVideo(id, { channel, approvals, root, now, approvedDir, policy });
+    const c = checkVideo(id, { channel, approvals, root, now, approvedDir, policy, catalogue });
     if (c.ok) return { pick: { id, ...c }, refused };
     refused.push({ id, reasons: c.reasons.map(r => r.code) });
   }

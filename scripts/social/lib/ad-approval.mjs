@@ -111,6 +111,18 @@ export function liveListing(root, listingId) {
   return Array.isArray(all) ? all.find((x) => x?.id === listingId) ?? null : null;
 }
 
+/** How old the live catalogue (its `generatedAt`) may be before no ad is posted from it (property-publish.mjs catalogue() uses the same 48 h). */
+export const CATALOGUE_MAX_AGE_MS = 48 * 3_600_000;
+/** Is there a listing-ad approval that is still approved? (The publishers fetch the live catalogue only when one exists.) */
+export const hasAdApprovals = (approvals) => Object.values(approvals ?? {}).some((a) => a?.kind === AD_KIND && a?.status === 'approved');
+/**
+ * The live catalogue for the ad checks, or null when it cannot be read (the ad checks then fail closed). `fetchCatalogue` is
+ * async and throws on a bad or stale catalogue (property-publish.mjs catalogue()); the caller passes it in so this module stays light.
+ */
+export async function loadAdCatalogue(fetchCatalogue, { log = () => {} } = {}) {
+  try { return await fetchCatalogue(); } catch (e) { log(`live catalogue unavailable for the ad check (${String(e?.message ?? e).slice(0, 200)}); listing ads are passed over`); return null; }
+}
+
 /** Why the listing no longer fits its approved ad (empty = still fits). */
 export function listingDriftProblems(a, l) {
   if (!l) return [{ code: 'listing_gone', detail: `${a.listingId} is not in src/data/listings.json` }];
@@ -125,11 +137,25 @@ export function listingDriftProblems(a, l) {
 }
 
 /**
+ * The live-site check (the committed check stays: a W listing is committed before the site rebuilds, but TK status and
+ * price reach the site only in CI). The live catalogue (the site's social-catalogue.json) must be present and not older
+ * than 48 h, and must list the ad's listing as available, with the approved price and slug. Empty = fine.
+ */
+export function catalogueProblems(a, catalogue, now = new Date()) {
+  if (!catalogue || !Array.isArray(catalogue.listings)) return [{ code: 'catalogue_unavailable', detail: 'the live catalogue was not read' }];
+  const age = new Date(now).getTime() - Date.parse(catalogue.generatedAt);
+  if (!Number.isFinite(age) || age > CATALOGUE_MAX_AGE_MS) return [{ code: 'catalogue_unavailable', detail: `the live catalogue is stale or undated (${catalogue.generatedAt})` }];
+  const l = catalogue.listings.find((x) => x?.id === a.listingId);
+  if (!l) return [{ code: 'listing_gone', detail: `${a.listingId} is not in the live catalogue` }];
+  return listingDriftProblems(a, l).map((r) => ({ code: r.code, detail: `live site: ${r.detail}` }));
+}
+
+/**
  * Is this approved ad usable now? The listing-ad branch of videoEligibility(): { ok, reasons, approval,
  * script, mp4 }. Codes: not_approved, approval_invalid, script_missing, script_changed, voice_changed,
- * approval_expired, listing_gone, listing_unavailable, price_changed, listing_changed, mp4_missing, mp4_changed.
+ * approval_expired, listing_gone, listing_unavailable, price_changed, listing_changed, catalogue_unavailable, mp4_missing, mp4_changed.
  */
-export function adEligibility(id, a, { root = REPO_ROOT, now = new Date(), approvedDir, policy }) {
+export function adEligibility(id, a, { root = REPO_ROOT, now = new Date(), approvedDir, policy, catalogue }) {
   const reasons = [];
   const no = (code, detail = '') => reasons.push({ code, detail });
   if (!a || a.status !== 'approved') return { ok: false, reasons: [{ code: 'not_approved', detail: id }] };
@@ -144,6 +170,8 @@ export function adEligibility(id, a, { root = REPO_ROOT, now = new Date(), appro
   const expires = Date.parse(a.reviewedAt) + a.validDays * DAY_MS;
   if (!(expires > new Date(now).getTime())) no('approval_expired', `${a.reviewedAt} + ${a.validDays} days`);
   for (const r of listingDriftProblems(a, liveListing(root, a.listingId))) no(r.code, r.detail);
+  // Also the live site (`catalogue`; missing or stale = no ad): the committed file lacks TK status and price.
+  for (const r of catalogueProblems(a, catalogue, now)) no(r.code, r.detail);
 
   const mp4 = path.join(approvedDir, `${a.mp4Sha256}.mp4`);
   if (!fs.existsSync(mp4)) no('mp4_missing', mp4);

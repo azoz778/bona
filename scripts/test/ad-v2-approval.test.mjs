@@ -46,9 +46,11 @@ function fixture({ manifest = (m) => m, style = (s) => s, listing = W012 } = {})
   for (const cut of ['tiktok', 'reels']) w(`../out/${cut}.mp4`, BYTES[cut]);
   return { root, approvedDir: path.join(dir, 'data', 'video', 'approved'), mp4: (cut) => path.join(dir, 'out', `${cut}.mp4`) };
 }
-const approve = (fx, cut, o = {}) => approveAdV2({ listing: 'BONA-W012', cut, mp4: fx.mp4(cut), reviewer: 'Fixture reviewer', note: 'owner: "It\'s okay, just post the video."', root: fx.root, approvedDir: fx.approvedDir, ...o }, { now: new Date('2026-12-20T03:00:00Z'), probe });
+const approve = (fx, cut, o = {}) => approveAdV2({ listing: 'BONA-W012', cut, mp4: fx.mp4(cut), reviewer: 'Fixture reviewer', note: 'owner: "It\'s okay, just post the video."', root: fx.root, approvedDir: fx.approvedDir, ...o }, { now: new Date('2026-12-20T03:00:00Z'), probe, catalogue: CAT });
 const register = (fx) => JSON.parse(fs.readFileSync(path.join(fx.root, 'marketing/video/approvals.json'), 'utf8'));
-const check = (fx, id, channel) => checkVideo(id, { channel, approvals: register(fx), root: fx.root, now: MON, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root) });
+// The live site's catalogue (the publishers check it too): fresh against MON and the approval time, with W012 as it is.
+const CAT = { version: 1, generatedAt: '2026-12-20T00:00:00Z', advertiser: {}, listings: [W012] };
+const check = (fx, id, channel, cat = CAT) => checkVideo(id, { channel, approvals: register(fx), root: fx.root, now: MON, approvedDir: fx.approvedDir, policy: loadPolicy(fx.root), catalogue: cat });
 
 test('the committed W012 manifest passes its checks against the live listing, policy, style and site', () => {
   assert.deepEqual(manifestProblems(MANIFEST, W012, { policy: POLICY, site: SITE, style: STYLE }), []);
@@ -108,7 +110,17 @@ test('at posting time a cinematic-tour record is held to the ad voice: a new ad 
   approve(fx, 'tiktok');
   const a = register(fx)['v-ad-bona-w012-tiktok'];
   const policy = loadPolicy(fx.root);
-  assert.ok(adEligibility('v-ad-bona-w012-tiktok', a, { root: fx.root, now: MON, approvedDir: fx.approvedDir, policy }).ok);
-  const moved = adEligibility('v-ad-bona-w012-tiktok', a, { root: fx.root, now: MON, approvedDir: fx.approvedDir, policy: { ...policy, adTts: { ...policy.adTts, voiceId: 'other' } } });
+  assert.ok(adEligibility('v-ad-bona-w012-tiktok', a, { root: fx.root, now: MON, approvedDir: fx.approvedDir, policy, catalogue: CAT }).ok);
+  const moved = adEligibility('v-ad-bona-w012-tiktok', a, { root: fx.root, now: MON, approvedDir: fx.approvedDir, policy: { ...policy, adTts: { ...policy.adTts, voiceId: 'other' } }, catalogue: CAT });
   assert.deepEqual(moved.reasons.map((r) => r.code), ['voice_changed']);
+});
+
+test('approve-ad-v2 and the publishers refuse a cinematic-tour ad whose listing the live site shows as sold', () => {
+  const fx = fixture();
+  const sold = { ...CAT, listings: [{ ...W012, status: 'sold' }] };
+  assert.throws(() => approveAdV2({ listing: 'BONA-W012', cut: 'tiktok', mp4: fx.mp4('tiktok'), reviewer: 'x', root: fx.root, approvedDir: fx.approvedDir }, { now: new Date('2026-12-20T03:00:00Z'), probe, catalogue: sold }), /would refuse it: .*listing_unavailable/);
+  approve(fx, 'tiktok');
+  assert.ok(check(fx, 'v-ad-bona-w012-tiktok', 'tiktok').ok);
+  assert.deepEqual(check(fx, 'v-ad-bona-w012-tiktok', 'tiktok', sold).reasons.map((r) => r.code), ['listing_unavailable']);
+  assert.deepEqual(check(fx, 'v-ad-bona-w012-tiktok', 'tiktok', null).reasons.map((r) => r.code), ['catalogue_unavailable']);
 });

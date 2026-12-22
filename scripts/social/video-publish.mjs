@@ -25,8 +25,9 @@ import { isOn } from '../lib/pc-switch.mjs';
 import { dataDir, resolveLedgerPath } from './lib/ledger.mjs';
 import { loadPolicy, sha256 } from './lib/video-script.mjs';
 import { checkVideo, facebookVideoEntry, pickVideo, videoLane } from './lib/video-daily.mjs';
-import { approvedDirFor, fileSha256 } from './lib/video-approval.mjs';
-import { identity, legacyTimersOff, assertNoPendingInstagram } from './property-publish.mjs';
+import { approvedDirFor, fileSha256, loadApprovals } from './lib/video-approval.mjs';
+import { AD_KIND, hasAdApprovals, loadAdCatalogue } from './lib/ad-approval.mjs';
+import { identity, legacyTimersOff, assertNoPendingInstagram, catalogue as liveCatalogue } from './property-publish.mjs';
 
 const rows = file => fs.existsSync(file) ? fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).map(x => JSON.parse(x)) : [];
 function record(file, row) {
@@ -86,7 +87,11 @@ export async function videoDaily(channel, { dry = false, now = new Date(), root 
     if (state === 'published') { log('Video slot already published today'); return { status: 'already-published' }; }
     if (state === 'uncertain' || unsettled(history, channel)) throw uncertainError(`Earlier ${channel} video publication remains uncertain; reconcile it before retrying (docs/video-publishing.md)`);
     const policy = loadPolicy(root);
-    const { pick, refused } = pickVideo(channel, { root, now, approvedDir: approved, events: history, policy });
+    // A listing ad is also checked against the live site (TK status and price reach it only in CI). The catalogue is read
+    // once here and again right before the post; only when an ad is approved at all, so a run without ads never asks for it.
+    const adCatalogue = async at => hasAdApprovals(loadApprovals(root)) ? loadAdCatalogue(() => liveCatalogue(fetchImpl, at), { log }) : undefined;
+    const catalogue = await adCatalogue(now);
+    const { pick, refused } = pickVideo(channel, { root, now, approvedDir: approved, events: history, policy, catalogue });
     for (const r of refused) log(`Video ${r.id} is not usable on ${channel} (${r.reasons.join(', ')}); passed over`);
     if (!pick) {
       const row = { channel, date, status: 'skipped-no-approved-video', refused };
@@ -106,14 +111,14 @@ export async function videoDaily(channel, { dry = false, now = new Date(), root 
     await identity(channel, env, fetchImpl);
     if (dry) { log(`Ready after read-only preflight: ${id}, ${pick.id}; no post`); return { status: 'ready', id, itemId: pick.id, message }; }
     if (legacyTimersDisabled() !== true) throw new Error('Legacy publisher must remain disabled');
-    if (channel === 'instagram') return instagramReel({ pick, message, id, date, journal, data, env, fetchImpl, clock, root, approved, refused, reelFileImpl, graphOptions, log,
+    if (channel === 'instagram') return instagramReel({ pick, message, id, date, journal, data, env, fetchImpl, clock, root, approved, refused, reelFileImpl, graphOptions, log, adCatalogue,
       lock: path.join(dir, '.video-instagram.lock') });
     // Before the intent record: failing to get the Page token sends nothing and leaves nothing to reconcile.
     const page = await pageToken({ fetch: fetchImpl, token: env.META_ACCESS_TOKEN, pageId: ACCOUNT.facebook });
     const sendAt = clock(), at = ksaNow(sendAt);
     if (at.date !== date || at.time < '20:30' || at.time >= '23:00') { log('Outside daily slot at send time; no post'); return { status: 'not-due' }; }
     // Re-verify immediately before intent, on the real clock, and read the exact bytes that will be sent.
-    const again = checkVideo(pick.id, { channel, root, now: sendAt, approvedDir: approved, policy: loadPolicy(root) }); // approvals.json is read again too
+    const again = checkVideo(pick.id, { channel, root, now: sendAt, approvedDir: approved, policy: loadPolicy(root), catalogue: pick.approval.kind === AD_KIND ? await adCatalogue(sendAt) : undefined }); // approvals.json and the live catalogue are read again too
     if (!again.ok) throw new Error(`Video ${pick.id} changed during preflight (${again.reasons.map(r => r.code).join(', ')}); nothing recorded or sent`);
     const bytes = fs.readFileSync(again.mp4);
     if (bytes.length !== again.approval.mp4Bytes || sha256(bytes) !== again.approval.mp4Sha256 || again.approval.mp4Sha256 !== pick.approval.mp4Sha256)
@@ -163,7 +168,7 @@ export const IG_UPLOAD_TIMEOUT_MS = 5 * 60_000, IG_POLL_MS = 10_000, IG_POLLS = 
  * The run refreshes its lock file at every step and poll, so withLock()'s 30 min stale rule never takes over the
  * lock of a run that is still working.
  */
-async function instagramReel({ pick, message, id, date, journal, data, env, fetchImpl, clock, root, approved, refused, reelFileImpl, graphOptions, log, lock }) {
+async function instagramReel({ pick, message, id, date, journal, data, env, fetchImpl, clock, root, approved, refused, reelFileImpl, graphOptions, log, lock, adCatalogue = async () => undefined }) {
   const touch = () => { try { const t = new Date(); fs.utimesSync(lock, t, t); } catch { /* no lock in a test */ } };
   const graph = createGraph({ token: env.META_ACCESS_TOKEN, igId: ACCOUNT.instagram, fetch: fetchImpl, log, progress: touch,
     uploadTimeoutMs: IG_UPLOAD_TIMEOUT_MS, reelPollMs: IG_POLL_MS, reelPollMax: IG_POLLS, ...graphOptions });
@@ -183,7 +188,7 @@ async function instagramReel({ pick, message, id, date, journal, data, env, fetc
     if (at.date !== date || at.time < '20:30' || at.time >= '23:00') { notDue = true; throw new Error('outside the daily slot at send time'); }
     // The upload and processing can take minutes: a dashboard switch turned OFF meanwhile still stops the post.
     if (!isOn('post_instagram', { env })) { paused = true; throw new Error('post_instagram was switched off'); }
-    const again = checkVideo(pick.id, { channel: 'instagram', root, now: sendAt, approvedDir: approved, policy: loadPolicy(root) }); // approvals.json is read again too
+    const again = checkVideo(pick.id, { channel: 'instagram', root, now: sendAt, approvedDir: approved, policy: loadPolicy(root), catalogue: pick.approval.kind === AD_KIND ? await adCatalogue(sendAt) : undefined }); // approvals.json and the live catalogue are read again too
     if (!again.ok) throw new Error(`video ${pick.id} changed during preflight (${again.reasons.map(r => r.code).join(', ')})`);
     if (again.approval.mp4Sha256 !== pick.approval.mp4Sha256 || fileSha256(again.mp4) !== pick.approval.mp4Sha256) throw new Error(`video ${pick.id}: the approved MP4 changed during preflight`);
     if (captionFromEntry(facebookVideoEntry(again)) !== message) throw new Error(`video ${pick.id}: the caption changed during preflight`);
