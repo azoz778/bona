@@ -11,7 +11,7 @@ import { parseOrigins } from './cors.mjs';
 import { resolveLegacyHosts } from './legacy.mjs';
 import { resolveInventoryFile } from './inventory.mjs';
 import { parseTrustedProxies } from './ratelimit.mjs';
-import { MAX_CALLS_PER_DAY, MAX_CHATS_PER_DAY, MAX_TURNS_PER_SESSION } from './budget.mjs';
+import { MAX_CALLS_PER_DAY, MAX_CALLS_PER_IP_PER_DAY, MAX_CHATS_PER_DAY, MAX_CHATS_PER_IP_PER_DAY, MAX_TURNS_PER_SESSION } from './budget.mjs';
 import { normalisePhone } from './phone.mjs';
 import { DESK_ORIGIN_DEFAULT, KEY_MIN as DIAL_KEY_MIN } from './dial.mjs';
 
@@ -254,6 +254,9 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     toolAuthFailRatePerMin: Number(env.BONA_RATE_TOOL_AUTH_FAIL ?? 10),
     maxChatsPerDay: Number(env.BONA_MAX_CHATS_PER_DAY ?? MAX_CHATS_PER_DAY),
     maxCallsPerDay: Number(env.BONA_MAX_CALLS_PER_DAY ?? MAX_CALLS_PER_DAY),
+    // One address's share of the day (lib/budget.mjs): a bad number is the default, never 0 (0 would refuse everybody).
+    maxChatsPerIpPerDay: positiveCount(env.BONA_MAX_CHATS_PER_IP_PER_DAY, MAX_CHATS_PER_IP_PER_DAY),
+    maxCallsPerIpPerDay: positiveCount(env.BONA_MAX_CALLS_PER_IP_PER_DAY, MAX_CALLS_PER_IP_PER_DAY),
     maxTurnsPerSession: Number(env.BONA_MAX_TURNS_PER_SESSION ?? MAX_TURNS_PER_SESSION),
     // Tracking stack (events, enquiry, WhatsApp poller, fan-out, dashboard).
     eventsRatePerMin: Number(env.BONA_RATE_EVENTS ?? 240),
@@ -355,6 +358,7 @@ export function redacted(cfg) {
     trustedProxies: cfg.trustedProxies, chatAgentId: cfg.chatAgentId,
     voiceAgentId: cfg.voiceAgentId, waChatAgentId: cfg.waChatAgentId ?? null, version: cfg.version,
     maxChatsPerDay: cfg.maxChatsPerDay, maxCallsPerDay: cfg.maxCallsPerDay,
+    maxChatsPerIpPerDay: cfg.maxChatsPerIpPerDay, maxCallsPerIpPerDay: cfg.maxCallsPerIpPerDay,
     maxTurnsPerSession: cfg.maxTurnsPerSession,
     dbFile: cfg.dbFile, eventsRatePerMin: cfg.eventsRatePerMin, enquiryRatePerMin: cfg.enquiryRatePerMin,
     waPoll: cfg.waPoll, waPollMs: cfg.waPollMs, fanoutMs: cfg.fanoutMs, fanoutRequireConsent: cfg.fanoutRequireConsent, dashCookieDays: cfg.dashCookieDays,

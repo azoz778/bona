@@ -440,7 +440,11 @@ process to parse its JSON.
 **Daily ceilings**, counted across everybody and reset at midnight Asia/Riyadh:
 `BONA_MAX_CHATS_PER_DAY` (300), `BONA_MAX_CALLS_PER_DAY` (60) → 503
 `budget_exhausted`; `BONA_MAX_TURNS_PER_SESSION` (40) → 429 `session_limit`. Each is
-logged once when it trips, and `/health` carries the running counters.
+logged once when it trips, and `/health` carries the running counters. One address (an
+IPv6 address counts as its /64) has its own share of the day on the website's routes:
+`BONA_MAX_CHATS_PER_IP_PER_DAY` (20), `BONA_MAX_CALLS_PER_IP_PER_DAY` (4) → 429
+`rate_limited` with `Retry-After` until midnight, without touching the day's counter
+(`budget.ip_share_used` in the log, once per address and day).
 
 ---
 
@@ -554,6 +558,7 @@ in this list on purpose: each is read only by the module that needs it, so neith
 | `BONA_RATE_CHAT` / `BONA_RATE_TOKEN` | `30` / `6` | per IP per minute |
 | `BONA_RATE_TOOL` / `BONA_RATE_TOOL_AUTH_FAIL` | `600` / `10` | per IP per minute |
 | `BONA_MAX_CHATS_PER_DAY` / `BONA_MAX_CALLS_PER_DAY` | `300` / `60` | reset at midnight Asia/Riyadh |
+| `BONA_MAX_CHATS_PER_IP_PER_DAY` / `BONA_MAX_CALLS_PER_IP_PER_DAY` | `20` / `4` | one address's share of the day (IPv6: its /64); a bad value or 0 is the default |
 | `BONA_MAX_TURNS_PER_SESSION` | `40` | one chat cannot run for ever |
 | `BONA_RATE_EVENTS` / `BONA_RATE_ENQUIRY` | `240` / `6` | per IP per minute |
 | `BONA_FANOUT_MS` | `20000` | ad-platform fan-out worker interval; `0` turns the worker off |

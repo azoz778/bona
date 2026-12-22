@@ -250,7 +250,8 @@ test('a 25 KB offer is accepted on start; the other call routes keep the 16 KB b
 
 test('start sits on the tight token limiter (6 a minute per IP), like the old call token', async () => {
   const webcalls = fakeWebcalls();
-  await withCalls({ options: { webcalls } }, async ({ call }) => {
+  // A share of the day (lib/budget.mjs) bigger than the limiter, so the limiter is what this sees.
+  await withCalls({ options: { webcalls, budget: createBudget({ maxCalls: 60, maxCallsPerIp: 60 }) } }, async ({ call }) => {
     const codes = [];
     for (let i = 0; i < 7; i++) codes.push((await call('/v1/call/start', { sdp: OFFER, locale: 'en' })).status);
     assert.deepEqual(codes, [200, 200, 200, 200, 200, 200, 429]);

@@ -694,6 +694,48 @@ test('the day\'s chat budget closes with 503 budget_exhausted', async () => {
   });
 });
 
+// audit bona.u01.sec.1: one host inside the per-minute limiter used to empty the whole day for everybody.
+test('one address past its share of the day is 429; the day does not move; another address is untouched', async () => {
+  await withServer({ config: { maxChatsPerIpPerDay: 2, maxCallsPerIpPerDay: 1, chatRatePerMin: 60, tokenRatePerMin: 60 } }, async ({ call, retell }) => {
+    const body = JSON.stringify({ locale: 'en' });
+    const from = (ip, extra = {}) => ({ 'CF-Connecting-IP': ip, ...extra });
+    const post = (p, headers) => call(p, { method: 'POST', body, headers });
+    assert.equal((await post('/v1/chat/session', from('203.0.113.7'))).status, 200);
+    assert.equal((await post('/v1/chat/session', from('203.0.113.7'))).status, 200);
+    const capped = await post('/v1/chat/session', from('203.0.113.7'));
+    assert.equal(capped.status, 429);
+    assert.deepEqual(await capped.json(), { error: 'rate_limited' });
+    const wait = Number(capped.headers.get('retry-after'));
+    assert.ok(wait >= 1 && wait <= 24 * 60 * 60, `Retry-After runs to midnight in Jeddah (${wait})`);
+    // A client-set X-Forwarded-For is not the address: the trusted CF-Connecting-IP is.
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal((await post('/v1/chat/session', from('203.0.113.7', { 'X-Forwarded-For': `198.18.0.${i}` }))).status, 429);
+    }
+    assert.equal((await post('/v1/call/token', from('203.0.113.7'))).status, 200);
+    assert.equal((await post('/v1/call/token', from('203.0.113.7'))).status, 429);
+    let spent = (await (await call('/health')).json()).budget;
+    assert.equal(spent.chats, 2, 'the refused asks never reached the day');
+    assert.equal(spent.calls, 1);
+    assert.equal(retell.calls.filter(([fn]) => fn === 'createChat').length, 2, 'and never reached Retell');
+    // Another address, and the chat route of the first one is still on its own share.
+    assert.equal((await post('/v1/chat/session', from('198.51.100.9'))).status, 200);
+    assert.equal((await post('/v1/call/token', from('198.51.100.9'))).status, 200);
+    spent = (await (await call('/health')).json()).budget;
+    assert.equal(spent.chats, 3);
+    assert.equal(spent.calls, 2);
+  });
+});
+
+test('a failed upstream gives the unit back to the address too', async () => {
+  await withServer({ retell: fakeRetell({ failOn: 'createChat' }), config: { maxChatsPerIpPerDay: 1, chatRatePerMin: 60 } }, async ({ call, retell }) => {
+    const body = JSON.stringify({ locale: 'en' });
+    const headers = { 'CF-Connecting-IP': '203.0.113.7' };
+    for (let i = 0; i < 3; i += 1) assert.notEqual((await call('/v1/chat/session', { method: 'POST', body, headers })).status, 429, `try ${i + 1}`);
+    assert.equal(retell.calls.filter(([fn]) => fn === 'createChat').length, 3, 'each try reached Retell: none used the share');
+    assert.equal((await (await call('/health')).json()).budget.chats, 0);
+  });
+});
+
 test('the day\'s call budget is separate from the chat budget', async () => {
   await withServer({ config: { maxCallsPerDay: 1 } }, async ({ call }) => {
     const body = JSON.stringify({ locale: 'en' });

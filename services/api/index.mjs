@@ -43,7 +43,7 @@ import { validateEnquiry } from './lib/enquiry.mjs';
 import { createFanout } from './lib/fanout.mjs';
 import { createPoller } from './lib/wa-poller.mjs';
 import { importJsonl } from './lib/import-legacy.mjs';
-import { createBudget } from './lib/budget.mjs';
+import { createBudget, secondsToRiyadhMidnight } from './lib/budget.mjs';
 import { createInventory } from './lib/inventory.mjs';
 import { CACHE_FILE as PUBLISHED_CACHE_FILE, createPublishedListings } from './lib/published-listings.mjs';
 import { createUnits } from './lib/units.mjs';
@@ -667,6 +667,9 @@ export function createApp(options = {}) {
   const budget = options.budget ?? createBudget({
     maxChats: cfg.maxChatsPerDay ?? 300,
     maxCalls: cfg.maxCallsPerDay ?? 60,
+    // One address's share of the day (the website's routes only; Dana spends the day without one).
+    maxChatsPerIp: cfg.maxChatsPerIpPerDay,
+    maxCallsPerIp: cfg.maxCallsPerIpPerDay,
     log,
   });
   const maxTurns = cfg.maxTurnsPerSession ?? 40;
@@ -2112,8 +2115,8 @@ export function createApp(options = {}) {
     // and the lazy: a scraper, a copied curl, a scripted client written without thinking
     // about it. Every real caller is a cross-origin fetch from the site, which the browser
     // always stamps with an Origin, so nothing legitimate loses by it. What actually
-    // bounds the damage from a determined caller is the per-IP limiter and the daily
-    // Retell budget, both of which sit below this.
+    // bounds the damage from a determined caller is the per-IP limiter, the address's
+    // share of the day and the daily Retell budget, all of which sit below this.
     if (!isAllowedOrigin(origin, cfg.origins)) {
       log({ level: 'warn', evt: 'origin.rejected', path: p, origin: origin ? String(origin).slice(0, 200) : null, ip });
       return sendJson(res, 403, { error: 'forbidden_origin' }, cors);
@@ -2149,7 +2152,11 @@ export function createApp(options = {}) {
       const kind = BILLABLE_ROUTES.get(p);
       if (kind) {
         assertBillableBody(body);
-        if (!budget.take(kind)) return sendJson(res, 503, { error: 'budget_exhausted' }, cors);
+        // The address's share of the day first (lib/budget.mjs takeFor): one host must not close the concierge for
+        // everybody. Past its share it is 429 and the day's counter does not move.
+        const spent = budget.takeFor(kind, ip);
+        if (spent === 'ip') return sendJson(res, 429, { error: 'rate_limited' }, { ...cors, 'Retry-After': String(secondsToRiyadhMidnight(clock())) });
+        if (spent !== 'ok') return sendJson(res, 503, { error: 'budget_exhausted' }, cors);
         charged = kind;
       }
       let payload;
@@ -2169,7 +2176,7 @@ export function createApp(options = {}) {
     } catch (err) {
       // Nothing was opened upstream: a 402/429/5xx from Retell, a network error, a body the
       // handler itself refused, or an agent that was never provisioned. Hand the unit back.
-      if (charged) budget.refund(charged);
+      if (charged) budget.refundFor(charged, ip);
       if (err?.code === 'NO_SESSION') return sendJson(res, 404, { error: 'session_not_found' }, cors);
       if (err?.code === 'ENQUIRY_CONFLICT') return sendJson(res, 409, { error: 'enquiry_conflict' }, cors);
       if (err?.code === 'BAD_BODY') return sendJson(res, 400, { error: 'bad_request', message: err.message }, cors);
