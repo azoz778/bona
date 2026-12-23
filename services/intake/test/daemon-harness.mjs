@@ -44,7 +44,7 @@ export async function loadDaemon({ cfg, evo, fakes = {} } = {}) {
     './lib/pause.mjs': { intakeSwitchOn: () => true },
     './lib/pipeline.mjs': { processPdf: notFaked('processPdf') },
     './lib/publish.mjs': {
-      assertCleanTree: notFaked('assertCleanTree'), gitPull: notFaked('gitPull'), gitCommitPush: notFaked('gitCommitPush'),
+      assertCleanTree: notFaked('assertCleanTree'), gitPull: notFaked('gitPull'), pushLeftover: async () => ({ pushed: 0, held: 0 }), gitCommitPush: notFaked('gitCommitPush'),
       rebuild: notFaked('rebuild'), resetTree: notFaked('resetTree'), waitForLive: notFaked('waitForLive'),
       waitForCatalogue: notFaked('waitForCatalogue'),
     },

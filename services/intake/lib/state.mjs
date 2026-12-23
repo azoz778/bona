@@ -1,6 +1,7 @@
 // Durable state for the daemon: which messages we already handled, which groups we
 // already greeted, which PDF hashes are already live, and — so that a crash between
-// "seen" and "published" cannot lose a brochure — a record per PDF job. A job is written
+// "seen" and "published" cannot lose a brochure — a record per PDF, clip, unreadable file and
+// owner command (kind 'command': `text`, and `pushStartedAt` once its push may have landed). A job is written
 // as `pending` BEFORE the message id is marked seen, and only becomes `done` once the
 // pipeline has answered; `pendingJobs()` is replayed on startup.
 // Atomic writes (tmp + rename) so a kill mid-write cannot corrupt it.
@@ -9,7 +10,10 @@ import path from 'node:path';
 
 const EMPTY = () => ({
   version: 2,
+  // Every kept id, oldest first, of all groups together: what a release before 23 Dec 2026 reads, so going back to
+  // one replays nothing. Written beside seenByGroup, which only adds the group of each id.
   seenMessageIds: [],
+  seenByGroup: {}, // group jid -> its last MAX_SEEN_PER_GROUP message ids, oldest first
   announcedGroups: [],
   bySha256: {}, // sha256 -> { slug, id, url, at }
   jobs: {},     // messageId -> { id, jid, key, caption, fileName, pdfPath, status, attempts, at, ts }
@@ -23,13 +27,27 @@ const EMPTY = () => ({
   pause: null,  // while the dashboard pauses intake: { since: epoch seconds (paged back to on resume), notified: [group jids told once] }
 });
 
-const MAX_SEEN = 2000;
+/**
+ * Seen ids kept per group. A busy group must never push out the ids of a quiet one: each poll reads the newest 30
+ * messages of EACH group again, and an id that is gone is a new message (bona.u21.race.1). Above the 600 messages a
+ * catch-up after a pause can read (lib/pause.mjs: 20 pages of 30), so a restart in the middle of one replays nothing.
+ */
+const MAX_SEEN_PER_GROUP = 1000;
+/** Ids whose group is not known: the flat list of an older state file. Nothing is added to it, so nothing drops out. */
+const MAX_SEEN_NO_GROUP = 2000;
 const MAX_JOBS = 200;
 /** After this many failed runs a job stops being replayed on startup. */
 export const MAX_JOB_ATTEMPTS = 3;
 // A provider quota is temporary, not a bad brochure. Retry conservatively without
 // consuming the three real-failure attempts or requiring a daemon restart.
 export const QUOTA_RETRY_MS = 60 * 60 * 1000;
+/**
+ * The provider's quota in claude.mjs's error text (bona.u21.cor.1). Only in the text of a `claude -p` that FAILED, and
+ * only before a "{" or a quote: that module's other errors quote the model's answer ("no JSON object in the model
+ * output: …", "model output failed the contract: …"), and a failed call can carry one too. There "429" is an area and
+ * "limit" a word of the brochure, and a job must not wait for ever on those.
+ */
+const QUOTA_ERROR_RE = /^claude -p (?:failed|exited \w+): [^{"]*?(?:\b(?:session|weekly|usage|rate|\d+[ -]hour)[ _-]limit|\btoo many requests\b|\bhit your (?:\w+ )?limit|(?<![\d.,])429(?![.,]?\d))/i;
 
 export function createState(file) {
   let data = EMPTY();
@@ -37,7 +55,8 @@ export function createState(file) {
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     data = { ...EMPTY(), ...parsed };
   } catch { /* first run */ }
-  const seen = new Set(data.seenMessageIds);
+  const seen = new Map(data.seenMessageIds.map((id) => [id, ''])); // message id -> group jid ('' = not known), oldest first
+  for (const [jid, ids] of Object.entries(data.seenByGroup || {})) for (const id of ids) seen.set(id, jid);
 
   function pruneJobs() {
     const entries = Object.entries(data.jobs || {});
@@ -46,8 +65,24 @@ export function createState(file) {
     for (const [id] of done.slice(0, entries.length - MAX_JOBS)) delete data.jobs[id];
   }
 
+  /** The newest ids of each group on its own, into both fields. */
+  function keepSeen() {
+    const groups = {};
+    const kept = [];
+    for (const [id, jid] of [...seen].reverse()) {
+      const ids = (groups[jid] ??= []);
+      if (ids.length >= (jid ? MAX_SEEN_PER_GROUP : MAX_SEEN_NO_GROUP)) continue;
+      ids.push(id);
+      kept.push(id);
+    }
+    delete groups[''];
+    for (const ids of Object.values(groups)) ids.reverse();
+    data.seenMessageIds = kept.reverse();
+    data.seenByGroup = groups;
+  }
+
   function save() {
-    data.seenMessageIds = [...seen].slice(-MAX_SEEN);
+    keepSeen();
     pruneJobs();
     fs.mkdirSync(path.dirname(file), { recursive: true });
     const tmp = `${file}.tmp-${process.pid}`;
@@ -59,11 +94,12 @@ export function createState(file) {
     get raw() { return data; },
     file,
     hasSeen: (id) => seen.has(id),
-    markSeen(id) { if (id && !seen.has(id)) { seen.add(id); save(); } },
+    /** `jid`: the message's group; a message with a job (addJob comes first) has it there. */
+    markSeen(id, jid = data.jobs[id]?.jid) { if (id && !seen.has(id)) { seen.set(id, jid || ''); save(); } },
     /** Seed every id in a chat without acting on it (first run: do not republish history). */
-    markSeenBulk(ids) {
+    markSeenBulk(ids, jid = '') {
       let changed = false;
-      for (const id of ids) if (id && !seen.has(id)) { seen.add(id); changed = true; }
+      for (const id of ids) if (id && !seen.has(id)) { seen.set(id, jid); changed = true; }
       if (changed) save();
     },
     isAnnounced: (jid) => data.announcedGroups.includes(jid),
@@ -168,8 +204,12 @@ export function createState(file) {
     setError(err) { data.lastError = err ? { message: String(err), at: new Date().toISOString() } : null; save(); },
 
     // ---- durable PDF jobs -------------------------------------------------
-    /** Record a job as `pending`. Call this BEFORE markSeen(), never after. */
-    addJob(job) {
+    /**
+     * Record a job as `pending`. Call this BEFORE markSeen(), never after.
+     * `closes`: the job that asked for this one (the `retry` command), done in the same write: no crash can
+     * leave both to be replayed.
+     */
+    addJob(job, { closes = null } = {}) {
       if (!job?.id) return null;
       const existing = data.jobs[job.id];
       data.jobs[job.id] = {
@@ -179,6 +219,7 @@ export function createState(file) {
         status: 'pending',
         at: existing?.at || new Date().toISOString(),
       };
+      if (closes && data.jobs[closes]) data.jobs[closes] = { ...data.jobs[closes], status: 'done', doneAt: new Date().toISOString() };
       save();
       return data.jobs[job.id];
     },
@@ -201,12 +242,15 @@ export function createState(file) {
      * Only a job still in flight can fail: one already closed — completePublish() /
      * completeVideo() ran and then the WhatsApp reply threw — stays closed. Reopening it
      * would replay a finished publish (Codex review, 2026-09-06).
+     * `quota`: the provider answered 429, whatever the wording. (Not claude.mjs's `err.fatal`: that also looks for
+     * the words anywhere in the text, so in a model answer that a failed call printed.)
+     * `final`: no second try, whatever the error (an owner command, index.mjs drain()).
      */
-    failJob(id, message, { now = Date.now() } = {}) {
+    failJob(id, message, { now = Date.now(), quota = false, final = false } = {}) {
       const job = data.jobs[id];
       if (!job) return null;
       if (job.status !== 'pending') return job;
-      if (/^claude -p failed: You've hit your (?:weekly|session) limit/i.test(String(message || ''))) {
+      if (!final && (quota || QUOTA_ERROR_RE.test(String(message || '')))) {
         data.jobs[id] = { ...job, lastError: String(message).slice(0, 300), retryAt: new Date(now + QUOTA_RETRY_MS).toISOString() };
         save();
         return data.jobs[id];
@@ -217,7 +261,7 @@ export function createState(file) {
         attempts,
         retryAt: null,
         lastError: message ? String(message).slice(0, 300) : null,
-        status: attempts >= MAX_JOB_ATTEMPTS ? 'failed' : 'pending',
+        status: final || attempts >= MAX_JOB_ATTEMPTS ? 'failed' : 'pending',
       };
       save();
       return data.jobs[id];

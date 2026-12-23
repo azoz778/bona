@@ -8,6 +8,8 @@ import { createState, MAX_JOB_ATTEMPTS } from '../lib/state.mjs';
 import { parseEnv, loadConfig } from '../lib/env.mjs';
 import { redact } from '../lib/log.mjs';
 import * as msg from '../lib/messages.mjs';
+import { MAX_CATCHUP_PAGES } from '../lib/pause.mjs';
+import { loadDaemon } from './daemon-harness.mjs';
 
 describe('state — dedupe and durability', () => {
   let dir;
@@ -54,6 +56,99 @@ describe('state — dedupe and durability', () => {
     const broken = path.join(dir, 'broken.json');
     fs.writeFileSync(broken, '{not json');
     assert.equal(createState(broken).hasSeen('anything'), false);
+  });
+});
+
+// bona.u21.race.1: one list of 2000 ids for all groups. A busy group pushed out the ids of a quiet one, whose newest 30
+// messages every poll reads again: after the next restart its old brochures and commands ran a second time.
+describe('state — seen message ids are kept per group', () => {
+  let dir;
+  let file;
+  beforeEach(() => { dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-seen-')); file = path.join(dir, 'state.json'); });
+  afterEach(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const QUIET = '120363000000000001@g.us';
+  const BUSY = '120363000000000002@g.us';
+  const ids = (prefix, n) => Array.from({ length: n }, (_, i) => `${prefix}${i}`);
+  const missing = (list, state = createState(file)) => list.filter((id) => !state.hasSeen(id));
+  const onDisk = () => JSON.parse(fs.readFileSync(file, 'utf8'));
+  const flat = (list) => fs.writeFileSync(file, JSON.stringify({ version: 2, seenMessageIds: list, announcedGroups: [QUIET], bySha256: {}, jobs: {}, lastError: null, pause: null }));
+
+  it('2000 messages in a busy group do not push out the last 30 of a quiet one', () => {
+    const s = createState(file);
+    for (const id of ids('Q', 30)) s.markSeen(id, QUIET);
+    s.markSeenBulk(ids('B', 2000), BUSY);
+    assert.deepEqual(missing(ids('Q', 30)), []);
+    assert.deepEqual(missing(ids('B', 2000).slice(-30)), []);
+  });
+
+  it('each group keeps its last 1000 ids: more than a catch-up after a pause can read', () => {
+    const s = createState(file);
+    s.markSeenBulk(ids('B', 1500), BUSY);
+    s.markSeenBulk(ids('Q', 5), QUIET);
+    const { seenByGroup, seenMessageIds } = onDisk();
+    assert.deepEqual(seenByGroup[BUSY], ids('B', 1500).slice(-1000), 'the newest, oldest first');
+    assert.deepEqual(seenByGroup[QUIET], ids('Q', 5));
+    assert.equal(seenMessageIds.length, 1005, 'and the file does not grow without end');
+    assert.ok(1000 > MAX_CATCHUP_PAGES * 30);
+  });
+
+  it('the flat list of an older state file loads whole, and stays whole while new messages come in', () => {
+    const old = ids('OLD', 2000);
+    flat(old);
+    const s = createState(file);
+    assert.deepEqual(missing(old, s), [], 'nothing is new at the first start');
+    s.markSeenBulk(ids('B', 1500), BUSY);
+    s.markSeen('Q0', QUIET);
+    assert.deepEqual(missing([...old, 'Q0']), []);
+  });
+
+  it('the way back: the older release finds every kept id in the flat list, and what it adds is seen after the next update', () => {
+    flat(ids('OLD', 40));
+    const s = createState(file);
+    s.markSeenBulk(ids('Q', 30), QUIET);
+    s.markSeenBulk(ids('B', 1500), BUSY);
+    // The older release: `new Set(seenMessageIds)` on load, the last 2000 of it on save, every other field kept as it is.
+    const parsed = onDisk();
+    const older = new Set(parsed.seenMessageIds);
+    const expected = [...ids('OLD', 40), ...ids('Q', 30), ...ids('B', 1500).slice(-1000)];
+    assert.deepEqual(expected.filter((id) => !older.has(id)), [], 'no old message is new to it');
+    assert.deepEqual(parsed.seenMessageIds, expected, 'oldest first, so its own trim takes the oldest');
+    fs.writeFileSync(file, JSON.stringify({ ...parsed, seenMessageIds: [...older, 'WHILE_BACK'].slice(-2000) }));
+    const again = createState(file);
+    assert.deepEqual(missing([...expected, 'WHILE_BACK'], again), []);
+    again.markSeen('NEXT', QUIET);
+    assert.deepEqual(missing([...expected, 'WHILE_BACK', 'NEXT']), []);
+  });
+
+  it('forgetSeen (unsee.mjs) forgets an id of a group and one of the old flat list, for good', () => {
+    flat(ids('OLD', 3));
+    const s = createState(file);
+    s.markSeenBulk(ids('Q', 3), QUIET);
+    assert.equal(s.forgetSeen(['OLD1', 'Q1', 'NEVER']), 2);
+    const next = createState(file);
+    assert.deepEqual(missing(['OLD0', 'OLD1', 'OLD2', 'Q0', 'Q1', 'Q2'], next), ['OLD1', 'Q1']);
+    assert.deepEqual(onDisk().seenByGroup, { [QUIET]: ['Q0', 'Q2'] });
+  });
+
+  it('index.mjs files every kind of message under its group', async () => {
+    const text = (id, body, extra = {}) => ({ key: { id, fromMe: true, remoteJid: QUIET, ...extra }, messageTimestamp: 1766000000, message: body });
+    const chat = [
+      text('PDF', { documentMessage: { mimetype: 'application/pdf', fileName: 'a.pdf' } }),
+      text('DOC', { documentMessage: { mimetype: 'text/html', fileName: 'a.html' } }),
+      text('CLIP', { videoMessage: { mimetype: 'video/mp4' } }),
+      text('GIF', { videoMessage: { gifPlayback: true } }),
+      text('COMMAND', { conversation: 'help' }),
+      text('CHAT', { conversation: 'good morning' }),
+      text('OTHER', { conversation: 'help' }, { fromMe: false, participant: '966500000099@s.whatsapp.net' }),
+    ];
+    const d = await loadDaemon({
+      cfg: { data: dir, statePath: file, ownerJid: '966500000000@s.whatsapp.net', sendReplies: true },
+      evo: { findMessages: async () => ({ records: chat, pages: 1 }), sendText: async () => {} },
+      fakes: { './lib/pause.mjs': { intakeSwitchOn: () => false } }, // nothing runs: only the poll is under test
+    });
+    await d.pollGroup({ id: QUIET });
+    assert.deepEqual(new Set(onDisk().seenByGroup?.[QUIET]), new Set(chat.map((r) => r.key.id)));
   });
 });
 

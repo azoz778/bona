@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
-  ALLOWED_PATHS, assertCleanTree, gitCommitPush, gitPull, gitStatus, resetTree, run,
+  ALLOWED_PATHS, assertCleanTree, gitCommitPush, gitPull, gitStatus, pushLeftover, resetTree, run,
 } from '../lib/publish.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, {
@@ -213,6 +213,61 @@ describe('gitCommitPush — a push that fails leaves no unpublished commit behin
     assert.equal(await resetTree(clone, { dirs: ['public/listings/villa'] }), true);
     await gitPull(clone, { remote: 'origin', branch: 'main' });
     assert.equal(git(clone, 'rev-parse', 'HEAD'), git(origin, 'rev-parse', 'main'));
+  });
+});
+
+describe('pushLeftover — a process killed in `git push` leaves its commit in the clone (bona.u14.cor.1)', () => {
+  const at = { remote: 'origin', branch: 'main' };
+  const remoteFiles = () => git(origin, 'ls-tree', '-r', '--name-only', 'main').split('\n');
+
+  const BY_INTAKE = ['--author', 'Bona intake <intake@bona.azoz.uk>'];
+
+  it('nothing left over: nothing is pushed', async () => {
+    await gitPull(clone, at);
+    assert.deepEqual(await pushLeftover(clone, at), { pushed: 0, held: 0 });
+  });
+
+  it('the commit goes out, also after the remote moved on', async () => {
+    git(clone, 'rm', '-q', 'scripts/curate/inbox/_index.json');
+    git(clone, 'commit', ...BY_INTAKE, '-m', 'intake: remove (BONA-W001)'); // and the process dies before the push
+    const other = path.join(root, 'other');
+    git(root, 'clone', origin, other);
+    write(other, 'README.md', 'site, edited\n');
+    git(other, 'commit', '-am', 'someone else');
+    git(other, 'push', 'origin', 'main');
+
+    await gitPull(clone, at);
+    assert.ok(remoteFiles().includes('scripts/curate/inbox/_index.json'), 'gone in the clone only');
+    assert.deepEqual(await pushLeftover(clone, at), { pushed: 1, held: 0 });
+    assert.ok(!remoteFiles().includes('scripts/curate/inbox/_index.json'));
+    assert.equal(git(clone, 'rev-parse', 'HEAD'), git(origin, 'rev-parse', 'main'));
+    await gitPull(clone, at);
+    assert.deepEqual(await pushLeftover(clone, at), { pushed: 0, held: 0 }, 'once');
+  });
+
+  it('the remote does not take it: an error, so no job starts on a clone that differs from the site', async () => {
+    git(clone, 'commit', ...BY_INTAKE, '--allow-empty', '-m', 'intake: x');
+    git(clone, 'remote', 'set-url', '--push', 'origin', path.join(root, 'nowhere.git'));
+    await assert.rejects(() => pushLeftover(clone, at), /git push failed/);
+  });
+
+  it('a commit made by hand in the clone is not sent out: neither alone, nor under one of the intake', async () => {
+    const before = git(origin, 'rev-parse', 'main');
+    write(clone, 'src/data/listings.json', '[{"byHand":true}]\n');
+    git(clone, 'commit', '-am', 'tried something');
+    assert.deepEqual(await pushLeftover(clone, at), { pushed: 0, held: 1 });
+    git(clone, 'rm', '-q', 'scripts/curate/inbox/_index.json');
+    git(clone, 'commit', ...BY_INTAKE, '-m', 'intake: remove (BONA-W001)');
+    assert.deepEqual(await pushLeftover(clone, at), { pushed: 0, held: 2 });
+    assert.equal(git(origin, 'rev-parse', 'main'), before, 'the remote is as it was');
+  });
+
+  it('a commit in the intake\'s name on a path outside its allowlist is not sent out', async () => {
+    const before = git(origin, 'rev-parse', 'main');
+    write(clone, 'README.md', 'changed\n');
+    git(clone, 'commit', ...BY_INTAKE, '-am', 'intake: readme');
+    assert.deepEqual(await pushLeftover(clone, at), { pushed: 0, held: 1 });
+    assert.equal(git(origin, 'rev-parse', 'main'), before);
   });
 });
 

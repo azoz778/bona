@@ -168,6 +168,28 @@ export async function gitPull(repo, { remote = 'origin', branch = 'main' } = {})
 
 const underAllowed = (p) => ALLOWED_PATHS.some((a) => p === a || p.startsWith(`${a}/`));
 
+const INTAKE_AUTHOR = { name: 'Bona intake', email: 'intake@bona.azoz.uk' };
+
+/**
+ * After gitPull(): put on the remote what a killed `git push` left here. gitCommitPush() takes its own commit off HEAD
+ * when a push fails, but a process that dies during the push cannot. The clone then holds a change that the site does
+ * not have: a removed listing looks gone, and an edit sent again is made twice, because the next job's push carries
+ * the first one too. The commit was built and validated before it was made, so it is finished, not dropped.
+ * Only the intake's own commits, on its own paths: when one of the others is not (a commit made by hand in this clone),
+ * nothing is pushed here and all of them stay, as `held`.
+ * @returns {Promise<{pushed:number, held:number}>} how many commits
+ */
+export async function pushLeftover(repo, { remote = 'origin', branch = 'main' } = {}) {
+  const range = `${remote}/${branch}..HEAD`;
+  const lines = (r) => r.out.split('\n').filter(Boolean);
+  const authors = lines(await must('git log', await run('git', ['log', '--format=%ae', range], { cwd: repo })));
+  if (!authors.length) return { pushed: 0, held: 0 };
+  const paths = lines(await must('git log', await run('git', ['log', '--format=', '--name-only', '--no-renames', range], { cwd: repo })));
+  if (authors.some((a) => a !== INTAKE_AUTHOR.email) || paths.some((p) => !underAllowed(p))) return { pushed: 0, held: authors.length };
+  await must('git push', await run('git', ['push', remote, `HEAD:${branch}`], { cwd: repo }));
+  return { pushed: authors.length, held: 0 };
+}
+
 /**
  * Stage ONLY an explicit allowlist — never `git add -A` on the whole tree, which would sweep
  * up whatever else happens to be in the clone.
@@ -188,7 +210,8 @@ export async function gitCommitPush(repo, message, { remote = 'origin', branch =
     await run('git', ['reset'], { cwd: repo });
     throw new Error(`refusing to commit ${stray.length} path(s) outside the intake allowlist — see the journal`);
   }
-  const author = { GIT_AUTHOR_NAME: 'Bona intake', GIT_AUTHOR_EMAIL: 'intake@bona.azoz.uk', GIT_COMMITTER_NAME: 'Bona intake', GIT_COMMITTER_EMAIL: 'intake@bona.azoz.uk' };
+  const { name: by, email: at } = INTAKE_AUTHOR;
+  const author = { GIT_AUTHOR_NAME: by, GIT_AUTHOR_EMAIL: at, GIT_COMMITTER_NAME: by, GIT_COMMITTER_EMAIL: at };
   await must('git commit', await run('git', ['commit', '-m', message], { cwd: repo, env: author }));
   const sha = (await run('git', ['rev-parse', '--short', 'HEAD'], { cwd: repo })).out;
   /** HEAD is in the remote-tracking branch: on the remote already, whoever committed it (r2 #7). */

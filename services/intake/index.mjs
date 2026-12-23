@@ -26,7 +26,7 @@ import { log } from './lib/log.mjs';
 import * as msg from './lib/messages.mjs';
 import { processPdf, RejectError, sha256File } from './lib/pipeline.mjs';
 import { withdrawnAdvertising, withdrawnNotice } from '../../scripts/curate/rules.mjs';
-import { assertCleanTree, catalogueShows, gitCommitPush, gitPull, rebuild, resetTree, waitForCatalogue, waitForLive } from './lib/publish.mjs';
+import { assertCleanTree, catalogueShows, gitCommitPush, gitPull, pushLeftover, rebuild, resetTree, waitForCatalogue, waitForLive } from './lib/publish.mjs';
 import { STOP_GRACE_MS, waitForIdle } from './lib/shutdown.mjs';
 import { createState } from './lib/state.mjs';
 import { seedGroups, pollableGroups, scanDue, waitingConfigured, NO_GROUP_RESCAN_MS } from './lib/groups.mjs';
@@ -71,6 +71,10 @@ async function prepareRepo() {
   const clean = await assertCleanTree(cfg.repo);
   if (clean.recovered) log.warn('git.tree_recovered', { repo: cfg.repo });
   await gitPull(cfg.repo, { remote: cfg.gitRemote, branch: cfg.gitBranch });
+  const { pushed, held } = await pushLeftover(cfg.repo, { remote: cfg.gitRemote, branch: cfg.gitBranch });
+  if (pushed) log.warn('git.push_finished', { repo: cfg.repo, commits: pushed });
+  if (held) log.warn('git.push_held', { repo: cfg.repo, commits: held });
+  return { held };
 }
 
 // ---------------------------------------------------------------- group discovery
@@ -99,7 +103,7 @@ async function discoverGroups() {
       // (Codex review, 2026-09-08).
       try {
         const { records } = await evo.findMessages(g.id, { pageSize: 100 });
-        state.markSeenBulk(records.map((r) => r?.key?.id).filter(Boolean));
+        state.markSeenBulk(records.map((r) => r?.key?.id).filter(Boolean), g.id);
         log.info('group.seeded', { jid: g.id, seeded: records.length });
       } catch (err) {
         log.warn('group.seed_failed', { jid: g.id, error: err.message, retryInMs: cfg.groupScanMs });
@@ -152,7 +156,7 @@ async function pollGroup(group, { since = null } = {}) {
 function recordBatch(group, fresh) {
   for (const record of fresh) {
     if (!isFromOwner(record, cfg.ownerJid)) {
-      state.markSeen(record.key.id);
+      state.markSeen(record.key.id, group.id);
       log.info('msg.ignored_not_owner', { jid: group.id, id: record.key.id, type: record.messageType });
       continue;
     }
@@ -184,7 +188,7 @@ function recordBatch(group, fresh) {
     if (video) {
       if (video.gifPlayback) {
         // An animated GIF arrives as a videoMessage too; it is never a walkthrough clip.
-        state.markSeen(record.key.id);
+        state.markSeen(record.key.id, group.id);
         log.debug('video.gif_ignored', { jid: group.id, id: record.key.id });
         continue;
       }
@@ -225,12 +229,16 @@ function recordBatch(group, fresh) {
       enqueue({ kind: 'unsupported', group, record, doc });
       continue;
     }
-    state.markSeen(record.key.id);
     const text = textOf(record).trim();
-    if (!text) continue;
-    const command = parseCommand(text);
+    const command = text ? parseCommand(text) : { cmd: null };
+    // Durable FIRST, seen SECOND, like a PDF: a command can wait minutes behind one, and a restart in
+    // between used to drop it without a word (bona.u14.cor.1).
+    if (command.cmd) {
+      state.addJob({ id: record.key.id, jid: group.id, key: record.key, kind: 'command', text, ts: messageTs(record) ?? Math.floor(Date.now() / 1000) });
+    }
+    state.markSeen(record.key.id, group.id);
     if (command.cmd) enqueue({ kind: 'command', group, record, command });
-    else log.debug('msg.no_command', { id: record.key.id });
+    else if (text) log.debug('msg.no_command', { id: record.key.id });
   }
 }
 
@@ -257,6 +265,14 @@ function replayPendingJobs(pending = state.pendingJobs()) {
   for (const job of pending) {
     if (job.retryAt) state.updateJob(job.id, { retryAt: null });
     if (job.kind === 'video') { enqueue(videoJobFromState(job)); continue; }
+    if (job.kind === 'command') {
+      // Killed between addJob and markSeen, its message is still unseen: the next poll must not queue it again.
+      state.markSeen(job.id);
+      const command = parseCommand(job.text || '');
+      if (!command.cmd) { log.warn('command.unreadable', { id: job.id }); state.finishJob(job.id, 'rejected'); continue; }
+      enqueue({ kind: 'command', group: { id: job.jid }, record: { key: job.key || { id: job.id, fromMe: true, remoteJid: job.jid } }, command, replay: true });
+      continue;
+    }
     if (job.kind === 'unsupported') {
       enqueue({
         kind: 'unsupported',
@@ -278,6 +294,9 @@ function replayPendingJobs(pending = state.pendingJobs()) {
   }
 }
 
+/** A command is a durable job, but no brochure: the clip rules (lib/video.mjs) must not wait on one or wake for one. */
+const notCommand = (job) => job?.kind !== 'command';
+
 /**
  * Clips parked behind a brochure that was still publishing (handleVideo → `wait`): back in
  * the queue once that brochure has answered, or once the wait has run out. Called on every
@@ -287,7 +306,7 @@ function requeueWaitingVideos() {
   for (const job of state.pendingJobs()) {
     if (job.kind !== 'video' || !job.waitSince) continue; // a parked clip carries waitSince
     if (currentJobId === job.id || queue.some((q) => q.record?.key?.id === job.id)) continue;
-    const w = wakeParkedClip(job, Object.values(state.raw.jobs || {}), { waitMs: cfg.videoWaitMin * 60 * 1000, polledAt: polledAt.get(job.jid) ?? 0 });
+    const w = wakeParkedClip(job, Object.values(state.raw.jobs || {}).filter(notCommand), { waitMs: cfg.videoWaitMin * 60 * 1000, polledAt: polledAt.get(job.jid) ?? 0 });
     if (!w.wake) continue;
     // `wakeSeen`: the brochure jobs this clip has already been woken for, so one rejected PDF
     // cannot wake it again on every poll (lib/video.mjs wakeParkedClip).
@@ -341,7 +360,7 @@ async function drain() {
         if (job.kind === 'pdf') await handlePdf(job);
         else if (job.kind === 'video') await handleVideo(job);
         else if (job.kind === 'unsupported') await handleUnsupported(job);
-        else await handleCommand(job);
+        else { await handleCommand(job); closeRunningCommand(); }
         state.setError(null);
       } catch (err) {
         // `err.message` can carry git/build/model output. It goes to the journal only; the
@@ -351,7 +370,9 @@ async function drain() {
           rolledBack: Boolean(err.rolledBack), stack: process.env.BONA_DEBUG ? err.stack : undefined,
         });
         state.setError(err.message);
-        if ((job.kind === 'pdf' || job.kind === 'video' || job.kind === 'unsupported') && jobId) state.failJob(jobId, err.message);
+        // A command that threw is closed at once (`final`): the group is told now, and a replay at some later
+        // start could undo a newer command (an older `price` over a newer one).
+        if ((job.kind === 'command' || job.kind === 'pdf' || job.kind === 'video' || job.kind === 'unsupported') && jobId) state.failJob(jobId, err.message, { quota: err.apiErrorStatus === 429, final: job.kind === 'command' });
         const failed = state.getJob(jobId);
         if (failed?.retryAt) {
           log.info('job.quota_deferred', { id: jobId, retryAt: failed.retryAt });
@@ -634,7 +655,7 @@ async function handleVideo({ group, record, video, retryPath }) {
     // Send time: the record's, else what the job recorded at poll time, else when the job was
     // written — a clip never fails to match just because one field was missing.
     const ts = messageTs(record) ?? job?.ts ?? (job?.at ? Math.round(Date.parse(job.at) / 1000) : null);
-    const pick = pickListingForVideo({ ts, jid }, Object.values(state.raw.jobs || {}), state.publishedByMessage, { windowSec: cfg.videoWindowMin * 60 });
+    const pick = pickListingForVideo({ ts, jid }, Object.values(state.raw.jobs || {}).filter(notCommand), state.publishedByMessage, { windowSec: cfg.videoWindowMin * 60 });
 
     if (pick.kind === 'ambiguous') {
       state.finishJob(messageId, 'rejected');
@@ -797,6 +818,21 @@ async function handleVideo({ group, record, video, retryPath }) {
 }
 
 // ---------------------------------------------------------------- command job
+/** The durable job of the command drain() is handling, while it is open. Null for a clip: its edit goes through publishEdit() too. */
+function runningCommand() {
+  const job = currentJobId ? state.getJob(currentJobId) : null;
+  return job?.kind === 'command' && job.status === 'pending' ? job : null;
+}
+
+/**
+ * The command is done: the instant its push landed (before any reply), or when its handler came back. Never replayed
+ * after this. One with `retryAt` stays open: its warning did not reach the group yet (handleCommand).
+ */
+function closeRunningCommand() {
+  const job = runningCommand();
+  if (job && !job.retryAt) state.finishJob(job.id);
+}
+
 /**
  * Every edit follows the same order as a publish: clean tree, pull, edit, rebuild, push —
  * and on any failure the clone is restored, because the next job has to be able to pull.
@@ -814,6 +850,9 @@ async function publishEdit(jid, id, apply, commitMessage, replyText, { onPushed 
       // `duplicate`: the edit found its work already done (a replayed video) — nothing to commit.
       if (!res || res.error || res.duplicate) return res;
       await rebuild(cfg.repo);
+      // From here the change can reach the remote: a command whose job says so is not run again (handleCommand).
+      const command = runningCommand();
+      if (command) state.updateJob(command.id, { pushStartedAt: new Date().toISOString() });
       await gitCommitPush(cfg.repo, commitMessage(res), {
         remote: cfg.gitRemote, branch: cfg.gitBranch, paths: stagePaths(res.listing.slug),
       });
@@ -821,6 +860,7 @@ async function publishEdit(jid, id, apply, commitMessage, replyText, { onPushed 
       // inside the lock and before a word reaches the group — the same rule handlePdf follows
       // with completePublish(). A reply can be retried; a second commit cannot be undone.
       if (onPushed) await onPushed(res);
+      closeRunningCommand();
     } catch (err) {
       const clean = await resetTree(cfg.repo).catch(() => false);
       log.error('edit.rolled_back', { id, clean, error: err.message, detail: err.detail });
@@ -848,8 +888,48 @@ async function handleUnsupported({ group, record, doc }) {
   state.finishJob(record.key.id, 'rejected');
 }
 
-async function handleCommand({ group, command }) {
+/** How long the warning about a command cut in its push waits when WhatsApp did not take it. */
+const WARNING_RETRY_MS = 5 * 60 * 1000;
+
+async function handleCommand({ group, record, command }) {
   const jid = group.id;
+  const messageId = record?.key?.id ?? null;
+  // The process died while this command was being pushed, so the change may be on the remote. It is not pushed a
+  // second time (`hero` moves a photo by its place: twice is another cover): the owner looks, and decides.
+  // `remove` can run again: the pulled clone says whether the listing is still there.
+  const job = state.getJob(messageId);
+  if (job?.pushStartedAt) {
+    log.warn('command.interrupted', { id: messageId, cmd: command.cmd, listing: command.id ?? null });
+    try {
+      // `tell`: what the group is owed once the clone is settled. Saved before it is sent, so a later try only sends it:
+      // no git, and no second look at a listing that may be on the site again by then.
+      let { tell } = job;
+      if (!tell) {
+        // A commit whose push was cut goes out first. If "nothing changed" on the site after this, nothing is waiting
+        // here either, and sending the command again makes the change once.
+        const stillThere = await withLock(cfg.lockPath, async () => {
+          const { held } = await prepareRepo();
+          if (held) throw new Error(`the publishing clone holds ${held} commit(s) that are not only the intake's, so the cut push is not finished`);
+          return Boolean(edits.locate(cfg.repo, command.id));
+        }, { timeoutMs: cfg.lockWaitMs, label: `command ${command.id}` });
+        if (command.cmd !== 'remove') {
+          tell = `⚠️ I restarted while I was publishing \`${job.text}\`, so it may already be done. Please check the listing in a few minutes, and send the command again only if nothing changed.`;
+        } else if (!stillThere) {
+          state.forgetPublished((info) => info.id === command.id); // gone from the remote too: its brochure can be sent again
+          tell = `🗑️ I restarted while I was removing ${command.id}: it is removed. It comes off the site with the next deploy.`;
+        }
+        if (tell) state.updateJob(messageId, { tell });
+      }
+      if (tell) return await sendReply(jid, tell);
+      // A `remove` whose commit was never made: it runs below, like a new one.
+    } catch (err) {
+      // The only word the group gets about a cut command (WhatsApp or git can be away just after a restart): kept, and
+      // tried again later.
+      log.error('command.warning_kept', { id: messageId, error: err.message, retryInMs: WARNING_RETRY_MS });
+      state.updateJob(messageId, { retryAt: new Date(Date.now() + WARNING_RETRY_MS).toISOString() });
+      return undefined;
+    }
+  }
   switch (command.cmd) {
     case 'help':
       return reply(jid, HELP_TEXT);
@@ -866,7 +946,9 @@ async function handleCommand({ group, command }) {
       const last = state.raw.lastPdf;
       if (!last || !fs.existsSync(last.pdfPath)) return reply(jid, '✋ Nothing to retry — send the PDF again.');
       const id = `${last.messageId}-retry-${Date.now()}`;
-      state.addJob({ id, jid, caption: last.caption || '', fileName: last.fileName, pdfPath: last.pdfPath });
+      // `closes`: the retry job replays by itself, so this command is done in the same write. A second run of it
+      // would start a second pipeline run.
+      state.addJob({ id, jid, caption: last.caption || '', fileName: last.fileName, pdfPath: last.pdfPath }, { closes: messageId });
       enqueue({
         kind: 'pdf',
         group,
@@ -877,18 +959,19 @@ async function handleCommand({ group, command }) {
       return reply(jid, 'Retrying the last brochure…');
     }
     case 'remove': {
-      const found = edits.locate(cfg.repo, command.id);
-      if (!found) return reply(jid, msg.notFound(command.id));
       const res = await publishEdit(
         jid, command.id,
+        // Looked up here, in the cleaned and pulled clone: a `remove` killed before its push left the files deleted, and
+        // a look before the clean-up would say "no such listing" about one that is still on the site.
         // A record or folder that is a symlink is refused, not removed through (r3 #9).
-        () => { const removed = edits.removeListing(cfg.repo, command.id); return removed?.error ? removed : { listing: removed }; },
+        () => { const removed = edits.removeListing(cfg.repo, command.id); return !removed || removed.error ? removed : { listing: removed }; },
         (r) => `intake: remove ${r.listing.title.en} (${command.id})`,
         (r) => msg.removed(command.id, r.listing.title.en),
-        { watch: null },
+        // At the push, before the command's job is closed: a crash during the reply must not leave the brochure "already live".
+        { watch: null, onPushed: () => state.forgetPublished((info) => info.id === command.id) },
       );
       if (res?.error) return reply(jid, `✋ ${res.error}`);
-      if (res) state.forgetPublished((info) => info.id === command.id);
+      if (!res) return reply(jid, msg.notFound(command.id));
       return undefined;
     }
     case 'hero': {

@@ -2,8 +2,10 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { test } from 'node:test';
+import { describe, it, test } from 'node:test';
+import * as msg from '../lib/messages.mjs';
 import { createState } from '../lib/state.mjs';
+import { loadDaemon } from './daemon-harness.mjs';
 
 test('a prolonged storage outage does not exhaust the systemd restart budget', () => {
   const unit = fs.readFileSync(new URL('../../deploy/bona-intake.service', import.meta.url), 'utf8');
@@ -88,4 +90,653 @@ test('ordinary errors still exhaust three attempts and clear an old quota cooldo
     assert.equal(state.getJob('broken').retryAt, null);
     assert.equal(state.getJob('broken').attempts, 3);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// bona.u21.cor.1: only two exact sentences deferred a job; every other wording of the same limit used up the attempts.
+describe('every quota wording of a failed `claude -p` defers the job, nothing else does', () => {
+  const failOnce = (message, opts) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-quota-wording-'));
+    try {
+      const state = createState(path.join(dir, 'state.json'));
+      state.addJob({ id: 'J' });
+      return state.failJob('J', message, opts);
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  };
+  const QUOTA = [
+    "claude -p failed: You've hit your session limit · resets 3pm (Asia/Riyadh)",
+    "claude -p failed: You've hit your weekly limit · resets Oct 27, 6am (Asia/Riyadh)",
+    'claude -p failed: You\u2019ve hit your weekly limit',
+    "claude -p failed: You've hit your Opus limit · resets 3pm",
+    "claude -p failed: You've hit your limit · resets 3pm",
+    'claude -p failed: Claude usage limit reached',
+    'claude -p failed: Claude AI usage limit reached|1790000000',
+    'claude -p failed: 5-hour limit reached ∙ resets 3pm',
+    'claude -p failed: 5 hour limit reached',
+    'claude -p failed: Too Many Requests',
+    'claude -p failed: Number of requests has exceeded your per-minute rate limit',
+    'claude -p failed: API Error: 429 {"type":"error","error":{"type":"rate_limit_error"}}',
+    'claude -p failed: API Error: Request rejected (429)',
+    'claude -p exited 1: Error: Claude AI usage limit reached',
+  ];
+  for (const message of QUOTA) {
+    it(`defers: ${message}`, () => {
+      const now = Date.parse('2026-12-23T00:00:00Z');
+      const job = failOnce(message, { now });
+      assert.equal(job.attempts, 0);
+      assert.equal(job.status, 'pending');
+      assert.equal(job.retryAt, '2026-12-23T01:00:00.000Z');
+    });
+  }
+
+  // claude.mjs quotes the model's answer (so the brochure's words) in some of its errors.
+  const ORDINARY = [
+    'no JSON object in the model output: The plot is 429 sqm and the rate limit of the loan is 5%',
+    'model output failed the contract: description.en[0] states a price ("SAR 429") — prices go in listing.price only',
+    'claude -p returned non-JSON: 429 sqm, usage limit: residential',
+    'claude -p failed: {"listing":{"specs":{"areaSqm": 429 },"title":"no usage limit"}}',
+    'claude -p failed: SAR 429,000',
+    'claude -p failed: Context limit reached',
+    'claude -p timed out after 600000ms',
+    'POST /chat/getBase64FromMediaMessage/test -> HTTP 429',
+    'the listing is over the size limit',
+  ];
+  for (const message of ORDINARY) {
+    it(`uses up an attempt: ${message}`, () => {
+      const job = failOnce(message);
+      assert.equal(job.attempts, 1);
+      assert.equal(job.retryAt, null);
+    });
+  }
+
+  // The error as claude.mjs builds it, through drain().
+  const brochureFails = async (message, fields, check) => world(async (w) => {
+    w.say('PDF1', { documentMessage: { mimetype: 'application/pdf', fileName: 'a.pdf', fileLength: 2048 } });
+    w.download = async () => ({ buffer: Buffer.from('%PDF-1.4 test'), fileName: 'a.pdf' });
+    w.process = async () => { throw Object.assign(new Error(message), fields); };
+    const d = await w.boot();
+    await d.tick(GROUP);
+    await d.idle();
+    check(w.job('PDF1'), w.sent.at(-1).text);
+  });
+
+  it('status 429 defers whatever the words', async () => {
+    await brochureFails('claude -p failed: come back later', { apiErrorStatus: 429, fatal: true }, (job, told) => {
+      assert.equal(job.attempts, 0);
+      assert.equal(job.status, 'pending');
+      assert.ok(Date.parse(job.retryAt) > Date.now());
+      assert.match(told, /will retry automatically/);
+    });
+  });
+
+  it('the words in a model answer that a failed call printed (err.fatal, no 429) use up an attempt', async () => {
+    await brochureFails('claude -p failed: {"rejectReason":"usage limit: residential only"}', { apiErrorStatus: null, fatal: true }, (job, told) => {
+      assert.equal(job.attempts, 1);
+      assert.equal(job.retryAt, null);
+      assert.equal(told, msg.failed());
+    });
+  });
+});
+
+// bona.u14.cor.1: a command was marked seen and queued in memory only, so a restart while it waited behind a brochure
+// dropped it with no reply. index.mjs's own pollGroup / replayPendingJobs / drain / handleCommand / publishEdit run on a
+// temp clone (test/daemon-harness.mjs); WhatsApp, git and the pipeline are fakes. All names and numbers are made up.
+const GROUP = { id: '120363000000000099@g.us' };
+const ID = 'BONA-W990';
+const SLUG = 'example-villa-al-mithal';
+const forever = () => new Promise(() => {}); // "still running when the process dies"
+
+async function world(run) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-command-recovery-'));
+  try {
+    const repo = path.join(tmp, 'repo');
+    const data = path.join(tmp, 'data');
+    const record = path.join(repo, 'scripts', 'curate', 'inbox', `${SLUG}.json`);
+    fs.mkdirSync(path.dirname(record), { recursive: true });
+    fs.mkdirSync(data, { recursive: true });
+    const photo = (n) => ({ src: `/listings/${SLUG}/0${n}.jpg`, thumb: `/listings/${SLUG}/0${n}-thumb.jpg`, alt: `photo ${n}` });
+    fs.writeFileSync(record, JSON.stringify({
+      id: ID, slug: SLUG, status: 'available', category: 'buy', type: 'villa', title: { en: 'Example Villa', ar: 'فيلا مثال' },
+      price: { amount: 1000000, currency: 'SAR', onRequest: false }, images: [photo(1), photo(2), photo(3)], hidden: false,
+    }));
+    const cfg = {
+      repo, data, site: 'https://bona.invalid', intakeDir: path.join(data, 'intake'), statePath: path.join(data, 'intake-state.json'),
+      lockPath: path.join(data, 'intake.lock'), ownerJid: '966500000000@s.whatsapp.net', sendReplies: true, pollMs: 20000, lockWaitMs: 5000,
+      liveCheckMs: 1000, editLiveCheckMs: 0, gitRemote: 'origin', gitBranch: 'main', maxPdfMb: 150, maxVideoMb: 25, maxVideoInputMb: 200,
+      videoWindowMin: 15, videoWaitMin: 30, videoMatchListings: 15, videoMatchConfidence: 0.75,
+    };
+    const read = () => (fs.existsSync(record) ? fs.readFileSync(record, 'utf8') : null);
+    let head = read();    // the committed record: a dirty clone goes back to it
+    let remote = head;    // what the site is built from
+    const first = head;
+    const checkout = () => { if (read() !== head) fs.writeFileSync(record, head); };
+    const w = {
+      cfg,
+      chat: [],     // newest first, the way Evolution answers
+      sent: [],     // every reply: { text, status } (status = the command's job in the STATE FILE at that moment)
+      pushes: [],   // every push started: { message, job } (the same)
+      on: true,     // the dashboard switch
+      command: null,
+      download: async () => { throw new Error('no download in this test'); },
+      process: async () => { throw new Error('no brochure in this test'); },
+      commit: async () => {}, // runs just before the commit
+      push: async () => {},   // runs between the commit and its arrival on the remote
+      rebuild: async () => {},
+      away: false,  // WhatsApp does not take a message
+      land() { remote = head; },
+      /** The same listing is on the site again. */
+      publishAgain() { head = first; remote = first; checkout(); },
+      listing: () => JSON.parse(read()),
+      site: () => JSON.parse(remote), // null = not on the site
+      job: (id) => createState(cfg.statePath).getJob(id),
+      say(id, message) { w.chat.unshift({ key: { id, fromMe: true, remoteJid: GROUP.id }, messageTimestamp: Math.floor(Date.now() / 1000) - 60 + w.chat.length, message }); },
+      /** The owner types a command; `sent` and `pushes` follow its job from now on. */
+      type(text, id = 'CMD1') { w.command = id; w.say(id, { conversation: text }); },
+      /** A daemon on this clone and state file; call it again for "after a restart". */
+      boot: () => loadDaemon({ cfg, evo, fakes }),
+    };
+    const evo = {
+      findMessages: async () => ({ records: [...w.chat], pages: 1 }),
+      sendText: async (jid, text) => { assert.equal(jid, GROUP.id); if (w.away) throw new Error('fetch failed'); w.sent.push({ text, status: w.job(w.command)?.status }); },
+      downloadMedia: (key) => w.download(key),
+    };
+    const fakes = {
+      './lib/pause.mjs': { intakeSwitchOn: () => w.on },
+      './lib/pipeline.mjs': { processPdf: (o) => w.process(o) },
+      './lib/edits.mjs': { rebuildBrochure: async () => ({ listing: w.listing(), brochure: { bytes: 1048576, pages: 9 } }) },
+      './lib/video-match.mjs': { candidateListings: () => [] },
+      './lib/publish.mjs': {
+        assertCleanTree: async () => { checkout(); return { recovered: false }; },
+        gitPull: async () => {},
+        pushLeftover: async () => {
+          if (w.gitAway) throw new Error('git push failed');
+          const n = remote === head ? 0 : 1;
+          if (w.foreign) return { pushed: 0, held: n + 1 }; // a commit that is not the intake's lies in the clone
+          w.land();
+          return { pushed: n, held: 0 };
+        },
+        rebuild: () => w.rebuild(),
+        resetTree: async () => { checkout(); return true; },
+        gitCommitPush: async (r, message) => {
+          w.pushes.push({ message, job: w.job(w.command) });
+          await w.commit();
+          head = read();
+          try { await w.push(); } catch (err) { head = remote; throw err; } // a failed push takes its own commit off HEAD
+          w.land();
+          return { sha: 'f'.repeat(40), staged: [] };
+        },
+      },
+    };
+    await run(w);
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true });
+  }
+}
+
+describe('index.mjs on fakes — an owner command survives a restart, and is never pushed twice (bona.u14.cor.1)', () => {
+  const order = (w) => w.listing().images.map((x) => x.alt.slice(-1)).join('');
+  // Both daemons run in this process, so the dead one's pid still answers: give its lock file the pid of nobody.
+  const deadLock = (w) => fs.writeFileSync(w.cfg.lockPath, JSON.stringify({ pid: 2 ** 22 + 1, label: 'the killed daemon', at: new Date().toISOString() }));
+  const waitFor = async (check) => {
+    for (let i = 0; i < 500 && !check(); i += 1) await new Promise((r) => setTimeout(r, 5));
+    assert.ok(check(), 'the daemon got there');
+  };
+
+  it('a command that waits behind a brochure is run by the next start, once', async () => {
+    await world(async (w) => {
+      w.say('PDF1', { documentMessage: { mimetype: 'application/pdf', fileName: 'a.pdf', fileLength: 2048 } });
+      w.type(`hide ${ID}`);
+      let downloading = false;
+      w.download = () => { downloading = true; return forever(); };
+      const first = await w.boot();
+      await first.tick(GROUP);
+      await waitFor(() => downloading);
+      assert.equal(first.queue.length, 1, 'the command waits behind the brochure');
+      assert.equal(first.state.hasSeen('CMD1'), true);
+
+      w.download = async () => { throw new Error('the media is gone'); };
+      const next = await w.boot(); // the first daemon is gone, with its queue
+      next.replayPendingJobs();    // main() does this before its first poll
+      await next.idle();
+      await next.tick(GROUP);      // the poll reads the same messages again
+      await next.idle();
+      assert.deepEqual(w.pushes.map((p) => p.message), [`intake: hide (${ID})`]);
+      assert.equal(w.listing().hidden, true);
+      assert.match(w.sent.at(-1).text, /Hidden from the site/);
+      assert.equal(w.job('CMD1').status, 'done');
+
+      const third = await w.boot();
+      assert.deepEqual(third.state.pendingJobs().map((j) => j.id), ['PDF1'], 'the command is closed');
+    });
+  });
+
+  it('killed between "job written" and "message seen": the replay and the next poll run it once, not twice', async () => {
+    await world(async (w) => {
+      w.type(`hero ${ID} 3`);
+      createState(w.cfg.statePath).addJob({ id: 'CMD1', jid: GROUP.id, key: { id: 'CMD1', fromMe: true, remoteJid: GROUP.id }, kind: 'command', text: `hero ${ID} 3` });
+      const d = await w.boot();
+      d.replayPendingJobs();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.equal(w.pushes.length, 1);
+      assert.equal(order(w), '312', 'photo 3 is the cover; a second run would have moved photo 2');
+      assert.equal(w.sent.length, 1);
+    });
+  });
+
+  for (const text of [`hero ${ID} 3`, `price ${ID} SAR 1,250,000`, `brochure ${ID}`, `sold ${ID}`, `hide ${ID}`, `show ${ID}`, `licence ${ID} 7200012345 2099-03-01`, `wafi ${ID} 1234567890`, `remove ${ID}`]) {
+    it(`\`${text}\`: its job says "pushing" before the push and is closed before the reply`, async () => {
+      await world(async (w) => {
+        w.type(text);
+        const d = await w.boot();
+        await d.tick(GROUP);
+        await d.idle();
+        assert.equal(w.pushes.length, 1);
+        assert.equal(w.pushes[0].job.status, 'pending');
+        assert.ok(w.pushes[0].job.pushStartedAt, 'written before the push starts');
+        assert.deepEqual(w.sent.map((s) => s.status), ['done'], w.sent.map((s) => s.text).join(' | '));
+      });
+    });
+
+    // `remove` is safe to run again: its own tests are below.
+    if (!text.startsWith('remove')) it(`\`${text}\`: killed during its push, it is not pushed again; the group is told to check`, async () => {
+      await world(async (w) => {
+        createState(w.cfg.statePath).recordPublished('sha-of-its-brochure', { id: ID, slug: SLUG, url: 'https://bona.invalid/' });
+        w.type(text);
+        w.push = forever;
+        const first = await w.boot();
+        await first.tick(GROUP);
+        await waitFor(() => w.pushes.length);
+        assert.deepEqual(w.sent, []);
+
+        deadLock(w);
+        const next = await w.boot();
+        next.replayPendingJobs();
+        await next.idle();
+        assert.equal(w.pushes.length, 1, 'no second push');
+        assert.equal(w.sent.length, 1);
+        assert.match(w.sent[0].text, /I restarted while I was publishing/);
+        assert.ok(w.sent[0].text.includes(text), 'it names the command');
+        assert.equal(w.job('CMD1').status, 'done');
+        assert.ok(createState(w.cfg.statePath).publishedFor('sha-of-its-brochure'));
+
+        const third = await w.boot();
+        assert.deepEqual(third.state.pendingJobs(), [], 'told once');
+      });
+    });
+  }
+
+  it('the warning about a command cut in its push is kept while WhatsApp is away, and sent once', async () => {
+    await world(async (w) => {
+      w.type(`hero ${ID} 3`);
+      w.push = forever;
+      const first = await w.boot();
+      await first.tick(GROUP);
+      await waitFor(() => w.pushes.length);
+
+      deadLock(w);
+      w.away = true;
+      const next = await w.boot();
+      next.replayPendingJobs();
+      await next.idle();
+      assert.deepEqual(w.sent, []);
+      assert.equal(w.job('CMD1').status, 'pending');
+      assert.ok(Date.parse(w.job('CMD1').retryAt) > Date.now());
+
+      w.away = false;
+      const due = () => next.replayPendingJobs(next.state.pendingJobs({ retriesOnly: true })); // main() does this on every poll
+      due();
+      await next.idle();
+      assert.deepEqual(w.sent, [], 'not before its time');
+      next.state.updateJob('CMD1', { retryAt: new Date(Date.now() - 1000).toISOString() });
+      due();
+      await next.idle();
+      due();
+      await next.idle();
+      assert.equal(w.sent.length, 1);
+      assert.match(w.sent[0].text, /I restarted while I was publishing/);
+      assert.equal(w.job('CMD1').status, 'done');
+      assert.equal(w.pushes.length, 1, 'no second push');
+    });
+  });
+
+  it('`hero` killed between its commit and the push: the commit goes out before the group is told, so sending it again is one change', async () => {
+    await world(async (w) => {
+      w.type(`hero ${ID} 3`);
+      w.push = forever;
+      const first = await w.boot();
+      await first.tick(GROUP);
+      await waitFor(() => w.pushes.length);
+      const cover = () => w.site().images[0].alt;
+      assert.equal(cover(), 'photo 1', 'committed in the clone, not on the site');
+
+      deadLock(w);
+      w.gitAway = true; // the network is not up yet
+      const next = await w.boot();
+      next.replayPendingJobs();
+      await next.idle();
+      assert.deepEqual(w.sent, [], 'no "please check" before the clone and the site agree');
+      assert.equal(w.job('CMD1').status, 'pending');
+
+      w.gitAway = false;
+      next.state.updateJob('CMD1', { retryAt: new Date(Date.now() - 1000).toISOString() });
+      next.replayPendingJobs(next.state.pendingJobs({ retriesOnly: true }));
+      await next.idle();
+      assert.equal(cover(), 'photo 3');
+      assert.equal(w.sent.length, 1);
+      assert.match(w.sent[0].text, /it may already be done/);
+      assert.equal(w.job('CMD1').status, 'done');
+      assert.equal(w.pushes.length, 1);
+    });
+  });
+
+  // A `remove` runs again after a restart: the cleaned, pulled clone says whether the listing is still there.
+  const HASH = 'sha-of-its-brochure';
+  const cutRemove = (stop, onSite, check) => world(async (w) => {
+    createState(w.cfg.statePath).recordPublished(HASH, { id: ID, slug: SLUG, url: 'https://bona.invalid/' });
+    w.type(`remove ${ID}`);
+    let stopped = false;
+    stop(w, async () => { stopped = true; await forever(); });
+    const first = await w.boot();
+    await first.tick(GROUP);
+    await waitFor(() => stopped);
+    assert.deepEqual(w.sent, []);
+    assert.equal(w.listing(), null, 'the killed run left the record deleted in the clone');
+    assert.equal(w.site() !== null, onSite);
+    deadLock(w);
+
+    Object.assign(w, { commit: async () => {}, push: async () => {}, rebuild: async () => {} });
+    const next = await w.boot();
+    next.replayPendingJobs();
+    await next.idle();
+    assert.equal(w.sent.length, 1);
+    assert.equal(w.job('CMD1').status, 'done');
+    assert.equal(w.site(), null, 'off the site');
+    assert.equal(createState(w.cfg.statePath).publishedFor(HASH), null, 'its brochure can be sent again');
+    check(w);
+    assert.deepEqual((await w.boot()).state.pendingJobs(), []);
+  });
+
+  it('`remove` killed in the rebuild: the next start removes the listing', async () => {
+    await cutRemove((w, dies) => { w.rebuild = dies; }, true, (w) => {
+      assert.equal(w.pushes.length, 1);
+      assert.match(w.sent[0].text, /Removed/);
+    });
+  });
+
+  it('`remove` killed before its commit: the next start removes the listing', async () => {
+    await cutRemove((w, dies) => { w.commit = dies; }, true, (w) => {
+      assert.equal(w.pushes.length, 2);
+      assert.match(w.sent[0].text, /Removed/);
+    });
+  });
+
+  it('`remove` killed between its commit and the push: the next start finishes the push', async () => {
+    await cutRemove((w, dies) => { w.push = dies; }, true, (w) => {
+      assert.equal(w.pushes.length, 1, 'no second commit');
+      assert.match(w.sent[0].text, /I restarted while I was removing BONA-W990: it is removed/);
+    });
+  });
+
+  it('`remove` killed after its push landed: nothing to push, the group is told', async () => {
+    await cutRemove((w, dies) => { w.push = async () => { w.land(); await dies(); }; }, false, (w) => {
+      assert.equal(w.pushes.length, 1);
+      assert.match(w.sent[0].text, /I restarted while I was removing BONA-W990: it is removed/);
+    });
+  });
+
+  it('`remove` found done after a restart, WhatsApp away: the group is told later, once', async () => {
+    await world(async (w) => {
+      w.type(`remove ${ID}`);
+      w.push = async () => { w.land(); await forever(); };
+      const first = await w.boot();
+      await first.tick(GROUP);
+      await waitFor(() => w.site() === null);
+      deadLock(w);
+      w.away = true;
+      const next = await w.boot();
+      next.replayPendingJobs();
+      await next.idle();
+      assert.equal(w.job('CMD1').status, 'pending');
+      w.away = false;
+      next.state.updateJob('CMD1', { retryAt: new Date(Date.now() - 1000).toISOString() });
+      const due = () => next.replayPendingJobs(next.state.pendingJobs({ retriesOnly: true }));
+      due(); await next.idle();
+      due(); await next.idle();
+      assert.equal(w.sent.length, 1);
+      assert.match(w.sent[0].text, /it is removed/);
+      assert.equal(w.job('CMD1').status, 'done');
+      assert.equal(w.pushes.length, 1);
+    });
+  });
+
+  // Git away at the start after a PC restart is real (23 Dec 2026: the first fetch used its whole 60 s).
+  const later = async (d, w) => {
+    d.state.updateJob('CMD1', { retryAt: new Date(Date.now() - 1000).toISOString() });
+    d.replayPendingJobs(d.state.pendingJobs({ retriesOnly: true })); // main() does this on every poll
+    await d.idle();
+    return w.job('CMD1').status;
+  };
+  const cutAndGitAway = (stop, check) => world(async (w) => {
+    createState(w.cfg.statePath).recordPublished(HASH, { id: ID, slug: SLUG, url: 'https://bona.invalid/' });
+    w.type(`remove ${ID}`);
+    let stopped = false;
+    stop(w, async () => { stopped = true; await forever(); });
+    const first = await w.boot();
+    await first.tick(GROUP);
+    await waitFor(() => stopped);
+    deadLock(w);
+    Object.assign(w, { commit: async () => {}, push: async () => {}, gitAway: true });
+    const next = await w.boot();
+    next.replayPendingJobs();
+    await next.idle();
+    assert.equal(w.job('CMD1').status, 'pending', 'kept, not closed as failed');
+    assert.deepEqual(w.sent, [], 'no "nothing was published" about a change that may be on its way');
+    assert.ok(createState(w.cfg.statePath).publishedFor(HASH), 'not forgotten before the listing is gone');
+    assert.equal(await later(next, w), 'pending', 'git still away: kept again');
+
+    w.gitAway = false;
+    assert.equal(await later(next, w), 'done');
+    assert.equal(w.site(), null, 'off the site');
+    assert.equal(createState(w.cfg.statePath).publishedFor(HASH), null, 'its brochure can be sent again');
+    assert.equal(w.sent.length, 1);
+    check(w);
+    assert.deepEqual((await w.boot()).state.pendingJobs(), []);
+  });
+
+  it('`remove` cut between its commit and the push, git away at the start: kept, then finished and told', async () => {
+    await cutAndGitAway((w, dies) => { w.push = dies; }, (w) => {
+      assert.equal(w.pushes.length, 1, 'no second commit');
+      assert.match(w.sent[0].text, /I restarted while I was removing BONA-W990: it is removed/);
+    });
+  });
+
+  it('`remove` cut before its commit, git away at the start: kept, then run like a new one', async () => {
+    await cutAndGitAway((w, dies) => { w.commit = dies; }, (w) => {
+      assert.equal(w.pushes.length, 2);
+      assert.match(w.sent[0].text, /Removed/);
+    });
+  });
+
+  it('`remove` found done, WhatsApp away: from then on only the message is owed (git away does not hold it up, a listing published again is not removed)', async () => {
+    for (const between of [(w) => { w.gitAway = true; }, (w) => w.publishAgain()]) {
+      await world(async (w) => {
+        w.type(`remove ${ID}`);
+        w.push = async () => { w.land(); await forever(); };
+        const first = await w.boot();
+        await first.tick(GROUP);
+        await waitFor(() => w.site() === null);
+        deadLock(w);
+        w.away = true;
+        const next = await w.boot();
+        next.replayPendingJobs();
+        await next.idle();
+        assert.equal(w.job('CMD1').status, 'pending');
+        w.away = false;
+        between(w);
+        const site = w.site();
+        assert.equal(await later(next, w), 'done');
+        assert.equal(w.sent.length, 1);
+        assert.match(w.sent[0].text, /it is removed/);
+        assert.equal(w.pushes.length, 1);
+        assert.deepEqual(w.site(), site);
+      });
+    }
+  });
+
+  for (const [text, told] of [[`hero ${ID} 3`, /I restarted while I was publishing/], [`remove ${ID}`, /it is removed/]]) {
+    it(`\`${text}\` cut in its push, a commit that is not the intake's in the clone: nothing is said before the change is out`, async () => {
+      await world(async (w) => {
+        w.type(text);
+        w.push = forever;
+        const first = await w.boot();
+        await first.tick(GROUP);
+        await waitFor(() => w.pushes.length);
+        deadLock(w);
+        w.foreign = true;
+        const next = await w.boot();
+        next.replayPendingJobs();
+        await next.idle();
+        assert.deepEqual(w.sent, []);
+        assert.equal(w.job('CMD1').status, 'pending');
+        w.foreign = false;
+        assert.equal(await later(next, w), 'done');
+        assert.equal(w.sent.length, 1);
+        assert.match(w.sent[0].text, told);
+        assert.equal(w.pushes.length, 1);
+      });
+    });
+  }
+
+  it('a commit that is not the intake\'s in the clone does not stop a new command', async () => {
+    await world(async (w) => {
+      w.foreign = true;
+      w.type(`hide ${ID}`);
+      const d = await w.boot();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.equal(w.pushes.length, 1);
+      assert.match(w.sent[0].text, /Hidden from the site/);
+    });
+  });
+
+  it('`remove` of an id that is not there: told so, nothing pushed, no brochure forgotten', async () => {
+    await world(async (w) => {
+      createState(w.cfg.statePath).recordPublished(HASH, { id: ID, slug: SLUG, url: 'https://bona.invalid/' });
+      w.type('remove BONA-W001');
+      const d = await w.boot();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.deepEqual(w.sent, [{ text: msg.notFound('BONA-W001'), status: 'pending' }]);
+      assert.equal(w.pushes.length, 0);
+      assert.equal(w.job('CMD1').status, 'done');
+      assert.ok(createState(w.cfg.statePath).publishedFor(HASH));
+    });
+  });
+
+  it('`remove` forgets its brochure at the push, not after the reply', async () => {
+    await world(async (w) => {
+      createState(w.cfg.statePath).recordPublished('sha-of-its-brochure', { id: ID, slug: SLUG, url: 'https://bona.invalid/' });
+      w.type(`remove ${ID}`);
+      const d = await w.boot();
+      const atReply = [];
+      const push = w.sent.push.bind(w.sent);
+      w.sent.push = (s) => { atReply.push(createState(w.cfg.statePath).publishedFor('sha-of-its-brochure')); return push(s); };
+      await d.tick(GROUP);
+      await d.idle();
+      assert.deepEqual(atReply, [null]);
+    });
+  });
+
+  it('`retry`: the retry job and the end of the command are one write, and a restart replays that job only', async () => {
+    await world(async (w) => {
+      const pdfPath = path.join(w.cfg.data, 'a.pdf');
+      fs.writeFileSync(pdfPath, '%PDF-1.4 test');
+      const s = createState(w.cfg.statePath);
+      s.raw.lastPdf = { messageId: 'PDF1', jid: GROUP.id, pdfPath, caption: '', fileName: 'a.pdf' };
+      s.save();
+      w.type('retry');
+      w.process = forever;
+      const writes = [];
+      const rename = fs.renameSync;
+      fs.renameSync = (from, to) => { rename(from, to); if (to === w.cfg.statePath) writes.push(JSON.parse(fs.readFileSync(to, 'utf8')).jobs); };
+      try {
+        const d = await w.boot();
+        await d.tick(GROUP);
+        await waitFor(() => w.sent.some((x) => /Retrying/.test(x.text)));
+      } finally { fs.renameSync = rename; }
+      const retries = (jobs) => Object.keys(jobs).filter((id) => id.includes('-retry-'));
+      const withRetry = writes.filter((jobs) => retries(jobs).length);
+      assert.ok(withRetry.length);
+      assert.ok(withRetry.every((jobs) => jobs.CMD1.status === 'done'), 'no saved state holds both as open');
+
+      const next = await w.boot();
+      next.replayPendingJobs();
+      assert.equal(next.queue.length, 0);
+      assert.equal(retries(createState(w.cfg.statePath).raw.jobs).length, 1, 'no second pipeline run');
+    });
+  });
+
+  it('a command that threw is told once and closed, whatever the error: a late replay could undo a newer command', async () => {
+    await world(async (w) => {
+      w.type(`price ${ID} SAR 1,250,000`);
+      w.push = async () => { throw new Error('claude -p failed: usage limit reached'); };
+      const d = await w.boot();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.equal(w.job('CMD1').status, 'failed');
+      assert.equal(w.job('CMD1').retryAt, null);
+      assert.deepEqual(w.sent, [{ text: msg.failed(), status: 'failed' }]);
+      assert.equal(w.listing().price.amount, 1000000, 'the clone is clean');
+      assert.deepEqual((await w.boot()).state.pendingJobs(), []);
+    });
+  });
+
+  it('commands that only answer are closed too, and chat text makes no job', async () => {
+    await world(async (w) => {
+      w.say('CHAT1', { conversation: 'good morning' });
+      w.type('help');
+      const d = await w.boot();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.equal(w.job('CMD1').status, 'done');
+      assert.equal(w.job('CHAT1'), null);
+      assert.equal(d.state.hasSeen('CHAT1'), true);
+    });
+  });
+
+  it('paused on the dashboard: a replayed command waits, and runs when intake is on again', async () => {
+    await world(async (w) => {
+      createState(w.cfg.statePath).addJob({ id: 'CMD1', jid: GROUP.id, kind: 'command', text: `sold ${ID}` });
+      w.command = 'CMD1';
+      w.on = false;
+      const d = await w.boot();
+      d.replayPendingJobs();
+      await new Promise((r) => setTimeout(r, 20));
+      assert.equal(d.queue.length, 1);
+      assert.equal(w.job('CMD1').status, 'pending');
+      assert.deepEqual([w.pushes.length, w.sent.length], [0, 0]);
+      w.on = true;
+      d.drain(); // main() does this on its next turn
+      await d.idle();
+      assert.equal(w.listing().status, 'sold');
+      assert.equal(w.job('CMD1').status, 'done');
+    });
+  });
+
+  it('a command is no brochure: a clip sent beside one does not wait on it, and a new one does not wake it', async () => {
+    await world(async (w) => {
+      w.say('CLIP1', { videoMessage: { mimetype: 'video/mp4', fileLength: 4096 } });
+      w.type('status');
+      const d = await w.boot();
+      await d.tick(GROUP);
+      await d.idle();
+      assert.equal(w.job('CLIP1').status, 'pending');
+      assert.equal(w.job('CLIP1').waitingFor, null, 'parked for a brochure that may still come');
+      w.type('help', 'CMD2');
+      await d.tick(GROUP);
+      await d.idle();
+      d.requeueWaitingVideos();
+      assert.deepEqual(d.events.filter((e) => e.event === 'video.requeue'), []);
+    });
+  });
 });
