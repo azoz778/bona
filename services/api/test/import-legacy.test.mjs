@@ -52,14 +52,19 @@ test('every line of leads.jsonl becomes a lead once, keeping its id and its time
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
-test('a legacy line whose phone is already a lead attaches to it; broken lines are counted, not fatal', () => {
+test('a line whose phone is already a lead attaches to it, once; broken lines are counted, not fatal', () => {
   const dir = dataDirWith([LEGACY[0], '{not json', { ts: '2026-09-05T20:00:00Z', phone: 'no id' }]);
   const db = openDb(':memory:');
-  const { lead } = createOrMergeLead(db, { phone: '0500000000', name: 'Sara A.' }, { channel: 'whatsapp', matchMethod: 'ref', now: Date.now() });
+  const { lead } = createOrMergeLead(db, { phone: '0500000000', name: 'Sara A.' }, { channel: 'whatsapp', matchMethod: 'ref', now: Date.parse('2026-09-05T19:00:00Z') });
   assert.deepEqual(importJsonl(db, dir), { scanned: 3, imported: 0, merged: 1, skipped: 0, bad: 2 });
   assert.equal(db.listLeads().length, 1);
   assert.equal(db.getLead(lead.lead_id).legacy_id, 'LEAD-20260905-0a1b2c3d');
-  assert.deepEqual(db.touchpointsForLead(lead.lead_id).map((t) => t.event_type), ['legacy_import', 'lead_created'], 'the legacy touch is dated when it happened, so it comes first');
+  const events = () => db.touchpointsForLead(lead.lead_id).map((t) => t.event_type);
+  assert.deepEqual(events(), ['lead_created', 'legacy_import']);
+  // The lead already has another legacy_id: the next starts must not attach the same line again.
+  db.updateLead(lead.lead_id, { legacy_id: 'LEAD-20260904-00000000' });
+  assert.deepEqual(importJsonl(db, dir), { scanned: 3, imported: 0, merged: 0, skipped: 1, bad: 2 });
+  assert.deepEqual(events(), ['lead_created', 'legacy_import'], 'a restart adds no second legacy_import touchpoint');
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });
@@ -68,10 +73,79 @@ test('lines the store itself wrote are recognised by id and skipped, and no file
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-import-'));
   const db = openDb(':memory:');
   assert.deepEqual(importJsonl(db, dir), { scanned: 0, imported: 0, merged: 0, skipped: 0, bad: 0 });
-  createOrMergeLead(db, { phone: '0500000002', name: 'New' }, { channel: 'form', now: Date.now(), dataDir: dir });
-  appendLead(dir, { phone: '0500000003' }, { id: 'LEAD-20260906-ffffffff', channel: 'chat' });
+  const now = Date.now();
+  createOrMergeLead(db, { phone: '0500000002', name: 'New' }, { channel: 'form', now: now + 1000, dataDir: dir });
+  appendLead(dir, { phone: '0500000003' }, { id: 'LEAD-20260906-ffffffff', channel: 'chat', ts: now + 2000 });
   assert.deepEqual(importJsonl(db, dir), { scanned: 2, imported: 1, merged: 0, skipped: 1, bad: 0 });
   assert.equal(db.listLeads().length, 2);
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+/** A person deleted by hand, as README says: the rows go from bona.db. */
+function deleteByHand(db, id) {
+  for (const table of ['touchpoints', 'lead_stage_history', 'leads']) db.db.prepare(`DELETE FROM ${table} WHERE lead_id = ?`).run(id);
+}
+
+test('a person deleted by hand does not come back at the next start', () => {
+  const dir = dataDirWith(LEGACY);
+  const db = openDb(':memory:');
+  importJsonl(db, dir);
+  // The store's own lead (its line is in the file too) goes the same way.
+  const { lead } = createOrMergeLead(db, { phone: '0500000009', name: 'Huda' }, { channel: 'form', now: Date.now(), dataDir: dir });
+  importJsonl(db, dir, { now: Date.now() + 1000 });
+  deleteByHand(db, LEGACY[0].id);
+  deleteByHand(db, lead.lead_id);
+  assert.deepEqual(importJsonl(db, dir, { now: Date.now() + 2000 }), { scanned: 3, imported: 0, merged: 0, skipped: 3, bad: 0 });
+  assert.deepEqual(db.listLeads().map((l) => l.lead_id), [LEGACY[1].id]);
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('the first start of this version on the live store: a person deleted before it does not come back', () => {
+  const dir = dataDirWith([...LEGACY, { ...LEGACY[0], id: 'LEAD-20260910-99999999', ts: '2026-09-10T08:00:00.000Z', phone: '0500000004' }]);
+  const db = openDb(':memory:');
+  importJsonl(db, dir);
+  deleteByHand(db, LEGACY[0].id);
+  db.db.prepare("DELETE FROM settings WHERE key = 'legacy_import_until'").run(); // as the live store is today: rows, no mark
+  assert.deepEqual(importJsonl(db, dir), { scanned: 3, imported: 0, merged: 0, skipped: 3, bad: 0 });
+  assert.equal(db.getLead(LEGACY[0].id), null);
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+test('a restored snapshot gets the leads taken after it back from the raw log, with or without a mark', () => {
+  for (const marked of [true, false]) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-import-'));
+    const file = path.join(dir, 'bona.db');
+    const t0 = Date.parse('2026-12-01T08:00:00Z');
+    const live = openDb(file);
+    importJsonl(live, dir, { now: t0 });
+    createOrMergeLead(live, { phone: '0500000005', name: 'Before' }, { channel: 'form', now: t0 + 60_000, dataDir: dir });
+    if (!marked) live.db.prepare("DELETE FROM settings WHERE key = 'legacy_import_until'").run();
+    live.db.exec(`VACUUM INTO '${path.join(dir, 'snapshot.db')}'`);
+    const { lead } = createOrMergeLead(live, { phone: '0500000006', name: 'After' }, { channel: 'form', now: t0 + 120_000, dataDir: dir });
+    live.close();
+
+    const restored = openDb(path.join(dir, 'snapshot.db'));
+    assert.deepEqual(importJsonl(restored, dir, { now: t0 + 180_000 }), { scanned: 2, imported: 1, merged: 0, skipped: 1, bad: 0 }, `marked: ${marked}`);
+    assert.equal(restored.getLead(lead.lead_id).name, 'After');
+    restored.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('an undated line comes in on a new store and never again; a failed import leaves no mark', () => {
+  const dir = dataDirWith([{ ...LEGACY[0], ts: undefined }]);
+  const db = openDb(':memory:');
+  const real = db.setStage;
+  db.setStage = () => { throw new Error('disk full'); };
+  assert.throws(() => importJsonl(db, dir), /disk full/);
+  db.setStage = real;
+  assert.equal(db.listLeads().length, 0);
+  assert.deepEqual(importJsonl(db, dir), { scanned: 1, imported: 1, merged: 0, skipped: 0, bad: 0 });
+  deleteByHand(db, LEGACY[0].id);
+  assert.deepEqual(importJsonl(db, dir), { scanned: 1, imported: 0, merged: 0, skipped: 1, bad: 0 });
   db.close();
   fs.rmSync(dir, { recursive: true, force: true });
 });

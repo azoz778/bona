@@ -800,7 +800,19 @@ runs has finished; a hand deploy too must not run during a restore), stop bona-a
 check that nothing else has the database open (`ls -l /proc/[0-9]*/fd 2>/dev/null | grep -F bona-data/bona.db`
 prints nothing), move `~/bona-data/bona.db-wal` and `~/bona-data/bona.db-shm` aside (SQLite replays a WAL left
 beside the restored file onto it, so the restore would quietly not restore), copy the snapshot to
-`~/bona-data/bona.db`, `chmod 600` it, then start bona-api (`sudo -n systemctl start bona-api`).
+`~/bona-data/bona.db`, `chmod 600` it, then start bona-api (`sudo -n systemctl start bona-api`). At that start the
+leads taken after the snapshot come back from `leads.jsonl` (`import.legacy` in the log says how many): the name, the
+number and the enquiry, not the chat, the stage or notes added later. To read older lines of the file again, stop bona-api,
+set the mark back and start it (the VPS has no `sqlite3` program, so with the pinned node):
+
+```bash
+~/.local/opt/node-v24.19.0-linux-x64/bin/node -e 'const { DatabaseSync } = require("node:sqlite");
+new DatabaseSync(process.argv[1]).prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
+  ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run("legacy_import_until", process.argv[2]);' \
+  ~/bona-data/bona.db <time in ms>
+```
+
+Every line after that time whose lead is not in the store comes in, also a person deleted by hand.
 
 ### The automatic deploy (since 16 Dec 2026)
 
@@ -965,7 +977,7 @@ Data files under `~/bona-data` (owner-only, mode 0600):
 |---|---|
 | `bona.db` (+ `-wal`, `-shm`) | the SQLite store: sessions, events, leads, touchpoints, stage history, WhatsApp poller cursor, ad spend, fan-out queue, dashboard logins, the WhatsApp inbox (transcripts, outbox, read marks, gaps). Migrations run on start (`PRAGMA user_version`). Back it up with `sqlite3 bona.db ".backup …"`, not `cp`, while the service runs |
 | `chat-files/<yyyy-mm>/<24 hex>` | files a team member sent into a chat (photos, videos, documents, voice notes; schema v16, written from PR-2 on): client files, 0700 folders and 0600 files, a random name with no chat, number or person in the path, never served by a public or signed link. The rows (`chat_files`, `chat_property_files`) go with the chat's purge (*Not a client*, retention); the bytes go in the daily upkeep sweep (step `chat_files`, files no row names and older than 1 h; it never follows a link). **Not in any backup**: the deploy snapshot (`db-snapshot.mjs`) copies `bona.db` only, so a lost data folder loses these files (the thread still shows what was sent) |
-| `leads.jsonl` | the append-only raw log: one line per **new** lead, same `id` as the store's `lead_id`. Imported into `bona.db` once at startup (`import.legacy` in the log; a rerun is a no-op) |
+| `leads.jsonl` | the append-only raw log: one line per **new** lead, same `id` as the store's `lead_id`. At start each line is read into `bona.db` once (`import.legacy` in the log): the setting `legacy_import_until` holds the time of the last good run, and a line dated up to it never comes in again. A restored snapshot has its own older mark, so the leads taken after it come back from this file |
 | `calls.jsonl`, `chats.jsonl` | Retell webhook events and transcripts, one line per finished conversation. A website chat on the brain (`BONA_WEB_CHAT_BRAIN=1`) writes one `chats.jsonl` line when it ends, expires, is trimmed or the API restarts: `{ ts, sessionId, chatId:"web:<sid>", engine:"brain", end:"end"\|"expired"\|"trim"\|"restart", locale, turns, leadCaptured, page, transcript }` (the transcript at most 20,000 characters) |
 
 - **Dana down, site shows the WhatsApp fallback** → `ssh hermes-vps sudo systemctl status bona-api cloudflared-bona`; `ssh hermes-vps sudo journalctl -u bona-api -n 50`. Uptime Kuma #25 (`api.bona-real-estate.com/health`, keyword `"retell":"ok"`) pages Telegram after ~3 minutes. If the VPS itself is gone: the PC twin is locked since the WhatsApp move, so `bash services/deploy/vps/rollback.sh` on the PC refuses; only with the owner, unlock it and give it its WhatsApp drop-in, and the script then restores the previous setup in about a minute (§6, "The PC `bona-api` twin since the WhatsApp move"; it says what is missing until then). Undoing the WhatsApp move itself is the VPS env alone (cutover runbook R1).
@@ -977,7 +989,12 @@ Data files under `~/bona-data` (owner-only, mode 0600):
   its own. It leaves the lead row (name, number, jids), its touchpoints (the `lead_created`
   one keeps the first ≤ 200 characters of the first message), stage history, notes and its
   line in `leads.jsonl`; no button removes those, so a request that covers the enquiry record
-  too is a manual edit of `bona.db` and `leads.jsonl`. The gateway's copy is in Evolution's
+  too is a manual edit of `bona.db` and of every line of the person in `leads.jsonl`,
+  `chats.jsonl` and `calls.jsonl`: look for the phone in every spelling (it is kept as typed) and for
+  the lead's id (a WhatsApp line can have no phone; a person can have more than one line), and in the
+  last two files also for the `conversationId` of the lead's line (their `chatId` / `callId`). A line of
+  `leads.jsonl` newer than the last start of bona-api, or a restored snapshot, would bring the lead
+  back. The gateway's copy is in Evolution's
   own Postgres, which keeps every message, and nothing here deletes from it
   (`lib/evolution.mjs` only reads, `lib/wa-send.mjs` only sends): remove that chat's messages
   there by hand, under both its jids (the `@lid` and the phone jid) — until then a *Move* or

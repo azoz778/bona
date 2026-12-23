@@ -267,6 +267,15 @@ describe('validateAiResult', () => {
 });
 
 describe('copyProblems — owner rules', () => {
+  it('checks the project developer too, both languages (audit bona.u19.ai.2)', () => {
+    const listing = structuredClone(GOOD.listing);
+    listing.project = { name: { en: 'Nawras', ar: 'نورس' }, developer: { en: 'TK Prime Estate', ar: 'شركة اتصل 0551234567' } };
+    const bad = copyProblems(listing, {});
+    assert.ok(bad.some((p) => /^project\.developer\.en mentions/.test(p)), bad.join('|'));
+    assert.ok(bad.some((p) => /^project\.developer\.ar mentions/.test(p)), bad.join('|'));
+    listing.project.developer = { en: 'Dar Al Arkan', ar: 'دار الأركان' };
+    assert.deepEqual(copyProblems(listing, {}), []);
+  });
   it('checks unit models and fact lists for phone numbers; a price is a contract failure only in a name (r3 #2)', () => {
     const ai = {
       models: [{ name: { en: 'Call +966 55 123 4567', ar: 'نورس' }, rooms: null, availability: null }],

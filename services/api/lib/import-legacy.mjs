@@ -1,13 +1,20 @@
 /**
- * One-time import of the enquiries Dana recorded before the store existed.
+ * Import of the raw log `leads.jsonl` at start: the enquiries Dana recorded
+ * before the store existed and, after a restored snapshot, those taken since.
  *
- * `leads.jsonl` has always been the raw log; until now it was also the only
- * record. Each line becomes a lead with `legacy_id` = its `id` (and the same
- * `lead_id`, so the ids the owner already has in WhatsApp notes stay valid).
- * Idempotent: a line whose id is already a lead — imported earlier, or written
- * by `createOrMergeLead`, which logs and stores under one id — is skipped. A
- * line whose phone already belongs to another lead is attached as a touchpoint
- * rather than duplicated. Nothing here fans out or notifies: it is history.
+ * Each line becomes a lead with `legacy_id` = its `id` (and the same `lead_id`,
+ * so the ids the owner already has in WhatsApp notes stay valid). A line whose
+ * id is already a lead — imported earlier, or written by `createOrMergeLead`,
+ * which logs and stores under one id — is skipped. A line whose phone already
+ * belongs to another lead is attached as a touchpoint rather than duplicated.
+ * Nothing here fans out or notifies: it is history.
+ *
+ * Each line is read in once. The setting `legacy_import_until` holds the time of
+ * the last good run; a line dated up to it is never imported again, so a person
+ * deleted by hand does not come back at the next restart. It lives in `bona.db`,
+ * so a restored snapshot brings its own older mark and the lines after it come
+ * in. A store with leads and no mark (before this rule, or such a snapshot)
+ * counts as read up to its newest lead.
  */
 import fs from 'node:fs';
 import path from 'node:path';
@@ -16,6 +23,15 @@ import { CHANNELS } from './leads.mjs';
 
 /** The raw log's channel names predate the vocabulary. */
 const CHANNEL_MAP = { chat: 'concierge_chat', voice: 'concierge_voice' };
+
+const MARK = 'legacy_import_until';
+
+/** The time up to which the raw log is in this store already, or null for a new store. */
+function readUntil(db) {
+  const mark = Number(db.db.prepare('SELECT value FROM settings WHERE key = ?').get(MARK)?.value);
+  if (mark > 0) return mark;
+  return db.db.prepare('SELECT MAX(created) AS newest FROM leads').get()?.newest ?? null;
+}
 
 const clean = (v, max = 500) => {
   if (v === undefined || v === null) return null;
@@ -26,24 +42,28 @@ const clean = (v, max = 500) => {
 /**
  * @param {ReturnType<import('./db.mjs').openDb>} db
  * @param {string} dataDir  where `leads.jsonl` lives
+ * @param {{ now?: number }} [options]
  * @returns {{ scanned: number, imported: number, merged: number, skipped: number, bad: number }}
  */
-export function importJsonl(db, dataDir) {
+export function importJsonl(db, dataDir, { now = Date.now() } = {}) {
   const counts = { scanned: 0, imported: 0, merged: 0, skipped: 0, bad: 0 };
   const file = path.join(dataDir, 'leads.jsonl');
   if (!fs.existsSync(file)) return counts;
   const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l.trim());
 
   db.transaction(() => {
+    const until = readUntil(db);
     for (const line of lines) {
       counts.scanned += 1;
       let rec;
       try { rec = JSON.parse(line); } catch { counts.bad += 1; continue; }
       if (!rec || typeof rec !== 'object' || !rec.id) { counts.bad += 1; continue; }
       const id = String(rec.id);
+      const ts = Date.parse(rec.ts);
+      if (until !== null && !(ts > until)) { counts.skipped += 1; continue; }
       if (db.getLead(id) || db.getLeadByLegacyId(id)) { counts.skipped += 1; continue; }
 
-      const created = Date.parse(rec.ts) || Date.now();
+      const created = ts || now;
       const phone = normalisePhone(rec.phone);
       const channel = CHANNEL_MAP[rec.channel] ?? (CHANNELS.includes(rec.channel) ? rec.channel : 'manual');
       const concierge = channel.startsWith('concierge');
@@ -74,6 +94,8 @@ export function importJsonl(db, dataDir) {
       db.addTouchpoint({ lead_id: id, ts: created, channel, event_type: 'lead_created', source, medium: '(none)', listing_id: listingId, meta });
       counts.imported += 1;
     }
-  });
+    db.db.prepare(`INSERT INTO settings (key, value, updated, updated_by) VALUES (?, ?, ?, 'system')
+      ON CONFLICT(key) DO UPDATE SET value = excluded.value, updated = excluded.updated, updated_by = excluded.updated_by`).run(MARK, String(Math.max(now, until ?? 0)), now);
+  }, { immediate: true }); // reads before it writes: without the lock first, another process's commit in between fails it
   return counts;
 }

@@ -772,6 +772,8 @@ export function copyProblems(listing, ai = {}) {
   const fields = [
     ['title.en', listing?.title?.en], ['title.ar', listing?.title?.ar],
     ['project.name.en', listing?.project?.name?.en], ['project.name.ar', listing?.project?.name?.ar],
+    // The developer is printed on the page too: no old brand or contact detail there either (audit bona.u19.ai.2).
+    ['project.developer.en', listing?.project?.developer?.en], ['project.developer.ar', listing?.project?.developer?.ar],
     ...(listing?.description?.en || []).map((x, i) => [`description.en[${i}]`, x]),
     ...(listing?.description?.ar || []).map((x, i) => [`description.ar[${i}]`, x]),
     ...(listing?.highlights?.en || []).map((x, i) => [`highlights.en[${i}]`, x]),

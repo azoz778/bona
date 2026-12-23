@@ -271,6 +271,24 @@ export function modelsAndFacts(ai, floorPlans, { rent = false } = {}) {
 }
 
 /**
+ * The unit as the site validator wants it (scripts/curate/validate.mjs): exactly { floor, block, unitRef }, a missing
+ * key null. A unit is never rejected for a missing key; a value of the wrong kind becomes null (a number block or
+ * unitRef is kept as its text). Not an object -> no unit. (audit bona.u19.ai.2: the unit was copied whole, so a unit
+ * with a missing key failed validate.mjs only at the next site build.)
+ */
+function unitOf(u) {
+  if (!u || typeof u !== 'object' || Array.isArray(u)) return null;
+  const isText = (v) => typeof v === 'string' && v.trim().length > 0;
+  const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+  const text = (v) => (isText(v) ? v : isNum(v) ? String(v) : null);
+  return {
+    floor: isText(u.floor) || isNum(u.floor) ? u.floor : null,
+    block: text(u.block),
+    unitRef: text(u.unitRef),
+  };
+}
+
+/**
  * Assemble the listing JSON written to scripts/curate/inbox/<slug>.json.
  * Intake-only fields live under `_intake` and in `hidden`; build.mjs strips both.
  * `floorPlans` = writeFloorPlans()'s result (or, on a dry run, floorPlanTargets()'s paths):
@@ -337,7 +355,7 @@ export function buildListing({ ai, images, slug, id, repo, caption = {}, meta = 
     virtualTourUrl: null,
     brochureUrl: meta.brochureUrl ?? null,
     project: l.project ?? null,
-    unit: l.unit ?? null,
+    unit: unitOf(l.unit),
     // Pin from the brochure's own Google Maps hyperlink (lib/geo.mjs), when two independent
     // links agreed on it. `mapPrecision` says how much to trust it: 'exact' is the pin the
     // developer published, 'district' a district centroid filled in later by the site

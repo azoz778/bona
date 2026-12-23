@@ -1601,3 +1601,26 @@ describe('r3 #9: an inbox record that is a symlink, or a listing folder that is 
     assert.match(removeCase, /res\?\.error/);
   });
 });
+
+describe('buildListing: the unit in the validator\'s shape (audit bona.u19.ai.2)', () => {
+  const slug = 'five-bedroom-villa-al-khalidiyah';
+  const withUnit = (unit) => {
+    const ai = structuredClone(AI);
+    ai.listing.unit = unit;
+    return buildListing({ ai, images: imagesFor(slug, orderedPicks(AI.images)), slug, id: 'BONA-W007', repo: REPO, caption: {}, meta: {} }).unit;
+  };
+
+  it('a unit with a missing key gets that key as null (not rejected, not copied with a hole)', () => {
+    assert.deepEqual(withUnit({ floor: 3, unitRef: '305' }), { floor: 3, block: null, unitRef: '305' });
+  });
+  it('copies only floor, block and unitRef; a number block or unitRef is kept as its text, other kinds become null', () => {
+    assert.deepEqual(withUnit({ floor: 'G', block: 7, unitRef: 305, tower: 'B', price: 1 }), { floor: 'G', block: '7', unitRef: '305' });
+    assert.deepEqual(withUnit({ floor: { n: 3 }, block: '', unitRef: null }), { floor: null, block: null, unitRef: null });
+  });
+  it('no unit, or a unit that is not an object: null', () => {
+    assert.equal(withUnit(null), null);
+    assert.equal(withUnit(undefined), null);
+    assert.equal(withUnit('Unit 305'), null);
+    assert.equal(withUnit(['305']), null);
+  });
+});

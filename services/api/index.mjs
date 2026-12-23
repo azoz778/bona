@@ -2253,7 +2253,7 @@ export function createApp(options = {}) {
 const isMain = process.argv[1] && import.meta.url === `file://${process.argv[1]}`;
 if (isMain) {
   const app = createApp();
-  // The enquiries recorded before the store existed come in once; a rerun is a no-op.
+  // The raw log's lines that this store has not read yet (import-legacy.mjs): each line comes in once.
   try {
     jsonLog('info', { evt: 'import.legacy', ...importJsonl(app.db, app.cfg.dataDir) });
   } catch (err) {
