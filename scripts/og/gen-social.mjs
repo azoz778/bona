@@ -99,7 +99,7 @@ const uniq = (a) => [...new Set(a)];
 function tagsFor(l) {
   const d = `${t(l.location.district, 'en')} ${t(l.location.city, 'en')}`.toLowerCase();
   const dist = Object.entries(H.district).filter(([k]) => d.includes(k)).flatMap(([, v]) => v);
-  const water = /beach|sea|water|corniche|obhur|durrat|shati|marina|creek/i.test(`${d} ${t(l.title, 'en')} ${(l.highlights?.en || []).join(' ')}`) ? H.water.slice(0, 3) : [];
+  const water = /\b(?:beach(?:es|front|side)?|sea(?:front|side|view)?|waterfront|corniche|obhur|durrat|shati|marina|creek|wharf)\b/i.test(`${d} ${t(l.title, 'en')} ${(l.highlights?.en || []).join(' ')}`) ? H.water.slice(0, 3) : [];
   const type = H[l.type] || H.villa;
   const cat = l.category === 'rent' ? H.rent.slice(0, 3) : l.category === 'international' ? H.intl.slice(0, 2) : [];
   return uniq([...H.core.slice(0, 6), ...type.slice(0, 6), ...dist.slice(0, 3), ...water, ...cat, '#bona']).slice(0, 20);

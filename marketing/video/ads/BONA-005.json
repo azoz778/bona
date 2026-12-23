@@ -1,68 +1,105 @@
 {
-  "version": 1,
-  "id": "ad-bona-005",
-  "kind": "listing-ad",
+  "version": 2,
+  "format": "cinematic-tour",
   "listingId": "BONA-005",
-  "look": "gallery-gold",
-  "scenes": {
-    "hook-tiktok": {
-      "type": "hook",
-      "shots": [{ "image": 1, "focus": [0.44, 0.5], "zoom": [1.02, 1.07] }],
-      "lines": ["فيلا عصرية", "حديثة البناء في حي الخالدية"],
-      "say": "فيلا عصرية حديثة البناء، في حي الخالدية."
-    },
-    "hook-reels": {
-      "type": "hook",
-      "shots": [{ "image": 2, "focus": [0.42, 0.48], "zoom": [1.02, 1.07] }],
-      "lines": ["مسبح خاص بشلالات", "فيلا عصرية، الخالدية"],
-      "say": "فيلا عصرية في حي الخالدية، بمسبح خاص وشلالات متدرجة."
-    },
-    "street": {
-      "type": "two",
-      "shots": [{ "image": 4, "focus": [0.52, 0.66] }],
-      "lines": ["على خطوات|من شارع صاري", "وطريق الأمير سلطان"],
-      "say": "على خطوات من شارع صاري، وطريق الأمير سلطان."
-    },
-    "street-reels": {
-      "type": "two",
-      "shots": [{ "image": 1, "focus": [0.42, 0.5] }, { "image": 4, "focus": [0.62, 0.74] }],
-      "lines": ["على خطوات|من شارع صاري", "وطريق الأمير سلطان"],
-      "say": "على خطوات من شارع صاري، وطريق الأمير سلطان."
-    },
-    "pool": {
-      "type": "two",
-      "shots": [{ "image": 2, "focus": [0.4, 0.48] }, { "image": 3, "focus": [0.58, 0.66] }],
-      "lines": ["مسبح خاص بشلالات", "ومنطقة جلوس خارجية"],
-      "say": "مسبح خاص بشلالات متدرجة، ومنطقة جلوس خارجية."
-    },
-    "inside": {
-      "type": "two",
-      "shots": [{ "image": 6, "focus": [0.4, 0.54] }, { "image": 7, "focus": [0.38, 0.5] }],
-      "lines": ["الصالتين المفتوحتين", "والمطبخ المجهز بالكامل"],
-      "say": "صالتان مفتوحتان، ومطبخ مجهز بالكامل."
-    },
-    "levels": {
-      "type": "two",
-      "shots": [{ "image": 5, "focus": [0.5, 0.5], "zoom": [1.02, 1.09] }, { "image": 8, "focus": [0.46, 0.6] }],
-      "lines": ["مصعد زجاجي", "خمس غرف نوم رئيسية|ومكتب مستقل"],
-      "say": "مصعد زجاجي لجميع الطوابق، وخمس غرف نوم رئيسية ومكتب مستقل."
-    },
-    "price-tiktok": {
-      "type": "price",
-      "shots": [{ "image": 10, "focus": [0.3, 0.4], "zoom": [1.0, 1.08] }],
-      "lines": ["مساحة بناء 640 متراً مربعاً"],
-      "say": "بسعر {price}."
-    },
-    "price-reels": {
-      "type": "price",
-      "shots": [{ "image": 3, "focus": [0.6, 0.6], "zoom": [1.0, 1.08] }],
-      "lines": ["مساحة بناء 640 متراً مربعاً"],
-      "say": "بسعر {price}."
+  "look": "cinematic-tour",
+  "note": "Cinematic-tour ad (the /bona-ad v2 skill; the build is outside this repository, ~/bona-data/video/ads-v2/BONA-005). Replaces the gallery-gold script of 19 Dec, which was never posted. approve-ad-v2.mjs checks each cut's MP4 against `cuts`; the publishers re-check this file's sha256 at every post, so any edit needs a new approval. Every spoken and shown fact is from the listing (title, highlights, description, specs, price). The pictures are the listing's own photographs.",
+  "listing": {
+    "slug": "contemporary-villa-al-khalidiyah",
+    "price": {
+      "amount": 7150000,
+      "currency": "SAR",
+      "from": false
     }
   },
-  "cuts": {
-    "tiktok": ["hook-tiktok", "street", "pool", "inside", "price-tiktok"],
-    "reels": ["hook-reels", "street-reels", "levels", "inside", "price-reels"]
+  "voice": {
+    "engine": "elevenlabs",
+    "voiceName": "Abdulrahman",
+    "voiceId": "KfYUTAF49N2CPU3iKuMi",
+    "model": "eleven_multilingual_v2"
   },
-  "cta": { "say": "احجز معاينتك الآن على واتساب." }
+  "spoken": [
+    "سبعة مليون ومية وخمسين ألف… وفيلا على خطوات من شارع صاري؟ تعال أوريك.",
+    "فيلا مودرن في حي الخالدية، مسطّح بنائها ستمية وأربعين متر.",
+    "مسبح خاص بشلالات، تشوفه من الصالة ومن المطبخ.",
+    "فيها خمس غرف نوم ماستر، ومكتب مستقل.",
+    "مصعد زجاجي لكل الأدوار، وفوق شرفة واسعة.",
+    "السعر سبعة مليون ومية وخمسين ألف ريال.",
+    "تبغى تشوفها؟ راسلنا على الواتس دحين."
+  ],
+  "onScreen": [
+    [
+      "حي الخالدية · جدة",
+      "على خطوات",
+      "من شارع صاري"
+    ],
+    [
+      "فيلا عصرية"
+    ],
+    [
+      "مسطح البناء",
+      "640 م²",
+      "مساحة الأرض 375 م²"
+    ],
+    [
+      "مسبح خاص",
+      "بشلالات متدرجة"
+    ],
+    [
+      "إطلالة على المسبح",
+      "من الصالة والمطبخ"
+    ],
+    [
+      "5 غرف نوم رئيسية",
+      "ومكتب مستقل"
+    ],
+    [
+      "مصعد زجاجي",
+      "لجميع الطوابق"
+    ],
+    [
+      "شرفة واسعة",
+      "في السطح"
+    ],
+    [
+      "السعر",
+      "7,150,000",
+      "ريال سعودي"
+    ],
+    [
+      "للتفاصيل والمعاينة",
+      "راسلنا واتساب",
+      "+966 57 626 7694"
+    ]
+  ],
+  "endCard": {
+    "cta": "راسلنا واتساب",
+    "whatsapp": "+966 57 626 7694",
+    "fine": [
+      "المُعلن: عبدالعزيز زيدان",
+      "رخصة فال 1100313556",
+      "الأسعار المعروضة هي الأسعار المطلوبة وقابلة للتغيير.",
+      "الصوت وحركة الصور مولَّدة بالذكاء الاصطناعي"
+    ]
+  },
+  "cuts": {
+    "tiktok": {
+      "mp4Sha256": "b67e40bbed9e00bcd61107abd31bb256569b1604afc45bc48303b44094cbb0fc",
+      "mp4Bytes": 90801236,
+      "seconds": 28.75,
+      "size": "2160x3840",
+      "opensOn": "night facade crane shot (native 4K)"
+    },
+    "reels": {
+      "mp4Sha256": "6c9e7cfb27400c083acb703ffb25032fd318078dc76ee5ae6a743f0723471554",
+      "mp4Bytes": 90341333,
+      "seconds": 28.75,
+      "size": "2160x3840",
+      "opensOn": "night pool shot"
+    }
+  },
+  "owner": {
+    "post": "24 Dec 2026 00:25, question window of the orchestrator session: \"Yes, post Saturday\"",
+    "licence": "The listing has no REGA ad licence number: ad-style rule R4, owner waiver of 2026-10-05; the Pdf 2 intro told him so (\"This listing has no REGA ad licence number (your waiver applies).\")."
+  }
 }

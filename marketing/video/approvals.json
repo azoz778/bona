@@ -1,4 +1,117 @@
 {
+  "v-ad-bona-005-reels": {
+    "status": "approved",
+    "reviewer": "Claude bona-ad lane checked the frame sheets of both 4K cuts and every clip against the photos (end card with all 4 fine lines, loudness); owner 24 Dec 2026 00:25, question window of the orchestrator session: Yes, post Saturday",
+    "reviewedAt": "2026-12-23T21:29:38.987Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "format": "cinematic-tour",
+    "listingId": "BONA-005",
+    "adId": "ad-bona-005-v2",
+    "cut": "reels",
+    "look": "cinematic-tour",
+    "channels": [
+      "facebook",
+      "instagram"
+    ],
+    "listing": {
+      "slug": "contemporary-villa-al-khalidiyah",
+      "price": {
+        "amount": 7150000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا عصرية، الخالدية",
+    "caption": {
+      "ar": "فيلا عصرية، الخالدية\nالخالدية، جدة\nعلى خطوات من شارع صاري وطريق الأمير سلطان · مسبح خاص بشلالات · مصعد زجاجي لجميع الطوابق\n\n7,150,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/contemporary-villa-al-khalidiyah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#عقارات_السعودية",
+        "#jeddahrealestate",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#الخالدية",
+        "#alkhalidiyah"
+      ]
+    },
+    "scriptSha256": "5393d2209d2775f2bb578ad9010b88cac6b5db8c7439efcbc49290189c60e310",
+    "captionSha256": "d9f1622995713b09f69390f3e0be4fe38ef0ffc162935867d07f9c46bbf97a92",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Abdulrahman",
+      "voiceId": "KfYUTAF49N2CPU3iKuMi",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "6c9e7cfb27400c083acb703ffb25032fd318078dc76ee5ae6a743f0723471554",
+    "mp4Bytes": 90341333,
+    "durationSec": 28.75,
+    "property": null,
+    "ownerNote": "Yes, post Saturday"
+  },
+  "v-ad-bona-005-tiktok": {
+    "status": "approved",
+    "reviewer": "Claude bona-ad lane checked the frame sheets of both 4K cuts and every clip against the photos (end card with all 4 fine lines, loudness); owner 24 Dec 2026 00:25, question window of the orchestrator session: Yes, post Saturday",
+    "reviewedAt": "2026-12-23T21:29:38.364Z",
+    "validDays": 30,
+    "kind": "listing-ad",
+    "format": "cinematic-tour",
+    "listingId": "BONA-005",
+    "adId": "ad-bona-005-v2",
+    "cut": "tiktok",
+    "look": "cinematic-tour",
+    "channels": [
+      "tiktok"
+    ],
+    "listing": {
+      "slug": "contemporary-villa-al-khalidiyah",
+      "price": {
+        "amount": 7150000,
+        "currency": "SAR",
+        "from": false
+      }
+    },
+    "title": "فيلا عصرية، الخالدية",
+    "caption": {
+      "ar": "فيلا عصرية، الخالدية\nالخالدية، جدة\nعلى خطوات من شارع صاري وطريق الأمير سلطان · مسبح خاص بشلالات · مصعد زجاجي لجميع الطوابق\n\n7,150,000 ر.س\nللتفاصيل والمعاينة على واتساب: +966 57 626 7694\nhttps://bona-real-estate.com/ar/properties/contemporary-villa-al-khalidiyah/\n\nالمُعلن: عبدالعزيز زيدان · رخصة فال 1100313556\nالتعليق الصوتي مُولَّد آلياً.",
+      "hashtags": [
+        "#bona",
+        "#بونا",
+        "#عقارات_جدة",
+        "#جدة",
+        "#عقارات_السعودية",
+        "#jeddahrealestate",
+        "#فلل_جدة",
+        "#فلل_للبيع_في_جدة",
+        "#فلل_فاخرة_جدة",
+        "#فيلا_للبيع",
+        "#luxuryvilla",
+        "#villaforsale",
+        "#الخالدية",
+        "#alkhalidiyah"
+      ]
+    },
+    "scriptSha256": "5393d2209d2775f2bb578ad9010b88cac6b5db8c7439efcbc49290189c60e310",
+    "captionSha256": "d9f1622995713b09f69390f3e0be4fe38ef0ffc162935867d07f9c46bbf97a92",
+    "tts": {
+      "engine": "elevenlabs",
+      "voice": "Abdulrahman",
+      "voiceId": "KfYUTAF49N2CPU3iKuMi",
+      "model": "eleven_multilingual_v2"
+    },
+    "mp4Sha256": "b67e40bbed9e00bcd61107abd31bb256569b1604afc45bc48303b44094cbb0fc",
+    "mp4Bytes": 90801236,
+    "durationSec": 28.75,
+    "property": null,
+    "ownerNote": "Yes, post Saturday"
+  },
   "v-ad-bona-w012-reels": {
     "status": "approved",
     "reviewer": "Claude (bona-ads-v2 lane) made both cuts and checked every frame (text sheets on each shot, the end card with the legal lines, -14 LUFS). Owner 20 Dec 2026 05:28, via the orchestrator, after watching the ad in Pdf 2 (two-pass copies of these masters, sent 05:0x) and a Desktop preview: \"OK, post it\".",
