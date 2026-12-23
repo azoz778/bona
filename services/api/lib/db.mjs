@@ -42,9 +42,12 @@ export const STAGES = ['new', 'contacted', 'qualified', 'viewing', 'offer', 'neg
 export const FANOUT_DESTS = ['meta', 'ga4', 'snap', 'tiktok'];
 export const FANOUT_STATUSES = ['pending', 'sent', 'failed', 'skipped'];
 
-/** `${prefix}-${base36 time}-${4 hex}` — sortable, unique enough for one process. */
+/**
+ * `${prefix}-${base36 time}-${12 hex}`: sortable by time. 6 random bytes, like the other ids here (NOTE-, NB-): with
+ * 2 bytes two ids made in the same millisecond clashed on a UNIQUE id in CI (runs 282 and 289, 23 Dec 2026).
+ */
 export function newId(prefix) {
-  return `${prefix}-${Date.now().toString(36)}-${randomId(2)}`;
+  return `${prefix}-${Date.now().toString(36)}-${randomId(6)}`;
 }
 
 const sha256 = (s) => createHash('sha256').update(String(s), 'utf8').digest('hex');

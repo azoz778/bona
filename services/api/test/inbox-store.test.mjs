@@ -1149,7 +1149,7 @@ test('noteCandidate makes one row per chat: who, when, which words and who wrote
   const first = inbox.noteCandidate({ jid: PJID, phone: PHONE, name: '  Umm   Khalid ', ts: NOW - 5000, words: ['شقة', 'إيجار'], dir: 'in' });
   assert.equal(first.state, 'open');
   assert.equal(first.created, true);
-  assert.match(first.cand_id, /^CND-[0-9a-z]+-[0-9a-f]{4}$/);
+  assert.match(first.cand_id, /^CND-[0-9a-z]+-[0-9a-f]{12}$/);
   assert.deepEqual(cand(s, first.cand_id), {
     cand_id: first.cand_id, jid: PJID, lid: null, phone_e164: PHONE, name: 'Umm Khalid',
     first_ts: NOW - 5000, last_ts: NOW - 5000, hits: 1, words: 'شقة,إيجار', last_dir: 'in', state: 'open', updated: NOW,

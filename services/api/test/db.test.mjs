@@ -343,12 +343,20 @@ test('insertLead and updateLead carry the inbox columns', () => {
   s.close();
 });
 
-test('newId is prefix, base-36 time and four hex characters', () => {
+test('newId is prefix, base-36 time and twelve hex characters', () => {
   const id = newId('ev');
-  assert.match(id, /^ev-[0-9a-z]{6,10}-[0-9a-f]{4}$/);
+  assert.match(id, /^ev-[0-9a-z]{6,10}-[0-9a-f]{12}$/);
   assert.notEqual(id, newId('ev'));
   assert.deepEqual(STAGES, ['new', 'contacted', 'qualified', 'viewing', 'offer', 'negotiation', 'won', 'lost']);
   assert.deepEqual(FANOUT_DESTS, ['meta', 'ga4', 'snap', 'tiktok']);
+});
+
+test('newId: many ids made in one frozen millisecond never clash (CI runs 282 and 289: two ids in one ms did)', (t) => {
+  t.mock.method(Date, 'now', () => 1_766_400_000_000);
+  const ids = new Set();
+  for (let i = 0; i < 20_000; i++) ids.add(newId('task'));
+  assert.equal(ids.size, 20_000);
+  for (const id of ids) assert.match(id, /^task-[0-9a-z]{6,10}-[0-9a-f]{12}$/);
 });
 
 /* ---------------- sessions ---------------- */

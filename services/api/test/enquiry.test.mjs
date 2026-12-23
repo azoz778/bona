@@ -76,7 +76,7 @@ test('everything else is optional, defaulted, capped, and never a reason to refu
   const q = r.enquiry;
   assert.equal(q.form, 'contact');
   assert.equal(q.listing_id, null);
-  assert.match(q.event_id, /^ev-[0-9a-z]+-[0-9a-f]{4}$/, 'a missing or bad event id is minted here');
+  assert.match(q.event_id, /^ev-[0-9a-z]+-[0-9a-f]{12}$/, 'a missing or bad event id is minted here');
   assert.equal(q.locale, 'en');
   assert.equal(q.message.length, 2000);
   assert.equal(q.interest.length, 300);
