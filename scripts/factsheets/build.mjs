@@ -278,10 +278,10 @@ export function sniffImage(buf) {
  * One photo over https (only MEDIA_RE / THUMB_RE addresses; no redirect, a time limit, a size cap), or null. Every
  * refused answer is aborted, so no connection outlives the check (review C1/R2).
  */
-export async function fetchImage(url, { fetchImpl = globalThis.fetch, timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_IMAGE_BYTES } = {}) {
+export async function fetchImage(url, { fetchImpl = globalThis.fetch, timeoutMs = FETCH_TIMEOUT_MS, maxBytes = MAX_IMAGE_BYTES, onTimeout } = {}) {
   if (!(MEDIA_RE.test(url) || THUMB_RE.test(url))) return null;
   const ac = new AbortController();
-  const timer = setTimeout(() => ac.abort(), timeoutMs);
+  const timer = setTimeout(() => { onTimeout?.(); ac.abort(); }, timeoutMs);
   let got = null;
   try {
     const res = await fetchImpl(url, { redirect: 'error', signal: ac.signal, headers: { accept: 'image/webp,image/jpeg,image/png' } });
@@ -360,7 +360,13 @@ export async function collectPhotos(listing, { imgDir, distDir, publicDir, fetch
     for (const src of p.sources) {
       const window = Math.min(fetchTimeoutMs, timeLeft());
       if (!(window > 0)) throw timeBudget();
-      const raw = src.kind === 'remote' ? await fetchImage(src.url, { fetchImpl, timeoutMs: window }) : readLocalImage(src.rel, { distDir, publicDir });
+      let ranOut = false;
+      const raw = src.kind === 'remote'
+        ? await fetchImage(src.url, { fetchImpl, timeoutMs: window, onTimeout: () => { ranOut = true; } })
+        : readLocalImage(src.rel, { distDir, publicDir });
+      // A window cut to the time left that runs out IS the deadline, even when its timer ended a moment before the clock
+      // got there (a timer counts from the event loop's last tick; flaky bona run 210). The fetch's own limit is not.
+      if (!raw && ranOut && window < fetchTimeoutMs) throw timeBudget();
       if (!raw) continue;
       if (!(timeLeft() > 0)) throw timeBudget();
       const small = await shrinkImage(raw, { width: out.length === 0 ? COVER_WIDTH : PHOTO_WIDTH, sharp });
@@ -518,16 +524,20 @@ export async function run({
       warn(`${id} ${lang}: ${reason}`);
     };
 
-    // The hard deadline (review C2/R1): nothing starts after it, and every wait before it is cut to the time left.
+    // The hard deadline (review C2/R1): nothing starts after it, and every wait before it is cut to the time left. A wait
+    // cut to the time left that runs out IS the deadline, even when its timer ended a moment before `now()` got there (a
+    // timer counts from the event loop's last tick, which on a loaded runner is some ms back; flaky bona run 210): `over`
+    // then ends the time left for good, so no later check races the clock.
     const deadline = started + budgetMs;
-    const left = () => deadline - now();
+    let over = false;
+    const left = () => (over ? 0 : deadline - now());
     for (const l of make) {
       if (!(left() > 0)) { fail(l.id, null, 'time_budget'); continue; }
       let photos = [];
       try {
         photos = await collectPhotos(l, { imgDir, distDir, publicDir: path.join(root, 'public'), fetchImpl, sharp, fetchTimeoutMs, timeLeft: left });
       } catch (e) {
-        if (e?.code === 'time_budget') { fail(l.id, null, 'time_budget'); continue; }
+        if (e?.code === 'time_budget') { over = true; fail(l.id, null, 'time_budget'); continue; }
         photos = [];
       }
       if (photoPlan(l).length > 0 && photos.length === 0) { fail(l.id, null, 'photos_unavailable'); continue; }
@@ -542,9 +552,12 @@ export async function run({
         } catch (e) { fail(l.id, lang, 'render_error', { error: String(e?.message ?? e).slice(0, 200) }); continue; }
         const htmlUrl = pathToFileURL(htmlFile).href;
         if (!(left() > 0)) { fail(l.id, lang, 'time_budget'); continue; }
-        const print = (sandboxOff) => printPdf({
-          chrome, htmlUrl, pdfPath: pdfFile, profileDir, noSandbox: sandboxOff, timeoutMs: Math.max(1, Math.min(printTimeoutMs, left())), spawnImpl, kill, env,
-        });
+        const print = async (sandboxOff) => {
+          const wait = Math.min(printTimeoutMs, left());
+          const res = await printPdf({ chrome, htmlUrl, pdfPath: pdfFile, profileDir, noSandbox: sandboxOff, timeoutMs: Math.max(1, wait), spawnImpl, kill, env });
+          if (!res.ok && res.reason === 'timeout' && wait < printTimeoutMs) over = true;
+          return res;
+        };
         let r = await print(noSandbox);
         if (!r.ok && r.sandboxError && !noSandbox && !sandboxRetried && left() > 0) {
           sandboxRetried = true;

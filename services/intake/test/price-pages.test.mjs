@@ -7,7 +7,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { describe, it } from 'node:test';
+import { describe, it as nodeIt } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { hasSubsidyWording, pageNeedsPriceRender, pricePagesToRender, MAX_PRICE_PAGES } from '../lib/price-pages.mjs';
 import { execFileSync } from 'node:child_process';
@@ -18,6 +18,16 @@ import { measureNear, priceAppearsIn, printedInCurrency } from '../lib/price.mjs
 import { classifyRun, planBackfill } from '../lib/backfill.mjs';
 import * as msg from '../lib/messages.mjs';
 import { parseCaption } from '../lib/commands.mjs';
+
+// A hang guard for each test, not for a whole block (bona PR 239): a describe's timeout caps the TOTAL of its tests, and
+// that total grows with the runner's load (the intake step took 1592 s on a loaded runner; the 900 s block was cut with
+// no failed assertion and 12 tests cancelled). One test's own work does not grow with the number of tests, so no describe
+// here has a timeout; each test stops after PER_TEST_MS: about 9 times the slowest test (95 s on a dev PC, where this
+// file takes 7 minutes) and well below the CI job's 45 minutes.
+const PER_TEST_MS = 900_000;
+const it = (name, opts, fn) => (typeof opts === 'function'
+  ? nodeIt(name, { timeout: PER_TEST_MS }, opts)
+  : nodeIt(name, { timeout: PER_TEST_MS, ...opts }, fn));
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 
@@ -985,7 +995,7 @@ async function rig({ pageText = BROCHURE, listing, confirm = [], confirmSub = nu
   return { run, publish, calls, repo, pdfPath, cfg, cleanup: () => fs.rmSync(dir, { recursive: true, force: true }) };
 }
 
-describe('processPdf: prices on pages whose digits are scrambled', { timeout: 600000 }, () => {
+describe('processPdf: prices on pages whose digits are scrambled', () => {
   it('renders exactly the price pages and tells the model why', async () => {
     const r = await rig({ listing: answer({ price: { amount: null, currency: 'SAR', from: false, period: null, onRequest: true } }) });
     try {
@@ -1139,7 +1149,7 @@ describe('processPdf: prices on pages whose digits are scrambled', { timeout: 60
   });
 });
 
-describe('processPdf: replacing a published listing in place (run-once --replace)', { timeout: 600000 }, () => {
+describe('processPdf: replacing a published listing in place (run-once --replace)', () => {
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const git = (r, ...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: r.repo, stdio: 'pipe' }).toString();
   /** Seed the repo with the listing as the first run published it (same PDF, six photos and a stray seventh), committed. */
@@ -1198,7 +1208,7 @@ describe('processPdf: replacing a published listing in place (run-once --replace
   });
 });
 
-describe('processPdf --replace: what it refuses and how it rolls back', { timeout: 600000 }, () => {
+describe('processPdf --replace: what it refuses and how it rolls back', () => {
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const META = { id: 'BONA-W023', slug: SLUG, listedAt: '2026-11-17', sourceRef: 'WA-20261117-AC7D06', replace: true };
   const git = (r, ...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: r.repo, stdio: 'pipe' }).toString();
@@ -1250,7 +1260,7 @@ describe('processPdf --replace: what it refuses and how it rolls back', { timeou
   });
 });
 
-describe('processPdf: round-2 review cases', { timeout: 600000 }, () => {
+describe('processPdf: round-2 review cases', () => {
   const PAD = ' — شقة سكنية بمساحة واسعة وتشطيبات حديثة في موقع مميز قريب من الخدمات';
 
   it('"before/after subsidy" wording: the subsidised figure taken as the headline is refused on the page', async () => {
@@ -1298,7 +1308,7 @@ describe('processPdf: round-2 review cases', { timeout: 600000 }, () => {
   });
 });
 
-describe('processPdf --replace: history and the CLI', { timeout: 600000 }, () => {
+describe('processPdf --replace: history and the CLI', () => {
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const META = { id: 'BONA-W023', slug: SLUG, listedAt: '2026-11-17', sourceRef: 'WA-20261117-AC7D06', replace: true };
   const git = (r, ...args) => execFileSync('git', ['-c', 'user.name=test', '-c', 'user.email=test@example.com', ...args], { cwd: r.repo, stdio: 'pipe' }).toString();
@@ -1364,7 +1374,7 @@ describe('processPdf --replace: history and the CLI', { timeout: 600000 }, () =>
   });
 });
 
-describe('processPdf: round-3 review cases', { timeout: 600000 }, () => {
+describe('processPdf: round-3 review cases', () => {
   const PAD = ' — شقة سكنية بمساحة واسعة وتشطيبات حديثة في موقع مميز قريب من الخدمات';
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const META = { id: 'BONA-W023', slug: SLUG, listedAt: '2026-11-17', sourceRef: 'WA-20261117-AC7D06', replace: true };
@@ -1444,7 +1454,7 @@ describe('processPdf: round-3 review cases', { timeout: 600000 }, () => {
   });
 });
 
-describe('processPdf: round-4 review cases', { timeout: 600000 }, () => {
+describe('processPdf: round-4 review cases', () => {
   const PAD = ' — شقة سكنية بمساحة واسعة وتشطيبات حديثة في موقع مميز قريب من الخدمات';
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const META = { id: 'BONA-W023', slug: SLUG, listedAt: '2026-11-17', sourceRef: 'WA-20261117-AC7D06', replace: true };
@@ -1535,7 +1545,7 @@ describe('processPdf: round-4 review cases', { timeout: 600000 }, () => {
   });
 });
 
-describe('processPdf: round-6 review cases', { timeout: 600000 }, () => {
+describe('processPdf: round-6 review cases', () => {
   const PAD = ' — شقة سكنية بمساحة واسعة وتشطيبات حديثة في موقع مميز قريب من الخدمات';
   const pageText = [`مشروع سكني${PAD}`, `غرفتا نوم ودورتا مياه${PAD}`];
   const withLine = (amount, line) => {
@@ -1581,7 +1591,7 @@ describe('processPdf: round-6 review cases', { timeout: 600000 }, () => {
   });
 });
 
-describe('processPdf: unit-model prices (every figure confirmed on its page, one call per page)', { timeout: 900000 }, () => {
+describe('processPdf: unit-model prices (every figure confirmed on its page, one call per page)', () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const model = (en, price, subsidisedPrice, page) => ({
     name: { en, ar: `نموذج ${en}` }, bedrooms: 2, bathrooms: 2, areaSqm: 105, rooms: null, availability: null,
@@ -2859,7 +2869,7 @@ describe('processPdf: unit-model prices (every figure confirmed on its page, one
   });
 });
 
-describe('processPdf: unit-model prices — failures, bounds and the headline fallback', { timeout: 600000 }, () => {
+describe('processPdf: unit-model prices — failures, bounds and the headline fallback', () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const model = (en, price, subsidisedPrice, page) => ({
     name: { en, ar: `نموذج ${en}` }, bedrooms: 2, bathrooms: 2, areaSqm: 105, rooms: null, availability: null,
@@ -2911,10 +2921,18 @@ describe('processPdf: unit-model prices — failures, bounds and the headline fa
 
   it('the page checks run at most cfg.modelPriceConcurrency at once (BONA_MODEL_PRICE_CONCURRENCY)', async () => {
     const five = () => withModels([1, 2, 3, 4, 5].map((p) => model(`M${p}`, 300000 + p, null, p)));
+    // The most calls open at the same moment, from a sweep over the start and end times (an end before a start in the
+    // same ms). Not "how many spans overlap one span": with 2 lanes out of step under load, one long span covers the other
+    // lane's gap between two calls and counted 3 while only 2 ever ran at once (Codex C2 on bona PR 243; 2 of 8 loaded
+    // runs). The test asserts the same property as before: at most cfg.modelPriceConcurrency checks at once.
     const peakOf = (r) => {
       const spans = r.calls().filter((c) => c.tool === 'model-confirm-span');
       assert.equal(spans.length, 5);
-      return Math.max(...spans.map((a) => spans.filter((b) => b.t0 < a.t1 && a.t0 < b.t1).length));
+      const events = spans.flatMap((s) => [[s.t0, 1], [s.t1, -1]]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      let open = 0;
+      let peak = 0;
+      for (const [, d] of events) { open += d; peak = Math.max(peak, open); }
+      return peak;
     };
     for (const [limit, check] of [[1, (peak) => assert.equal(peak, 1)], [2, (peak) => assert.ok(peak <= 2, String(peak))]]) {
       const r = await rig({ listing: five(), modelConfirmDelayMs: 400, cfgExtra: { modelPriceConcurrency: limit } });
@@ -3124,7 +3142,7 @@ describe('processPdf: unit-model prices — failures, bounds and the headline fa
 // `from: true`, in `price.currency` — so the headline amount is not an independent reading of the
 // currency, and a brochure priced in £ comes back "from 1,250,000 SAR". The second model follows its
 // prompt too: it confirms a figure only when the page prints it IN the currency asked (rig printedIn).
-describe('processPdf: TAQEEM currency — a figure printed in another currency is never published as the reading\'s', { timeout: 600000 }, () => {
+describe('processPdf: TAQEEM currency — a figure printed in another currency is never published as the reading\'s', () => {
   const model = (en, price, page) => ({
     name: { en, ar: `نموذج ${en}` }, bedrooms: 2, bathrooms: 2, areaSqm: 105, rooms: null, availability: null,
     price, subsidisedPrice: null, evidence: { page, quote: String(price) }, floorPlan: null,
@@ -3303,7 +3321,7 @@ describe('processPdf: TAQEEM currency — a figure printed in another currency i
 // Omani rial in Oman (about ten Saudi riyals each), the Qatari riyal in Qatar (a currency the site does not print)
 // — and the Saudi riyal anywhere else. Readings and the second model follow their prompts (rig `facts`: the
 // second model counts a figure IN a currency only by the marks its prompt lists for that currency).
-describe('processPdf: a bare riyal is the riyal of the country the property is in', { timeout: 600000 }, () => {
+describe('processPdf: a bare riyal is the riyal of the country the property is in', () => {
   const place = (countryCode, en) => ({ district: { en: 'Al Khuwair', ar: 'الخوير' }, city: { en, ar: 'مدينة' }, country: { en, ar: 'دولة' }, countryCode });
   const OMAN = place('OM', 'Muscat');
   const QATAR = place('QA', 'Doha');
@@ -3420,7 +3438,7 @@ describe('processPdf: a bare riyal is the riyal of the country the property is i
 // models, which the pipeline must not publish as "From …": `from` is cleared and the figure must be
 // confirmed on its page AS THE WHOLE PROPERTY'S price (never by the text layer, which cannot tell a
 // floor's price from the villa's), else "price on request".
-describe('processPdf: a single property is never "From" its cheapest model', { timeout: 600000 }, () => {
+describe('processPdf: a single property is never "From" its cheapest model', () => {
   const model = (en, price, page) => ({
     name: { en, ar: `نموذج ${en}` }, bedrooms: 5, bathrooms: 6, areaSqm: 450, rooms: null, availability: null,
     price, subsidisedPrice: null, evidence: { page, quote: `SAR ${price.toLocaleString('en-US')}` }, floorPlan: null,
@@ -3799,7 +3817,7 @@ describe('processPdf: a single property is never "From" its cheapest model', { t
   });
 });
 
-describe('processPdf: unit models and their floor plans reach the repo', { timeout: 600000 }, () => {
+describe('processPdf: unit models and their floor plans reach the repo', () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const SLUG = 'jeddah-heights-al-hamdaniyah';
   const PLAN = { src: `/listings/${SLUG}/plan-01.jpg`, thumb: `/listings/${SLUG}/plan-01-thumb.webp` };
@@ -3939,7 +3957,7 @@ describe('processPdf: unit models and their floor plans reach the repo', { timeo
 
 // r4 (owner decision 2026-11-21): every floor plan a run would publish is checked by a second model for a phone, an
 // email, a website, a social handle, a QR code, a logo / brand name or a price, before any plan file reaches the repo.
-describe('processPdf: the floor-plan contact check (r4)', { timeout: 600000 }, () => {
+describe('processPdf: the floor-plan contact check (r4)', () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   /** A W023-shaped reading: `n` unit models, each with its own floor plan (candidates 6…6+n-1, excluded from the gallery). */
   const withPlans = (n) => {
@@ -4372,7 +4390,7 @@ describe('processPdf: the floor-plan contact check (r4)', { timeout: 600000 }, (
 // Audit finding bona.u19.ai.1 (22 Dec 2026): the gallery photos went up on the ranking model's judgement alone — most
 // of them seen as 440×320 contact-sheet tiles, where a footer phone number or a small logo cannot be read. Every photo a
 // run would publish is now checked by a second model, as the floor plans are (r4): the same parser, the same rules.
-describe('processPdf: the gallery-photo contact check (bona.u19.ai.1)', { timeout: 600000 }, () => {
+describe('processPdf: the gallery-photo contact check (bona.u19.ai.1)', () => {
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const SLUG = 'jeddah-heights-al-hamdaniyah';
   const photoCalls = (r) => r.calls().filter((c) => c.tool === 'claude-photo-check');
@@ -4550,7 +4568,7 @@ describe('processPdf: the gallery-photo contact check (bona.u19.ai.1)', { timeou
   });
 });
 
-describe('processPdf --enrich: unit models + brochure on a published listing, nothing else touched', { timeout: 600000 }, () => {
+describe('processPdf --enrich: unit models + brochure on a published listing, nothing else touched', () => {
   const SLUG = 'jeddah-heights-residential-community-jeddah';
   const ON_REQUEST = { amount: null, currency: 'SAR', from: false, period: null, onRequest: true };
   const PRICED = { amount: 319015, currency: 'SAR', from: true, period: null, onRequest: false, subsidisedAmount: 270425 };
@@ -5957,5 +5975,32 @@ describe('run-once --enrich: the CLI guards', () => {
       assert.equal(r.status, 2, args.join(' '));
       assert.match(r.out, /--enrich needs a listing id/);
     }
+  });
+});
+
+describe('the intake tests\' hang guard is per test (bona PR 239)', () => {
+  it('no describe in services/intake/test caps the total of its tests with a timeout of its own', () => {
+    // The whole file text (comment lines blanked), so options over several lines, a timeout after another key (skip),
+    // the `{ timeout }` shorthand, describe.skip/only/todo and suite( are caught too (Codex C1 on bona PR 243).
+    const RE = /\b(?:describe|suite)(?:\.(?:skip|only|todo))?\(\s*(?:'(?:[^'\\\n]|\\.)*'|"(?:[^"\\\n]|\\.)*"|`(?:[^`\\]|\\.)*`)\s*,\s*\{[^{}]*?\btimeout\s*[:,}]/g;
+    const capped = (text) => {
+      const blank = text.split('\n').map((l) => (/^\s*(\/\/|\/\*|\*)/.test(l) ? '' : l)).join('\n');
+      return [...blank.matchAll(RE)].map((m) => blank.slice(0, m.index).split('\n').length);
+    };
+    // The sample shapes are written with D for "describe" and S for "suite", so this file's own text holds no such call.
+    const real = (s) => s.replace(/\bD(?=[.(])/g, 'describe').replace(/\bS(?=\()/g, 'suite');
+    const shapes = [
+      "D('x', { timeout: 600000 }, () => {", "D('uv', { skip: !UV && 'uv', timeout: 1 }, () => {",
+      "D('x', {\n  concurrency: 1,\n  timeout: 600000,\n}, () => {", "D('x', { timeout }, () => {",
+      "D.skip('x', { timeout: 1 }, () => {", "S('x', { timeout: 1 }, () => {",
+    ];
+    for (const s of shapes) assert.equal(capped(real(s)).length, 1, real(s));
+    for (const s of ["// D('x', { timeout: 1 }, () => {", "D('x', () => { it('y', { timeout: 5 }, () => {}); });", "D('uv', { skip: true }, () => {"]) {
+      assert.equal(capped(real(s)).length, 0, real(s));
+    }
+    const dir = path.join(REPO, 'services', 'intake', 'test');
+    const found = fs.readdirSync(dir).filter((n) => n.endsWith('.test.mjs')).sort()
+      .flatMap((f) => capped(fs.readFileSync(path.join(dir, f), 'utf8')).map((n) => `${f}:${n}`));
+    assert.deepEqual(found, [], 'a describe timeout caps the TOTAL of its tests and races the runner\'s load: give each test PER_TEST_MS instead');
   });
 });

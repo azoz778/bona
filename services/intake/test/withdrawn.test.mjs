@@ -12,7 +12,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { after, before, describe, it } from 'node:test';
+import { after, before, describe, it as nodeIt } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import * as edits from '../lib/edits.mjs';
 import { checkListing, listInbox, writeInboxListing } from '../lib/listing.mjs';
@@ -21,6 +21,14 @@ import { processPdf, RejectError, sha256File } from '../lib/pipeline.mjs';
 import { candidateListings } from '../lib/video-match.mjs';
 import * as rules from '../../../scripts/curate/rules.mjs';
 import { w009Inbox } from '../../../scripts/test/w009-fixture.mjs';
+
+// A hang guard for each test, not for a whole block, as in price-pages.test.mjs (bona PR 239): a describe's timeout caps
+// the TOTAL of its tests, and that total grows with the runner's load; one test's own work does not. So no describe here
+// has a timeout; each test stops after PER_TEST_MS, far above its own work and well below the CI job's 45 minutes.
+const PER_TEST_MS = 900_000;
+const it = (name, opts, fn) => (typeof opts === 'function'
+  ? nodeIt(name, { timeout: PER_TEST_MS }, opts)
+  : nodeIt(name, { timeout: PER_TEST_MS, ...opts }, fn));
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..', '..');
 const SLUG = 'elvira-murjan-townhouses-in-al-murjan';
@@ -286,7 +294,7 @@ async function rig({ candidates, listings, regions = null, pages = 3, text = TEX
 const sixPhotos = Array.from({ length: 6 }, (_, i) => ({ page: 1 + (i % 3), coverage: 0.4 }));
 const isWithdrawn = (err) => err instanceof RejectError && err.stage === 'withdrawn' && /marketing permission withdrawn for BONA-W009/.test(err.reason);
 
-describe('processPdf, end to end: a re-exported Elvira brochure (new bytes) is refused by name', { timeout: 600000 }, () => {
+describe('processPdf, end to end: a re-exported Elvira brochure (new bytes) is refused by name', () => {
   it('control: an ordinary brochure through the same rig gets past the name gate (dry run)', async () => {
     const r = await rig({ candidates: sixPhotos, listings: [modelAnswer({ title: ORDINARY, keep: [0, 1, 2, 3, 4] })] });
     try {
@@ -427,7 +435,7 @@ describe('processPdf, end to end: a re-exported Elvira brochure (new bytes) is r
 // The same rig, for the alt-text vocabulary: the model may call a terrace `roof_terrace` ("Roof terrace" /
 // "التراس العلوي") only when the brochure's text or the caption says roof; otherwise the run publishes it as
 // `terrace` ("Terrace" / "التراس"). Until 14 Dec 2026 every terrace was published as "Roof terrace".
-describe('processPdf, end to end: "Roof terrace" only when the brochure or the caption says roof', { timeout: 600000 }, () => {
+describe('processPdf, end to end: "Roof terrace" only when the brochure or the caption says roof', () => {
   const roofAnswer = () => {
     const a = modelAnswer({ title: ORDINARY, keep: [0, 1, 2, 3, 4, 5] });
     a.images[5].room = 'roof_terrace';

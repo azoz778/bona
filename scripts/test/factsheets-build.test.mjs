@@ -10,7 +10,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import {
-  selectListings, findChrome, chromeArgs, chromeEnv, printPdf, checkPdf, photoPlan, fetchImage, readLocalImage, sniffImage, shrinkImage,
+  selectListings, findChrome, chromeArgs, chromeEnv, printPdf, checkPdf, photoPlan, fetchImage, readLocalImage, sniffImage, shrinkImage, collectPhotos,
   parseArgs, run, cli, writeIntoDist, BUDGET_MS, STEP_MAX_MS, stablePdf, listedDate, pdfDate, RESERVED_SLUGS, PAGE_OVERRIDE_IDS, CHROME_ENV, FONT_DIR, MAX_PDF_BYTES, PDF_PAGES, SANDBOX_ERROR_RE,
 } from '../factsheets/build.mjs';
 import { FONT_FILES } from '../factsheets/template.mjs';
@@ -514,9 +514,62 @@ test('print run: a hard deadline cuts a photo fetch and a print that hang, and n
   const b = await run(baseRun(fixture(t, [mk('BONA-982'), mk('BONA-983')]), { spawnImpl: stuck.spawnImpl, kill: () => { killed += 1; }, budgetMs: 300 }));
   assert.ok(Date.now() - t0 < 5_000, `${Date.now() - t0} ms`);
   assert.deepEqual(b.failed.map((f) => `${f.id} ${f.lang} ${f.reason}`), ['BONA-982 en time_budget', 'BONA-982 ar time_budget', 'BONA-983 null time_budget']);
+  // On a loaded runner the start of the run can take the whole 300 ms, and then no print starts at all: so at most one
+  // print, and every print that started was killed (the exact counts are pinned with a clock that stands still, below).
+  assert.ok(stuck.calls.length <= 1, `${stuck.calls.length} prints`);
+  assert.equal(killed, stuck.calls.length);
+  assert.deepEqual(b.made, []);
+});
+
+test('print run: a wait cut to the time left that runs out is the deadline, whatever the clock says then (flaky bona run 210)', async (t) => {
+  // The run's clock stands still, so every check still sees 300 ms left: the worst case of a timer that ends a moment before
+  // the clock reaches the deadline (a timer counts from the event loop's last tick; on a loaded runner that is ms back).
+  const still = () => 1_000_000;
+  const hangFetch = (seen) => (url, init) => { seen.push(url); return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))); };
+
+  // A photo host that never answers: the first fetch is cut at the time left; no second source, no print, nothing after it.
+  const rows = [mk('BONA-980', { images: [{ src: MEDIA(1), thumb: THUMB(1) }] }), mk('BONA-981')];
+  const seen = [];
+  const chrome = fakeChrome();
+  const a = await run(baseRun(fixture(t, rows), { now: still, fetchImpl: hangFetch(seen), spawnImpl: chrome.spawnImpl, budgetMs: 300 }));
+  assert.deepEqual(a.failed, [{ id: 'BONA-980', lang: null, reason: 'time_budget' }, { id: 'BONA-981', lang: null, reason: 'time_budget' }]);
+  assert.deepEqual(seen, [MEDIA(1)], 'no second photo source after the deadline');
+  assert.equal(chrome.calls.length, 0, 'no print after the deadline');
+
+  // A Chrome that never ends: the print cut at the time left is time_budget (not timeout), and no print starts after it.
+  const stuck = fakeChrome(() => ({ hang: true }));
+  let killed = 0;
+  const b = await run(baseRun(fixture(t, [mk('BONA-982'), mk('BONA-983')]), { now: still, spawnImpl: stuck.spawnImpl, kill: () => { killed += 1; }, budgetMs: 300 }));
+  assert.deepEqual(b.failed.map((f) => `${f.id} ${f.lang} ${f.reason}`), ['BONA-982 en time_budget', 'BONA-982 ar time_budget', 'BONA-983 null time_budget']);
   assert.equal(killed, 1);
   assert.equal(stuck.calls.length, 1);
   assert.deepEqual(b.made, []);
+
+  // A print that runs into its own limit (shorter than the time left) stays 'timeout', and the run goes on.
+  const slow = fakeChrome(() => ({ hang: true }));
+  const c = await run(baseRun(fixture(t, [mk('BONA-984')]), { now: still, spawnImpl: slow.spawnImpl, kill: () => {}, budgetMs: 300, printTimeoutMs: 30 }));
+  assert.deepEqual(c.failed.map((f) => `${f.id} ${f.lang} ${f.reason}`), ['BONA-984 en timeout', 'BONA-984 ar timeout']);
+  assert.equal(slow.calls.length, 2);
+});
+
+test('collectPhotos: only a fetch that runs out of a window cut to the time left is time_budget; a refusal tries the next source', async (t) => {
+  const d = tmpdir(t);
+  const l = mk('BONA-985', { images: [{ src: MEDIA(1), thumb: THUMB(1) }] });
+  const opts = { imgDir: d, distDir: d, publicDir: d, sharp: null, timeLeft: () => 300 };
+  const seen = [];
+  const refused = async (url) => { seen.push(url); return new Response('no', { status: 404, headers: { 'content-type': 'text/plain' } }); };
+  assert.deepEqual(await collectPhotos(l, { ...opts, fetchImpl: refused }), []);
+  assert.deepEqual(seen, [MEDIA(1), THUMB(1)], 'a refused photo inside a cut window is not the deadline');
+
+  const hang = (url, init) => { seen.push(url); return new Promise((resolve, reject) => init.signal.addEventListener('abort', () => reject(new Error('aborted')))); };
+  seen.length = 0;
+  await assert.rejects(collectPhotos(l, { ...opts, fetchImpl: hang }), { code: 'time_budget' });
+  assert.deepEqual(seen, [MEDIA(1)]);
+
+  // The fetch's own limit (shorter than the time left) is not the deadline: the next source is tried.
+  seen.length = 0;
+  assert.deepEqual(await collectPhotos(l, { ...opts, fetchImpl: hang, fetchTimeoutMs: 20 }), []);
+  assert.deepEqual(seen, [MEDIA(1), THUMB(1)]);
 });
 
 test('cli: the step\'s hard stop ends a run that does not finish, 0 for a real run and 1 for a dry run (review C2/R1)', async () => {
