@@ -85,3 +85,18 @@ test('postBeacon(): when the browser refuses the beacon, the fetch fallback stil
   const api = fs.readFileSync(new URL('../../src/components/concierge/api.ts', import.meta.url), 'utf8');
   assert.match(api, /if \(navigator\.sendBeacon && navigator\.sendBeacon\(`\$\{base\}\$\{path\}`, new Blob\(\[payload\], \{ type: 'application\/json' \}\)\)\) return;/);
 });
+
+test('deliver(): after a 404 the visitor gets ONE restart line (en + ar) before the reply (finding bona.u26.ai.2, owner F13)', async () => {
+  const body = method('deliver');
+  const reopen = body.indexOf('await this.openSession(false);', body.indexOf('statusOf(err)'));
+  const noteAt = body.indexOf("this.push({ t: 'note', text: this.cfg!.strings.restarted })");
+  const resend = body.indexOf('res = await this.postMessage(text);', noteAt);
+  assert.ok(reopen > 0 && noteAt > reopen && resend > noteAt, 'note comes after the re-open and before the single resend');
+  assert.equal(body.split('strings.restarted').length - 1, 1, 'shown once');
+  const { readFileSync } = await import('node:fs');
+  const i18n = readFileSync(new URL('../../src/lib/i18n.ts', import.meta.url), 'utf8');
+  assert.ok(i18n.includes("The assistant restarted and does not remember your earlier messages.'"));
+  assert.ok(i18n.includes('أُعيد تشغيل المساعد، ولا يتذكر رسائلك السابقة.'));
+  const astro = readFileSync(new URL('../../src/components/concierge/Concierge.astro', import.meta.url), 'utf8');
+  assert.match(astro, /restarted: t\(ui\.conciergeRestarted, locale\)/);
+});

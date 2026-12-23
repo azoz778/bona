@@ -23,6 +23,8 @@ import { createFakeBrain, brainReply, brainError } from '../lib/brain/fake.mjs';
 import { createGcal } from '../lib/gcal.mjs';
 import { createViewing } from '../lib/viewing.mjs';
 import { EVENTS_KEEP_MS } from '../lib/events.mjs';
+import { clientTurn } from '../lib/brain/prompt.mjs';
+import { saveNeeds } from '../lib/lead-tasks.mjs';
 
 const NOW = 1_790_500_000_000;
 const DAY = 86_400_000;
@@ -1629,6 +1631,42 @@ test('T14 e2e: with own_inbox on, a stranger\'s "Hi" joins, is answered, and a n
     assert.equal(row.text, null, 'without its text');
     assert.equal(row.lead_id, null);
     assert.equal(row.jid, jidOf(OWNER14));
+  } finally {
+    await h.close();
+  }
+});
+
+test('R3-BONA-API-14 e2e: a stranger writes 5 minutes after another visitor\'s click: the lead keeps the attribution, Dana is not told that listing until he names it', async () => {
+  const h = rig14({ turns: [brainReply('Hello! What are you looking for?'), brainReply('Yes, it is available.'), brainReply('That one too.')] });
+  try {
+    const { app, db } = h;
+    app.team.setSetting('dana_enabled', '1');
+    app.team.setSetting('own_inbox', '1');
+    const [listing, other] = inventory.all().filter((l) => l.status === 'available');
+    const clickTs = h.now - 5 * 60_000;
+    db.upsertSession({ session_id: 'clk1-visitor', anon_id: 'c'.repeat(32), started: clickTs - 60_000, last_seen: clickTs, pages: 2, locale: 'en', consent_analytics: 1, consent_ads: 1 });
+    db.insertEvent({ event_id: 'ev-click-visitor', ts: clickTs, name: 'whatsapp_click', anon_id: 'c'.repeat(32), session_id: 'clk1-visitor', listing_id: listing.id });
+    await h.poll(h.rec('966500000044', 'W-1', 'Hi'));
+    const row = () => db.listLeads({ limit: 10 }).find((l) => l.phone_e164 === '966500000044');
+    const lead = row();
+    assert.deepEqual([lead.match_method, lead.session_id, lead.listing_id, lead.inbox_state], ['time_window', 'clk1-visitor', listing.id, 'in'], 'the attribution stays (ad reports)');
+    assert.equal(db.getEvent('ev-click-visitor').lead_id, lead.lead_id, 'the click is claimed, as before');
+    const input = app.brain.calls[0];
+    assert.equal(danaOnly(h.sendsTo('966500000044')).length, 1, 'answered');
+    assert.equal(input.leadFacts.listing_id, null, 'a guess from another visitor\'s click is not his interest');
+    assert.doesNotMatch(clientTurn(input), /Listing:|BONA-/);
+    assert.equal(input.leadFacts.stage, 'new', 'the other facts are told as before');
+    // He names that very home: now it is his.
+    h.advance(60_000);
+    await h.poll(h.rec('966500000044', 'W-2', `Is ${listing.id.toLowerCase()} still available?`));
+    assert.equal(app.brain.calls[1].leadFacts.listing_id, listing.id);
+    assert.match(clientTurn(app.brain.calls[1]), new RegExp(`Listing: ${listing.id}`));
+    // save_needs puts another home on the lead (his words, through Dana): told, and the guess is gone.
+    saveNeeds(db, { leadId: lead.lead_id, needs: { listing_id: other.id }, now: h.now });
+    h.advance(60_000);
+    await h.poll(h.rec('966500000044', 'W-3', 'And the other one we spoke about?'));
+    assert.equal(app.brain.calls[2].leadFacts.listing_id, other.id);
+    assert.deepEqual([row().match_method, row().session_id], ['time_window', 'clk1-visitor']);
   } finally {
     await h.close();
   }

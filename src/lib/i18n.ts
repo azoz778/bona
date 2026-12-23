@@ -435,6 +435,7 @@ export const ui = {
   conciergeSend: s('Send', 'إرسال'),
   conciergeNewConversation: s('New conversation', 'محادثة جديدة'),
   conciergeOpening: s('Opening the page…', 'جارٍ فتح الصفحة…'),
+  conciergeRestarted: s('The assistant restarted and does not remember your earlier messages.', 'أُعيد تشغيل المساعد، ولا يتذكر رسائلك السابقة.'),
   conciergeQuickViewing: s('Book a viewing', 'حجز معاينة'),
   conciergeQuickHuman: s('Talk to a person', 'التحدّث مع شخص'),
   conciergeQuickHousesMsg: s('Show me the houses you represent.', 'أرني المنازل التي تمثّلونها.'),

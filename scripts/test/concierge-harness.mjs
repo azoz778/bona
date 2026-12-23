@@ -110,7 +110,7 @@ function makePage(locale) {
   root.dataset.config = JSON.stringify({
     enabled: true, apiBase: 'https://api.example.test', webCall: false, locale, name: 'Bona',
     waHref: 'https://wa.example.test/966500000000?text=hello', propertiesBase: locale === 'ar' ? '/ar/properties/' : '/properties/',
-    strings: { opening: 'Opening the page…', view: 'View', you: 'You', agent: 'Bona', sqm: 'sqm', whatsapp: 'WhatsApp' },
+    strings: { opening: 'Opening the page…', restarted: locale === 'ar' ? 'أُعيد تشغيل المساعد، ولا يتذكر رسائلك السابقة.' : 'The assistant restarted and does not remember your earlier messages.', view: 'View', you: 'You', agent: 'Bona', sqm: 'sqm', whatsapp: 'WhatsApp' },
     plurals: { bed: { en: ['bed', 'beds'], ar: {} }, bath: { en: ['bath', 'baths'], ar: {} } },
   });
   return root;

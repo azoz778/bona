@@ -407,6 +407,8 @@ class Concierge {
         this.chat.greeted = false;
         await this.openSession(false);
         if (epoch !== this.epoch) return;
+        // The new session has no memory of this chat: tell the visitor once, in the chat, before the reply.
+        this.push({ t: 'note', text: this.cfg!.strings.restarted });
         res = await this.postMessage(text);
       }
       // The visitor chose "New conversation" while this reply was on its way: it belongs to the old one.

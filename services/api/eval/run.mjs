@@ -128,6 +128,8 @@ const BONA_PHONE_TAIL = '576267694';
 /** A turn that ends a candidate's run: the brain is out, its runaway stop is reached, or --max-usd would be passed. */
 const STOP_CODES = new Set(['quota', 'auth', 'budget', 'off', 'max_usd']);
 const FACT_FIELDS = ['name', 'interest', 'budget', 'district', 'listing_id', 'stage', 'timeline'];
+/** The client's messages so far, newest first: what dana-wa's chatLanguage hands languageOf as `earlier`. */
+const clientWrote = (rows) => rows.filter((m) => m.direction === 'in').map((m) => m.text).reverse();
 const PER_DAY_MAX = Math.max(...TIERS.map((t) => t.PER_DAY));
 const AR_LETTER = /[؀-ۿ]/u;
 
@@ -1452,7 +1454,7 @@ async function runCase({ kase, index, brainFor, db, now, ctx, state, write, meta
     const batch = spec.client.map((m, k) => row({ key_id: `T${ti}-${k}`, direction: 'in', sender_kind: 'client', text: typeof m === 'string' ? m : null, media_type: typeof m === 'string' ? null : m.media, ts: at + k }));
     said.push(...batch.filter((m) => m.text).map((m) => m.text));
     const lead = db.getLead(leadId);
-    const language = languageOf({ lead, texts: batch.map((m) => m.text ?? m.media_type) });
+    const language = languageOf({ lead, texts: batch.map((m) => m.text ?? m.media_type), earlier: clientWrote(rows) });
     Object.assign(state, { kase, spec, language, responses: [], events: [] });
     const started = Date.now();
     let res = await brainFor().turn({
@@ -1560,7 +1562,7 @@ async function runRetellBaseline({ cases, cfg, ctx, realFetch, write, runId, ret
       for (const [ti, spec] of kase.turns.entries()) {
         const batch = spec.client.map((m, k) => ({ key_id: `T${ti}-${k}`, direction: 'in', sender_kind: 'client', text: typeof m === 'string' ? m : null, media_type: typeof m === 'string' ? null : m.media }));
         said.push(...batch.filter((m) => m.text).map((m) => m.text));
-        const language = languageOf({ lead, texts: batch.map((m) => m.text ?? m.media_type) });
+        const language = languageOf({ lead, texts: batch.map((m) => m.text ?? m.media_type), earlier: clientWrote(rows) });
         const started = Date.now();
         let res;
         try {

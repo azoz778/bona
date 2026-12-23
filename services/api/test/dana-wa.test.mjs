@@ -25,6 +25,7 @@ import { loadConfig } from '../lib/config.mjs';
 import { createPacing, TIERS } from '../lib/pacing.mjs';
 import { NOT_ANSWER_LINES } from '../lib/dashboard/stats.mjs';
 import * as danaCommitModule from '../lib/dana-commit.mjs';
+import { confirmationText } from '../lib/viewing.mjs';
 import {
   disclosure, disclosureVariants, disclosureFor, HANDOVER_VARIANTS, OUT_OF_HOURS, OUTAGE_OUT_OF_HOURS, handoverLine, outageLine, variantIndex,
 } from '../lib/persona.mjs';
@@ -148,6 +149,119 @@ test('the language is the client\'s: Arabic letters win, Latin letters else, the
   assert.equal(languageOf({ texts: ['[voice note]'], lead: { language: 'fr' } }), 'ar');
   assert.equal(languageOf({ texts: [null, undefined, 42] }), 'ar');
   assert.equal(languageOf(), 'ar');
+});
+
+test('R3-BONA-API-6: a batch too short to say its language takes the chat\'s, from his earlier messages (newest first)', () => {
+  const AR = 'السلام عليكم، عندكم فلل في حي الشاطئ؟';
+  const EN = 'Hello, do you have villas in Al Shati?';
+  const lang = (texts, earlier) => languageOf({ texts, earlier });
+  // Latin and short in an Arabic chat: an acknowledgement, a name, a link, a listing id, courtesy.
+  for (const t of ['Ok', 'Yes', 'ok thank you so much', 'Khalid Abdullah Alharbi', 'https://bona-real-estate.com/properties/some-villa/', 'BONA-W012', 'khalid@example.com', 'Sunday 10 am']) {
+    assert.equal(lang([t], [AR]), 'ar', t);
+    assert.equal(lang([t], [EN]), 'en', `${t}: an English chat stays English`);
+    assert.equal(lang([t], []), 'en', `${t}: with no history, as before`);
+  }
+  // Earlier short answers and placeholders say nothing either; the newest message that says it decides.
+  assert.equal(lang(['Yes'], ['Ok', '[voice note]', 'Khalid', AR]), 'ar');
+  assert.equal(lang(['Yes'], ['Ok', AR, EN]), 'ar');
+  assert.equal(lang(['Yes'], ['Ok', EN, AR]), 'en');
+  assert.equal(lang(['Ok'], ['Yes', 'مرحبا']), 'ar', 'a greeting is all he wrote in letters of a language: Arabic');
+  // A real switch to English switches at once, and the chat stays there.
+  assert.equal(lang(['Can we continue in English? I need the price.'], [AR]), 'en');
+  assert.equal(lang(['English please'], [AR]), 'en');
+  assert.equal(lang(['Ok'], ['English please', AR]), 'en');
+  assert.equal(lang(['ok', 'is the villa still available?'], [AR]), 'en');
+  // One Arabic word never flips an English chat; an Arabic sentence does, whatever else the batch holds.
+  for (const t of ['شكراً', 'تمام', 'thanks شكرا', 'السلام عليكم', 'بكم؟']) {
+    assert.equal(lang([t], [EN]), 'en', t);
+    assert.equal(lang([t], [AR]), 'ar', t);
+    assert.equal(lang([t], []), 'ar', `${t}: with no history, as before`);
+  }
+  assert.equal(lang(['كم السعر؟'], [EN]), 'ar');
+  assert.equal(lang(['كم', 'السعر'], [EN]), 'ar', 'a sentence sent word by word');
+  assert.equal(lang(['hello', 'كم السعر'], [EN]), 'ar');
+  // No letters at all: the lead's language, else Arabic (P4-9), whatever the chat.
+  assert.equal(languageOf({ texts: ['[voice note]'], lead: { language: 'en' }, earlier: [AR] }), 'en');
+  assert.equal(lang(['👍'], [EN]), 'ar');
+  assert.equal(languageOf({ texts: ['Ok'], earlier: [null, 42, undefined] }), 'en');
+});
+
+/** The site's own prefilled WhatsApp texts, word for word: src/lib/i18n.ts (`listingWaMessage`, `formGreeting`) and the Ref line src/scripts/attribution.js adds. */
+const PREFILLED = {
+  en: 'Hello Bona, I’m interested in Modern Villa in Al Shati, Jeddah (BONA-W012) — https://bona-real-estate.com/properties/modern-villa-in-al-shati-jeddah/\nRef BONA-W012 · K7Q2XR',
+  ar: 'مرحباً بونا، أرغب في الاستفسار عن فيلا عصرية في حي الشاطئ، جدة (BONA-W012) — https://bona-real-estate.com/ar/properties/modern-villa-in-al-shati-jeddah/\nRef BONA-W012 · K7Q2XR',
+};
+const PREFILLED_GREETING = { en: 'Hello Bona,\nRef BONA · K7Q2XR', ar: 'مرحباً بونا،\nRef BONA · K7Q2XR' };
+
+test('R3-BONA-API-6: the site\'s prefilled text says a language only when nothing the client typed himself does', () => {
+  const lang = (texts, earlier = []) => languageOf({ texts, earlier });
+  // An English page, then one Arabic word of his own: Arabic, and it stays so. The same in one batch, or typed under the text.
+  for (const site of [PREFILLED.en, PREFILLED_GREETING.en]) {
+    for (const t of ['متوفر؟', 'السعر؟', 'بكم؟', 'نعم', 'السلام عليكم']) assert.equal(lang([t], [site]), 'ar', t);
+    assert.equal(lang(['Ok'], ['متوفر؟', site]), 'ar');
+    assert.equal(lang([site, 'متوفر؟']), 'ar');
+    assert.equal(lang([`${site}\nمتوفر؟`]), 'ar');
+  }
+  // An Arabic page, then a short English question of his own: English. The two in ONE batch: Arabic, as on main.
+  for (const site of [PREFILLED.ar, PREFILLED_GREETING.ar]) {
+    assert.equal(lang(['How much?'], [site]), 'en');
+    assert.equal(lang(['Ok'], ['How much?', site]), 'en');
+    assert.equal(lang([site, 'How much?']), 'ar');
+  }
+  // Alone, or with nothing but an acknowledgement: its own language.
+  for (const l of ['en', 'ar']) {
+    for (const site of [PREFILLED[l], PREFILLED_GREETING[l]]) {
+      assert.equal(lang([site]), l);
+      assert.equal(lang(['Ok'], [site]), l);
+    }
+  }
+  // A sentence he typed before he used the site's button still decides; a typed "ref number" is his own writing.
+  assert.equal(lang([PREFILLED.en], ['السلام عليكم، عندكم فلل في حي الشاطئ؟']), 'ar');
+  assert.equal(lang(['What is the ref number of this villa?'], ['السلام عليكم، عندكم فلل في حي الشاطئ؟']), 'en');
+});
+
+test('R3-BONA-API-6: one Arabic courtesy does not turn an English chat of short messages Arabic', () => {
+  const lang = (texts, earlier) => languageOf({ texts, earlier });
+  // "Hi", "How much?", «شكراً», then "Ok" or a time: no message is long enough to say it, his words do.
+  for (const t of ['Ok', 'Sunday 10 am']) assert.equal(lang([t], ['شكراً', 'How much?', 'Hi']), 'en', t);
+  // The turn of the Arabic itself is Arabic, as on main; the next "Ok" is English again.
+  for (const t of ['١٠', 'شكراً']) assert.equal(lang([t], ['شكراً', 'How much?', 'Hi']), 'ar', t);
+  assert.equal(lang(['شكراً'], ['How much?', 'Hi']), 'ar');
+  assert.equal(lang(['Ok'], ['١٠', 'How much?', 'Hi']), 'en');
+  // One Arabic word that is no courtesy decides before a Latin name does.
+  assert.equal(lang(['Khalid Alharbi'], ['السعر؟']), 'ar');
+  assert.equal(lang(['Ok'], ['Khalid Alharbi', 'السعر؟', 'Hi']), 'ar');
+  // A greeting that comes together with a link, a listing id or a Latin name is still an Arabic client's.
+  for (const t of ['https://bona-real-estate.com/properties/some-villa/', 'BONA-W012', 'Khalid Alharbi']) {
+    assert.equal(lang(['السلام عليكم', t], []), 'ar', t);
+    assert.equal(lang([`السلام عليكم ${t}`], []), 'ar', t);
+    assert.equal(lang(['Ok'], [`السلام عليكم ${t}`]), 'ar', t);
+  }
+});
+
+test('R3-BONA-API-6: a Latin name, a link or a listing id never turns a batch with Arabic in it English', () => {
+  const lang = (texts, earlier = []) => languageOf({ texts, earlier });
+  const LINK = 'https://bona-real-estate.com/properties/some-villa/';
+  // His own question typed inside the site's message, on an Arabic and on an English page.
+  const ASKED = PREFILLED.ar.replace('\nRef ', '\nهل السعر قابل للتفاوض؟\nRef ');
+  const ASKED_EN_PAGE = PREFILLED.en.replace('\nRef ', '\nمتوفر؟\nRef ');
+  for (const m of ['Khalid Alharbi', 'BONA-W012', LINK]) {
+    // An Arabic answer to Dana after a name, an id or a link.
+    for (const t of ['نعم', 'تمام', '١٠']) {
+      assert.equal(lang([t], [m, PREFILLED.ar]), 'ar', `${m} / ${t}`);
+      assert.equal(lang([t], [m, 'السلام عليكم']), 'ar', `${m} / ${t}`);
+    }
+    // In one batch with the site's Arabic text, or with his own Arabic inside the site's message; and that message alone, later.
+    for (const site of [PREFILLED.ar, PREFILLED_GREETING.ar, ASKED, ASKED_EN_PAGE]) {
+      assert.equal(lang([site, m]), 'ar', m);
+      assert.equal(lang([site], [m]), 'ar', m);
+    }
+  }
+  // A question in a later message, and a sentence in English, still say English; the site's English text does not.
+  assert.equal(lang(['How much?'], [PREFILLED.ar]), 'en');
+  assert.equal(lang([PREFILLED.ar, 'Can I visit it on Sunday?']), 'en');
+  assert.equal(lang([PREFILLED.ar], ['Hello, do you have villas in Al Shati?']), 'en');
+  assert.equal(lang([PREFILLED_GREETING.ar], [PREFILLED.en]), 'ar');
 });
 
 test('lead facts: only what is set, one line each, never the phone number', () => {
@@ -1460,6 +1574,36 @@ test('T12 brain branch: useBrain = autoMode || dana_brain 1; neither ever falls 
   }
 });
 
+test('R3-BONA-API-14: only the listing a click guess put on the lead is kept from Dana, on both routes; every other listing is told as before', async () => {
+  const born = (h, listing_id, match_method) => h.s.addTouchpoint({ lead_id: LEAD, ts: T_IN - DAY, channel: 'whatsapp', event_type: 'lead_created', listing_id, meta: { match_method } });
+  const rows = [
+    // [what, match_method, the listing the lead was made with (undefined = no such row), the lead's listing now, told]
+    ['the guess itself', 'time_window', 'BONA-W007', 'BONA-W007', null],
+    ['a guess with no lead_created row', 'time_window', undefined, 'BONA-W007', null],
+    ['replaced by his own words (save_needs)', 'time_window', 'BONA-W007', 'BONA-W012', 'BONA-W012'],
+    ['a click with no listing, then his own words', 'time_window', null, 'BONA-W012', 'BONA-W012'],
+    ['a Ref code', 'ref', 'BONA-W007', 'BONA-W007', 'BONA-W007'],
+    ['named in his first message', 'keyword', 'BONA-W007', 'BONA-W007', 'BONA-W007'],
+    ['the website form', 'form', 'BONA-W007', 'BONA-W007', 'BONA-W007'],
+  ];
+  for (const [what, match_method, made, now, told] of rows) {
+    const h = bh({ turns: [brainReply('Of course.')], lead: { match_method, listing_id: now } });
+    if (made !== undefined) born(h, made, match_method);
+    h.client('hello', { ts: T_IN - 1000 });
+    await h.dana.answer(LEAD, { ts: T_IN - 1000 });
+    assert.equal(h.brain.calls[0].leadFacts.listing_id, told, `${what}: the brain`);
+    assert.equal(h.lead().listing_id, now, `${what}: the lead row is not rewritten`);
+    const l = harness({ lead: { match_method, listing_id: now } });
+    if (made !== undefined) born(l, made, match_method);
+    l.client('IN1', NOW - 1000, 'hello');
+    await l.dana.answer(LEAD, { ts: NOW - 1000 });
+    const facts = l.retell.chats[0].retell_llm_dynamic_variables.lead_facts;
+    assert.equal(/^Listing: (.*)$/m.exec(facts)?.[1] ?? null, told, `${what}: the legacy route`);
+    assert.match(facts, /^Name: Khalid$/m, what);
+    assert.equal(l.lead().listing_id, now, what);
+  }
+});
+
 test('T12 brain branch: the turn input — inboxTurn history, batchParts, the raw lead facts, earlier guarded replies; no dana_chat_id, no budget', async () => {
   const h = bh({ turns: [brainReply('Of course.')] });
   h.client('hello', { ts: T_IN - 3 * HOUR });
@@ -1574,6 +1718,252 @@ test('T12 brain failures: refusal → a hand-over other/brain_refusal after ONE 
   assert.equal(d.sent().some((t) => t.includes('1,800,000')), false);
   assert.equal(d.inbox.messagesFor(LEAD).some((m) => (m.text ?? '').includes('1,800,000')), false);
   assert.equal(d.s.db.prepare("SELECT COUNT(*) n FROM wa_outbox WHERE text LIKE '%1,800,000%'").get().n, 0);
+});
+
+/* ---------- 8a. the chat's language (R3-BONA-API-6, bona.u04.ar.1) ---------- */
+
+test('R3-BONA-API-6: «Ok» in an Arabic chat: the booking confirmation and every code-built line are Arabic; in an English one, English', async () => {
+  const slot = { slot_id: '2026-12-06T10:00+03:00', listing_id: FIRST.id };
+  const startTs = Date.parse(slot.slot_id);
+  const cases = [
+    ['ar', 'السلام عليكم، ممكن أزور الفيلا يوم الأحد؟', 'عندي الأحد الساعة 10 الصبح، أحجزه لك؟'],
+    ['en', 'Hello, can I visit the villa this Sunday?', 'I have Sunday at 10 am. Shall I book it?'],
+  ];
+  const chat = (language, hello, offer, turns, o = {}) => {
+    const h = bh({ turns, lead: { dana_introduced: 1 }, ...o });
+    h.client(hello, { ts: T_IN - 5 * 60_000 });
+    h.danaRow({ covers: T_IN - 5 * 60_000, created: T_IN - 4 * 60_000, text: offer, guarded: 1 });
+    return h;
+  };
+  for (const [language, hello, offer] of cases) {
+    // The real commit step (lib/dana-commit.mjs) and confirmation (lib/viewing.mjs); only the calendar is a fake.
+    const viewing = {
+      commitBooking: async (o) => ({ ok: true, bookingId: 'bk-1', listingId: FIRST.id, startTs, text: confirmationText({ listing: FIRST, startTs, language: o.language, siteUrl: SITE }) }),
+      markTold: () => true,
+    };
+    const commit = danaCommitModule.createDanaCommit({ viewing, inventory, siteUrl: SITE });
+    const booking = brainReply('...', { tools: [{ name: 'book_viewing', args: slot, result: { reserved: true, ...slot } }] });
+    const booked = chat(language, hello, offer, [booking], { commit });
+    assert.equal((await ask(booked, 'Ok')).answered, true);
+    assert.equal(booked.brain.calls[0].language, language);
+    assert.deepEqual(booked.sent(), [confirmationText({ listing: FIRST, startTs, language, siteUrl: SITE })], 'the booking confirmation, with the page link of that language');
+    const guard = chat(language, hello, offer, [brainError('guard')]);
+    await ask(guard, 'Ok');
+    assert.deepEqual(guard.sent(), [HANDOVER[language]], 'the hand-over line');
+    const out = chat(language, hello, offer, [brainError('quota')]);
+    await ask(out, 'Ok');
+    assert.deepEqual(out.sent(), [outageLine({ language, at: T_IN })], 'the outage line');
+    const stop = chat(language, hello, offer, []);
+    await ask(stop, 'Stop');
+    assert.deepEqual(stop.sent(), [CLOSING[language]], 'the closing line');
+  }
+});
+
+test('R3-BONA-API-6: an owed line and a legacy chat follow the chat too; another chat\'s messages and her own never count', async () => {
+  let refuse = true;
+  const h = bh({ turns: [brainError('guard')], lead: { dana_introduced: 1 } });
+  h.client('السلام عليكم، كم سعر الفيلا بالدولار؟', { ts: T_IN - 5 * 60_000 });
+  h.danaRow({ covers: T_IN - 5 * 60_000, created: T_IN - 4 * 60_000, text: 'تبي أحسبه لك؟', guarded: 1 });
+  const real = h.sender.sendTo;
+  h.sender.sendTo = async (o) => {
+    if (!refuse) return real(o);
+    h.inbox.updateOutbox(o.sendId, { status: 'failed', error: 'rate_limited' });
+    return { ok: false, error: 'rate_limited', failure: 'local', sendId: o.sendId };
+  };
+  await ask(h, 'Yes');
+  assert.equal(h.lead().dana_hold_reason, 'owed_handover');
+  refuse = false;
+  h.tick(60_000);
+  await h.dana.sweep();
+  await h.dana.flush();
+  assert.deepEqual(h.sent(), [HANDOVER.ar], 'the owed line, minutes later');
+
+  const legacy = bh({ auto: false, at: NOW });
+  legacy.client('السلام عليكم، عندكم فلل؟', { ts: NOW - HOUR });
+  legacy.danaRow({ covers: NOW - HOUR, created: NOW - HOUR + 1000, text: 'نعم.' });
+  legacy.client('Ok', { ts: NOW - 5000 });
+  await legacy.dana.answer(LEAD, { ts: NOW - 5000 });
+  assert.equal(legacy.retell.chats[0].retell_llm_dynamic_variables.language, 'ar');
+
+  const other = bh({ turns: [brainError('guard')], lead: { dana_introduced: 1 } });
+  other.client('السلام عليكم، عندكم فلل للبيع؟', { id: 'LEAD-other', ts: T_IN - 60_000 });
+  other.staff('أهلاً، معك سارة من فريق بونا', T_IN - 30 * HOUR);
+  await ask(other, 'Ok');
+  assert.deepEqual(other.sent(), [HANDOVER.en]);
+});
+
+test('R3-BONA-API-6: a client who came by the site\'s button and wrote one short question gets the lines in his own language', async () => {
+  for (const [language, site, question] of [['ar', PREFILLED.en, 'متوفر؟'], ['en', PREFILLED.ar, 'How much?']]) {
+    const h = bh({ turns: [brainError('guard')], lead: { dana_introduced: 1 } });
+    h.client(site, { ts: T_IN - 5 * 60_000 });
+    h.danaRow({ covers: T_IN - 5 * 60_000, created: T_IN - 4 * 60_000, text: '...', guarded: 1 });
+    await ask(h, question);
+    assert.deepEqual(h.sent(), [HANDOVER[language]], question);
+  }
+});
+
+test('R3-BONA-API-6: an English chat of short messages with one «شكراً»: the booking confirmation is English', async () => {
+  const slot = { slot_id: '2026-12-06T10:00+03:00', listing_id: FIRST.id };
+  const startTs = Date.parse(slot.slot_id);
+  const viewing = {
+    commitBooking: async (o) => ({ ok: true, bookingId: 'bk-1', listingId: FIRST.id, startTs, text: confirmationText({ listing: FIRST, startTs, language: o.language, siteUrl: SITE }) }),
+    markTold: () => true,
+  };
+  const h = bh({
+    turns: [brainReply('...', { tools: [{ name: 'book_viewing', args: slot, result: { reserved: true, ...slot } }] })],
+    lead: { dana_introduced: 1 }, commit: danaCommitModule.createDanaCommit({ viewing, inventory, siteUrl: SITE }),
+  });
+  ['Hi', 'Villa price?', 'شكراً'].forEach((text, i) => h.client(text, { ts: T_IN - (9 - i) * 60_000 }));
+  h.danaRow({ covers: T_IN - 7 * 60_000, created: T_IN - 6 * 60_000, text: 'You are welcome. When would you like to visit?', guarded: 1 });
+  assert.equal((await ask(h, 'Sunday 10 am')).answered, true);
+  assert.deepEqual(h.sent(), [confirmationText({ listing: FIRST, startTs, language: 'en', siteUrl: SITE })]);
+});
+
+test('R3-BONA-API-6: an Arabic client who wrote his name in Latin letters and then «تمام»: the booking confirmation is Arabic', async () => {
+  const slot = { slot_id: '2026-12-06T10:00+03:00', listing_id: FIRST.id };
+  const startTs = Date.parse(slot.slot_id);
+  const viewing = {
+    commitBooking: async (o) => ({ ok: true, bookingId: 'bk-1', listingId: FIRST.id, startTs, text: confirmationText({ listing: FIRST, startTs, language: o.language, siteUrl: SITE }) }),
+    markTold: () => true,
+  };
+  const h = bh({
+    turns: [brainReply('...', { tools: [{ name: 'book_viewing', args: slot, result: { reserved: true, ...slot } }] })],
+    lead: { dana_introduced: 1 }, commit: danaCommitModule.createDanaCommit({ viewing, inventory, siteUrl: SITE }),
+  });
+  [PREFILLED.ar, 'Khalid Alharbi'].forEach((text, i) => h.client(text, { ts: T_IN - (9 - i) * 60_000 }));
+  h.danaRow({ covers: T_IN - 8 * 60_000, created: T_IN - 7 * 60_000, text: 'عندي الأحد الساعة 10 الصبح، يناسبك؟', guarded: 1 });
+  assert.equal((await ask(h, 'تمام')).answered, true);
+  assert.deepEqual(h.sent(), [confirmationText({ listing: FIRST, startTs, language: 'ar', siteUrl: SITE })]);
+});
+
+test('R3-BONA-API-6: the site\'s Arabic text and a link in one batch: the hand-over line is Arabic', async () => {
+  const h = bh({ turns: [brainError('guard')], lead: { dana_introduced: 1 } });
+  h.client(PREFILLED.ar, { ts: T_IN - 60_000 });
+  await ask(h, 'https://bona-real-estate.com/properties/some-villa/');
+  assert.deepEqual(h.sent(), [HANDOVER.ar]);
+});
+
+/* ---------- 8b. an old open hand-over whose flag was set with no line (R3-BONA-API-5, bona.u04.ai.1) ---------- */
+
+/** An auto chat whose flag a `missed` of yesterday set, with no line, no staff reply since; the clock is a day later. */
+async function oldSilentFlag(o = {}) {
+  const h = bh({ at: T_IN, ...o });
+  h.client('anyone there?', { ts: T_IN - 3 * HOUR });
+  assert.equal((await h.dana.answer(LEAD, { ts: T_IN - 3 * HOUR })).handover, 'missed');
+  assert.deepEqual([h.lead().needs_human, h.sent().length], [1, 0], 'the flag is set, no line went');
+  h.set(T_IN + DAY);
+  return h;
+}
+const lines = (h) => h.sent().filter((t) => [HANDOVER.en, HANDOVER.ar, OUT_OF_HOURS.en, OUT_OF_HOURS.ar].some((l) => t.endsWith(l)));
+/** A staff reply as the poller stores it: the message, the human clock, the flag cleared. */
+const staffReplies = (h, text) => { h.staff(text); h.inbox.noteHumanOutbound(LEAD, h.now()); h.inbox.setNeedsHuman(LEAD, 0); };
+
+test('R3-BONA-API-5: auto mode, the flag set by `missed` with no line: a later price_guard sends the hand-over line, once per open hand-over', async () => {
+  const h = await oldSilentFlag({ turns: [brainError('guard'), brainError('guard'), brainReply('Yes, it is free.'), brainError('refusal'), brainError('guard')] });
+  assert.deepEqual(await ask(h, 'how much is that villa in dollars?'), { handover: 'price_guard', sent: true });
+  assert.deepEqual(h.sent(), [`${disclosureFor(LEAD, 'en')}\n\n${HANDOVER.en}`], 'one line, the existing one');
+  assert.equal(h.s.db.prepare("SELECT COUNT(*) n FROM wa_outbox WHERE sender_kind = 'dana'").get().n, 1, 'one row, one turn');
+  // The same open hand-over: its line went, so no second one, before and after an answer of hers.
+  h.tick(60_000);
+  assert.deepEqual(await ask(h, 'and in euros?'), { handover: 'price_guard', sent: false });
+  h.tick(60_000);
+  assert.equal((await ask(h, 'is it free?')).answered, true);
+  h.tick(60_000);
+  assert.deepEqual(await ask(h, 'and the other one?'), { handover: 'brain_refusal', sent: false });
+  assert.equal(lines(h).length, 1);
+  // A person replies (the flag is cleared), then a new `missed` sets it with no line: a new hand-over, its own line.
+  staffReplies(h, 'Sara here, it is about 400 thousand dollars.');
+  h.tick(25 * HOUR);
+  h.client('hello again', { ts: h.now() - 3 * HOUR });
+  assert.equal((await h.dana.answer(LEAD, { ts: h.now() - 3 * HOUR })).handover, 'missed');
+  h.tick(60_000);
+  assert.deepEqual(await ask(h, 'and in pounds?'), { handover: 'price_guard', sent: true });
+  assert.equal(lines(h).length, 2);
+});
+
+test('R3-BONA-API-5: every auto turn that ends with no answer owes the line under an old silent flag (refusal, empty, commit_failed, request_human with no text)', async () => {
+  const cases = [
+    ['brain_refusal', { turns: [brainError('refusal')] }],
+    ['empty', { turns: [brainReply('')] }],
+    ['request_human', { turns: [brainReply('', { tools: [{ name: 'request_human', args: { kind: 'person' } }] })] }],
+    ['commit_failed', { turns: [brainReply('Sure.')], commit: { afterPreSend: async () => { throw new Error('boom'); } } }],
+  ];
+  for (const [why, o] of cases) {
+    const h = await oldSilentFlag(o);
+    assert.deepEqual(await ask(h, 'hello, are you there?'), { handover: why, sent: true }, why);
+    assert.deepEqual([h.sent().length, lines(h).length], [1, 1], `${why}: exactly one line`);
+  }
+  // Out of hours the line is the out-of-hours text, as for any hand-over in auto mode.
+  const night = await oldSilentFlag({ turns: [brainError('guard')] });
+  night.set(T_IN + DAY + 11 * HOUR);
+  await ask(night, 'price in dollars?');
+  assert.ok(night.sent()[0].endsWith(OUT_OF_HOURS.en));
+});
+
+test('R3-BONA-API-5: read from the outbox: a restart repeats no line; a line that failed did not go; one that is unsure did', async () => {
+  const h = await oldSilentFlag({ turns: [brainError('guard')] });
+  await ask(h, 'price in dollars?');
+  const after = h.restart([brainError('guard')]);
+  h.tick(60_000);
+  const ts = h.client('and in euros?');
+  assert.deepEqual(await after.dana.answer(LEAD, { ts }), { handover: 'price_guard', sent: false }, 'the restarted service knows the line went');
+  assert.equal(lines(h).length, 1);
+
+  const failed = await oldSilentFlag({ turns: [brainError('guard'), brainError('guard')], evo: (n) => (n === 1 ? { status: 400 } : { status: 201, body: { key: { id: `K${n}` } } }) });
+  assert.deepEqual(await ask(failed, 'price in dollars?'), { handover: 'price_guard', sent: false });
+  failed.tick(60_000);
+  assert.deepEqual(await ask(failed, 'hello?'), { handover: 'price_guard', sent: true }, 'the refused line never reached the client');
+
+  const unsure = await oldSilentFlag({ turns: [brainError('guard'), brainError('guard')], evo: () => ({ throws: Object.assign(new Error('t'), { name: 'TimeoutError' }) }) });
+  await ask(unsure, 'price in dollars?');
+  unsure.tick(60_000);
+  assert.deepEqual(await ask(unsure, 'hello?'), { handover: 'price_guard', sent: false }, 'it may have gone: never twice');
+});
+
+test('R3-BONA-API-5: the line under an old silent flag is owed like any other when the sender defers it, and goes once', async () => {
+  let refuse = true;
+  const h = await oldSilentFlag({ turns: [brainError('guard'), brainError('guard')] });
+  const real = h.sender.sendTo;
+  h.sender.sendTo = async (o) => {
+    if (!refuse) return real(o);
+    h.inbox.updateOutbox(o.sendId, { status: 'failed', error: 'rate_limited' });
+    return { ok: false, error: 'rate_limited', failure: 'local', sendId: o.sendId };
+  };
+  assert.deepEqual(await ask(h, 'price in dollars?'), { handover: 'price_guard', sent: false });
+  assert.equal(h.lead().dana_hold_reason, 'owed_handover');
+  refuse = false;
+  h.tick(60_000);
+  await h.dana.sweep();
+  await h.dana.flush();
+  assert.equal(lines(h).length, 1, 'the sweep sent the owed line');
+  assert.equal(h.lead().dana_hold_reason, null);
+  h.tick(60_000);
+  assert.deepEqual(await ask(h, 'and in euros?'), { handover: 'price_guard', sent: false });
+  assert.equal(lines(h).length, 1);
+});
+
+test('R3-BONA-API-5: an open outage\'s line is this hand-over\'s line; once she answered again, a later failure gets its own', async () => {
+  const h = bh({ turns: [brainError('quota'), brainError('guard'), brainReply('Back: yes, it is free.'), brainError('guard')] });
+  await ask(h, 'is it free?');
+  assert.equal(h.sent().length, 1, 'the outage line');
+  h.set(T_IN + 10 * 60_000);
+  await h.dana.sweep();
+  await h.dana.flush();
+  assert.equal(h.brain.calls.length, 2);
+  assert.equal(h.sent().length, 1, 'the recovery turn is refused: the client has the line already');
+  h.tick(60_000);
+  assert.equal((await ask(h, 'hello?')).answered, true);
+  h.tick(60_000);
+  assert.deepEqual(await ask(h, 'price in dollars?'), { handover: 'price_guard', sent: true });
+  assert.equal(h.sent().length, 3);
+});
+
+test('R3-BONA-API-5: outside auto mode an open flag still means the line went already (main\'s rule)', async () => {
+  let h;
+  h = bh({ auto: false, brainOn: true, turns: [async () => { h.s.updateLead(LEAD, { needs_human: 1 }); return brainError('guard'); }] });
+  h.client('price in dollars?');
+  assert.deepEqual(await h.dana.answer(LEAD, { ts: h.now() }), { handover: 'price_guard', sent: false });
+  assert.equal(h.sent().length, 0);
 });
 
 test('T12 the guard\'s earlier amounts: a guarded dana row allows its price again; a Retell-era row or a staff row does not; brain bubbles carry guarded=1', async () => {

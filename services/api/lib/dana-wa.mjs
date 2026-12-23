@@ -35,7 +35,8 @@
  *     label of her own rows, `Assistant (you)`, so the model sees no name to repeat.
  *
  * Auto mode (the owner's test chat; every stranger after go-live): an open hand-over (needs_human) is
- * the dashboard's flag and the alert's trigger, not a gate; a repeated request_human sends the model's
+ * the dashboard's flag and the alert's trigger, not a gate, and no sign that the client was told (the outbox
+ * says whether a hand-over line went: handoverLineWent); a repeated request_human sends the model's
  * text and alerts again; a brain failure is the last resort (one holding line per outage, a 10-minute
  * `brain_out` hold that the sweep extends while the brain stays out, then an answer once it is back).
  * Notes (lib/owner-notes.mjs) are asked for in auto mode only; the ledger checks again.
@@ -69,6 +70,7 @@ import { replyJidFor, splitMark } from './wa-send.mjs';
 import { HANDOVER_TOOL } from './tools.mjs';
 import { randomId } from './store.mjs';
 import { REF_RE } from './attribution.mjs';
+import { SITE_REF_RE } from './inbox/eligibility.mjs';
 import { inboxTurn } from './brain.mjs';
 import { checkReply } from './reply-guard.mjs';
 import { matchStopWords, normalise } from './stop-words.mjs';
@@ -157,6 +159,9 @@ export function fixedLinesFrom({ bookingFailed = null } = {}) {
 }
 
 export const FIXED_LINES = fixedLinesFrom({ bookingFailed: danaCommitModule.BOOKING_FAILED_LINE });
+/** The lines a hand-over sends (in and out of office hours; the variants an older row may hold): alone, or after the disclosure line. */
+const HANDOVER_LINES = Object.freeze([...new Set(['en', 'ar'].flatMap((l) => [...HANDOVER_VARIANTS[l], OUT_OF_HOURS[l]]))]);
+const isHandoverLine = (text) => HANDOVER_LINES.some((l) => text === l || String(text ?? '').endsWith(`\n\n${l}`));
 
 const MINUTE_MS = 60_000;
 const HOUR_MS = 3_600_000;
@@ -170,6 +175,12 @@ const LATENCY_RING = 500;
 const MASK_ROWS = 200;
 const ARABIC_RE = /[؀-ۿ]/;
 const LATIN_RE = /[A-Za-z]/;
+/** An Arabic letter (ARABIC_RE also takes Arabic digits and punctuation, which are no word). */
+const ARABIC_WORD_RE = /(?=\p{L})[؀-ۿ]/u;
+/** At most this many Latin words may be a name or a courtesy: they do not say the client writes English (languageOf). */
+const FEW_LATIN_WORDS = 3;
+/** How many of a chat's stored client messages languageOf may look back over. */
+const LANGUAGE_ROWS = 60;
 const PLACEHOLDER_RE = /^\[[^\]\n]{1,40}\]$/;
 const LISTING_ID_RE = /\bBONA-W?\d{3}\b/i;
 const LINK_RE = /https?:\/\/[^\s<>"'`]+/giu;
@@ -290,13 +301,47 @@ const textOrMedia = (m) => (typeof m?.text === 'string' && m.text.trim() ? m.tex
 const errName = (err) => (typeof err?.name === 'string' && /^[A-Za-z]{1,40}$/.test(err.name) ? err.name : 'Error');
 const realSleep = (ms) => new Promise((resolve) => { const t = setTimeout(resolve, ms); t.unref?.(); });
 
-/** The client's language (P4-9). */
-export function languageOf({ lead = null, texts = [] } = {}) {
+/** The words of a text in one script, acknowledgements aside (a link, an e-mail address or a listing id is one word). */
+const wordsIn = (text, letter) => text.split(/\s+/).filter((w) => letter.test(w) && !ACK_WORDS.has(normalise(w).replace(/[^\p{L}\p{N}]+/gu, ''))).length;
+/**
+ * The language these messages say by themselves, or null when they are too short to say it (bona.u04.ar.1): a Saudi
+ * client answers "Ok", a Latin name or a link in an Arabic chat, an English one writes a «شكراً». Arabic: more than one
+ * word. English: no Arabic, and one message of more than FEW_LATIN_WORDS words, or one that asks for English.
+ */
+function sureLanguage(texts) {
+  if (texts.some((t) => ARABIC_RE.test(t))) return texts.reduce((n, t) => n + wordsIn(t, ARABIC_WORD_RE), 0) > 1 ? 'ar' : null;
+  return texts.some((t) => /\benglish\b/i.test(t) || wordsIn(t, LATIN_RE) > FEW_LATIN_WORDS) ? 'en' : null;
+}
+/**
+ * The language of a chat's messages (`said`: lists of texts, the newest first; `batch`: all the messages to answer, the
+ * site's text too). The newest list that says it decides. When none does: Arabic when the batch holds any Arabic, or a
+ * message has an Arabic word that is no acknowledgement (a name, a link or an id never turns an Arabic batch English);
+ * then a Latin word that is no acknowledgement, in a list with no Arabic; then any Arabic. Else null.
+ */
+function languageIn(said, batch) {
+  for (const texts of said) {
+    const sure = sureLanguage(texts);
+    if (sure) return sure;
+  }
+  const arabic = (texts) => texts.some((t) => ARABIC_RE.test(t));
+  if (arabic(batch) || said.flat().some((t) => wordsIn(t, ARABIC_WORD_RE) > 0)) return 'ar';
+  if (said.some((texts) => !arabic(texts) && texts.some((t) => wordsIn(t, LATIN_RE) > 0))) return 'en';
+  return said.some(arabic) ? 'ar' : null;
+}
+/**
+ * The client's language (P4-9), from the messages to answer (`texts`). When these are too short to say it, his `earlier`
+ * messages do (newest first; languageIn). A message with the site's Ref line is the site's prefilled text, in the
+ * language of the page: it decides only when nothing he typed himself does (Arabic in it still keeps its own batch
+ * Arabic). Texts with no letters at all: the lead's language, else Arabic.
+ */
+export function languageOf({ lead = null, texts = [], earlier = [] } = {}) {
   // A media placeholder ('[voice note]', '[image]') is not the client's writing: no language.
-  const all = (Array.isArray(texts) ? texts : []).filter((t) => typeof t === 'string' && !PLACEHOLDER_RE.test(t.trim())).join('\n');
-  if (ARABIC_RE.test(all)) return 'ar';
-  if (LATIN_RE.test(all)) return 'en';
-  return lead?.language === 'en' ? 'en' : 'ar';
+  const written = (list) => (Array.isArray(list) ? list : []).filter((t) => typeof t === 'string' && !PLACEHOLDER_RE.test(t.trim()));
+  const own = written(texts);
+  if (!own.some((t) => ARABIC_RE.test(t) || LATIN_RE.test(t))) return lead?.language === 'en' ? 'en' : 'ar';
+  const said = [own, ...written(earlier).map((t) => [t])];
+  const from = (site) => said.map((list) => list.filter((t) => SITE_REF_RE.test(t) === site));
+  return languageIn(from(false), own) ?? languageIn(from(true), own) ?? 'en';
 }
 
 /** What Bona knows about the client, for the legacy prompt — never the phone number (P4-8). */
@@ -632,6 +677,29 @@ export function createDana({
   /** DESIGN §5.3: the instance claims Bona's own number but its identity is not proven. Only once PR-INT hands the link in. */
   const identityBlocked = () => wa?.ownNumberFrom === 'instance' && Boolean(link) && safely(() => link.identityOk?.()) !== true;
 
+  /**
+   * The lead as the assistant is told of it (bona.u05.ai.1). A `time_window` lead is a stranger tied to the nearest
+   * click of ANY visitor (lib/wa-poller.mjs): the listing of that click is a guess for the ad reports, not his interest,
+   * so it is left out until he names it. A listing set later (his own words, save_needs) is told as before. The row stays.
+   */
+  function toldLead(lead) {
+    if (lead.match_method !== 'time_window' || !lead.listing_id) return lead;
+    const born = prep('bornListing', "SELECT listing_id FROM touchpoints WHERE lead_id = ? AND event_type = 'lead_created' ORDER BY ts, rowid LIMIT 1").get(String(lead.lead_id));
+    if (born && born.listing_id !== lead.listing_id) return lead;
+    const named = prep('namedListing', "SELECT 1 FROM wa_messages WHERE lead_id = ? AND direction = 'in' AND instr(upper(text), ?) > 0 LIMIT 1")
+      .get(String(lead.lead_id), String(lead.listing_id).toUpperCase());
+    return named ? lead : { ...lead, listing_id: null };
+  }
+
+  /** The language of a chat's code-built lines (languageOf): these messages, else his earlier ones, from the store. */
+  function chatLanguage(lead, messages) {
+    const own = new Set(messages.map((m) => m.key_id));
+    const newest = Math.max(...messages.map((m) => Number(m.ts)));
+    const earlier = prep('earlierIn', `SELECT key_id, text FROM wa_messages WHERE lead_id = ? AND direction = 'in' AND ts <= ?
+        ORDER BY ts DESC, rowid DESC LIMIT ?`).all(String(lead.lead_id), newest, own.size + LANGUAGE_ROWS);
+    return languageOf({ lead, texts: messages.map((m) => m.text), earlier: earlier.filter((m) => !own.has(m.key_id)).map((m) => m.text) });
+  }
+
   /** Never first (DESIGN §6.1): `coversTs` is a stored client message of this chat under 24 h old. */
   function openChat(leadId, coversTs, t = now()) {
     const ts = Number(coversTs);
@@ -947,7 +1015,7 @@ export function createDana({
         retell_llm_dynamic_variables: {
           channel: 'whatsapp',
           language,
-          lead_facts: leadFacts(lead),
+          lead_facts: leadFacts(toldLead(lead)),
           recent_messages: recentContext(inbox.messagesFor(lead.lead_id, { limit: CONTEXT_MESSAGES + batch.length }), { exclude }),
         },
         metadata: { source: 'bona-whatsapp', lead_id: lead.lead_id },
@@ -1023,7 +1091,7 @@ export function createDana({
       // The batch of this run is visible to the brochure rule while the model (and its tools) run: tool time and commit time judge the same messages.
       safely(() => brochureBatch?.setBatch(lead.lead_id, batch));
       const turn = await brain.turn({
-        route: 'wa', leadId: lead.lead_id, language, autoMode: auto, ...input, leadFacts: rawFacts(lead),
+        route: 'wa', leadId: lead.lead_id, language, autoMode: auto, ...input, leadFacts: rawFacts(toldLead(lead)),
         turnContext: { firstReply: !introducedOf(lead), ...reachContext(lead) }, earlierReplies: guardedReplies(lead.lead_id), deadlineMs: 40_000,
       });
       return turn && typeof turn === 'object' ? turn : { ok: false, code: 'bad_response' };
@@ -1304,12 +1372,29 @@ export function createDana({
     return { ok: true, reserve };
   }
 
+  /**
+   * Did the open hand-over's line go to this client already? Auto mode only (bona.u04.ai.1): there needs_human is no gate
+   * and stays 1 for days, and a `missed`, a cap, a failed send or an outage sets it with no such line, so the flag alone
+   * would leave a later guard or refusal silent. Read from the outbox (a restart repeats nothing): a hand-over line that
+   * went or may have, since what last cleared the flag, a person's message or the chat's join. An outage line says the
+   * same while its outage is open; once she answered again it is over (openOutage), and a later failure owes its own line.
+   */
+  function handoverLineWent(lead) {
+    const id = String(lead.lead_id);
+    const stamps = [humanTs(id), lead.last_human_out_ts].filter((v) => Number.isFinite(v));
+    // WhatsApp stamps whole seconds: a line of the person's own second went before him (she is silent for 24 h after him).
+    const since = Math.max(0, ...stamps.map((v) => v + 1000), Number.isFinite(lead.inbox_since) ? lead.inbox_since : 0);
+    return prep('handoverLines', `SELECT text, error FROM wa_outbox WHERE lead_id = ? AND sender_kind = 'dana' AND status <> 'failed'
+        AND guarded = 0 AND created >= ?`).all(id, since).some((r) => !isOutageRow(r.error) && isHandoverLine(r.text)) || openOutage(id);
+  }
+
   /** In auto mode inside office hours the hand-over line is HANDOVER variant 0 (PLAN T12 test 8); outside, the out-of-hours text. */
   const autoHandoverLine = (language, at) => (inOfficeHours(at) ? HANDOVER[language] : OUT_OF_HOURS[language]);
 
   /**
    * The hand-over (P4-11): the flag first, then the alert, then the one line — unless it went
-   * already. A person who answered meanwhile, or the chat leaving the inbox or switched off,
+   * already (an open flag says so; in auto mode the outbox does, handoverLineWent). A person who
+   * answered meanwhile, or the chat leaving the inbox or switched off,
    * means nothing at all happens. `line`: 'handover' (today's constant on a legacy chat, the
    * time-aware line in auto mode), 'closing' (a stop request in auto mode: it goes even with a
    * hand-over open) or 'none'. `stop` also sets dana_off; `note` is what the owner's note is
@@ -1337,7 +1422,7 @@ export function createDana({
       return handover(leadId, language, 'missed', coversTs, { checked: true, line: 'none', note: { kind: 'missed' }, viaBrain });
     }
     const auto = autoOf(fresh);
-    const already = Number(fresh.needs_human) === 1 && !silentFlag.has(String(leadId));
+    const already = Number(fresh.needs_human) === 1 && !silentFlag.has(String(leadId)) && (!auto || handoverLineWent(fresh));
     let taskId = null; // the hand-off task actually used (a reused open one keeps its id, r7)
     db.transaction(() => {
       if (!already) inbox.setNeedsHuman(leadId, 1);
@@ -1411,7 +1496,7 @@ export function createDana({
    */
   async function missedExpired(leadId, lead, built, viaBrain) {
     if (!viaBrain || !built.expired?.length || missedRecorded(leadId, built.expired)) return null;
-    const language = languageOf({ lead, texts: built.expired.map((m) => m.text) });
+    const language = chatLanguage(lead, built.expired);
     const rid = Math.max(...built.expired.map((m) => Number(m.rid)));
     return handover(leadId, language, 'missed', built.expiredTs, { line: 'none', note: { kind: 'missed' }, viaBrain, rid });
   }
@@ -1504,7 +1589,7 @@ export function createDana({
     const stopHit = reason === 'owed_handover' ? firstStop(leadId) : null;
     if (stopHit) {
       forget();
-      return stopChat(lead, languageOf({ lead, texts: waiting.map((m) => m.text) }), stopHit.kind, waiting[waiting.length - 1].ts, { viaBrain: true });
+      return stopChat(lead, chatLanguage(lead, waiting), stopHit.kind, waiting[waiting.length - 1].ts, { viaBrain: true });
     }
     // One not due yet waits. Due is the hold's deadline, the clock the sweep wakes on (r9: never the raw time).
     const t = now();
@@ -1514,7 +1599,7 @@ export function createDana({
     const target = (o && (waiting.find((m) => Number(m.ts) === o.ts && Number(m.rid) === o.rid) ?? waiting.find((m) => Number(m.ts) === o.ts))) ?? waiting[0];
     const coversTs = target.ts;
     turnCover.set(String(leadId), { ts: Number(target.ts), rid: Number(target.rid) });
-    const language = languageOf({ lead, texts: waiting.filter((m) => Number(m.ts) <= Number(coversTs)).map((m) => m.text) });
+    const language = chatLanguage(lead, waiting.filter((m) => Number(m.ts) <= Number(coversTs)));
     const auto = autoOf(lead);
     // Past the 2-h mark: straight to `missed` (the hold ends, the task used reads missed, the note), no line (r9).
     if (t - Number(coversTs) > FRESH_MS) {
@@ -1850,7 +1935,7 @@ export function createDana({
     const covered = [...pendingFor(leadId, lead, { all: true }), hit.row];
     const coversTs = Math.max(...covered.map((m) => Number(m.ts)));
     turnCover.set(String(leadId), { ts: coversTs, rid: Math.max(...covered.map((m) => Number(m.rid))) });
-    const language = languageOf({ lead, texts: covered.map((m) => m.text) });
+    const language = chatLanguage(lead, covered);
     // The refresh and the person check before the closing line (r15): a person who answered meanwhile gets no line
     // over him, but the stop is still recorded.
     const pre = await preSend(leadId, coversTs);
@@ -1916,7 +2001,7 @@ export function createDana({
         if (viaBrain) clearEnded(leadId);
         return skip(leadId, 'nothing');
       }
-      const language = languageOf({ lead, texts: waiting.map((m) => m.text) });
+      const language = chatLanguage(lead, waiting);
       const coversTs = built.coversTs;
       // Past 2 h a brain chat's message is a person's, capped or not: `missed` once, and its hold ends (r3 N4).
       if (viaBrain && now() - coversTs > FRESH_MS) {
@@ -2001,7 +2086,7 @@ export function createDana({
     if (viaBrain) turnCover.set(String(leadId), { ts: Number(built.coversTs), rid: Number(built.rid) });
     // A recovery run: an outage of this chat is open, read from its marked line, whatever hold it has now (r6).
     const recovering = viaBrain && openOutage(leadId, started);
-    const language = languageOf({ lead, texts: batch.map((m) => m.text) });
+    const language = chatLanguage(lead, batch);
     // The batch's age is its NEWEST ts (r14 I2), its coverage its highest rowid (a brain chat).
     const coversTs = viaBrain ? built.coversTs : batch[batch.length - 1].ts;
     if (!openChat(leadId, coversTs, started)) {

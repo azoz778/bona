@@ -18,6 +18,7 @@ export interface ConciergeConfig {
   /* Only the strings JS has to invent at runtime; everything else is server-rendered in the panel markup. */
   strings: {
     opening: string;
+    restarted: string;
     view: string;
     you: string;
     agent: string;

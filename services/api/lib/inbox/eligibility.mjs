@@ -320,7 +320,7 @@ function readableCutName(name) {
  * `parseRef` is looser — no separator needed, ASCII bounds — so it also reads "Ref bona
  * please" as listing BONA + code PLEASE. Every line this matches, parseRef reads too.
  */
-const SITE_REF_RE = /\bRef\s+BONA(?:-W?\d{3})?\s*[·:|-]\s*[A-HJ-NP-Z2-9]{5,6}(?![\p{L}\p{N}_])/iu;
+export const SITE_REF_RE = /\bRef\s+BONA(?:-W?\d{3})?\s*[·:|-]\s*[A-HJ-NP-Z2-9]{5,6}(?![\p{L}\p{N}_])/iu;
 
 /** Anything that is not a string reads as empty: a record's text or caption may be null. */
 const str = (v) => (typeof v === 'string' ? v : '');
