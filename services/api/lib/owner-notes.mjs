@@ -68,6 +68,9 @@
  *     `into` it, so none of them goes alone when the next day's 40 begins), but never while
  *     Sending is off (nothing goes then, so a note stays queued and held, and the day it goes in
  *     decides once Sending is back on).
+ *     Of those, at most 10 a day are site-form new-client notes (`why` 'form', counted by note,
+ *     finding bona.u01.msg.1): a flood of enquiries cannot use up the 40, and the 11th on is held
+ *     over the same way; every other note keeps the whole 40.
  *     While summaries are on and the day's 08:00 summary
  *     has not gone yet, one of the 40 is kept for it, so the note that carries the overflow is
  *     never itself held back (DESIGN §7.3: exactly one a day) and the total stays at 40;
@@ -123,6 +126,8 @@ export const MERGE_WINDOW_MS = 2 * 60_000;
 export const MIN_GAP_MS = 25_000;
 /** Sends a Riyadh day; the rest is held for the summary. */
 export const MAX_PER_DAY = 40;
+/** Site-form new-client notes a Riyadh day, inside the 40 (finding bona.u01.msg.1); the rest are held for the summary. */
+export const MAX_FORM_PER_DAY = 10;
 /** The longest message (wa-send.mjs refuses over 4,096). */
 export const MAX_NOTE_CHARS = 3500;
 /** A definite failure is tried once more after this. */
@@ -655,6 +660,10 @@ function createLedgerNotes({
   }
   const sendsToday = (t) => prep('SELECT COUNT(DISTINCT send_id) AS n FROM owner_notes WHERE send_id IS NOT NULL AND updated >= ?')
     .get(dayStart(dayKey(t, off), off))?.n ?? 0;
+  const isFormNote = (r) => r.kind === 'new_client' && r.meta.why === 'form';
+  /** Today's site-form notes that went or may have gone: rows with a send id, on the same day boundary as sendsToday. */
+  const formsToday = (t) => prep(`SELECT COUNT(*) AS n FROM owner_notes WHERE kind = 'new_client' AND send_id IS NOT NULL AND updated >= ?
+      AND (CASE WHEN json_valid(meta) THEN json_extract(meta, '$.why') END) = 'form'`).get(dayStart(dayKey(t, off), off))?.n ?? 0;
   /** Today's 08:00 summary has been tried (or settled): no slot is kept for it any more. */
   const daySummaryDone = (t) => Boolean(prep("SELECT 1 FROM owner_notes WHERE dedupe_key = ? AND status <> 'queued'").get(`sum:${dayKey(t, off)}`));
   const isDaySummary = (r) => r.kind === 'summary' && !r.meta.test;
@@ -1075,7 +1084,10 @@ function createLedgerNotes({
     // is kept for it (DESIGN §7.3, exactly one a day): the others get 39 until it went.
     const sends = sendsToday(t);
     const kept = summaryOn(team) && !daySummaryDone(t) ? 1 : 0;
-    const room = (r) => sends < MAX_PER_DAY - (isDaySummary(r) ? 0 : kept);
+    // The site form has 10 of them a day (finding bona.u01.msg.1), counted by note with this pass's own: a flood of
+    // enquiries cannot use up the 40 and hold hand-overs, viewings and alerts for the summary. The rest are held over.
+    let forms = formsToday(t);
+    const room = (r) => sends < MAX_PER_DAY - (isDaySummary(r) ? 0 : kept) && !(isFormNote(r) && forms >= MAX_FORM_PER_DAY);
     const parts = [];
     const dropped = [];
     const over = [];
@@ -1122,6 +1134,7 @@ function createLedgerNotes({
       if (parts.length && size + extra > MAX_NOTE_CHARS) break;
       // A rendered meta (an outage alert's cause) is what sendBatch writes back with the outcome.
       parts.push({ row: out.meta ? { ...c.row, meta: out.meta } : c.row, due: c.due, text: out.text, folded: out.folded ?? [] });
+      if (isFormNote(c.row)) forms += 1;
       size += extra;
       if (c.row.kind === 'summary') break;
     }

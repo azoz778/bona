@@ -656,6 +656,97 @@ test("Sending off after the day's 40 sends: a new form note stays queued with it
   }
 });
 
+/*
+ * The site form's own budget (finding bona.u01.msg.1): a flood of enquiries (a forged Origin, a new fake phone each)
+ * cannot use up the day's 40 and hold real hand-overs, viewings and alerts for the summary. At most 10 form notes a
+ * Riyadh day go; the rest are held for the summary as over the day's limit (nothing lost); every other note keeps the 40.
+ */
+const FORM_CAP = 10;
+/** A site-form enquiry from a new client at `at`, its receipt stored, awaited as index.mjs awaits it. */
+async function formEnquiry(h, at, ev) {
+  h.at(at);
+  const lead = addLead(h, { channel: 'form', match_method: 'form' });
+  receiptFor(h, ev, lead.lead_id);
+  await settled(h.notes.leadEvent(lead, { why: 'form', created: true, eventId: ev }), ev);
+  return lead;
+}
+
+test("form enquiries have their own 10 a day: the 11th and 12th are held for the summary; a hand-over, a viewing and a new client from another path still go; a new Riyadh day starts a new 10", async () => {
+  const h = harness({ inventory: inventory('exact') });
+  const forms = [];
+  for (let i = 0; i < FORM_CAP + 2; i += 1) {
+    const ev = `ev-form-cap-${String(i).padStart(3, '0')}`;
+    forms.push({ lead: await formEnquiry(h, NOW + i * MIN_GAP_MS, ev), ev });
+  }
+  assert.equal(h.sent.length, FORM_CAP, 'ten form notes go, each its own send');
+  assert.ok(h.sent.every((s) => s.startsWith(HEADERS.new_client)));
+  for (const [i, { lead, ev }] of forms.entries()) {
+    const r = h.row(`new:${lead.lead_id}`);
+    if (i < FORM_CAP) {
+      assert.equal(r.status, 'sent', `form ${i}`);
+      assert.equal(h.receipt(ev), 'sent', `form ${i}`);
+    } else {
+      assert.deepEqual([r.status, r.send_id, r.meta.over], ['merged', null, '2026-11-29'], `form ${i}: held for the summary`);
+      assert.equal(h.receipt(ev), 'over', `form ${i}: the receipt says so`);
+    }
+  }
+  // Every other note keeps the day's 40: a hand-over, a viewing, a new client that did not come from the form.
+  let t = NOW + (FORM_CAP + 2) * MIN_GAP_MS;
+  const client = addLead(h, { name: 'Sara Example', phone_e164: '966500000011' });
+  h.autoIds.add(client.lead_id);
+  h.at(t);
+  assert.equal(h.notes.handover(client, { kind: 'person' }).queued, true);
+  await h.notes.tick();
+  assert.equal(h.sent.length, FORM_CAP + 1, 'the hand-over goes');
+  assert.ok(h.sent.at(-1).startsWith(HEADERS.handover));
+  t += MIN_GAP_MS;
+  h.at(t);
+  assert.equal(h.notes.booking(bookingFixture(h, client), { told: true }).queued, true);
+  await h.notes.tick();
+  assert.equal(h.sent.length, FORM_CAP + 2, 'the viewing goes');
+  assert.ok(h.sent.at(-1).startsWith(HEADERS.booking));
+  t += MIN_GAP_MS;
+  h.at(t);
+  const concierge = addLead(h);
+  await h.notes.leadEvent(concierge, { why: 'concierge', created: true });
+  await h.notes.tick();
+  assert.equal(h.sent.length, FORM_CAP + 3, 'a new client from another path is not under the form cap');
+  assert.equal(h.row(`new:${concierge.lead_id}`).status, 'sent');
+  // One more form note later the same day is held too.
+  await formEnquiry(h, t + MIN_GAP_MS, 'ev-form-cap-late');
+  assert.equal(h.sent.length, FORM_CAP + 3, 'still over the form cap');
+  assert.equal(h.receipt('ev-form-cap-late'), 'over');
+  // A new Riyadh day (00:00 Riyadh), a new 10.
+  const next = await formEnquiry(h, Date.UTC(2026, 10, 29, 21, 0, 0), 'ev-form-cap-next');
+  assert.equal(h.sent.length, FORM_CAP + 4);
+  assert.equal(h.row(`new:${next.lead_id}`).status, 'sent', 'the next day\'s first form note goes');
+  // The held ones reach the 08:00 summary as held over the day's limit: nothing lost.
+  h.team.setSetting('owner_as_client', '1');
+  h.at(Date.UTC(2026, 10, 30, 5, 0, 0));
+  assert.equal(h.notes.summary({ day: '2026-11-30' }).queued, true);
+  await h.notes.tick();
+  assert.match(h.sent.at(-1), /^\*Bona — daily summary\*/);
+  assert.match(h.sent.at(-1), /\nNotes over the day's limit: 3 \(new clients 3\)(\n|$)/);
+});
+
+test('the form cap counts form notes, not sends: with 9 gone, three due together go as one send of one note, and the other two are held', async () => {
+  const h = harness();
+  for (let i = 0; i < FORM_CAP - 1; i += 1) await formEnquiry(h, NOW + i * MIN_GAP_MS, `ev-form-batch-${i}`);
+  assert.equal(h.sent.length, FORM_CAP - 1);
+  // Three enquiries inside the 25 s gap: all three wait, then are due together.
+  const at = NOW + (FORM_CAP - 1) * MIN_GAP_MS - 5_000;
+  const three = [];
+  for (let i = 0; i < 3; i += 1) three.push(await formEnquiry(h, at + i * 1_000, `ev-form-batch-x${i}`));
+  assert.equal(h.sent.length, FORM_CAP - 1, 'the gap holds');
+  h.at(NOW + (FORM_CAP - 1) * MIN_GAP_MS);
+  await h.notes.tick();
+  assert.equal(h.sent.length, FORM_CAP);
+  assert.deepEqual(three.map((l) => h.row(`new:${l.lead_id}`).status), ['sent', 'merged', 'merged']);
+  assert.deepEqual(three.map((l) => h.row(`new:${l.lead_id}`).meta.over ?? null), [null, '2026-11-29', '2026-11-29'], 'the 11th and 12th are held, not merged into the send');
+  assert.equal(h.receipt('ev-form-batch-x0'), 'sent');
+  assert.deepEqual(['ev-form-batch-x1', 'ev-form-batch-x2'].map((ev) => h.receipt(ev)), ['over', 'over']);
+});
+
 test('owner_notes 0: a new note is dropped at once, and a queued one at the next tick; health says not enabled', async () => {
   const h = harness();
   const a = addLead(h);

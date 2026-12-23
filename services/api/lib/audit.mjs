@@ -26,6 +26,8 @@ export const AUDIT_ACTIONS = [
   'call_delete',
   // The Call button (2026-12-18 design §4.2): target the lead or call id, meta how and the last 4 digits only, never a number.
   'dial',
+  // A spend save on the Spend page (LOW wave bona-1-P11): target `day:platform`, meta the amount in SAR.
+  'spend',
 ];
 
 export function createAudit(store, { now = () => Date.now(), log = () => {} } = {}) {

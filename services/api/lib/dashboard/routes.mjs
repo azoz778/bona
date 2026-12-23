@@ -1698,11 +1698,14 @@ export function createDashboardRoutes({
     return answer(res, { form, back: `${back}?ok=note`, status: 200, payload: { ok: true, touchpoint_id: touchpoint.id } });
   }
 
-  // `me` is accepted but not used yet: spend changes are audited with Phase 5's reports.
-  function saveSpend({ res, fields, form, me: _me }) {
+  // A spend save is audited by who made it. The amount is typed text (the form) or a JSON number; a blank box,
+  // null, true or a list is refused, not read as Number('') = 0 over a saved (or imported) row.
+  function saveSpend({ res, fields, form, me }) {
     const day = String(fields.day ?? '').trim();
     const platform = trimTo(fields.platform, 32)?.toLowerCase() ?? null;
-    const spendSar = Number(fields.spend_sar);
+    const raw = fields.spend_sar;
+    const typed = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '');
+    const spendSar = typed ? Number(raw) : NaN;
     const bad = !isDay(day) || !platform || !Number.isFinite(spendSar) || spendSar < 0;
     if (bad) return answer(res, { form, back: '/dashboard/spend?error=bad_request', status: 400, payload: { error: 'bad_request' } });
 
@@ -1716,6 +1719,7 @@ export function createDashboardRoutes({
       impressions: posInt(fields.impressions),
     });
     log({ evt: 'dash.spend', day, platform });
+    audit?.record({ userId: me.user_id, action: 'spend', target: `${day}:${platform}`, meta: { spend_sar: spendSar } });
     return answer(res, { form, back: '/dashboard/spend?ok=1', status: 200, payload: { ok: true } });
   }
 

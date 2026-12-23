@@ -284,17 +284,25 @@ export function createTeam(store, { now = () => Date.now(), log = () => {}, owne
   const listUsers = () => prep('SELECT * FROM users ORDER BY active DESC, role ASC, name ASC').all().map(plain);
   const activeOwners = () => prep("SELECT COUNT(*) AS n FROM users WHERE role = 'owner' AND active = 1").get().n;
 
-  /** Maps the UNIQUE constraint on `phone_e164` to a `TeamError`, never a raw SQLite error. */
+  /**
+   * Maps the UNIQUE constraint on `phone_e164` to a `TeamError`, never a raw SQLite error. A clash on the `user_id`
+   * PRIMARY KEY is not the phone's fault (it was one on PR 232's CI, when newId had 2 random bytes; it has 6 since PR
+   * 248), so it gets a fresh id, at most 3 tries in all; after that the SQLite error is thrown.
+   */
   function insertUser({ name, digits, role }) {
-    const userId = newId('USR');
-    try {
-      prep('INSERT INTO users (user_id, name, phone_e164, wa_jid, role, active, created) VALUES (?,?,?,?,?,1,?)')
-        .run(userId, name, digits, jidFor(digits), role, now());
-    } catch (err) {
-      if (String(err?.message ?? '').includes('UNIQUE constraint failed')) throw new TeamError('duplicate_phone');
-      throw err;
+    for (let tries = 1; ; tries += 1) {
+      const userId = newId('USR');
+      try {
+        prep('INSERT INTO users (user_id, name, phone_e164, wa_jid, role, active, created) VALUES (?,?,?,?,?,1,?)')
+          .run(userId, name, digits, jidFor(digits), role, now());
+      } catch (err) {
+        const message = String(err?.message ?? '');
+        if (message.includes('UNIQUE constraint failed: users.phone_e164')) throw new TeamError('duplicate_phone');
+        if (message.includes('UNIQUE constraint failed: users.user_id') && tries < 3) continue;
+        throw err;
+      }
+      return getUser(userId);
     }
-    return getUser(userId);
   }
 
   /**

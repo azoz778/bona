@@ -1484,6 +1484,70 @@ test('a stage change and a note carry the person who made them', async () => {
   });
 });
 
+/* ---------------- spend save: a blank amount is refused, a save is audited (LOW wave bona-1-P11) ---------------- */
+
+/** One imported spend row, as the Meta import leaves it: the figures the owner's CPL/ROI read. */
+const IMPORTED_SPEND = {
+  day: '2026-12-01', platform: 'meta', campaign_id: 'C-TEST-1', campaign_name: 'Test campaign',
+  spend_sar: 3000, clicks: 120, impressions: 40000, source_spend: 800, source_currency: 'USD', imported_at: 1764547200000,
+};
+
+test('a blank or non-number spend amount is refused and leaves the saved row as it was', async () => {
+  await withTeamRoutes(async ({ db, audit, base, postForm, login }) => {
+    db.upsertSpend(IMPORTED_SPEND);
+    const before = db.listSpend();
+    const staff = await login('0500000001');
+    const postJson = (body) => fetch(`${base}/v1/admin/spend`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'Content-Type': 'application/json', Cookie: staff, 'X-Bona-Dash': '1' },
+      body: JSON.stringify(body),
+    });
+    const keys = { day: IMPORTED_SPEND.day, platform: 'meta', campaign_id: IMPORTED_SPEND.campaign_id };
+    // Number('') and Number('   ') are 0, Number(null) and Number([]) are 0, Number(true) is 1: each one used to pass.
+    for (const spend_sar of ['', '   ', null, true, [], [5]]) {
+      const res = await postJson({ ...keys, spend_sar });
+      assert.equal(res.status, 400, `spend_sar ${JSON.stringify(spend_sar)}`);
+      assert.deepEqual(await res.json(), { error: 'bad_request' });
+    }
+    // The dashboard form sends a blank box as ''.
+    const blankForm = await postForm('/v1/admin/spend', { _dash: '1', ...keys, spend_sar: '' }, { cookie: staff });
+    assert.equal(blankForm.status, 303);
+    assert.equal(blankForm.headers.get('location'), '/dashboard/spend?error=bad_request');
+    assert.deepEqual(db.listSpend(), before, 'the imported row keeps its amount and its source fields');
+    assert.equal(audit.recent(500).filter((r) => r.action === 'spend').length, 0, 'a refused save is not audited');
+  });
+});
+
+test('a spend save is audited against the person who saved it, and typed amounts still save', async () => {
+  await withTeamRoutes(async ({ db, audit, base, staffUser, owner, postForm, login }) => {
+    const staff = await login('0500000001');
+    const saved = await postForm('/v1/admin/spend',
+      { _dash: '1', day: '2026-12-02', platform: 'meta', campaign_id: 'C-TEST-2', spend_sar: '120.5' }, { cookie: staff });
+    assert.equal(saved.status, 303);
+    assert.equal(saved.headers.get('location'), '/dashboard/spend?ok=1');
+    assert.equal(db.listSpend()[0].spend_sar, 120.5);
+    const rows = audit.recent(500).filter((r) => r.action === 'spend');
+    assert.equal(rows.length, 1, 'one save, one audit row');
+    assert.equal(rows[0].user_id, staffUser.user_id);
+    assert.equal(rows[0].target, '2026-12-02:meta');
+    assert.deepEqual(rows[0].meta, { spend_sar: 120.5 });
+
+    // A JSON caller may send the amount as a number, and an amount of zero is still a real figure.
+    const ownerCookie = await login('0593296933');
+    const json = await fetch(`${base}/v1/admin/spend`, {
+      method: 'POST', redirect: 'manual',
+      headers: { 'Content-Type': 'application/json', Cookie: ownerCookie, 'X-Bona-Dash': '1' },
+      body: JSON.stringify({ day: '2026-12-03', platform: 'google', spend_sar: 0 }),
+    });
+    assert.equal(json.status, 200);
+    const all = audit.recent(500).filter((r) => r.action === 'spend');
+    assert.equal(all.length, 2);
+    assert.equal(all[0].user_id, owner.user_id);
+    assert.equal(all[0].target, '2026-12-03:google');
+    assert.deepEqual(all[0].meta, { spend_sar: 0 });
+  });
+});
+
 test('logout is audited against the person who logged out', async () => {
   await withTeamRoutes(async ({ audit, staffUser, postForm, login, get }) => {
     const staff = await login('0500000001');

@@ -66,6 +66,84 @@ test('addUser normalises the phone and refuses bad or duplicate input', () => {
   s.close();
 });
 
+/**
+ * A team whose next `clashNext(n)` user inserts each find their new user_id already taken: just before the insert, a
+ * "twin" row with that same id (and a free fake phone) goes in, so SQLite itself refuses the insert on the users
+ * PRIMARY KEY, the way it does when two newId('USR') calls land in one millisecond with the same random part
+ * (the CI flake on PR 232, when it was 2 bytes). No clock is faked. `tried` lists the id of every insert try, in order.
+ */
+function idClashHarness() {
+  const h = teamHarness();
+  const realPrepare = h.s.db.prepare.bind(h.s.db);
+  const twin = realPrepare("INSERT INTO users (user_id, name, phone_e164, wa_jid, role, active, created) VALUES (?, 'Twin', ?, ?, 'staff', 1, ?)");
+  const tried = [];
+  let clashes = 0;
+  let twins = 0;
+  h.s.db.prepare = (sql) => {
+    const stmt = realPrepare(sql);
+    if (!sql.startsWith('INSERT INTO users ')) return stmt;
+    return {
+      run(userId, ...rest) {
+        tried.push(userId);
+        if (clashes > 0) {
+          clashes -= 1;
+          const phone = `96650000009${twins++}`;
+          twin.run(userId, phone, `${phone}@s.whatsapp.net`, NOW);
+        }
+        return stmt.run(userId, ...rest);
+      },
+    };
+  };
+  return { ...h, tried, clashNext: (n) => { clashes = n; } };
+}
+
+test('a user_id clash on insert gets a fresh id and the add goes through, for ensureOwner and addUser (CI flake, PR 232)', () => {
+  const { s, team, tried, clashNext } = idClashHarness();
+  clashNext(1);
+  const owner = team.ensureOwner({ phone: '966500000000', name: 'Owner' });
+  assert.equal(tried.length, 2, 'one clash, one retry');
+  assert.equal(owner.user_id, tried[1], 'the owner has the fresh id');
+  assert.notEqual(owner.user_id, tried[0]);
+  assert.deepEqual([owner.role, owner.phone_e164, owner.active], ['owner', '966500000000', 1]);
+  assert.equal(team.getUser(tried[0]).name, 'Twin', 'the row that had the id first is left alone');
+
+  tried.length = 0;
+  clashNext(2);
+  const sara = team.addUser({ name: 'Sara', phone: '0500000001' });
+  assert.equal(tried.length, 3, 'two clashes: the third try is the last one, and it works');
+  assert.equal(sara.user_id, tried[2]);
+  assert.deepEqual([sara.name, sara.phone_e164, sara.role], ['Sara', '966500000001', 'staff']);
+  assert.equal(team.getUserByPhone('0500000001').user_id, sara.user_id);
+  assert.equal(team.listUsers().length, 5, 'owner, Sara and the three twins');
+  s.close();
+});
+
+test('a phone that is already on the team is still duplicate_phone, and is not retried', () => {
+  const { s, team, tried, clashNext } = idClashHarness();
+  team.addUser({ name: 'Sara', phone: '0500000001' });
+  tried.length = 0;
+  assert.equal(codeOf(() => team.addUser({ name: 'Other', phone: '+966 50 000 0001' })), 'duplicate_phone');
+  assert.equal(tried.length, 1, 'a phone clash gets no second try');
+  // An id clash on the same try: whichever constraint SQLite names first, the answer is still duplicate_phone.
+  clashNext(1);
+  assert.equal(codeOf(() => team.addUser({ name: 'Other', phone: '0500000001' })), 'duplicate_phone');
+  assert.equal(team.getUserByPhone('0500000001').name, 'Sara');
+  s.close();
+});
+
+test('three user_id clashes in a row throw the SQLite error itself, not duplicate_phone', () => {
+  const { s, team, tried, clashNext } = idClashHarness();
+  clashNext(3);
+  assert.throws(() => team.addUser({ name: 'Sara', phone: '0500000001' }), (err) => {
+    assert.equal(err instanceof TeamError, false, `a TeamError (${err.code}): the phone is free, the id is not`);
+    assert.equal(err.message, 'UNIQUE constraint failed: users.user_id');
+    return true;
+  });
+  assert.equal(tried.length, 3, 'three tries, no more');
+  assert.equal(team.getUserByPhone('0500000001'), null, 'nothing was added');
+  s.close();
+});
+
 test('deactivating kills that person\'s sessions and codes at once; the last owner stays', () => {
   const { s, team } = teamHarness();
   const owner = team.ensureOwner({ phone: '966593296933', name: 'Abdulaziz' });

@@ -1083,3 +1083,81 @@ test('r3 in a reach chat only the reach matcher reads the client\'s words: an en
   assert.equal(h.row(1).status, 'opted_out');
   assert.deepEqual(h.alerts, [['reach_paused', { why: 'opted_out' }]]);
 });
+
+/** What a reach try writes, counted: the lead and what createOrMergeLead writes with it, and reach's outbox rows. */
+const footprint = (h) => {
+  const n = (q) => h.store.db.prepare(q).get().n;
+  return {
+    leads: n('SELECT COUNT(*) AS n FROM leads'),
+    stages: n('SELECT COUNT(*) AS n FROM lead_stage_history'),
+    touchpoints: n('SELECT COUNT(*) AS n FROM touchpoints'),
+    events: n('SELECT COUNT(*) AS n FROM events'),
+    reachOutbox: n("SELECT COUNT(*) AS n FROM wa_outbox WHERE origin = 'reach'"),
+  };
+};
+
+test('LOW wave bona-2-P2: a full sender minute during "typing…" (refused rate_limited, limit minute, before any call) is a wait: the person stays planned with nothing of the try left, reach stays on; a later tick sends the one opener, once', async () => {
+  const { SEND_PER_MIN } = await import('../lib/wa-send.mjs');
+  // Staff replies to other clients fill the shared minute while "typing…" shows.
+  const busy = async (x) => {
+    for (let i = 0; i < SEND_PER_MIN; i += 1) {
+      const r = await x.sender.sendTo({ jid: `9665000099${String(i).padStart(2, '0')}@s.whatsapp.net`, text: 'x', kind: 'staff', userId: 'U1' });
+      assert.equal(r.ok, true);
+    }
+  };
+  const h = harness({ state: { typing: busy } });
+  seedReleased(h, { n: 2 });
+  const before = h.row(1);
+  const was = footprint(h);
+  await h.tick();
+  const toPerson = () => h.sends().filter((s) => s.body.number === phone(1)).length;
+  assert.equal(h.sends().length, SEND_PER_MIN, 'the staff replies went');
+  assert.equal(toPerson(), 0, 'nothing went to the person');
+  assert.deepEqual(h.row(1), before, 'the reach row is back as it was: planned, no send id, no lead, no dispatch time');
+  assert.deepEqual(footprint(h), was, 'no lead, stage, touchpoint, event or reach outbox row of the try is left');
+  assert.deepEqual([h.team.getSetting('reach_enabled'), h.alerts], ['1', []], 'reach is not paused');
+  assert.equal(h.logs.filter((e) => e.evt === 'reach.not_sent').length, 0);
+  assert.equal(h.logs.filter((e) => e.evt === 'reach.waiting_minute').length, 1, 'a wait, said once');
+  assert.equal(h.row(2).status, 'planned', 'one opener a tick: the next person is untouched');
+  // Later the sender's minute has room again: the same person gets the one opener.
+  h.at(riyadh(12, 10, 32));
+  await h.tick();
+  assert.equal(toPerson(), 1);
+  assert.equal(h.row(1).status, 'sent');
+  assert.equal(h.outbox().filter((o) => o.origin === 'reach').length, 1, 'one reach outbox row: the one that went');
+  assert.equal(h.store.db.prepare("SELECT COUNT(*) AS n FROM leads WHERE match_method = 'reach'").get().n, 1);
+  // Never twice: later ticks never write to that person again.
+  for (const hour of [12, 13, 14]) {
+    h.at(riyadh(12, hour));
+    await h.tick();
+  }
+  assert.equal(toPerson(), 1);
+  assert.deepEqual([h.team.getSetting('reach_enabled'), h.alerts], ['1', []]);
+  assertCleanLogs(h);
+});
+
+test('LOW wave bona-2-P2: every other refusal keeps the old path (the row failed, never sent again, reach paused, one alert): a full sender day, another local refusal, a minute refusal the store does not back, an answer from Evolution', async () => {
+  const cases = [
+    ['a full day', { error: 'rate_limited', failure: 'local', limit: 'day' }, true, 'refused'],
+    ['the notify switch', { error: 'disabled', failure: 'local' }, true, 'refused'],
+    ['a minute refusal whose outbox row the sender did not close', { error: 'rate_limited', failure: 'local', limit: 'minute' }, false, 'refused'],
+    ['a minute answer from Evolution', { error: 'rate_limited', failure: 'evolution', limit: 'minute' }, true, 'not_accepted'],
+  ];
+  for (const [name, answer, closes, why] of cases) {
+    const h = harness();
+    seedReleased(h, { n: 2 });
+    // The sender's answer; `closes`: the caller's outbox row closed `failed` with the error, as wa-send's refuse() does.
+    h.sender.sendTo = async ({ sendId }) => {
+      if (closes) h.inbox.updateOutbox(sendId, { status: 'failed', error: answer.error });
+      return { ok: false, ...answer, sendId };
+    };
+    await h.tick();
+    assert.equal(h.row(1).status, 'failed', name);
+    assert.ok(h.row(1).send_id && h.row(1).lead_id, `${name}: the row keeps its send and its lead`);
+    assert.deepEqual([h.team.getSetting('reach_enabled'), h.alerts], ['0', [['reach_paused', { why }]]], name);
+    assert.equal(h.logs.filter((e) => e.evt === 'reach.not_sent').length, 1, name);
+    h.at(riyadh(12, 12));
+    await h.tick();
+    assert.deepEqual([h.row(1).status, h.row(2).status, h.alerts.length], ['failed', 'planned', 1], `${name}: nothing more`);
+  }
+});

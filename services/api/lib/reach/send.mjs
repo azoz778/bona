@@ -13,7 +13,8 @@
  *     jitter is a hash of the previous send id, so a restart waits exactly as long as the process before it would
  *     have; the previous dispatch is read from the store (`due_ts`). Each send needs a good poll in the last 3 min,
  *     and room in the sender's shared day (openers leave max(20, 25%) of its cap to client replies); short of either
- *     it waits, never pauses.
+ *     it waits, never pauses. A full sender minute at the send itself (refused before any call) waits too: the try is
+ *     undone and the person stays planned (`unsend`).
  *   - The kill switch (`pause`): a send that was not accepted (refused, failed or unsure), Bona's own number wrong or
  *     the WhatsApp link down when a send is due, the assistant off (or its breaker open, or no brain, or Sending off),
  *     a person asking not to be written to (`opted_out`), or two declines in one day since the last resume. Pausing
@@ -285,6 +286,51 @@ export function createSendSide(c) {
   }
 
   /**
+   * A full sender minute (lib/wa-send.mjs: the shared 8 a minute, or one person's 6): refused before any call was made
+   * (`failure` 'local', `limit` 'minute'), so nothing went. Its day (`limit` 'day') and every other refusal are not.
+   */
+  const minuteFull = (res) => res?.ok === false && res.uncertain !== true && res.failure === 'local'
+    && res.error === 'rate_limited' && res.limit === 'minute';
+
+  /**
+   * Undoes the write of a send the sender refused before any call (`minuteFull`), so the person is tried again on a
+   * later tick: in ONE write, the outbox row, the lead and the rows createOrMergeLead wrote with it (its stage row, its
+   * touchpoint, its lead_created event), and the reach row put back exactly as it was before the try. Only while the
+   * store agrees nothing went: the reach row still `sending` for this send and its lead, the outbox row closed `failed`
+   * `rate_limited` by the sender, and no message, no other send and no task for that lead. Else false, and the caller
+   * ends the row as for any refusal (fail closed). The db trigger keeps an UPDATE from taking a row past planning back
+   * to planned; here alone, where the sender proved nothing was posted, the row is deleted and its own earlier copy
+   * inserted again. A new try writes a new send id, lead and outbox row, so one message per person still holds.
+   */
+  function unsend(before, sendId, leadId, at) {
+    try {
+      return c.db.transaction(() => {
+        const p = before?.phone_e164;
+        const rc = sql('SELECT status, send_id, lead_id FROM reach_contacts WHERE phone_e164 = ?').get(p);
+        if (rc?.status !== 'sending' || rc.send_id !== sendId || rc.lead_id !== leadId) return false;
+        const ob = sql('SELECT status, error, lead_id FROM wa_outbox WHERE send_id = ?').get(sendId);
+        if (ob?.status !== 'failed' || ob.error !== 'rate_limited' || ob.lead_id !== leadId) return false;
+        if (sql('SELECT 1 FROM wa_messages WHERE lead_id = ? LIMIT 1').get(leadId)) return false;
+        if (sql('SELECT 1 FROM wa_outbox WHERE lead_id = ? AND send_id <> ? LIMIT 1').get(leadId, sendId)) return false;
+        if (sql('SELECT 1 FROM lead_tasks WHERE lead_id = ? LIMIT 1').get(leadId)) return false;
+        sql('DELETE FROM wa_outbox WHERE send_id = ?').run(sendId);
+        // createOrMergeLead wrote its one lead_created event at the write's clock (`at`; events has no lead index).
+        if (sql("DELETE FROM events WHERE ts = ? AND lead_id = ? AND name = 'lead_created'").run(at, leadId).changes !== 1) throw new Error('reach: the event moved');
+        sql('DELETE FROM touchpoints WHERE lead_id = ?').run(leadId);
+        sql('DELETE FROM lead_stage_history WHERE lead_id = ?').run(leadId);
+        if (sql("DELETE FROM leads WHERE lead_id = ? AND match_method = 'reach'").run(leadId).changes !== 1) throw new Error('reach: the lead moved');
+        if (sql("DELETE FROM reach_contacts WHERE phone_e164 = ? AND send_id = ? AND status = 'sending'").run(p, sendId).changes !== 1) throw new Error('reach: the row moved');
+        const cols = Object.keys(before);
+        sql(`INSERT INTO reach_contacts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((k) => before[k]));
+        return true;
+      }, { immediate: true });
+    } catch (err) {
+      c.say({ level: 'error', evt: 'reach.unsend_failed', error: String(err?.name ?? 'Error').slice(0, 40) });
+      return false;
+    }
+  }
+
+  /**
    * One opener (Codex r1 P0): "typing…" first; then ONE transaction that checks every rule again at its own clock and
    * only then writes the lead, the outbox row and the reach row (`sending`, due_ts = this dispatch time); then the
    * sender at once. Anything that changed during "typing…" (a skip, a stop, the switch, the breaker, the hour) leaves
@@ -319,7 +365,7 @@ export function createSendSide(c) {
         const at = c.clock();
         const g = gate(at, day);
         if (g) return { gate: g };
-        const now = sql('SELECT status, lid FROM reach_contacts WHERE phone_e164 = ?').get(p);
+        const now = sql('SELECT * FROM reach_contacts WHERE phone_e164 = ?').get(p);
         if (now?.status !== 'planned') return { gate: { wait: null } };
         const block = personBlock(p, now.lid ?? null);
         if (block) {
@@ -334,7 +380,7 @@ export function createSendSide(c) {
         const u = sql(`UPDATE reach_contacts SET status = 'sending', send_id = ?, lead_id = ?, variant = ?, due_ts = ?, updated = ?
                        WHERE phone_e164 = ? AND status = 'planned'`).run(sendId, lead.lead_id, variantFor(row.item_no), at, at, p);
         if (u.changes !== 1) throw new Error('reach: the row moved');
-        return { leadId: lead.lead_id, at };
+        return { leadId: lead.lead_id, at, before: { ...now } };
       }, { immediate: true });
     } catch (err) {
       if (err === KNOWN) { expire(p, 'known', c.clock()); return; }
@@ -344,7 +390,7 @@ export function createSendSide(c) {
     }
     if (w.gate) { act(w.gate, day); return; }
     if (w.left) { c.say({ evt: 'reach.left', why: w.left }); return; }
-    const { leadId, at } = w;
+    const { leadId, at, before } = w;
     let res;
     try {
       res = await c.sender.sendTo({ jid, text, kind: 'dana', origin: 'reach', leadId, sendId });
@@ -368,6 +414,8 @@ export function createSendSide(c) {
       c.say({ evt: 'reach.sent', item: row.item_no });
       return;
     }
+    // A full sender minute is a wait (audit bona.u11.ops.1): nothing went, the person stays planned, reach stays on.
+    if (minuteFull(res) && unsend(before, sendId, leadId, at)) { waiting('reach.waiting_minute', day); return; }
     const unsure = res?.uncertain === true;
     const why = unsure ? 'uncertain' : res?.failure === 'evolution' ? 'not_accepted' : 'refused';
     const error = /^[a-z0-9_-]{1,40}$/.test(String(res?.error ?? '')) ? res.error : 'error';
