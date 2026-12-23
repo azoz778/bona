@@ -24,6 +24,11 @@
   "allowScripts": {
     "esbuild@0.28.2": true
   },
+  "overrides": {
+    "css-select": {
+      "domutils": "^4.1.0"
+    }
+  },
   "devDependencies": {
     "@astrojs/check": "^0.9.10",
     "typescript": "^6.0.3"
