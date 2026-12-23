@@ -32,6 +32,14 @@ test('the public form (phone not verified) fills only empty needs on a lead anot
   ensureHandoff(db,{leadId:id,source:'concierge_chat',details:{area:'Al Rawdah'}});assert.equal(db.getLead(id).district,'Al Rawdah','the concierge still overwrites');
  }finally{db.close();}
 });
+test('the public form leaves a filled interest of a lead another channel made as it is',()=>{
+ const {db,id}=fixture();try{
+  db.updateLead(id,{channel:'whatsapp',interest:'Buy'});
+  const f=ensureHandoff(db,{leadId:id,source:'form',reason:'Enquiry received',details:{property_type:'Villa'}});
+  assert.equal(db.getLead(id).interest,'Buy');assert.equal(f.details.property_type,'Villa','staff still see what the form said');
+  ensureHandoff(db,{leadId:id,source:'dana',details:{property_type:'Villa'}});assert.equal(db.getLead(id).interest,'Buy · Villa','Dana still adds the type');
+ }finally{db.close();}
+});
 test('a lead the form made is still corrected by a later form enquiry (PR #101)',()=>{
  const db=openDb(':memory:');const id='LEAD-20261010-5678abcd';try{
   db.insertLead({lead_id:id,created:1,updated:1,stage:'new',phone_e164:'966500000001',channel:'form'});

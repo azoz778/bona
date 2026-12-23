@@ -264,6 +264,33 @@ test('R3-BONA-API-6: a Latin name, a link or a listing id never turns a batch wi
   assert.equal(lang([PREFILLED_GREETING.ar], [PREFILLED.en]), 'ar');
 });
 
+test('a long Latin name is no English sentence; an English sentence next to an Arabic courtesy is one', () => {
+  const lang = (texts, earlier = []) => languageOf({ texts, earlier });
+  const AR = 'عندكم فلل في حي الشاطئ؟';
+  const EN = 'Hello, do you have villas in Al Shati?';
+  // A name of four or more words (Dana asked for it) turned an Arabic chat English until he wrote two Arabic words in one turn.
+  for (const name of ['Mohammed Saleh Al Ghamdi', 'mohammed saleh al ghamdi', 'Abdullah bin Khalid Al-Otaibi Jr.', 'Sara Ahmed Omar Bakr']) {
+    assert.equal(lang([name], [AR]), 'ar', name);
+    assert.equal(lang(['الأحد ١٠'], [name, AR]), 'ar', name);
+    assert.equal(lang(['تمام'], [name, AR]), 'ar', name);
+    assert.equal(lang(['Ok'], [name, AR]), 'ar', name);
+    assert.equal(lang([name], [EN]), 'en', name);
+    assert.equal(lang(['تمام'], [name, EN]), 'en', name);
+    assert.equal(lang([name]), 'en', `${name}: with no history, as before`);
+  }
+  // A real switch to English still switches, a search without small words too.
+  for (const t of ['I can come on Sunday morning', 'villa sale north jeddah corniche', 'Is Villa Al Shati Available Now', 'Budget 4 million SAR maximum cash', 'villa al shati still available', 'Good Morning Dear Sir']) assert.equal(lang([t], [AR]), 'en', t);
+  // One batch: a courtesy in Arabic and an English sentence.
+  for (const t of ['شكراً', 'تمام', 'السلام عليكم']) {
+    assert.equal(lang([t, 'I can come on Sunday morning'], [EN]), 'en', t);
+    assert.equal(lang([`${t} I can come on Sunday morning`]), 'en', t);
+    assert.equal(lang([t, 'English please'], [AR]), 'en', t);
+    // A name, a clock time, a link or a short question next to it says nothing.
+    for (const m of ['Mohammed Saleh Al Ghamdi', 'Khalid Alharbi Sunday 10 am', 'Mohammed A. Al Ghamdi', 'Khalid Mohammed An Naimi', 'Abdullah Saleh At Tamimi', 'Contemporary Villa, Al Khalidiyah, Jeddah', 'Modern Villa Al Shati Jeddah https://bona-real-estate.com/properties/modern-villa-in-al-shati-jeddah/', 'https://example.com/english/villa', 'How much?']) assert.equal(lang([t, m], [AR]), 'ar', `${t} / ${m}`);
+  }
+  assert.equal(lang(['متوفر؟', 'I can come on Sunday morning'], [AR]), 'ar', 'a word of his own in Arabic: Arabic, as before');
+});
+
 test('lead facts: only what is set, one line each, never the phone number', () => {
   const facts = leadFacts({ name: '  Khalid\n Al  Saud ', phone_e164: CLIENT, wa_jid: CLIENT_JID, interest: 'villa', budget: null, district: '', listing_id: 'BONA-005', stage: 'new', timeline: 'x'.repeat(500) });
   assert.deepEqual(facts.split('\n'), ['Name: Khalid Al Saud', 'Interest: villa', 'Listing: BONA-005', 'Stage: new', `Timeline: ${'x'.repeat(120)}`]);

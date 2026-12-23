@@ -179,6 +179,10 @@ const LATIN_RE = /[A-Za-z]/;
 const ARABIC_WORD_RE = /(?=\p{L})[؀-ۿ]/u;
 /** At most this many Latin words may be a name or a courtesy: they do not say the client writes English (languageOf). */
 const FEW_LATIN_WORDS = 3;
+/** Words an English message has and a name has not (languageOf). Not "am", "a", "an", "at": "10 am", "Mohammed A.", "An Naimi", "At Tamimi"; not "villa": a pasted listing title. */
+const ENGLISH_WORD_RE = /(?<![\p{L}'’])(?:i|i['’]m|we|you|it|this|that|my|your|me|the|is|are|was|do|does|did|can|could|will|would|to|of|in|on|for|with|from|and|or|but|not|any|about|how|what|when|where|which|who|why|have|has|want|need|like|there|please|price|send|share|still|available|location|photos|good|morning|evening)(?![\p{L}\p{N}])/iu;
+/** A name: every word starts with a capital ('Sara Ahmed Omar Bakr'), or letters only with a name particle ('mohammed saleh al ghamdi') (languageOf). */
+const NAME_RES = [/^(?:\p{Lu}[\p{L}'’.-]*(?:\s+|$))+$/u, /^(?=.*(?<!\p{L})(?:al|el|bin|ibn|bint|abu|abdul)(?!\p{L}))[\p{L}'’.\s-]+$/iu];
 /** How many of a chat's stored client messages languageOf may look back over. */
 const LANGUAGE_ROWS = 60;
 const PLACEHOLDER_RE = /^\[[^\]\n]{1,40}\]$/;
@@ -306,11 +310,19 @@ const wordsIn = (text, letter) => text.split(/\s+/).filter((w) => letter.test(w)
 /**
  * The language these messages say by themselves, or null when they are too short to say it (bona.u04.ar.1): a Saudi
  * client answers "Ok", a Latin name or a link in an Arabic chat, an English one writes a «شكراً». Arabic: more than one
- * word. English: no Arabic, and one message of more than FEW_LATIN_WORDS words, or one that asks for English.
+ * word. English: one message of more than FEW_LATIN_WORDS words that is no long name, or one that asks for English. Next
+ * to Arabic (courtesies only: «شكراً») it must be a sentence, with an ENGLISH_WORD_RE word in it. A link says nothing.
  */
 function sureLanguage(texts) {
-  if (texts.some((t) => ARABIC_RE.test(t))) return texts.reduce((n, t) => n + wordsIn(t, ARABIC_WORD_RE), 0) > 1 ? 'ar' : null;
-  return texts.some((t) => /\benglish\b/i.test(t) || wordsIn(t, LATIN_RE) > FEW_LATIN_WORDS) ? 'en' : null;
+  const asksEnglish = (t) => /\benglish\b/i.test(t.replace(LINK_RE, ' '));
+  const long = (t) => wordsIn(t, LATIN_RE) > FEW_LATIN_WORDS;
+  const sentence = (t) => long(t) && ENGLISH_WORD_RE.test(t.replace(LINK_RE, ' '));
+  if (texts.some((t) => ARABIC_RE.test(t))) {
+    const arabic = texts.reduce((n, t) => n + wordsIn(t, ARABIC_WORD_RE), 0);
+    if (arabic > 1) return 'ar';
+    return arabic === 0 && texts.some((t) => asksEnglish(t) || sentence(t)) ? 'en' : null;
+  }
+  return texts.some((t) => asksEnglish(t) || sentence(t) || (long(t) && !NAME_RES.some((re) => re.test(t.trim())))) ? 'en' : null;
 }
 /**
  * The language of a chat's messages (`said`: lists of texts, the newest first; `batch`: all the messages to answer, the
