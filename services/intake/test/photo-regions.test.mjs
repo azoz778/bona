@@ -17,14 +17,14 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import sharp from 'sharp';
 import { classifyPdf } from '../lib/classify.mjs';
-import { extractPdf } from '../lib/pdf.mjs';
+import { DEFAULT_PY_CMD, extractPdf } from '../lib/pdf.mjs';
 import {
   COMPOSITE_REASON_RE, MAX_REGION_PAGES, buildRegionPrompt, cleanNote, compositePages,
   cropAcceptable, cropPhotoRegions, cropRect, isPageSized, modelFlagsComposites,
   pageSizeMap, parseRegionResult,
 } from '../lib/photo-regions.mjs';
 
-const PY = ['uv', 'run', '--with', 'pymupdf', 'python'];
+const PY = DEFAULT_PY_CMD;
 const hasUv = spawnSync('uv', ['--version'], { stdio: 'ignore' }).status === 0;
 
 /** One full-page view of page `page` — what an unsliced page produces. */

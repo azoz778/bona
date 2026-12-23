@@ -5,7 +5,9 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 export const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'extract_pdf.py');
-export const DEFAULT_PY_CMD = ['uv', 'run', '--with', 'pymupdf', '--with', 'pillow', 'python'];
+// PyMuPDF is PINNED (as WeasyPrint in lib/brochure.mjs): uv takes a new release at once, and 2.3 changed how it names pictures.
+// The live setting (lib/env.mjs) and the tests that start Python read this line. brochure.test.mjs checks the one in lib/brochure.mjs.
+export const DEFAULT_PY_CMD = ['uv', 'run', '--with', 'pymupdf==2.3', '--with', 'pillow', 'python'];
 
 /** `pyCmd` is an argv ARRAY. A string is accepted for old configs and split on whitespace. */
 export function pyArgv(pyCmd) {

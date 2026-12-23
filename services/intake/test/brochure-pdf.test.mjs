@@ -15,6 +15,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { ROOMS } from '../../../scripts/curate/rooms.mjs';
+import { DEFAULT_BROCHURE_PY_CMD } from '../lib/brochure.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT_DIR = path.join(HERE, '..');
@@ -23,7 +24,7 @@ const SITE_PATH = path.join(HERE, '..', '..', '..', 'src', 'data', 'site.json');
 const SITE = JSON.parse(fs.readFileSync(SITE_PATH, 'utf8'));
 const UV = spawnSync('uv', ['--version']).status === 0;
 // WeasyPrint is pinned: the script reads its laid-out box tree, which is private API (see the script).
-const WITH = ['--with', 'weasyprint==70.0', '--with', 'segno', '--with', 'pillow', '--with', 'pymupdf'];
+const WITH = DEFAULT_BROCHURE_PY_CMD.slice(2, -1); // the versions of the live command
 const ARABIC_INDIC = /[٠-٩۰-۹]/;
 const RENDERS_AT_ONCE = 3;
 
@@ -461,7 +462,7 @@ describe('brochure_pdf.py — the TK-system Bona brochure', { skip: !UV && 'uv n
 
     const ok = Object.values(runs).filter((r) => r.json?.ok).map((r) => r.out);
     if (ok.length) {
-      const rd = spawnSync('uv', ['run', '--with', 'pymupdf', 'python', '-I', '-c', READ_PDFS, ...ok],
+      const rd = spawnSync('uv', ['run', ...WITH, 'python', '-I', '-c', READ_PDFS, ...ok],
         { encoding: 'utf8', maxBuffer: 256 * 1024 * 1024 });
       assert.equal(rd.status, 0, rd.stderr);
       pdfs = JSON.parse(rd.stdout);

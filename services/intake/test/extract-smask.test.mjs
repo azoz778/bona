@@ -6,11 +6,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_PY_CMD } from '../lib/pdf.mjs';
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SCRIPT = path.join(HERE, '..', 'extract_pdf.py');
 const UV = spawnSync('uv', ['--version']).status === 0;
-const WITH = ['--with', 'pymupdf', '--with', 'pillow'];
+const WITH = DEFAULT_PY_CMD.slice(2, -1); // the versions of the live command
 
 // Fixture: 6 usable images (fewer than RENDER_THRESHOLD=3 would make the extractor rasterise
 // pages instead). All 900x700 with the coloured block at x 200..700, y 200..500:
@@ -238,6 +239,8 @@ doc.save(sys.argv[1])
 // the page inside an OFF optional-content layer, then A small.
 // r9 #4: "tiles" draws A's own xref at a quarter of page 8 among 1000 tiles, each a 2x2 picture of its own under its
 // own page-level name (/tile0../tile999), all drawn.
+// PyMuPDF names a picture it inserts (fzImg0, fzImg1 ... up to 2.2; fzImg-<random>-<n> since 2.3). fix_names() gives page 8
+// the plain names, so the fixture is the same with every version.
 // Every mode ends with page 9, which draws page 4's and page 5's pictures again (their own xrefs, neither one kept).
 const MAKE_CAP_WORK = `
 import sys, io, json, hashlib, pymupdf
@@ -268,6 +271,16 @@ for s in others: put(doc, s)
 for s in masked: put(doc, s, m=mask())
 xa, xb = doc[0].get_images(full=True)[0][0], doc[1].get_images(full=True)[0][0]
 small = pymupdf.Rect(40, 40, 200, 160)
+def fix_names(d, page):
+    res = int(d.xref_get_key(page.xref, 'Resources')[1].split()[0])
+    names = [i[7] for i in page.get_images(full=True) if i[-1] == 0]
+    kind, val = d.xref_get_key(res, 'XObject')
+    box = d.xref_object(int(val.split()[0]), compressed=True) if kind == 'xref' else val
+    for n, old in enumerate(names):
+        box = box.replace(f'/{old} ', f'/fzImg{n} ')
+        for c in page.get_contents():
+            d.update_stream(c, d.xref_stream(c).replace(b'/%s Do' % old.encode(), b'/fzImg%d Do' % n))
+    d.xref_set_key(res, 'XObject', box)
 if sys.argv[2] in ('graft', 'swap', 'decode'):
     src = pymupdf.open(); put(src, a); doc.insert_pdf(src)
     if sys.argv[2] == 'swap':
@@ -284,24 +297,29 @@ elif sys.argv[2] == 'twice':
     page = doc.new_page(width=842, height=595)
     page.insert_image(small, xref=xa)
     page.insert_image(pymupdf.Rect(40, 400, 200, 520), xref=xb)
+    fix_names(doc, page)
     c = page.get_contents()[-1]
     doc.update_stream(c, doc.xref_stream(c) + b'\\nq 765 0 0 595 38.5 0 cm /fzImg0 Do Q\\n')
 elif sys.argv[2] in ('raise', 'lower'):
     src = pymupdf.open(); s = src.new_page(width=842, height=595)
     s.insert_image(s.rect if sys.argv[2] == 'raise' else small, stream=png(noisy((90, 90, 90))))
+    fix_names(src, s)
     page = doc.new_page(width=842, height=595)
     page.insert_image(pymupdf.Rect(0, 0, 421, 297.5) if sys.argv[2] == 'raise' else page.rect, xref=xa)
+    fix_names(doc, page)
     page.show_pdf_page(page.rect, src, 0, overlay=False)
 elif sys.argv[2] == 'ocg':
     ocg = doc.add_ocg('hidden', on=0)
     page = doc.new_page(width=842, height=595)
     page.insert_image(small, xref=xa)
+    fix_names(doc, page)
     doc.xref_set_key(int(doc.xref_get_key(page.xref, 'Resources')[1].split()[0]), 'Properties', f'<</oc1 {ocg} 0 R>>')
     c = page.get_contents()[0]
     doc.update_stream(c, b'/OC /oc1 BDC q 765 0 0 595 38.5 0 cm /fzImg0 Do Q EMC\\n' + doc.xref_stream(c))
 elif sys.argv[2] == 'tiles':
     page = doc.new_page(width=842, height=595)
     page.insert_image(pymupdf.Rect(0, 0, 421, 297.5), xref=xa)
+    fix_names(doc, page)
     res = int(doc.xref_get_key(page.xref, 'Resources')[1].split()[0])
     tiles = []
     for t in range(1000):

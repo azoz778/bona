@@ -178,6 +178,24 @@ test('page: after a stale answer Enter waits, like the Send button, until the ne
   assert.equal(p.xhrs[2].headers['X-Bona-Caption'], undefined);
 });
 
+test('page: a file that may have gone ("not sure it went") also spends the caption', async () => {
+  const p = page();
+  p.sandbox.fetch = async () => ({ ok: false });
+  p.pick('a.pdf'); p.pick('b.pdf');
+  p.caption.value = 'Floor plan';
+  p.sendBtn.click();
+  await p.settle();
+  p.xhrs[0].answer(202, { ok: false, error: 'send_uncertain' });
+  await p.settle();
+  assert.equal(p.caption.value, '');
+  p.xhrs[1].answer(409, { ok: false, error: 'stale' });
+  await p.settle();
+  p.sendBtn.click();
+  await p.settle();
+  assert.equal(p.xhrs.length, 3);
+  assert.equal(p.xhrs[2].headers['X-Bona-Caption'], undefined, 'the same words must not go a second time');
+});
+
 test('page: a caption whose own file was refused stays in the field, also when the next file went', async () => {
   const p = page();
   p.pick('notes.pdf'); p.pick('photo.pdf');

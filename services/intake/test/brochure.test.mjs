@@ -116,7 +116,7 @@ describe('brochurePyArgv — an argv array, never a shell string', () => {
   it('defaults to a pinned WeasyPrint plus the three packages the script needs', () => {
     assert.deepEqual(brochurePyArgv(undefined), DEFAULT_BROCHURE_PY_CMD);
     assert.deepEqual(DEFAULT_BROCHURE_PY_CMD,
-      ['uv', 'run', '--with', 'weasyprint==70.0', '--with', 'segno', '--with', 'pillow', '--with', 'pymupdf', 'python']);
+      ['uv', 'run', '--with', 'weasyprint==70.0', '--with', 'segno', '--with', 'pillow', '--with', 'pymupdf==2.3', 'python']);
   });
 
   it('accepts an array, and splits a legacy string on whitespace', () => {

@@ -5,6 +5,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { DEFAULT_BROCHURE_PY_CMD } from './brochure.mjs';
+import { DEFAULT_PY_CMD } from './pdf.mjs';
 
 /** Parse a dotenv-style file body. Supports `export K=v`, quotes and `#` comments. */
 export function parseEnv(text) {
@@ -82,7 +83,7 @@ export function loadConfig(overrides = {}) {
     // argv ARRAY, never a shell string: nothing here is ever handed to a shell.
     pyCmd: String(raw.BONA_PY_CMD || '').trim()
       ? String(raw.BONA_PY_CMD).trim().split(/\s+/)
-      : ['uv', 'run', '--with', 'pymupdf', '--with', 'pillow', 'python'],
+      : [...DEFAULT_PY_CMD],
     // The brochure step needs more than the extractor does: WeasyPrint (pinned) lays the pages
     // out, segno draws the QR — see DEFAULT_BROCHURE_PY_CMD in lib/brochure.mjs.
     brochurePyCmd: String(raw.BONA_BROCHURE_PY_CMD || '').trim()

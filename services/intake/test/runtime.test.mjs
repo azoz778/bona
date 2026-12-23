@@ -511,6 +511,14 @@ describe('pdf.mjs — the python command is argv, not a shell line', () => {
     assert.deepEqual(pyArgv(undefined), DEFAULT_PY_CMD);
   });
 
+  it('PyMuPDF has a fixed version, the same one in the extractor and in the brochure step', async () => {
+    const { DEFAULT_PY_CMD } = await import('../lib/pdf.mjs');
+    const { DEFAULT_BROCHURE_PY_CMD } = await import('../lib/brochure.mjs');
+    const versions = [DEFAULT_PY_CMD, DEFAULT_BROCHURE_PY_CMD].map((cmd) => cmd.filter((a) => a.startsWith('pymupdf')));
+    assert.match(versions[0].join(), /^pymupdf==\d+(\.\d+)+$/);
+    assert.deepEqual(versions[1], versions[0]);
+  });
+
   it('the config hands it an array', async () => {
     const { loadConfig } = await import('../lib/env.mjs');
     assert.ok(Array.isArray(loadConfig().pyCmd));

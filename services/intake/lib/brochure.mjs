@@ -33,7 +33,7 @@ export const REPO_ROOT = path.join(HERE, '..', '..', '..');
  * by the script's own checks.
  */
 export const DEFAULT_BROCHURE_PY_CMD = [
-  'uv', 'run', '--with', 'weasyprint==70.0', '--with', 'segno', '--with', 'pillow', '--with', 'pymupdf', 'python',
+  'uv', 'run', '--with', 'weasyprint==70.0', '--with', 'segno', '--with', 'pillow', '--with', 'pymupdf==2.3', 'python',
 ];
 
 /** The one name the site's "Download brochure" button points at. */

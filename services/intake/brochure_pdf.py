@@ -3,7 +3,7 @@
 
 Run through uv so nothing has to be installed on the box (WeasyPrint is PINNED, see below):
 
-    uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf python -I \\
+    uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf==2.3 python -I \\
         services/intake/brochure_pdf.py <listing.json> <files-dir> <site.json> <out.pdf> \\
         [--max-mb 25] [--work <dir>] [--units-sheet]
 

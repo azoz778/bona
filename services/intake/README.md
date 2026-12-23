@@ -523,8 +523,8 @@ default, so only the ones you want to change need to be present.
 | `BONA_MODEL_PRICE_CONCURRENCY` | `2` | unit-model page checks running at once; each is a `claude -p` node process inside the daemon unit's `MemoryMax=2G`, so raise it with care |
 | `BONA_LOCK_WAIT_MS` | `900000` | how long a job waits for `$BONA_DATA/intake.lock` |
 | `BONA_EDIT_LIVE_CHECK_MS` | `3600000` | how long `remove`, `hide`/`show`, `sold`/`reserved`/`available` and `price` wait for the live `/social-catalogue.json` to show the change before the group gets `⚠️ The page is still not answering …` (checked once a minute, detached, outside `intake.lock`); `0` turns the check off |
-| `BONA_PY_CMD` | `uv run --with pymupdf --with pillow python` | argv for the extractor; split on spaces, never shelled |
-| `BONA_BROCHURE_PY_CMD` | `uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf python` | argv for the brochure step (WeasyPrint is pinned — the layout checks were tuned on it; it needs the system Pango libraries) |
+| `BONA_PY_CMD` | `uv run --with pymupdf==2.3 --with pillow python` | argv for the extractor; split on spaces, never shelled |
+| `BONA_BROCHURE_PY_CMD` | `uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf==2.3 python` | argv for the brochure step (WeasyPrint is pinned — the layout checks were tuned on it; it needs the system Pango libraries) |
 | `BONA_BROCHURE_TIMEOUT_MS` | `600000` | how long `brochure_pdf.py` may take |
 | `BONA_MAX_BROCHURE_MB` | `25` | largest brochure committed into the repo; over it the images are scaled down, and if it still does not fit the listing publishes without one |
 | `BONA_SEND_REPLIES` | `true` | set `false` to run completely silent |
@@ -545,7 +545,7 @@ node services/intake/run-once.mjs ~/brochures/villa.pdf --no-git --repo ~/bona -
 node services/intake/run-once.mjs ~/brochures/villa.pdf
 
 # the brochure step on its own: a listing JSON + its folder of photos/plans + site.json
-uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf python -I \
+uv run --with weasyprint==70.0 --with segno --with pillow --with pymupdf==2.3 python -I \
   services/intake/brochure_pdf.py ~/bona-bot/scripts/curate/inbox/villa.json \
   ~/bona-bot/public/listings/villa ~/bona-bot/src/data/site.json ~/out/brochure.pdf --work ~/out/work
 
@@ -661,7 +661,7 @@ services/intake/
   index.mjs             the daemon: group discovery, polling, single-worker queue
   run-once.mjs          the same pipeline on one local PDF, no WhatsApp
   extract_pdf.py        PyMuPDF: page text + candidate photos, whole-page renders (--mode pages)
-                        and sliced page views (--mode views); run via `uv run --with pymupdf --with pillow`
+                        and sliced page views (--mode views); run via `uv run --with pymupdf==2.3 --with pillow`
   brochure_pdf.py       WeasyPrint + segno: the Bona brochure, drawn from the listing, its photos and plans
   lib/
     env.mjs             config; reads ~/.secrets/*.env inside Node, never through a shell
