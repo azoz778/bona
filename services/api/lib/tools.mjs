@@ -434,6 +434,18 @@ export function createToolHandlers({
     const handoff = id => ensureHandoff(db, {leadId:id,source:ctx.channel === 'chat' ? 'concierge_chat' : 'concierge_voice',reason:args.no_match === true ? 'External sourcing needed' : 'Concierge enquiry',details:{budget:args.budget,area:lead.district,property_type:args.property_type,timeframe:args.timeline,financing:args.financing,no_match:args.no_match,viewing_requested:args.viewing_requested},now:t});
     if (seen) {
       handoff(seen.id);
+      // A repeat keeps what the model learned since: fill the lead's empty name, listing and interest and append new
+      // notes (once). Never overwrite a filled field, and no second lead or owner note (bona.u26.ai.1).
+      const row = db.getLead(seen.id);
+      if (row) {
+        const patch = {};
+        const name = typeof lead.name === 'string' ? lead.name.replace(/\s+/g, ' ').trim().slice(0, 200) : ''; if (name && !row.name) patch.name = name;
+        if (lead.listingId && !row.listing_id) patch.listing_id = lead.listingId;
+        const interest = typeof lead.interest === 'string' ? lead.interest.replace(/\s+/g, ' ').trim().slice(0, 500) : ''; if (interest && !row.interest) patch.interest = interest;
+        const note = typeof lead.notes === 'string' ? lead.notes.trim().slice(0, 2000) : '';
+        if (note && !(row.notes ?? '').includes(note)) patch.notes = row.notes ? `${row.notes}\n${note}` : note;
+        if (Object.keys(patch).length) db.updateLead(seen.id, { ...patch, updated: t });
+      }
       await notifyHandoff(seen.id);
       log({ evt: 'lead.duplicate', id: seen.id, conversationId: ctx.conversationId ?? null });
       return {

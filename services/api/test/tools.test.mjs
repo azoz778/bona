@@ -1767,3 +1767,29 @@ test('web call: create_lead keeps the phone the visitor said, saves a concierge_
     assert.equal(h.store.getCall('rtc_1').leadCaptured, true);
   } finally { h.cleanup(); }
 });
+
+test('a second create_lead in the window fills the lead\'s empty name, listing and notes, never overwrites (bona.u26.ai.1)', async () => {
+  const h = harness();
+  const chat = { chat_id: 'chat_two' };
+  const first = JSON.parse(await h.tools.run('create_lead', { chat, args: { phone: '+966500000011' } }));
+  const second = JSON.parse(await h.tools.run('create_lead', {
+    chat, args: { phone: '+966500000011', name: 'Ahmed', listing_id: 'BONA-W012', notes: 'Wants to view on Sunday' },
+  }));
+  assert.equal(second.id, first.id);
+  assert.equal(second.duplicate, true);
+  let lead = h.db.getLead(first.id);
+  assert.equal(lead.name, 'Ahmed');
+  assert.equal(lead.listing_id, 'BONA-W012');
+  assert.equal(lead.notes, 'Wants to view on Sunday');
+  // a third call with other values changes nothing that is filled; notes append once only
+  await h.tools.run('create_lead', {
+    chat, args: { phone: '+966500000011', name: 'Other', listing_id: 'BONA-W013', notes: 'Wants to view on Sunday' },
+  });
+  await h.tools.run('create_lead', { chat, args: { phone: '+966500000011', notes: 'Bring the family' } });
+  lead = h.db.getLead(first.id);
+  assert.equal(lead.name, 'Ahmed');
+  assert.equal(lead.listing_id, 'BONA-W012');
+  assert.equal(lead.notes, 'Wants to view on Sunday\nBring the family');
+  assert.equal(h.sent.length, 1, 'the owner is still told once');
+  h.cleanup();
+});

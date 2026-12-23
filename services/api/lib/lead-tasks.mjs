@@ -49,7 +49,10 @@ export function ensureHandoff(db, { leadId, source='dana', reason='buyer', detai
   // concierge, phone, manual) it only fills an empty need, and its words stay on the task above. A lead the form made
   // is still corrected by a later form enquiry (PR #101).
   const fillOnly=source==='form'&&lead.channel!=='form';
-  const patch={};for(const [field,key] of [['budget','budget'],['district','area'],['interest','property_type'],['timeline','timeframe']])if(needs[key]&&lead[field]!==needs[key]&&!(fillOnly&&lead[field]))patch[field]=needs[key];
+  const patch={};for(const [field,key] of [['budget','budget'],['district','area'],['timeline','timeframe']])if(needs[key]&&lead[field]!==needs[key]&&!(fillOnly&&lead[field]))patch[field]=needs[key];
+  // interest may hold the form's Buy/Sell/Rent: fill when empty, else append the type (as saveNeeds does), never overwrite.
+  // fillOnly (above) leaves a filled interest as it is.
+  if(needs.property_type&&!(fillOnly&&lead.interest)&&!fold(lead.interest).includes(fold(needs.property_type)))patch.interest=lead.interest?`${lead.interest} · ${needs.property_type}`.slice(0,500):needs.property_type;
   if(Object.keys(patch).length)db.updateLead(leadId,patch);
   if(needs.viewing_requested&&!db.db.prepare("SELECT task_id FROM lead_tasks WHERE lead_id=? AND kind='viewing' AND status IN ('requested','confirmed')").get(leadId))addTask(db,{leadId,kind:'viewing',source,reason:'Viewing requested; time not confirmed',details:needs,now});
   return task;

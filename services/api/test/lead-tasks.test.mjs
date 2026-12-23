@@ -229,3 +229,20 @@ test('Desk row: no name → "No name"; no phone → no •• part; names are es
  const hostile=taskQueue([{...t,lead_name:'<img src=x onerror=alert(1)>',lead_phone:'12'}]);
  assert.doesNotMatch(hostile,/<img/);assert.match(hostile,/&lt;img src=x onerror=alert\(1\)&gt;/);assert.doesNotMatch(hostile,/••/,'too short to mask');
 });
+
+test('a handoff keeps the form lead\'s Buy/Sell/Rent interest and adds the property type after it',()=>{
+ const {db,id}=fixture();try{
+  // channel 'form': the real path, index.mjs enquiry() makes the lead with channel form, then calls ensureHandoff(source form).
+  db.updateLead(id,{channel:'form',interest:'Buy'});
+  ensureHandoff(db,{leadId:id,source:'form',details:{property_type:'Villa'}});
+  assert.equal(db.getLead(id).interest,'Buy · Villa');
+  ensureHandoff(db,{leadId:id,source:'form',details:{property_type:'villa'}});
+  assert.equal(db.getLead(id).interest,'Buy · Villa','added once');
+ }finally{db.close();}
+});
+test('a handoff fills an empty interest with the property type',()=>{
+ const {db,id}=fixture();try{
+  ensureHandoff(db,{leadId:id,details:{property_type:'Villa'}});
+  assert.equal(db.getLead(id).interest,'Villa');
+ }finally{db.close();}
+});
