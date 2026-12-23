@@ -192,6 +192,24 @@ test('afterSend: the confirmation accepted → markTold and the booking note; no
   assert.deepEqual(await createDanaCommit().afterSend({ lead: LEAD, booking: { bookingId: 'bk-3' }, accepted: true }), { told: true }, 'nothing wired: no throw');
 });
 
+test('a follow-up of a client who is booked and told already ("see you Sunday") is no new claim; with a viewing tool, or no told booking, the net still fires', async () => {
+  let told = true;
+  const viewing = { ...fakeViewing(), hasToldBooking: (id) => told && id === LEAD.lead_id };
+  const c = commitWith({ viewing });
+  const slots = { name: 'viewing_slots', args: { listing_id: 'BONA-W003' }, result: { bookable: true, slots: [] } };
+  for (const [text, lang] of [['See you Sunday at 10!', 'en'], ['Your viewing is confirmed for Sunday at 10.', 'en'], ['نشوفك الأحد الساعة 10', 'ar']]) {
+    const out = await c.afterPreSend({ lead: LEAD, turn: brainReply(text), text, language: lang });
+    assert.deepEqual(out, { bubbles: [{ kind: 'text', text }] }, text);
+    const withTool = await c.afterPreSend({ lead: LEAD, turn: brainReply(text, { tools: [slots] }), text, language: lang });
+    assert.deepEqual(withTool.handover, { kind: 'booking_failed' }, `${text} with a viewing tool`);
+  }
+  told = false;
+  const none = await c.afterPreSend({ lead: LEAD, turn: brainReply('See you Sunday at 10!'), text: 'See you Sunday at 10!', language: 'en' });
+  assert.deepEqual(none.handover, { kind: 'booking_failed' }, 'no told booking: the net fires');
+  const boom = commitWith({ viewing: { ...fakeViewing(), hasToldBooking() { throw new Error('x'); } } });
+  assert.deepEqual((await boom.afterPreSend({ lead: LEAD, turn: brainReply('See you Sunday at 10!'), text: 'See you Sunday at 10!', language: 'en' })).handover, { kind: 'booking_failed' }, 'a throwing lookup keeps the net');
+});
+
 test('end to end on the real modules (a fake calendar): the tools validate, the commit books, the confirmation goes, the row is told and the booking note is queued', async () => {
   const db = openDb(':memory:');
   try {
@@ -236,6 +254,10 @@ test('end to end on the real modules (a fake calendar): the tools validate, the 
     assert.equal(out.booking.bookingId, row.booking_id);
     assert.deepEqual(await c.afterSend({ lead, booking: out.booking, accepted: true }), { told: true });
     assert.equal(db.db.prepare('SELECT client_told FROM viewing_bookings').get().client_told, 1);
+    assert.equal(viewing.hasToldBooking(LEAD.lead_id), true, 'a told, running booking');
+    assert.equal(viewing.hasToldBooking('LEAD-other'), false);
+    const follow = await c.afterPreSend({ lead, turn: brainReply('See you Sunday at 10!'), text: 'See you Sunday at 10!', language: 'en' });
+    assert.deepEqual(follow, { bubbles: [{ kind: 'text', text: 'See you Sunday at 10!' }] }, 'the follow-up is not replaced');
     const note = db.db.prepare("SELECT kind, dedupe_key, status FROM owner_notes WHERE kind = 'booking'").get();
     assert.deepEqual({ ...note }, { kind: 'booking', dedupe_key: `bk:${row.booking_id}`, status: 'queued' });
     notes.stop?.();

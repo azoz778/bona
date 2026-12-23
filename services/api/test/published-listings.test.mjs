@@ -490,7 +490,7 @@ test('BONA-005: bona-api quotes the SAR 7,150,000 the site shows, not the 6,700,
   assert.equal(inv.row(l, { assistant: true }).price_ar, '7,150,000 ر.س');
   assert.equal(inv.card(inv.find('bona-005')).price.en, 'SAR 7,150,000');
   assert.equal(inv.details('BONA-010', 'en').status, 'reserved', 'listing_details carries the status the site shows');
-  assert.deepEqual(inv.search({ maxPrice: '7m' }).map((x) => x.id), ['BONA-010'], 'price filters use the site price too');
+  assert.deepEqual(inv.search({ maxPrice: '7m', includeSold: true }).map((x) => x.id), ['BONA-010'], 'price filters use the site price too (BONA-010 is reserved: only includeSold lists it)');
   assert.deepEqual(inv.search({ minPrice: '7.1m' }).map((x) => x.id), ['BONA-005']);
   assert.equal(inv.count(), 2);
 });

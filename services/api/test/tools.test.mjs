@@ -132,6 +132,19 @@ test('show_property records the card and confirms', async () => {
   h.cleanup();
 });
 
+test('show_property on a reserved or sold home says so and shows no card', async () => {
+  for (const status of ['reserved', 'sold']) {
+    const h = harness();
+    const tools = createToolHandlers({ ...h.deps, inventory: { ...inventory, find: () => ({ ...KHALIDIYAH, status }), card: inventory.card, row: inventory.row, search: inventory.search } });
+    const payload = JSON.parse(await tools.run('show_property', { call: { call_id: 'call_r' }, args: { id: KHALIDIYAH.id } }));
+    assert.equal(payload.shown, false);
+    assert.equal(payload.reason, status);
+    assert.match(payload.note, /not available/i);
+    assert.equal(h.store.getCall('call_r')?.cards?.length ?? 0, 0);
+    h.cleanup();
+  }
+});
+
 test('show_property on an unknown id refuses rather than improvising', async () => {
   const h = harness();
   const payload = JSON.parse(await h.tools.run('show_property', { call: { call_id: 'call_3' }, args: { id: 'BONA-999' } }));

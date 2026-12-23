@@ -73,7 +73,7 @@ export function runTool(bin, args, { timeoutMs = 600000, spawnImpl = spawn } = {
 export const probeArgs = (input) => [
   '-v', 'error',
   '-select_streams', 'v:0',
-  '-show_entries', 'stream=width,height:format=duration',
+  '-show_entries', 'stream=width,height:stream_tags=rotate:stream_side_data=rotation:format=duration',
   '-of', 'json',
   input,
 ];
@@ -87,6 +87,13 @@ export function parseProbe(stdout) {
   const height = Number(st?.height);
   const durationSec = Number(j?.format?.duration);
   if (!(width > 0) || !(height > 0)) return null;
+  // ffmpeg autorotates before the scale filter, so a clip stored 1920x1080 with rotate 90 is
+  // really 1080x1920: size the target from the DISPLAYED frame.
+  const rot = [st?.tags?.rotate, ...(Array.isArray(st?.side_data_list) ? st.side_data_list.map((d) => d?.rotation) : [])]
+    .map(Number).find((n) => Number.isFinite(n) && n !== 0);
+  if (rot !== undefined && Math.abs(Math.round(rot)) % 180 === 90) {
+    return { width: height, height: width, durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : null };
+  }
   return { width, height, durationSec: Number.isFinite(durationSec) && durationSec > 0 ? durationSec : null };
 }
 

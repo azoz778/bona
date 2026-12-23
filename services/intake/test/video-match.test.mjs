@@ -57,9 +57,9 @@ describe('ffmpeg argv — what is really handed to the subprocess', () => {
     assert.ok(!frameArgs({ input: '/c.mp4', output: '/f.jpg', at: 0 }).includes('-ss'));
   });
 
-  it('ffprobe is asked for exactly the three numbers the pipeline needs', () => {
+  it('ffprobe is asked for exactly the size, rotation and duration the pipeline needs', () => {
     const args = probeArgs('/clip.mp4');
-    assert.ok(args.includes('stream=width,height:format=duration'));
+    assert.ok(args.includes('stream=width,height:stream_tags=rotate:stream_side_data=rotation:format=duration'));
     assert.deepEqual(args.slice(-1), ['/clip.mp4']);
   });
 

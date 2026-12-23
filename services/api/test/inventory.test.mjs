@@ -54,6 +54,32 @@ test('price parsing: latin shorthand, grouped digits, Arabic words and Arabic-In
   assert.equal(parsePriceValue(1_750_000), 1_750_000);
 });
 
+test('price parsing: Arabic number words before a million/thousand word (never 1 by default)', () => {
+  assert.equal(parsePriceValue('ثلاثة ملايين'), 3_000_000);
+  assert.equal(parsePriceValue('خمسة ملايين'), 5_000_000);
+  assert.equal(parsePriceValue('عشرة ملايين'), 10_000_000);
+  assert.equal(parsePriceValue('مليون ونصف'), 1_500_000);
+  assert.equal(parsePriceValue('نصف مليون'), 500_000);
+  assert.equal(parsePriceValue('خمسة وعشرين الف'), 25_000);
+  assert.equal(parsePriceValue('ثلاثة عشر مليون'), 13_000_000);
+  assert.equal(parsePriceValue('مليون'), 1_000_000);
+  assert.equal(parsePriceValue('تحت مليونين ريال'), 2_000_000);
+  // a hundreds word is not read yet: null (the filter is skipped), never a wrong 1,000
+  assert.equal(parsePriceValue('ثلاثمائة الف'), null);
+  assert.equal(parsePriceValue('مئة الف'), null);
+  assert.equal(parsePriceValue('مية الف'), null);
+});
+
+test('price parsing: dual + half, ه spelling, colloquial half, two multiplier words', () => {
+  assert.equal(parsePriceValue('مليونين ونصف'), 2_500_000);
+  assert.equal(parsePriceValue('ثلاثه ملايين'), 3_000_000);
+  assert.equal(parsePriceValue('خمسه ملايين'), 5_000_000);
+  assert.equal(parsePriceValue('مليون ونص'), 1_500_000);
+  assert.equal(parsePriceValue('نص مليون'), 500_000);
+  assert.equal(parsePriceValue('ثلاثة ملايين وخمسين الف'), null);
+  assert.equal(parsePriceValue('مليون وخمسين الف'), null);
+});
+
 test('price parsing refuses to guess', () => {
   for (const junk of [null, undefined, '', '   ', 'abc', 'فيلا في الخالدية', NaN]) {
     assert.equal(parsePriceValue(junk), null, `expected null for ${JSON.stringify(junk)}`);
@@ -140,6 +166,13 @@ test('search: "buy" finds every home for sale, off-plan and abroad included, rea
   assert.equal(search(all, { kind: 'apartment', category: 'buy', query: 'I am ready to buy an apartment in Trump Tower Jeddah' })[0].id, 'BONA-022');
   // The live case (10 Dec 2026): a villa to buy in Al Shati is the off-plan BONA-W012, not "nothing".
   assert.ok(search(all, { kind: 'house', category: 'buy', district: 'الشاطئ' }).some((l) => l.id === 'BONA-W012'));
+});
+
+test('search: a reserved listing is not offered as available; includeSold brings it back', () => {
+  const list = [{ ...all[0], id: 'X-RES', slug: 'x-res', status: 'reserved' }, { ...all[0], id: 'X-AV', slug: 'x-av', status: 'available' }];
+  const ids = search(list, { query: all[0].title.en, limit: 20 }).map((l) => l.id);
+  assert.deepEqual(ids, ['X-AV']);
+  assert.ok(search(list, { query: all[0].title.en, includeSold: true, limit: 20 }).some((l) => l.id === 'X-RES'));
 });
 
 test('search: sold listings are hidden unless asked for', () => {
@@ -424,4 +457,13 @@ test('listing_details clips a long listing to 3,800 characters: the FAQ, then th
     assert.ok(d.description.endsWith('…'), 'a clipped description says so');
   }
   assert.equal(DETAILS_MAX_CHARS, 3800);
+});
+
+test('price parsing: a lone waw before the half word joins it ("مليون و نص" = 1.5m, not 0.5m)', () => {
+  assert.equal(parsePriceValue('مليون و نص'), 1_500_000);
+  assert.equal(parsePriceValue('مليونين و نص'), 2_500_000);
+  assert.equal(parsePriceValue('مليون و نصف'), 1_500_000);
+  assert.equal(parsePriceValue('مليونين و نصف'), 2_500_000);
+  assert.equal(parsePriceValue('نص مليون'), 500_000);
+  assert.equal(parsePriceValue('خمسه و عشرين الف'), 25_000);
 });

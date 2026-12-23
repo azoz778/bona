@@ -149,6 +149,7 @@ const errClass = (err) => (err && typeof err === 'object' && typeof err.name ===
  * @property {(o: { lead?: object, leadId?: string, listingId: string, slotId: string, name?: string, language?: 'ar'|'en' }) => Promise<object>} commitBooking
  *   `{ ok: true, bookingId, eventId, listingId, slotId, startTs, endTs, pin, text }` or `{ ok: false, reason, code? }`
  * @property {(bookingId: string) => boolean} markTold  the confirmation reached the client (client_told = 1)
+ * @property {(leadId: string) => boolean} hasToldBooking  a booked row the client was told about, not over yet
  * @property {(leadId: string) => number} cancelForLead  booked rows → cancel_pending (rows only)
  * @property {(leadId: string) => number} deleteForLead  booked AND done rows → cancel_pending (rows only)
  * @property {(task: object, patch: object) => void} onTaskChange
@@ -579,6 +580,17 @@ export function createViewing(deps = {}) {
     return prep('UPDATE viewing_bookings SET client_told = 1, updated = ? WHERE booking_id = ?').run(now(), String(bookingId ?? '')).changes === 1;
   }
 
+  /**
+   * Whether the lead has a booking the client was told about that is not over yet (booked, client_told = 1): the
+   * safety net of dana-commit then lets a plain follow-up ("see you Sunday") through. Reads one row; never throws.
+   */
+  function hasToldBooking(leadId) {
+    if (!db || !leadId) return false;
+    try {
+      return Boolean(prep("SELECT 1 FROM viewing_bookings WHERE lead_id = ? AND status = 'booked' AND client_told = 1 AND end_ts >= ? LIMIT 1").get(String(leadId), now()));
+    } catch { return false; }
+  }
+
   /** A lead's rows in `statuses` → cancel_pending; a booked row's open task is cancelled with it. Rows only, no network. */
   function markLead(leadId, statuses) {
     if (!db) return 0;
@@ -969,6 +981,7 @@ export function createViewing(deps = {}) {
     validate,
     commitBooking,
     markTold,
+    hasToldBooking,
     cancelForLead,
     deleteForLead,
     onTaskChange,

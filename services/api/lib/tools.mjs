@@ -302,6 +302,9 @@ export function createToolHandlers({
   async function show_property(args, ctx) {
     const listing = inventory.find(args.id ?? args.slug ?? args.property ?? args.listing_id ?? args.ref);
     if (!listing) return { shown: false, reason: 'not_found', note: 'That property is not in Bona inventory — do not describe it.' };
+    if (listing.status === 'reserved' || listing.status === 'sold') {
+      return { shown: false, reason: listing.status, note: `That property is ${listing.status} and not available: do not offer it, quote its price or book a viewing; offer other available homes.` };
+    }
     const card = inventory.card(listing);
     store.addCard(ctx.conversationId, card, cardFrom(ctx, 'show'));
     return { shown: true, id: card.id, title: card.title, url: card.url[ctx.locale] ?? card.url.en };

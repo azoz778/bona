@@ -10,7 +10,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { pickListingForVideo, wakeParkedClip } from '../lib/video.mjs';
+import { parseProbe, probeArgs, scaleTarget, pickListingForVideo, wakeParkedClip } from '../lib/video.mjs';
 import { createState } from '../lib/state.mjs';
 import { messageTs, oldestFirst } from '../lib/evolution.mjs';
 import * as edits from '../lib/edits.mjs';
@@ -711,5 +711,24 @@ describe('reply messages — video', () => {
     const t = msg.videoWaiting('Knightsbridge_Phase 2_Brochure_EN.pdf');
     assert.equal(t.split('\n').length, 1);
     assert.match(t, /Knightsbridge/);
+  });
+});
+
+describe('parseProbe — portrait phone clips with rotation metadata', () => {
+  const probe = (st) => JSON.stringify({ streams: [{ width: 1920, height: 1080, ...st }], format: { duration: '4.5' } });
+  it('asks ffprobe for the rotation', () => {
+    assert.match(probeArgs('a.mp4').join(' '), /stream_side_data=rotation/);
+    assert.match(probeArgs('a.mp4').join(' '), /stream_tags=rotate/);
+  });
+  it('swaps width and height for a rotate-90 side-data clip, so the target is portrait', () => {
+    const p = parseProbe(probe({ side_data_list: [{ side_data_type: 'Display Matrix', rotation: -90 }] }));
+    assert.deepEqual([p.width, p.height], [1080, 1920]);
+    assert.deepEqual(scaleTarget(p), { width: 1080, height: 1920 });
+  });
+  it('swaps for the old rotate tag (270 too) and not for 180 or none', () => {
+    assert.equal(parseProbe(probe({ tags: { rotate: '90' } })).width, 1080);
+    assert.equal(parseProbe(probe({ tags: { rotate: '270' } })).width, 1080);
+    assert.equal(parseProbe(probe({ tags: { rotate: '180' } })).width, 1920);
+    assert.equal(parseProbe(probe({})).width, 1920);
   });
 });

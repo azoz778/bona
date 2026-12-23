@@ -449,6 +449,12 @@ export function createDanaCommit(deps = {}) {
     return `${s.trimEnd()}\n\n${lang === 'en' ? 'Location' : 'الموقع'}: ${link}`;
   }
 
+  /** The lead has a told, running booking and this turn touched no viewing tool: a follow-up, not a new claim. */
+  function toldBookingFollowUp(leadId, calls) {
+    if (calls.some((c) => c.name === 'viewing_slots' || c.name === 'book_viewing')) return false;
+    try { return leadId != null && viewing?.hasToldBooking?.(leadId) === true; } catch { return false; }
+  }
+
   async function afterPreSend({ lead = null, turn = null, text: answer = '', language = 'ar', coversTs = null, batch = null } = {}) {
     const lang = language === 'en' ? 'en' : 'ar';
     const calls = turnToolCalls(turn);
@@ -479,8 +485,9 @@ export function createDanaCommit(deps = {}) {
       body = BOOKING_FAILED_LINE[lang];
       handover = { kind: 'booking_failed' };
       say({ evt: 'dana.commit', leadId, booking: 'unbacked' });
-    } else if (brainTurn && claimsABooking(calls, body)) {
-      // The safety net (DESIGN §4.3): only a commit may say a viewing is booked.
+    } else if (brainTurn && claimsABooking(calls, body) && !toldBookingFollowUp(leadId, calls)) {
+      // The safety net (DESIGN §4.3): only a commit may say a viewing is booked. Not on a follow-up of a client whose
+      // booking was told already ("see you Sunday") with no viewing tool in the turn: that is no new claim.
       body = BOOKING_FAILED_LINE[lang];
       handover = { kind: 'booking_failed' };
       say({ evt: 'dana.commit', leadId, booking: 'claim' });

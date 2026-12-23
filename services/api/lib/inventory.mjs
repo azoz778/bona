@@ -171,6 +171,22 @@ const AR_MULTIPLIERS = [
   [/^[بول]?(?:الف|الاف|الفين)$/u, 1e3],
 ];
 
+/** Arabic count words (after the alef/diacritic normalisation) that stand before a million/thousand word. They are added up:
+ *  "خمسة وعشرين الف" = 25 thousand, "ثلاثة عشر مليون" = 13 million. Hundreds words are not read (see parsePriceValue). */
+const AR_COUNT_WORDS = new Map([
+  ['واحد', 1], ['احد', 1], ['اثنان', 2], ['اثنين', 2], ['اثنا', 2], ['اثني', 2],
+  ['ثلاثة', 3], ['ثلاث', 3], ['اربعة', 4], ['اربع', 4], ['خمسة', 5], ['خمس', 5], ['ستة', 6], ['ست', 6],
+  ['سبعة', 7], ['سبع', 7], ['ثمانية', 8], ['ثماني', 8], ['ثمان', 8], ['تسعة', 9], ['تسع', 9], ['عشرة', 10], ['عشر', 10],
+  ['ثلاثه', 3], ['اربعه', 4], ['خمسه', 5], ['سته', 6], ['سبعه', 7], ['ثمانيه', 8], ['تسعه', 9], ['عشره', 10],
+  ['عشرين', 20], ['ثلاثين', 30], ['اربعين', 40], ['خمسين', 50], ['ستين', 60], ['سبعين', 70], ['ثمانين', 80], ['تسعين', 90],
+]);
+const DUAL_RE = /(?:^|\s)[بول]?(?:مليونين|الفين)(?:\s|$)/u;
+const AR_HALF = /^(?:نصف|نص)$/u;
+const AR_AND_HALF = /^(?:ونصف|ونص)$/u;
+const AR_HUNDREDS = /مائة|مئة|مائتين|مئتين|مئات/u;
+/** Colloquial hundreds (مية, ميه, ميتين) as a whole word, optionally prefixed by و/ب/ل. */
+const AR_HUNDREDS_COLLOQUIAL = /^[ولب]?(?:مية|ميه|ميتين)$/u;
+
 /**
  * Best-effort price parsing of free text: "4.5m", "4,500,000", "SAR 4.5 million",
  * "٤ ملايين", "٤٫٥ مليون", "750k". Returns a number in the listing currency (SAR
@@ -202,7 +218,29 @@ export function parsePriceValue(input) {
 
   if (value == null) {
     if (multiplier === 1) return null;
-    value = /(?:^|\s)[بول]?(?:مليونين|الفين)(?:\s|$)/u.test(raw) ? 2 : 1;
+    // A million/thousand word and no digit: read the Arabic count words before it. "ثلاثة ملايين" is 3 million, not 1
+    // (the old default of 1 turned a 3m budget into a 1m filter). A hundreds word is not read: null, the filter is skipped.
+    if (AR_HUNDREDS.test(raw)) return null;
+    // a lone waw ("مليون و نص") is the prefix of the next word: join it so the half word reads as "ونص"
+    const rawJ = raw.replace(/(^|\s)و\s+/gu, '$1و');
+    const wordList = rawJ.split(/[^\p{L}\p{N}]+/u).filter(Boolean);
+    if (wordList.some((w) => AR_HUNDREDS_COLLOQUIAL.test(w))) return null;
+    // two multiplier words ("ثلاثة ملايين وخمسين الف"): adding the count words across them is wrong; skip the filter
+    if (wordList.filter((w) => SUFFIX_MULTIPLIER[w] || AR_MULTIPLIERS.some(([re]) => re.test(w))).length > 1) return null;
+    let count = 0;
+    let half = false;
+    let andHalf = false;
+    for (const w of wordList) {
+      if (AR_HALF.test(w)) { half = true; continue; }
+      if (AR_AND_HALF.test(w)) { andHalf = true; continue; }
+      const c = AR_COUNT_WORDS.get(w) ?? (w.startsWith('و') ? AR_COUNT_WORDS.get(w.slice(1)) : undefined);
+      if (c) count += c;
+    }
+    if (count > 0) value = count + (half || andHalf ? 0.5 : 0);
+    else if (andHalf && DUAL_RE.test(raw)) value = 2.5; // "مليونين ونصف"
+    else if (andHalf) value = 1.5; // "مليون ونصف"
+    else if (half) value = 0.5; // "نصف مليون"
+    else value = DUAL_RE.test(raw) ? 2 : 1;
   }
   if (!Number.isFinite(value)) return null;
   const out = Math.round(value * multiplier);
@@ -461,7 +499,8 @@ export function search(listings, q = {}) {
   const scored = [];
   for (const l of listings) {
     if (!l || typeof l !== 'object') continue;
-    if (!q.includeSold && l.status === 'sold') continue;
+    // A reserved home is not offered as available either (viewing refuses its slot): the site lists it with a badge, the assistant does not quote it.
+    if (!q.includeSold && (l.status === 'sold' || l.status === 'reserved')) continue;
     if (kind && kindOf(l) !== kind) continue;
     if (!kind && typeKind && kindOf(l) !== typeKind) continue;
     if (category && !inCategory(l, category)) continue;
