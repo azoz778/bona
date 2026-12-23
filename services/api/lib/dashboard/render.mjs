@@ -1544,7 +1544,10 @@ const stageOptions = (selected) => STAGES.map((s) =>
  * sideways scroll; a rail of the stages that actually hold something, plus one sentence
  * naming the ones that do not, says strictly more in a fifth of the space.
  */
-export function leadsPage({ board, counts = null, leads, stage = '', q = '', now = Date.now(), total = 0, me = null }) {
+export function leadsPage({
+  board, counts = null, leads, stage = '', q = '', now = Date.now(), total = 0, me = null,
+  listTotal = null, waitingTotal = null, page = 0, pageSize = 200,
+}) {
   // A default parameter only fires on `undefined`; an explicit `null` sails past it and
   // throws "leads is not iterable" at the spread below. Normalise instead.
   const allLeads = Array.isArray(leads) ? leads : [];
@@ -1579,12 +1582,35 @@ export function leadsPage({ board, counts = null, leads, stage = '', q = '', now
   const sorted = [...allLeads].sort(byUrgency(now));
   const hot = sorted.filter((l) => waitState(l, now).waiting);
   const cool = sorted.filter((l) => !waitState(l, now).waiting);
+  // The counts of every lead the filter matches, when the route gives them (this page may be a slice of them).
+  const owed = Number.isFinite(Number(waitingTotal)) && waitingTotal !== null ? Math.max(Number(waitingTotal), hot.length) : hot.length;
+  const matched = Number.isFinite(Number(listTotal)) && listTotal !== null ? Math.max(Number(listTotal), allLeads.length) : allLeads.length;
+  const first = Math.max(0, Math.trunc(Number(page)) || 0) * pageSize;
+  const qs = (p) => {
+    const sp = new URLSearchParams();
+    if (stage) sp.set('stage', stage);
+    if (q) sp.set('q', q);
+    if (p > 0) sp.set('page', String(p));
+    const s = sp.toString();
+    return `/dashboard/leads${s ? `?${s}` : ''}`;
+  };
+  const pageNo = first / pageSize;
+  const pager = matched > allLeads.length || pageNo > 0
+    ? `<p class="sub pager">${allLeads.length ? `Showing ${esc(number(first + 1))}–${esc(number(first + allLeads.length))} of ${esc(number(matched))}.` : `Nothing on this page; ${esc(number(matched))} in all.`}` +
+      (pageNo > 0 ? ` <a href="${esc(qs(pageNo - 1))}">Newer</a>` : '') +
+      (first + allLeads.length < matched ? ` <a href="${esc(qs(pageNo + 1))}">Older</a>` : '') + `</p>`
+    : '';
+  const elsewhere = owed - hot.length;
 
   const hotBlock = hot.length
-    ? `<h2>Waiting on you — ${esc(hot.length)}</h2>${hot.map((l) => leadCard(l, now)).join('')}`
-    : (allLeads.length
-      ? `<h2>Waiting on you</h2><div class="allclear"><b>All caught up</b><span>Every lead here has had a reply.</span></div>`
-      : '');
+    ? `<h2>Waiting on you — ${esc(number(owed))}</h2>` +
+      (elsewhere > 0 ? `<p class="muted">${esc(number(elsewhere))} more on other pages.</p>` : '') +
+      hot.map((l) => leadCard(l, now)).join('')
+    : (elsewhere > 0
+      ? `<h2>Waiting on you — ${esc(number(owed))}</h2><p class="muted">None of them are on this page. They are on other pages.</p>`
+      : (allLeads.length
+        ? `<h2>Waiting on you</h2><div class="allclear"><b>All caught up</b><span>Every lead here has had a reply.</span></div>`
+        : ''));
 
   const coolBlock = cool.length
     ? `<h2>Everyone else — ${esc(cool.length)}</h2>${cool.map((l) => leadCard(l, now)).join('')}`
@@ -1617,8 +1643,8 @@ export function leadsPage({ board, counts = null, leads, stage = '', q = '', now
       `</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
     : `<p class="muted">Nothing to show.</p>`;
 
-  const headline = hot.length
-    ? `${esc(total)} leads. ${esc(hot.length)} ${hot.length === 1 ? 'is' : 'are'} waiting on your first reply.`
+  const headline = owed
+    ? `${esc(total)} leads. ${esc(owed)} ${owed === 1 ? 'is' : 'are'} waiting on your first reply.`
     : `${esc(total)} leads. None are waiting on a reply.`;
 
   return layout({
@@ -1638,8 +1664,10 @@ ${rail}
 </form>
 
 ${nothing}
+${pager}
 ${hotBlock}
 ${coolBlock}
+${pager}
 
 <details class="more"><summary>Full table</summary><div class="inner">
 <p class="sub">Every column, for the nights you are reconciling attribution at a desk.</p>

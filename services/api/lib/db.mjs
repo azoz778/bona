@@ -1069,7 +1069,8 @@ export function openDb(file = ':memory:') {
    * `inboxState` keeps only leads in that inbox state (the dashboard asks for `'in'` on a
    * staff member's behalf: staff see only the Bona inbox's leads).
    */
-  function listLeads({ stage = null, q = null, limit = 100, offset = 0, inboxState = null } = {}) {
+  /** The WHERE parts of listLeads' filter, shared with the counts so a count matches its list. */
+  function leadFilter({ stage = null, q = null, inboxState = null } = {}) {
     const where = [];
     const vals = [];
     if (stage) { where.push('stage = ?'); vals.push(String(stage)); }
@@ -1079,15 +1080,26 @@ export function openDb(file = ':memory:') {
       where.push('(lower(name) LIKE ? OR phone_e164 LIKE ? OR lower(notes) LIKE ? OR lower(district) LIKE ? OR lower(interest) LIKE ? OR listing_id LIKE ? OR lead_id LIKE ?)');
       vals.push(like, like, like, like, like, like.toUpperCase(), like.toUpperCase());
     }
+    return { where, vals };
+  }
+
+  function listLeads({ stage = null, q = null, limit = 100, offset = 0, inboxState = null } = {}) {
+    const { where, vals } = leadFilter({ stage, q, inboxState });
     vals.push(Math.max(1, Math.min(1000, Number(limit) || 100)), Math.max(0, Number(offset) || 0));
     const sql = `SELECT * FROM leads ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created DESC, rowid DESC LIMIT ? OFFSET ?`;
     return prep(sql).all(...vals).map((r) => unwrap('leads', r));
   }
 
-  function countLeads({ stage = null } = {}) {
-    return stage
-      ? prep('SELECT COUNT(*) AS n FROM leads WHERE stage = ?').get(String(stage)).n
-      : prep('SELECT COUNT(*) AS n FROM leads').get().n;
+  /** COUNT(*) of the leads listLeads would list with the same filter (any number of pages). */
+  function countLeads({ stage = null, q = null, inboxState = null } = {}) {
+    if (!q && !inboxState) {
+      return stage
+        ? prep('SELECT COUNT(*) AS n FROM leads WHERE stage = ?').get(String(stage)).n
+        : prep('SELECT COUNT(*) AS n FROM leads').get().n;
+    }
+    // A search of only spaces filters nothing (leadFilter drops it): no bare WHERE then (review r1, Codex C1).
+    const { where, vals } = leadFilter({ stage, q, inboxState });
+    return prep(`SELECT COUNT(*) AS n FROM leads${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`).get(...vals).n;
   }
 
   /**
@@ -1130,6 +1142,16 @@ export function openDb(file = ':memory:') {
    */
   function countWaitingLeads() {
     return prep(`SELECT COUNT(*) AS n FROM leads ${WAITING_WHERE}`).get().n;
+  }
+
+  /**
+   * The Leads page's "waiting on your first reply" count over every lead the list filter matches, by the page's own
+   * rule (render.mjs waitState): no first reply and not won or lost. Unlike WAITING_WHERE it keeps a chat the owner
+   * threw out of the inbox, as the page's cards do (LOW wave bona-1-P2: the page showed only the newest 200).
+   */
+  function countUnrepliedLeads({ stage = null, q = null } = {}) {
+    const { where, vals } = leadFilter({ stage, q });
+    return prep(`SELECT COUNT(*) AS n FROM leads WHERE first_reply_ts IS NULL AND (stage IS NULL OR stage NOT IN ('won','lost'))${where.length ? ` AND ${where.join(' AND ')}` : ''}`).get(...vals).n;
   }
 
   /* -------------------- touchpoints, stages -------------------- */
@@ -1283,7 +1305,7 @@ export function openDb(file = ':memory:') {
     db, file, dataDir: inMemory ? null : path.dirname(file), transaction, ping, close,
     upsertSession, getSession, getSessionByRef,
     insertEvent, getEvent, eventsForSession, recentEvents, setEventLead,
-    insertLead, getLead, getLeadByPhone, getLeadByJid, getLeadByLegacyId, updateLead, listLeads, countLeads, waitingLeads, countWaitingLeads,
+    insertLead, getLead, getLeadByPhone, getLeadByJid, getLeadByLegacyId, updateLead, listLeads, countLeads, countUnrepliedLeads, waitingLeads, countWaitingLeads,
     addTouchpoint, touchpointsForLead, setStage, stageHistory,
     enqueueFanout, dueFanout, markFanout, fanoutCounts,
     createAuthSession, checkAuthSession, deleteAuthSession,

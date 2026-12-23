@@ -147,9 +147,76 @@ test('limits: three per phone per ten minutes, six a minute overall, asked befor
   h.tick(60_000);
   for (let i = 0; i < 3; i += 1) assert.equal((await h.auth.requestCode({ phone: `05111111${10 + i}`, ip: '10.0.1.1' })).ok, true, `ip try ${i}`);
   h.tick(60_000);
+  // The six a minute count real sends (bona-1-P10): six members, one code each. The seventh
+  // member's request is answered like any other, but no code goes out; a stranger's too.
+  for (let i = 0; i <= GLOBAL_PER_MIN; i += 1) h.team.addUser({ name: `M${i}`, phone: `05222222${10 + i}`, role: 'staff' });
+  const seventh = `05222222${10 + GLOBAL_PER_MIN}`;
+  const before = h.sent.length;
   for (let i = 0; i < GLOBAL_PER_MIN; i += 1) assert.equal((await h.auth.requestCode({ phone: `05222222${10 + i}`, ip: `10.0.2.${i}` })).ok, true);
-  assert.deepEqual(await h.auth.requestCode({ phone: '0533333333', ip: '10.0.3.1' }), { ok: false, error: 'rate_limited' });
+  await h.auth.flush();
+  assert.equal(h.sent.length - before, GLOBAL_PER_MIN);
+  const stranger = await h.auth.requestCode({ phone: '0533333333', ip: '10.0.3.1' });
+  const over = await asked(h, seventh, '10.0.3.3');
+  assert.deepEqual(Object.keys(stranger).sort(), ['nonce', 'ok']);
+  assert.deepEqual(Object.keys(over).filter((k) => !['msg', 'code'].includes(k)).sort(), ['nonce', 'ok']);
+  assert.equal(over.ok, true, 'a member past the service limit gets the same answer as a stranger');
+  assert.equal(over.msg, null, 'but no code is sent');
+  assert.equal(h.sent.length - before, GLOBAL_PER_MIN);
+  h.tick(60_000);
+  assert.ok((await asked(h, seventh, '10.0.3.4')).code, 'a minute later the member gets a code');
   assert.deepEqual(await h.auth.requestCode({ phone: 'abc', ip: '10.0.3.2' }), { ok: false, error: 'bad_phone' });
+  h.db.close();
+});
+
+test('decoy requests from many IPs do not use up the service-wide code limits (bona-1-P10)', async () => {
+  const h = harness();
+  // 300 requests for numbers that are not on the team, each from its own IP, 10 s apart (50 minutes): on the old
+  // code they took the six a minute and then the 200 a day, and every staff code request after them was refused.
+  for (let i = 0; i < 300; i += 1) {
+    const out = await h.auth.requestCode({ phone: `0566${String(100000 + i)}`, ip: `10.${8 + (i >> 8)}.${i & 255}.9` });
+    assert.equal(out.ok, true, `decoy ${i}`);
+    h.tick(10_000);
+  }
+  await h.auth.flush();
+  assert.equal(h.sent.length, 0, 'no decoy sends a message');
+  const real = await asked(h, '0500000001', '10.99.0.1');
+  assert.equal(real.ok, true);
+  assert.ok(real.code, 'the member still gets a code');
+  h.db.close();
+});
+
+test('the service-wide limit tells nothing about who is on the team (bona-1-P10, review r1)', async () => {
+  // Review r1 (Claude C1): with the shared six a minute still refusing, three sends for a known member, three for a
+  // candidate and one probe told whether the candidate was a member. Now the probe is answered alike either way.
+  for (const candidateIsMember of [false, true]) {
+    const h = harness();
+    if (candidateIsMember) h.team.addUser({ name: 'Cand', phone: '0577777777', role: 'staff' });
+    for (let i = 0; i < 3; i += 1) assert.equal((await h.auth.requestCode({ phone: '0500000001', ip: `10.5.0.${i}` })).ok, true);
+    h.tick(1000);
+    for (let i = 0; i < 3; i += 1) assert.equal((await h.auth.requestCode({ phone: '0577777777', ip: `10.5.1.${i}` })).ok, true);
+    const probe = await h.auth.requestCode({ phone: '0566123456', ip: '10.5.2.1' });
+    assert.equal(probe.ok, true, `candidate member: ${candidateIsMember}`);
+    assert.deepEqual(Object.keys(probe).sort(), ['nonce', 'ok']);
+    await h.auth.flush();
+    h.db.close();
+  }
+});
+
+test('a decoy and a real request answer in the same shape (bona-1-P10)', async () => {
+  const h = harness();
+  const decoy = await h.auth.requestCode({ phone: '0566999999', ip: '10.7.0.1' });
+  const member = await h.auth.requestCode({ phone: '0500000001', ip: '10.7.0.2' });
+  await h.auth.flush();
+  assert.deepEqual(Object.keys(decoy).sort(), ['nonce', 'ok']);
+  assert.deepEqual(Object.keys(member).sort(), ['nonce', 'ok']);
+  assert.match(decoy.nonce, /^[0-9a-f]{32}$/);
+  assert.match(member.nonce, /^[0-9a-f]{32}$/);
+  // A full IP or phone bucket refuses a stranger and a member alike.
+  for (let i = 0; i < PHONE_CODES; i += 1) await h.auth.requestCode({ phone: '0566999998', ip: `10.7.1.${i}` });
+  assert.deepEqual(await h.auth.requestCode({ phone: '0566999998', ip: '10.7.2.1' }), { ok: false, error: 'rate_limited' });
+  for (let i = 1; i < PHONE_CODES; i += 1) await h.auth.requestCode({ phone: '0500000001', ip: `10.7.3.${i}` });
+  assert.deepEqual(await h.auth.requestCode({ phone: '0500000001', ip: '10.7.4.1' }), { ok: false, error: 'rate_limited' });
+  await h.auth.flush();
   h.db.close();
 });
 

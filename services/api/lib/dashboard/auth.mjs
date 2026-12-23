@@ -44,8 +44,14 @@
  *
  * Asked before any is charged (charging one and then being refused by the next is how a
  * caller spends an allowance that was never theirs): 3 codes per 10 minutes per phone
- * number and per IP (an IPv6 caller is keyed on its /64), and across the service 6 a
- * minute and 200 a day. The send itself also passes the shared gate in lib/wa-send.mjs.
+ * number and per IP (an IPv6 caller is keyed on its /64). Those two refuse a stranger and a
+ * member alike, and are charged on every request. Across the service at most 6 real codes
+ * a minute and 200 a day are sent: those two limits never refuse a request. They are asked
+ * and charged only for a real send (a member within their own budget), and a real send
+ * past them silently gets a decoy, as one past the member's own budget does (below). So
+ * decoy requests from many IPs cannot use up the day's codes and lock the team out, and
+ * the state of a shared limit, which only members' sends move, never shows in an answer
+ * (LOW wave bona-1-P10). The send itself also passes the shared gate in lib/wa-send.mjs.
  *
  * Those limiters live in memory. The one that bounds guessing lives in the database, so
  * a restart does not reset it: a number has at most ONE live challenge (a new code voids
@@ -324,14 +330,14 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
   async function requestCode({ phone, ip } = {}) {
     const digits = canonicalPhone(phone);
     if (!digits) return { ok: false, error: 'bad_phone' };
-    const gates = [
-      [perMinute, 'dashcode:global'], [perDay, 'dashcode:daily'],
-      [perIp, `dashcode:ip:${ipBucket(ip)}`], [perPhone, `dashcode:phone:${digits}`],
-    ];
+    const gates = [[perIp, `dashcode:ip:${ipBucket(ip)}`], [perPhone, `dashcode:phone:${digits}`]];
     if (gates.some(([limiter, key]) => !limiter.peek(key).ok)) {
       log({ level: 'warn', evt: 'dash.code_rate_limited' });
       return { ok: false, error: 'rate_limited' };
     }
+    // The per-IP and per-phone limits are charged for every request. The service-wide ones
+    // never refuse (only members' sends move them, so a refusal would tell who is on the
+    // team): they only decide below whether a member's send is real. Nothing awaits in between.
     for (const [limiter, key] of gates) limiter.take(key);
 
     const t = now();
@@ -341,7 +347,10 @@ export function createAuth({ db, team, audit = null, cfg = {}, sendCode, now = (
     // The same queries run for a stranger, with a user_id ('') that matches no row.
     const spent = prep('SELECT COUNT(*) AS day, COALESCE(SUM(created > ?), 0) AS hour FROM auth_challenges WHERE user_id = ? AND created > ?')
       .get(t - HOUR_MS, member?.user_id ?? '', t - DAY_MS);
-    const real = member && spent.hour < USER_CODES_PER_HOUR && spent.day < USER_CODES_PER_DAY ? member : null;
+    const withinService = perMinute.peek('dashcode:global').ok && perDay.peek('dashcode:daily').ok;
+    const real = member && spent.hour < USER_CODES_PER_HOUR && spent.day < USER_CODES_PER_DAY && withinService ? member : null;
+    if (real) { perMinute.take('dashcode:global'); perDay.take('dashcode:daily'); }
+    else if (member && !withinService) log({ level: 'warn', evt: 'dash.code_service_limit' });
     const code = generateCode(random);
     const nonce = crypto.randomBytes(16).toString('hex');
     // A decoy's hash is of 32 random hex characters: no six digits can ever match it.

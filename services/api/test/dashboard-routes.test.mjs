@@ -611,6 +611,68 @@ test('not moved without a public address to move to, or without a Host to compar
   }
 });
 
+/** Seeds `n` leads, one a minute apart, newest last; the `waiting` oldest have no first reply (bona-1-P2). */
+function seedMany(db, n, { waiting = 0, now = Date.now(), name = 'Lead' } = {}) {
+  for (let i = 0; i < n; i += 1) {
+    const created = now - (n - i) * 60_000;
+    db.insertLead({
+      lead_id: `LEAD-20261222-${String(i).padStart(8, '0')}`, created, updated: created, phone_e164: `9665${String(10000000 + i)}`,
+      name: `${name} ${i}`, channel: 'whatsapp', stage: 'new', stage_ts: created,
+      first_reply_ts: i < waiting ? null : created + 1000,
+    });
+  }
+}
+
+test('Leads page: 250 leads, the 3 oldest still waiting: no "All caught up", "Showing 1–200 of 250", and an Older page (bona-1-P2)', async () => {
+  await withDash({}, async ({ db, get, login }) => {
+    seedMany(db, 250, { waiting: 3 });
+    const { cookie } = await login();
+    const first = await (await get('/dashboard/leads', { cookie })).text();
+    assert.doesNotMatch(first, /All caught up/, 'the 3 waiting leads are older than this page, not answered');
+    assert.match(first, /Showing 1–200 of 250\./);
+    assert.match(first, /Waiting on you — 3<\/h2><p class="muted">None of them are on this page/);
+    assert.match(first, /250 leads\. 3 are waiting on your first reply\./);
+    assert.match(first, /href="\/dashboard\/leads\?page=1">Older</);
+    const second = await (await get('/dashboard/leads?page=1', { cookie })).text();
+    assert.match(second, /Showing 201–250 of 250\./);
+    assert.match(second, /Waiting on you — 3<\/h2>(?!<p class="muted">)/, 'all 3 are on the older page');
+    assert.match(second, /href="\/dashboard\/leads">Newer</);
+    assert.doesNotMatch(second, />Older</);
+    // A filter keeps its own count and its own links.
+    const found = await (await get('/dashboard/leads?q=lead%201', { cookie })).text();
+    const matching = db.listLeads({ q: 'lead 1', limit: 1000 }).length;
+    assert.equal(db.countLeads({ q: 'lead 1' }), matching);
+    assert.ok(matching < 200);
+    assert.doesNotMatch(found, /Showing/, 'one page: no pager');
+    // Review r1: a page past the end shows the last page; a search of only spaces is no filter (it was a 500).
+    const past = await (await get('/dashboard/leads?page=99', { cookie })).text();
+    assert.match(past, /Showing 201–250 of 250\./);
+    const spaces = await get('/dashboard/leads?q=%20%20%20', { cookie });
+    assert.equal(spaces.status, 200);
+    assert.match(await spaces.text(), /Showing 1–200 of 250\./);
+    assert.equal(db.countLeads({ q: '   ' }), 250);
+    db.close();
+  });
+});
+
+test('Leads counts: countLeads and countUnrepliedLeads take the list filter (bona-1-P2)', () => {
+  const db = openDb(':memory:');
+  seedMany(db, 30, { waiting: 5 });
+  assert.equal(db.countLeads(), 30);
+  assert.equal(db.countLeads({ stage: 'new' }), 30);
+  assert.equal(db.countLeads({ q: 'lead 2' }), db.listLeads({ q: 'lead 2', limit: 1000 }).length);
+  assert.equal(db.countUnrepliedLeads(), 5);
+  assert.equal(db.countWaitingLeads(), 5, 'the queue count is unchanged');
+  assert.equal(db.countUnrepliedLeads({ q: 'lead 2' }), 1, 'lead 2 waits; 20-29 had a reply');
+  assert.equal(db.countUnrepliedLeads({ q: 'lead 29' }), 0);
+  assert.equal(db.countUnrepliedLeads({ q: 'lead 4' }), 1);
+  assert.equal(db.countUnrepliedLeads({ stage: 'won' }), 0);
+  db.updateLead('LEAD-20261222-00000000', { inbox_state: 'out' });
+  assert.equal(db.countUnrepliedLeads(), 5, 'the page keeps a thrown-out chat, as its cards do');
+  assert.equal(db.countWaitingLeads(), 4, 'the queue does not');
+  db.close();
+});
+
 test('a phone number is masked in the list and whole on the record', async () => {
   await withDash({}, async ({ db, get, login }) => {
     const id = seedLead(db);

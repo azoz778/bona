@@ -65,7 +65,7 @@ import { OWNER_HISTORY_MS } from '../inbox/backfill.mjs';
 import { fundsOutSince, fundsAlertedAt } from '../dana-funds.mjs';
 import {
   knownError,
-  loginPage, logoutPage, overviewPage, leadsPage, leadDetailPage, listingsPage, spendPage, integrationsPage, messagePage,
+  loginPage, logoutPage, overviewPage, leadsPage, leadDetailPage, listingsPage, spendPage, integrationsPage, messagePage, waitState,
   maskPhone, linkPage, linkApprovePage, linkDonePage, linkMismatchPage, linkGonePage, linkLimitedPage,
 } from './render.mjs';
 import { createInboxMediaRoutes, ADMIN_MEDIA_POST, FILE_PATH, THUMB_PATH, PICKER_LIST_PATH } from './inbox-media-routes.mjs';
@@ -1193,6 +1193,8 @@ export function createDashboardRoutes({
 
   /** Cards per column. The counts beside them are a COUNT(*), never this slice. */
   const BOARD_CARDS = 500;
+  /** Leads on one page of the Leads list (?page=0, 1, ...). */
+  const LIST_PAGE = 200;
 
   function leads({ res, url, me }) {
     const stage = STAGES.includes(url.searchParams.get('stage')) ? url.searchParams.get('stage') : '';
@@ -1206,11 +1208,34 @@ export function createDashboardRoutes({
     // truth. A count that quietly becomes a slice is worse than a slow page.
     const counts = Object.fromEntries(statistics.pipeline().map((p) => [p.stage, p.count]));
     const filter = { stage: stage || null, q: q || null };
+    // The list is one page of LIST_PAGE; the "of N" and the waiting count are of every lead the filter matches, so
+    // an old lead still owed a reply is counted even when it is not on this page (LOW wave bona-1-P2).
+    const asked = Math.max(0, Math.min(100_000, Math.trunc(Number(url.searchParams.get('page'))) || 0));
+    // A page past the end shows the last page (review r1, Codex C3).
+    const lastPage = (n) => Math.max(0, Math.ceil(n / LIST_PAGE) - 1);
+    const t = now();
+    let page;
+    let list;
+    let listTotal;
+    let waitingTotal;
+    if (mine) {
+      const all = staffRows((o) => db.listLeads({ ...o, ...filter }));
+      listTotal = all.length;
+      page = Math.min(asked, lastPage(listTotal));
+      list = all.slice(page * LIST_PAGE, (page + 1) * LIST_PAGE);
+      waitingTotal = all.filter((l) => waitState(l, t).waiting).length;
+    } else {
+      listTotal = db.countLeads(filter);
+      page = Math.min(asked, lastPage(listTotal));
+      list = db.listLeads({ ...filter, limit: LIST_PAGE, offset: page * LIST_PAGE });
+      waitingTotal = db.countUnrepliedLeads(filter);
+    }
     return sendHtml(res, 200, leadsPage({
       board,
       counts,
-      leads: mine ? staffRows((o) => db.listLeads({ ...o, ...filter })).slice(0, 200) : db.listLeads({ ...filter, limit: 200 }),
-      stage, q, now: now(), total: mine ? mine.length : db.countLeads(),
+      leads: list,
+      stage, q, now: t, total: mine ? mine.length : db.countLeads(),
+      listTotal, waitingTotal, page, pageSize: LIST_PAGE,
       me,
     }));
   }
