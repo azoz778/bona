@@ -34,12 +34,14 @@ const FOR_RENT_RE = hint(/#(?:rent|rental)\b|#?\bfor[- ]?rent\b|لل[إا]يجا
 
 // For a caption with no price: main's hints, unchanged. (A spaced "/ month" is not read, as main does not
 // read it: three review rounds found it naming installments, notice or a lease option.) A caption naming
-// both periods names neither (parseCaption).
+// both periods names neither (parseCaption). The Arabic ones are whole words (bona.u20.ar.3): no Arabic letter
+// after them, so "شهرين" (two months), "دفعات شهرية" (monthly instalments) and "صيانة سنوية" hint no period;
+// "شهرياً" still does (its tanween is no letter, and the copy drops it).
 const PERIOD_HINTS = hints([
   [/\b(per|\/)\s*(year|yr|annum)\b/i, 'year'],
-  [/(سنوي|سنويا|سنوياً|\/ ?سنة|في السنة)/, 'year'],
+  [/(سنوي|سنويا|سنوياً|\/ ?سنة|في السنة)(?![\u0621-\u064A])/, 'year'],
   [/\b(per|\/)\s*(month|mo)\b/i, 'month'],
-  [/(شهري|شهريا|شهرياً|\/ ?شهر|في الشهر)/, 'month'],
+  [/(شهري|شهريا|شهرياً|\/ ?شهر|في الشهر)(?![\u0621-\u064A])/, 'month'],
 ]);
 
 // The caption price overrides the PDF's, so it is read STRICTLY: the caption sets a price only when it

@@ -992,6 +992,20 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
     return lines.some((line, i) => priceAppearsIn(line, amount) && (rentWorded(line) || rentLabel(nearLine(lines, i, -1)) || rentLabel(nearLine(lines, i, 1))));
   });
   /**
+   * Payment-terms wording (PAYMENT_RE: a deposit, a down payment, a fee, an instalment; دفعة، عربون، رسوم، قسط) on a line
+   * printing `amount`, or a payment label beside it — its non-empty neighbour above or below that prints no amount of its
+   * own, as for the rent labels — on the same page or in the caption (bona.u21.ai.1): "احجز وحدتك بدفعة أولى ابتداءً من
+   * 50,000 ريال" prints a down payment, which the text layer cannot tell from the price. "الدفعة الأولى 300,000 ريال" under
+   * "السعر 1,500,000 ريال" labels its own figure, not the price. Doubt only: the page decides, asked as a sale's.
+   */
+  const paymentWorded = (line) => PAYMENT_RE.test(foldRent(String(line ?? '')));
+  const paymentLabel = (line) => paymentWorded(line) && !ownAmount(line);
+  const paymentNear = (amount) => doubtBlocks.some((block) => {
+    const lines = String(block ?? '').split('\n');
+    return lines.some((line, i) => priceAppearsIn(line, amount)
+      && (paymentWorded(line) || paymentLabel(nearLine(lines, i, -1)) || paymentLabel(nearLine(lines, i, 1))));
+  });
+  /**
    * Is `amount` printed as THIS price? In the plain text layer (headline only), or — confirmed by a
    * second model — on a rendered page. Evidence the model forgot is looked for in the rendered
    * pages' text, so a price it read from the text layer is still checked on its page. After a quota
@@ -1009,7 +1023,8 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
     // figure the copy states too (the r14 verifier: "Plot area sqm" / "450,000" and "Priced at 450,000" in the copy).
     // …and rent doubt on a sale, on every caller too (Codex r14 NB1: a short-stay figure the copy states under the
     // owner's caption price).
-    if (!pageCheck && !subsidised && (measureDoubtOf(amount) || (!listingPeriod && rentNear(amount)))) pageCheck = true;
+    // …and payment-terms doubt, on every caller too (bona.u21.ai.1: a deposit or a down payment read as the price).
+    if (!pageCheck && !subsidised && (measureDoubtOf(amount) || (!listingPeriod && rentNear(amount)) || paymentNear(amount))) pageCheck = true;
     const out = { inText: subsidised || whole || pageCheck ? false : printedInCurrency(haystack, amount, price.currency, { bareCounts: home === price.currency, home: local }), confirmed: null };
     if (out.inText) return out;
     if (whole || pageCheck) return printedWhole(amount, evidence, { subsidised, out, whole });
@@ -1513,7 +1528,9 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
     // decides both ways: a false hit costs one check, and under a spent quota the listing is on request, "try again
     // later" — never a leak, never a silent loss. On every listing (a rental's headline goes to its page anyway).
     const measureDoubt = measureDoubtOf(price.amount);
-    report.priceEvidence = await printed(price.amount, ai.priceEvidence, { whole: pageOnly, pageCheck: rentHeadline || saleMayBeRent || measureDoubt });
+    // Payment doubt (bona.u21.ai.1): a deposit, down-payment, fee or instalment word on or beside the figure's line.
+    const paymentDoubt = paymentNear(price.amount);
+    report.priceEvidence = await printed(price.amount, ai.priceEvidence, { whole: pageOnly, pageCheck: rentHeadline || saleMayBeRent || measureDoubt || paymentDoubt });
     const fromWords = ownPriceOnly ? startingFromWords() : null;
     if (!report.priceEvidence.inText && !report.priceEvidence.confirmed) {
       log.warn('intake.price_unevidenced', { amount: price.amount, currency: price.currency, unchecked: report.priceEvidence.unchecked === true, why: report.priceEvidence.uncheckedWhy ?? null, whole: pageOnly });
@@ -1529,7 +1546,8 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
           // Its page refused a figure that may be a rent (Claude r6 NB1): the reply says so, not only "not printed".
           // …and one that may be an area or a rate per area (r14), on a sale: a rental's reply stays as it was.
           : `the price was not printed in the brochure${saleMayBeRent ? ' (the figure read may be a rent or income, not the sale price)'
-            : measureDoubt && !listingPeriod ? ' (the figure read may be an area or a price per m², not the sale price)' : ''}, so the listing says "price on request" — send \`price <id> <amount>\` to set one`);
+            : measureDoubt && !listingPeriod ? ' (the figure read may be an area or a price per m², not the sale price)'
+              : paymentDoubt && !listingPeriod ? ' (the figure read may be a deposit, a down payment or an instalment, not the sale price)' : ''}, so the listing says "price on request" — send \`price <id> <amount>\` to set one`);
     } else if (fromWords) {
       price.from = true;
       rankedWarning(report, 'price', `the price read was its one unit model's; confirmed on its page as the property's own price, and shown "From" as the brochure words it (its evidence: "${fromWords}")`);

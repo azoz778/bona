@@ -684,6 +684,19 @@ describe('parsePriceHint', () => {
     assert.equal(parseCommand('price BONA-W001 SAR 4,500 rent').cmd, 'error');
   });
 
+  it('bona.u20.ar.3: the Arabic period hints are whole words — "شهرين", "دفعات شهرية", "صيانة سنوية" leave the period to the brochure', () => {
+    // the Arabic twins of '#rent Monthly payments possible': before, each one hinted a month (or a year)
+    for (const caption of ['للإيجار، دفعات شهرية', 'شقة للإيجار – متاحة بعد شهرين', 'للإيجار متاحة بعد شهرين', 'للإيجار، صيانة سنوية', 'للإيجار دفعات سنوية']) {
+      const c = parseCaption(caption);
+      assert.deepEqual([c.price, c.category, c.period], [null, 'rent', null], caption);
+    }
+    // the period words themselves still speak, with tanween, with the article, before punctuation
+    for (const [caption, period] of [['للإيجار شهرياً', 'month'], ['للإيجار شهريًا', 'month'], ['للإيجار شهريا', 'month'], ['للإيجار الشهري', 'month'],
+      ['للإيجار شهري، متاحة الآن', 'month'], ['للإيجار سنوياً', 'year'], ['للإيجار سنوي', 'year'], ['للإيجار / شهر', 'month'], ['للإيجار في السنة', 'year']]) {
+      assert.equal(parseCaption(caption).period, period, caption);
+    }
+  });
+
   it('reads "/ month" after a space; a lease is no caption price and no category', () => {
     assert.equal(parseCaption('Rent AED 5,000 / month').period, 'month');
     // r15 (Claude): "lease" in a sale caption ("125-year lease") must not make it a rent, so it is no

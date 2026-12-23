@@ -263,27 +263,32 @@ export async function waitForLive(url, { timeoutMs = 600000, intervalMs = 20000,
  * Does the live catalogue (the `listings` of the site's /social-catalogue.json) show what an edit committed
  * (bona.u91.flow.2)? `expected` is the listing's entry in the src/data/listings.json that was pushed, or null when the
  * build left it out (hide, remove, or a site rule such as the land cap): then the id must be gone. `field` is what the
- * edit changed: 'status' (sold, reserved, available) or 'price' (amount, currency, on request); null = presence only.
+ * edit changed: 'status' (sold, reserved, available) or 'price' (amount, currency, on request, the Sakani price); null =
+ * presence only.
+ * A list of fields asks for each of them (a newer edit that took over an older one's watch: PR 242 review C1).
  */
 export function catalogueShows(listings, id, expected, field = null) {
   const live = listings.find((l) => l?.id === id) ?? null;
   if (!expected) return live === null;
   if (!live) return false;
-  if (field === 'status') return live.status === expected.status;
-  if (field === 'price') {
-    const parts = (p) => [p?.amount ?? null, p?.currency ?? null, Boolean(p?.onRequest)];
-    return JSON.stringify(parts(live.price)) === JSON.stringify(parts(expected.price));
-  }
-  return true;
+  // The Sakani price too (PR 242 review C2): setPrice deletes it, so a price that keeps the headline changes only that.
+  const parts = (p) => [p?.amount ?? null, p?.currency ?? null, Boolean(p?.onRequest), p?.subsidisedAmount ?? null];
+  return [field].flat().every((f) => (f === 'status' ? live.status === expected.status
+    : f === 'price' ? JSON.stringify(parts(live.price)) === JSON.stringify(parts(expected.price))
+      : true));
 }
 
 /**
  * Poll the live catalogue until `check(listings)` is true: true, or false once `timeoutMs` has passed. A failed read,
- * a body that is not JSON, or one without a `listings` array is "not yet", never a pass.
+ * a body that is not JSON, or one without a `listings` array is "not yet", never a pass. `stop()` true before a read
+ * ends it with null and no more reads (a newer edit's watch took over: PR 242 review C3). The last read starts at the
+ * time limit, not up to one interval before it, so a deploy that lands in the last interval is no warning (C4).
  */
-export async function waitForCatalogue(url, check, { timeoutMs = 3600000, intervalMs = 60000, fetchImpl = fetch } = {}) {
+export async function waitForCatalogue(url, check, { timeoutMs = 3600000, intervalMs = 60000, fetchImpl = fetch, stop = () => false } = {}) {
   const deadline = Date.now() + timeoutMs;
-  while (Date.now() < deadline) {
+  for (;;) {
+    if (stop()) return null;
+    const last = Date.now() >= deadline;
     try {
       const res = await fetchImpl(url, { redirect: 'error', cache: 'no-store', signal: AbortSignal.timeout(20000) });
       if (res.status === 200) {
@@ -291,9 +296,9 @@ export async function waitForCatalogue(url, check, { timeoutMs = 3600000, interv
         if (Array.isArray(body?.listings) && check(body.listings)) return true;
       }
     } catch { /* not up yet, or not the catalogue */ }
-    await new Promise((r) => setTimeout(r, intervalMs));
+    if (last) return false;
+    await new Promise((r) => setTimeout(r, Math.max(0, Math.min(intervalMs, deadline - Date.now()))));
   }
-  return false;
 }
 
 /**

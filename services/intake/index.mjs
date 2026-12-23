@@ -514,24 +514,29 @@ function watchLive(jid, url) {
  * (`expected`, see committedEntry) and sends msg.notLive when it does not within BONA_EDIT_LIVE_CHECK_MS
  * (bona.u91.flow.2). Started by publishEdit after the intake lock is released: the worker never waits for a deploy.
  * A newer edit of the same listing takes over: its deploy carries this commit too, and `sold` then `available` inside
- * one deploy must not warn that "sold" never showed.
+ * one deploy must not warn that "sold" never showed. It takes over the older watch's fields too (PR 242 review C1):
+ * `expected` is the newest commit, which carries every earlier edit, so `reserved`, a price, then `available` still
+ * waits for the price, even though the stale site already says "available".
  */
-const editWatches = new Map(); // listing id -> the newest watch's token
+const editWatches = new Map(); // listing id -> the newest watch: { token, fields } (every field it has to see)
 function watchEdit(jid, id, slug, expected, field) {
   const url = `${cfg.site}/properties/${slug}/`;
   const token = Symbol(id);
-  editWatches.set(id, token);
+  const fields = [...new Set([...(editWatches.get(id)?.fields ?? []), field].filter(Boolean))];
+  editWatches.set(id, { token, fields });
+  // A superseded watch stops at its next turn (PR 242 review C3): live = null, and the newer watch has its fields.
+  const superseded = () => editWatches.get(id)?.token !== token;
   Promise.resolve()
-    .then(() => waitForCatalogue(`${cfg.site}/social-catalogue.json`, (listings) => catalogueShows(listings, id, expected, field), { timeoutMs: cfg.editLiveCheckMs }))
+    .then(() => waitForCatalogue(`${cfg.site}/social-catalogue.json`, (listings) => catalogueShows(listings, id, expected, fields), { timeoutMs: cfg.editLiveCheckMs, stop: superseded }))
     .then((live) => {
-      const newest = editWatches.get(id) === token;
+      const newest = editWatches.get(id)?.token === token;
       if (newest) editWatches.delete(id);
-      log.info('live.edit_check', { id, field, gone: !expected, live, superseded: !newest });
+      log.info('live.edit_check', { id, field, fields, gone: !expected, live, superseded: !newest });
       if (!live && newest) return reply(jid, msg.notLive(url, Math.round(cfg.editLiveCheckMs / 60000)));
       return undefined;
     })
     .catch((err) => {
-      if (editWatches.get(id) === token) editWatches.delete(id);
+      if (editWatches.get(id)?.token === token) editWatches.delete(id);
       log.warn('live.edit_check_failed', { id, error: err.message });
     });
 }

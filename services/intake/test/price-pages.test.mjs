@@ -333,6 +333,37 @@ describe('r7 #3: the model-name guard — dotted codes, amount-shaped figures be
       ['Studio', 'نموذج د.إ 2'], ['Studio $2', 'نموذج'],
     ]) assert.equal(nameOf(en, ar), 'models[0].name', `${en} / ${ar}`);
   });
+  it('bona.u19.ar.1: an Arabic currency name is a whole word — "إمبريال", "ميموريال", "ريالتو" are names; "ريال", "بالريال", "ريالات" are not', () => {
+    // A model or a tower named Imperial, Memorial, Rialto, Industrial, Montreal: before, the "ريال" inside refused the name.
+    for (const [en, ar] of [['Imperial', 'نموذج إمبريال'], ['Memorial', 'نموذج ميموريال'], ['Rialto', 'نموذج ريالتو'], ['Industrial', 'نموذج إندستريال'],
+      ['Montreal', 'نموذج مونتريال'], ['Imperial 2', 'نموذج إمبريال 2'], ['Imperial 4500', 'نموذج إمبريال 4500']]) {
+      assert.equal(nameOf(en, ar), null, `${en} / ${ar}`);
+    }
+    // …and the free-text rule and the copy guard read the same list: a tower's name with a number is no price.
+    assert.equal(statesMoney('برج إمبريال 2، الأدوار 1-10'), false);
+    assert.equal(statesMoney('ملاحظة ريال 750'), true);
+    const copy = copyProblems({ description: { en: ['Imperial Tower, handover 2027.'], ar: ['برج إمبريال 2027 للتسليم.'] } });
+    assert.ok(!copy.some((p) => p.startsWith('description.ar[0] states a price')), copy.join(' | '));
+    // The currency words with their clitics, endings, a country, a digit or a scale word glued on stay refused, in a name too.
+    for (const ar of ['نموذج ريال', 'نموذج بالريال', 'نموذج الريال', 'نموذج وبالريال', 'نموذج بـريال', 'نموذج ريالات', 'نموذج ريالاً', 'نموذج ريال سعودي',
+      'نموذج ریال', 'نموذج 750ريال', 'نموذج ٧٥٠ريال', 'نموذج مليونريال', 'نموذج ألفريال', 'نموذج ريال،', 'نموذج بالدولار', 'نموذج دولارات', 'نموذج دولارا',
+      'نموذج بالدرهم', 'نموذج اليورو', 'نموذج جنيهات', 'نموذج الليرة', 'نموذج ليرات', 'نموذج جنيه إسترليني', 'نموذج ﷼']) {
+      assert.equal(nameOf('Studio', ar), 'models[0].name', ar);
+    }
+  });
+  it('bona.u19.ar.1 (Claude review C1): a riyal with a pronoun, or glued to a number word, is money; the "ست" in "إندستريال" is no number', () => {
+    // Money before the whole-word bound (44a64b25), and again now: a pronoun on the riyal, or a text layer that lost the
+    // space after a number word other than مليون / ألف.
+    for (const ar of ['نموذج ريالاتها', 'نموذج ريالهم', 'نموذج رياله', 'نموذج ريالك', 'نموذج ريالكم', 'نموذج عشرةريال', 'نموذج ألفينريال', 'نموذج ألفيريال',
+      'نموذج خمسينريال', 'نموذج وعشرينريالاً', 'نموذج ثلاثةريالات', 'نموذج مئةريال', 'نموذج خمسمائةريال', 'نموذج مئتينريال', 'نموذج مليونينريال', 'نموذج مليارريال']) {
+      assert.equal(nameOf('Studio', ar), 'models[0].name', ar);
+    }
+    assert.equal(statesMoney('ملاحظة 750 ريالهم'), true);
+    // A number word counts only as a word of its own: the "ست" in "إندستريال", the letters before "ريال" in a name, stay names.
+    for (const ar of ['نموذج إندستريال', 'نموذج كاستريال', 'نموذج سيريال', 'نموذج كوريال', 'نموذج ميموريال', 'نموذج ريالتو']) {
+      assert.equal(nameOf('Studio', ar), null, ar);
+    }
+  });
   it('a reading price as "4500 K", "4.5 millions", ".95m" or "0,95m" refuses the name (Claude r6 B5d)', () => {
     for (const [en, n] of [
       ['Penthouse 4500 K', 4500000], ['Penthouse 4500 k', 4500000], ['Penthouse 4.5 millions', 4500000], ['Penthouse 4.5 Millions', 4500000],
@@ -2696,6 +2727,57 @@ describe('processPdf: unit-model prices (every figure confirmed on its page, one
       assert.equal(o.price.onRequest, true);
       assert.doesNotMatch(priceLine(o), AREA);
       assert.doesNotMatch(priceLine(o), RENT);
+    }
+  });
+
+  it('bona.u21.ai.1: a deposit, down-payment, fee or instalment word on or beside the headline figure\'s line is doubt — one sale check on its page decides it', async () => {
+    const sale = (amount, from = false) => withModels([], { price: { amount, currency: 'SAR', from, period: null, onRequest: false }, priceEvidence: null });
+    const pages = (p3) => ['Overview\nA residential compound for sale. A residential compound for sale.', 'Location', p3, 'Specification', 'Contact'];
+    const outcome = async (opts) => {
+      const r = await rig(opts);
+      try {
+        const report = await r.run();
+        return { evidence: report.priceEvidence, price: report.listingPreview.price, texts: report.warnings, checks: r.calls().filter((c) => c.tool === 'claude-confirm') };
+      } finally { r.cleanup(); }
+    };
+    const PAYMENT = /\(the figure read may be a deposit, a down payment or an instalment, not the sale price\)/;
+    const priceLine = (o) => o.texts.find((w) => /price on request/.test(w)) ?? '';
+    // (a) The reading took a payment term for the price (the finding: the down payment as the "from" price). Before, the
+    // text layer settled each with no check, and "From SAR 50,000" went live. Now one sale check, which refuses it.
+    for (const [p3, amount, from] of [
+      ['احجز وحدتك بدفعة أولى ابتداءً من 50,000 ريال', 50000, true], ['Down payment\nSAR 50,000', 50000], ['Booking deposit SAR 20,000', 20000],
+      ['عربون الحجز\n20,000 ريال', 20000], ['Instalments from SAR 150,000', 150000, true], ['رسوم الخدمة 15,000 ريال', 15000],
+      ['SAR 150,000\nper instalment, 8 instalments', 150000],
+    ]) {
+      const o = await outcome({ listing: sale(amount, from), pageText: pages(p3), confirm: [] });
+      assert.equal(o.evidence.inText, false, p3);
+      assert.deepEqual(o.checks.map((c) => [c.amount, c.page, c.sale]), [[amount, 3, true]], p3);
+      assert.equal(o.price.onRequest, true, p3);
+      assert.equal(o.price.amount, null, p3);
+      assert.match(priceLine(o), PAYMENT, p3);
+    }
+    // (b) A real price beside a payment-plan line: one check, which confirms it — published.
+    {
+      const o = await outcome({ listing: sale(1250000), pageText: pages('Sale price SAR 1,250,000\nPayment plan: 10% on booking'), confirm: [1250000] });
+      assert.deepEqual(o.evidence, { inText: false, confirmed: true });
+      assert.deepEqual(o.checks.map((c) => [c.amount, c.page, c.sale]), [[1250000, 3, true]]);
+      assert.deepEqual(o.price, { amount: 1250000, currency: 'SAR', from: false, period: null, onRequest: false });
+    }
+    // (c) Under a spent quota the doubted figure is not settled: on request, "try again later".
+    {
+      const o = await outcome({ listing: sale(50000, true), pageText: pages('احجز وحدتك بدفعة أولى ابتداءً من 50,000 ريال'), confirm: [], confirmFail: 'quota' });
+      assert.equal(o.evidence.unchecked, true);
+      assert.equal(o.price.onRequest, true);
+      assert.match(o.texts.find((w) => /could not be checked/.test(w)) ?? '', /try again later/);
+    }
+    // (d) A plain sale line keeps the text layer: 0 checks under a spent quota, published. So does a price whose neighbour
+    // is a payment line with an amount of its own: that line labels its own figure, not the price (as a rent label).
+    for (const p3 of ['Price 4,500,000 SAR', 'السعر 4,500,000 ريال', 'Price\n4,500,000 SAR\nVilla A, 5 bedrooms',
+      'السعر 4,500,000 ريال\nالدفعة الأولى 900,000 ريال', 'Down payment SAR 900,000\nPrice SAR 4,500,000']) {
+      const o = await outcome({ listing: sale(4500000), pageText: pages(p3), confirm: [], confirmFail: 'quota' });
+      assert.deepEqual(o.evidence, { inText: true, confirmed: null }, p3);
+      assert.deepEqual(o.checks, [], p3);
+      assert.deepEqual(o.price, { amount: 4500000, currency: 'SAR', from: false, period: null, onRequest: false }, p3);
     }
   });
 

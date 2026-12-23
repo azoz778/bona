@@ -119,7 +119,23 @@ const SITE_CODES = String.raw`(?:SAR|SR|S\.\s?R\.?|AED|Dhs?|USD|EUR|GBP|OMR|QAR|
 const OTHER_CODES = String.raw`(?:JOD|TRY|CHF|CAD|AUD|INR|PKR|CNY|JPY|RUB|BGN|HRK|TL|[A-Z]{1,3}\$|(?-i:kn))`;
 const CODES = `(?:${SITE_CODES}|${OTHER_CODES})`;
 const WORDS = String.raw`(?:riyals?|rials?|dirhams?|dollars?|euros?|pounds?(?:\s+sterling)?|sterling)`;
-const ARABIC = String.raw`(?:ر[يی]الا?ت?(?:\s*(?:سعودي|عماني|عُماني|قطري))?|درهم|دولار|يورو|جنيه|دينار|لير[ةه]|إسترليني|استرليني)`;
+/**
+ * The Arabic currency names as whole words (bona.u19.ar.1): "ريال" inside "إمبريال", "ميموريال" or "ريالتو" (a model or a
+ * tower named Imperial, Memorial, Rialto) is no currency. Before a name: no Arabic letter, past the clitics و / ف,
+ * ب / ل / ك / لل and ال (a tatweel may follow one: "بـريال"), or a scale word glued to it ("مليونريال", "ألفريال": a text
+ * layer that lost the space), or a number word glued to it that is a word of its own ("عشرةريال", "خمسينريال",
+ * "ألفينريال": AR_NUMBER_WORD; the "ست" in "إندستريال" is no number). After it: no Arabic letter (a vowel mark, a tatweel,
+ * a digit or punctuation ends it), past its accusative, dual or plural ("ريالاً", "ريالات", "دولارين", "ليرات"), a pronoun
+ * on the riyal ("ريالاتها", "ريالهم", "ريالك") and the riyal's country ("ريال سعودي"). (Claude review C1: both were money
+ * before the bound.)
+ */
+const AR_NAME_LETTER = String.raw`[\u0621-\u063f\u0641-\u064a\u066e-\u06d3\u06d5\u06fa-\u06ff]`;
+const AR_UNITS = String.raw`(?:ثلاث|[أا]ربع|خمس|ست|سبع|ثمان|تسع)`;
+const AR_NUMBER_WORD = String.raw`(?<!${AR_NAME_LETTER})[وب]?(?:(?:واحد|${AR_UNITS}|ثماني|عشر)[ةه]?|[اإ]ثن(?:ان|ين)|(?:عشر|${AR_UNITS})(?:ون|ين)`
+  + String.raw`|${AR_UNITS}?(?:مئ|مائ|مي)(?:ة|ه|تان|تين|تي)|[أاآ]لف(?:ان|ين|ي)|مليون(?:ان|ين|ي)|مليار(?:ات|ان|ين|ي)?)`;
+const AR_NAME_BEFORE = String.raw`(?:(?<!${AR_NAME_LETTER})[وف]?\u0640?(?:لل|[بلك])?\u0640?(?:ال)?|(?<=مليون|ملايين|[أاآ]لف|[أاآ]لاف|${AR_NUMBER_WORD}))`;
+const ARABIC = String.raw`(?:${AR_NAME_BEFORE}(?:ر[يی]ال(?:ات|ا|ان|ين)?(?:ه|ها|هما|هم|هن|ك|كما|كم|كن|نا)?(?:\s*(?:سعودي|عماني|عُماني|قطري))?|درهم(?:ا|ان|ين)?|دولار(?:ات|ا|ان|ين)?|يورو`
+  + String.raw`|جنيه(?:ات|ا|ان|ين)?|دينار(?:ات|ا|ان|ين)?|لير(?:ة|ه|ات|تان|تين)|[إا]سترليني(?:ة|ه)?)(?!${AR_NAME_LETTER}))`;
 /** A figure right after a mark: spaces, then one colon, dash or "=" at most ("ر.س 2000", "ر.س2000", "ر.س: 2000"). */
 const FIGURE_NEXT = String.raw`(?=\s*[:\-–—=]?\s*[\d٠-٩۰-۹])`;
 const ABBREVIATIONS = `(?:${AR_ABBREVIATIONS.map(([a, b]) => `${NO_LETTER_BEFORE}${a}(?:\\.${b}\\.?|\\.\\s${b}(?:\\.|(?!${WORD_GOES_ON}))|\\s?${b}(?:\\.|(?!${WORD_GOES_ON})))`
@@ -138,7 +154,8 @@ const SYMBOLS = String.raw`(?:[$€£﷼\u20c1₺]|(?<![\u0400-\u04ff])лв(?![\
  *   - `siteCodes` and `otherCodes`: `codes` in two parts (r8 #2) — SAR SR S.R AED Dhs USD EUR GBP OMR QAR KWD BHD EGP,
  *     and the codes of the currencies the site does not print (JOD … HRK, TL, "XY$", kn), which the model-name guard
  *     reads as printed and only beside a money-sized figure ("Villa TL 120" is a unit code);
- *   - `arabic`: Arabic names, inside a word too ("بالريال", "ريالات"), a country after the riyal ("ريال عماني");
+ *   - `arabic`: Arabic names as whole words, with their clitics and endings ("بالريال", "ريالات"), a country after the
+ *     riyal ("ريال عماني") — never inside another word ("إمبريال", "ريالتو": bona.u19.ar.1);
  *   - `abbreviations`: ر.س / ر.ع / ر.ق / د.إ / د.ك as MARKS reads them (abbr) — dotted, the mark whatever follows;
  *     spaced ("ر. س") or undotted ("رس", "ر س") only where the word ends ("ر. سعيد", "رسوم" are words) — their first
  *     letter standing alone (NO_LETTER_BEFORE: "مُر. سعيد", "الدار. سعر" are words); and the tight dotted form glued to

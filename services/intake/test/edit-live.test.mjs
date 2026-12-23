@@ -30,7 +30,7 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
  * the watch's time limit in the test: short when it has to run out, long when the check ends as soon as it passes
  * (a loaded test runner must not turn a pass into a time-out).
  */
-async function world(run, { deployAfter = Infinity, hangFetch = false, hidden = false, editLiveCheckMs = 60000, clockMs = deployAfter === Infinity ? 300 : 10000 } = {}) {
+async function world(run, { deployAfter = Infinity, hangFetch = false, hidden = false, price = LISTING.price, editLiveCheckMs = 60000, clockMs = deployAfter === Infinity ? 300 : 10000 } = {}) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-edit-live-'));
   try {
     const repo = path.join(tmp, 'repo');
@@ -40,7 +40,7 @@ async function world(run, { deployAfter = Infinity, hangFetch = false, hidden = 
     fs.mkdirSync(inbox, { recursive: true });
     fs.mkdirSync(path.dirname(listingsJson), { recursive: true });
     fs.mkdirSync(data, { recursive: true });
-    fs.writeFileSync(path.join(inbox, `${SLUG}.json`), JSON.stringify({ ...LISTING, hidden }, null, 2));
+    fs.writeFileSync(path.join(inbox, `${SLUG}.json`), JSON.stringify({ ...LISTING, price, hidden }, null, 2));
     // build.mjs's stand-in: listings.json = the inbox records that are not hidden, without the intake bookkeeping.
     const build = () => {
       const out = fs.readdirSync(inbox).filter((n) => n.endsWith('.json'))
@@ -169,7 +169,7 @@ describe('index.mjs on fakes — an edit the site shows is checked on the live c
       await w.settle();
       assert.equal(w.calls.length, 2, 'both were checked');
       assert.deepEqual(w.sent.map((x) => x.split(' — ')[0]), ['✏️ Marked sold', '✏️ Marked reserved'], w.sent.join(' | '));
-    }, { deployAfter: 2, clockMs: 1500 }); // the "sold" watch has to run out
+    }, { deployAfter: 2, clockMs: 1500 }); // "sold" never shows: its watch must stay quiet, superseded
     await world(async (w) => {
       await w.command(`sold ${ID}`);
       await w.command(`reserved ${ID}`);
@@ -177,6 +177,61 @@ describe('index.mjs on fakes — an edit the site shows is checked on the live c
       assert.equal(w.sent.length, 3, w.sent.join(' | '));
       assert.equal(w.sent[2], NOT_LIVE, 'no deploy: one warning, from the newest edit');
     });
+  });
+
+  it('a newer edit of another field keeps the older edit\'s check: reserved, a price, then available, and no deploy -> the warning still goes (PR 242 review C1)', async () => {
+    await world(async (w) => {
+      await w.command(`reserved ${ID}`);
+      await w.command(`price ${ID} SAR 1,250,000`);
+      await w.command(`available ${ID}`); // the stale site already says "available": only the price is still to show
+      await w.settle();
+      assert.equal(w.commits.length, 3);
+      assert.equal(w.calls.length, 3, 'all three were checked');
+      assert.equal(w.sent.length, 4, w.sent.join(' | '));
+      for (const [i, re] of [/Marked reserved/, /Price set to SAR 1,250,000/, /Marked available/].entries()) assert.match(w.sent[i], re);
+      assert.equal(w.sent[3], NOT_LIVE, 'the price never showed: one warning, from the newest edit');
+    }, { clockMs: 2000 }); // long enough that no older watch runs out before the next command
+    await world(async (w) => {
+      await w.command(`reserved ${ID}`);
+      await w.command(`price ${ID} SAR 1,250,000`);
+      await w.command(`available ${ID}`);
+      await w.settle();
+      assert.equal(w.sent.length, 3, `the deploy carried all three: no warning — ${w.sent.join(' | ')}`);
+    }, { deployAfter: 2 });
+  });
+
+  it('a price command that keeps the headline but drops the Sakani price waits for the Sakani price to go (PR 242 review C2)', async () => {
+    const sakani = { amount: 1000000, currency: 'SAR', onRequest: false, subsidisedAmount: 900000 };
+    await world(async (w) => {
+      await w.command(`price ${ID} SAR 1,000,000`); // setPrice deletes subsidisedAmount; amount, currency, on request stay
+      await w.settle();
+      assert.equal(w.commits.length, 1);
+      assert.equal(w.sent.length, 2, w.sent.join(' | '));
+      assert.match(w.sent[0], /Price set to SAR 1,000,000/);
+      assert.equal(w.sent[1], NOT_LIVE, 'the old Sakani price is still live: the warning goes');
+    }, { price: sakani });
+    await world(async (w) => {
+      await w.command(`price ${ID} SAR 1,000,000`);
+      await w.settle();
+      assert.equal(w.sent.length, 1, w.sent.join(' | '));
+      assert.equal(w.reads, 3, 'two stale reads (the Sakani price still there), then the deployed catalogue');
+    }, { price: sakani, deployAfter: 2 });
+  });
+
+  it('a superseded watch stops at its next turn instead of polling to its own time limit (PR 242 review C3)', async () => {
+    await world(async (w) => {
+      await w.command(`sold ${ID}`);
+      for (let i = 0; i < 100 && !w.watches.length; i += 1) await sleep(5);
+      let firstDone = false;
+      w.watches[0].then(() => { firstDone = true; });
+      await w.command(`reserved ${ID}`);
+      for (let i = 0; i < 100 && !firstDone; i += 1) await sleep(10);
+      assert.equal(firstDone, true, 'the "sold" watch ended soon after "reserved" took over, not at its own time limit');
+      assert.equal(await w.watches[0], null, 'stopped: neither seen live nor timed out');
+      await w.settle();
+      assert.equal(w.sent.length, 3, w.sent.join(' | '));
+      assert.equal(w.sent[2], NOT_LIVE, 'no deploy: one warning, from the newest edit');
+    }, { clockMs: 3000 });
   });
 
   it('BONA_EDIT_LIVE_CHECK_MS=0 turns the check off', async () => {
@@ -217,6 +272,15 @@ describe('waitForCatalogue and catalogueShows (lib/publish.mjs)', () => {
     assert.equal(catalogueShows([entry], ID, onRequest, 'price'), false);
     assert.equal(catalogueShows([onRequest], ID, onRequest, 'price'), true);
     assert.equal(catalogueShows([{ id: 'BONA-W991' }, entry], ID, entry, null), true, 'show: listed again');
+    // the Sakani price is part of the price (C2): setPrice deletes it, the live entry carries it until the deploy
+    assert.equal(catalogueShows([{ ...entry, price: { ...entry.price, subsidisedAmount: 1100000 } }], ID, entry, 'price'), false);
+    assert.equal(catalogueShows([{ ...entry, price: { ...entry.price, subsidisedAmount: null } }], ID, entry, 'price'), true, 'null and absent are the same');
+    // a list of fields: each of them (C1)
+    const oldPrice = { ...entry, price: { amount: 1000000, currency: 'SAR', onRequest: false } };
+    assert.equal(catalogueShows([oldPrice], ID, entry, ['status', 'price']), false, 'the status shows, the price does not');
+    assert.equal(catalogueShows([oldPrice], ID, entry, ['status']), true);
+    assert.equal(catalogueShows([entry], ID, entry, ['status', 'price']), true);
+    assert.equal(catalogueShows([], ID, null, ['status', 'price']), true, 'hidden after both: gone is all it can show');
   });
 
   it('waitForCatalogue: a failed read, a body that is not JSON or has no listings is "not yet", never a pass', async () => {
@@ -234,5 +298,19 @@ describe('waitForCatalogue and catalogueShows (lib/publish.mjs)', () => {
       timeoutMs: 1000, intervalMs: 5, fetchImpl: async () => Response.json({ version: 1, listings: [entry] }),
     });
     assert.equal(good, true);
+  });
+
+  it('waitForCatalogue: one last read at the time limit, so a deploy that lands in the last interval passes (PR 242 review C4)', async () => {
+    const { waitForCatalogue } = publish;
+    let n = 0;
+    const fetchImpl = async () => { n += 1; return Response.json({ version: 1, listings: n === 1 ? [] : [entry] }); };
+    // The interval is longer than the limit: before, the only read was the first one, and the poll then gave up.
+    const ok = await waitForCatalogue(`${SITE}/social-catalogue.json`, (l) => l.length === 1, { timeoutMs: 200, intervalMs: 5000, fetchImpl });
+    assert.equal(ok, true, 'the read at the time limit saw the deploy');
+    assert.equal(n, 2, 'the first read, then one at the time limit');
+    let m = 0;
+    const stale = await waitForCatalogue(`${SITE}/social-catalogue.json`, () => false, { timeoutMs: 200, intervalMs: 5000, fetchImpl: async () => { m += 1; return Response.json({ version: 1, listings: [] }); } });
+    assert.equal(stale, false, 'never shown: false after the last read');
+    assert.ok(m >= 2, `the first read and one at the time limit (${m})`); // a timer that fires a millisecond early adds one
   });
 });
