@@ -63,6 +63,7 @@ export const MESSAGES = Object.freeze({
   lid_only: 'This chat has no phone number. Reply from your phone.',
   send_uncertain: 'Not sure it went. Check WhatsApp before sending it again.',
   send_failed: 'Not sent. WhatsApp did not take it.',
+  not_sent_retry: 'Not sent. Send it again.',
   listing_changed: 'This property has changed since the list was loaded. The list is loaded again: check it and send again.',
   send_id_reused: 'This send id was used for another send. Reload the page.',
   list_failed: 'The list could not be loaded. Try again.',
@@ -113,6 +114,24 @@ export function createPickerHandlers(deps = {}) {
 
   const reply = (res, a) => sendJson(res, a.status, a.payload, a.headers);
   const rate = (res, error, s) => reply(res, fail(429, error, { payload: { retry_after_s: s }, headers: { 'Retry-After': String(s) } }));
+
+  /**
+   * What a send that THREW means (the sender, or this route before it), as in the attach route. The sender writes its outbox row right
+   * before the provider call with no await between them, and a row this young is never deleted (a purge keeps it, without its text):
+   * with no row nothing can have gone, a definite "Not sent" that keeps the send id (`noRow`). A row: it may have gone. A lookup that
+   * throws too: we do not know.
+   */
+  function threwOutcome(sendId) {
+    try {
+      if (!inbox.getOutbox(sendId)) return { ok: false, error: 'send_failed', status: 'failed', noRow: true };
+    } catch { /* unknown */ }
+    return { ok: false, error: 'send_threw', uncertain: true };
+  }
+  /** No row: the chat did not move and nothing names this id, so the page may ask again with the same id. */
+  const keepIfNoRow = (a, out) => {
+    if (out.noRow) { a.payload.keep_id = true; a.payload.message = MESSAGES.not_sent_retry; }
+    return a;
+  };
 
   /** The text of the newest message the client sent (language only; never logged or returned). */
   function lastClientText(leadId) {
@@ -242,19 +261,27 @@ export function createPickerHandlers(deps = {}) {
         })
         : await sender.reply({ sendId, leadId, userId: me.user_id, seenRev, text: caption ? `${caption}\n\n${linkText(item, lang)}` : linkText(item, lang) });
     } catch (err) {
-      log({ level: 'error', evt: 'dash.picker.send_threw', code: err?.code ?? err?.name ?? 'error' });
-      out = { ok: false, error: 'send_threw', uncertain: true }; // it may have reached the provider before the throw
+      out = threwOutcome(sendId); // no outbox row: nothing went; a row (or no answer from the lookup): it may have
+      log({ level: 'error', evt: 'dash.picker.send_threw', code: err?.code ?? err?.name ?? 'error', row: out.noRow ? 'none' : 'maybe' });
     }
     if (unknownAnswer(out)) out = { ...out, uncertain: true };
-    const a = mapOutcome(out, { sendId, mode, listingId: item.id });
+    const a = keepIfNoRow(mapOutcome(out, { sendId, mode, listingId: item.id }), out);
     const attempted = out.ok || out.uncertain || out.error === 'network' || String(out.error ?? '').startsWith('http_');
     if (!out.duplicate && attempted) {
       // The ledger: ONE row for a send that went, or may have (the bot and the staff both read it). Never for a refusal.
       // Only while the chat is still open and this send's row still stands: a chat the owner marked "Not a client" meanwhile was
-      // purged, and a ledger row written now would outlive it.
-      let alive = false;
-      try { alive = Boolean(openChat(db.getLead(leadId)) && inbox.getOutbox(sendId)?.lead_id === leadId); } catch { alive = false; }
-      if ((out.ok || out.uncertain) && !alive) log({ level: 'warn', evt: 'dash.picker.ledger_skipped', code: 'chat_gone' });
+      // purged (its rows lose their lead), and a ledger row written now would outlive it. The log says which: `chat_gone`, `no_row`
+      // (no outbox row of this send: an answer the route does not know, from a sender that wrote none) or `check_failed`.
+      let gone = null;
+      try {
+        if (!openChat(db.getLead(leadId))) gone = 'chat_gone';
+        else {
+          const row = inbox.getOutbox(sendId);
+          gone = !row ? 'no_row' : row.lead_id !== leadId ? 'chat_gone' : null;
+        }
+      } catch { gone = 'check_failed'; }
+      const alive = !gone;
+      if ((out.ok || out.uncertain) && !alive) log({ level: 'warn', evt: 'dash.picker.ledger_skipped', code: gone });
       if ((out.ok || out.uncertain) && alive) {
         try {
           propertyLedger.record({
@@ -339,8 +366,15 @@ export function createPickerHandlers(deps = {}) {
       try {
         // The sender answers a known id from its row, before it looks at anything else; the words here are never sent.
         out = await sender.reply({ sendId, leadId, userId: me.user_id, seenRev, text: 'x' });
-      } catch { out = { ok: false, error: 'send_threw', uncertain: true }; }
-      const a = mapOutcome({ ...out, duplicate: true }, { sendId, mode, listingId });
+      } catch { out = { ok: false, error: 'send_threw', uncertain: true }; } // a known send may have gone: never "Not sent" here
+      let a = mapOutcome({ ...out, duplicate: true }, { sendId, mode, listingId });
+      // Without its ledger row (the write failed, or the ledger cannot be read) the first send's listing cannot be established:
+      // "accepted" would be a guess about THIS listing, so the answer is "not sure". A refusal stays one (nothing went, whatever listing).
+      if (!was && a.outcome === 'accepted') {
+        log({ level: 'warn', evt: 'dash.picker.repeat_unproven', mode });
+        a = mapOutcome({ ok: false, uncertain: true, duplicate: true, sendId }, { sendId, mode, listingId });
+        a.payload.duplicate = true;
+      }
       try { a.payload.rev = inbox.revision(leadId); } catch { /* the page reloads */ }
       return reply(res, a);
     }
@@ -349,9 +383,11 @@ export function createPickerHandlers(deps = {}) {
     const lang = b.lang ?? clientLang(lead, lastClientText(leadId));
     const promise = work({ req, me, leadId, sendId, seenRev, listingId, mode, lang, caption, shown })
       .catch((err) => {
-        log({ level: 'error', evt: 'dash.picker.failed', code: err?.code ?? err?.name ?? 'error' });
-        // Anything that threw may have got as far as the provider: "not sure", never a refusal.
-        return fail(202, 'send_uncertain', { payload: { send_id: sendId, mode, listing_id: listingId } });
+        // Before the sender wrote its row nothing can have gone: "Not sent", the same id may ask again. After it (or when the lookup
+        // throws too) it may have got as far as the provider: "not sure", never a refusal.
+        const out = threwOutcome(sendId);
+        log({ level: 'error', evt: 'dash.picker.failed', code: err?.code ?? err?.name ?? 'error', row: out.noRow ? 'none' : 'maybe' });
+        return keepIfNoRow(mapOutcome(out, { sendId, mode, listingId }), out);
       });
     inflight.set(sendId, { userId: me.user_id, leadId, listingId, mode, promise });
     let answer;

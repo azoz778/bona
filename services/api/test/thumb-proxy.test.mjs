@@ -169,3 +169,26 @@ test('P7: an allowed host name that resolves to an internal address (any one of 
     assert.equal(f.calls.length, 0);
   }
 });
+
+test('G7: isPublicIp also refuses the other IPv6 ranges that are not global: site-local, 6to4, NAT64, Teredo and the rest of 2001::/23, both documentation blocks, discard-only, anything outside 2000::/3', () => {
+  for (const ip of [
+    'fec0::1', 'feff:ffff::1', // fec0::/10 site-local (old)
+    '2002:7f00:1::1', '2002:5db8:d822::1', // 2002::/16 6to4: it can embed any IPv4, 127.0.0.1 too
+    '64:ff9b::808:808', '64:ff9b:1::1', // NAT64, well-known and local-use
+    '2001::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', // 2001::/32 Teredo
+    '2001:2::1', '2001:1ff:ffff::1', // the rest of 2001::/23 (IETF protocol assignments: benchmarking, ORCHID)
+    '2001:db8:85a3::8a2e:370:7334', '3fff::1', '3fff:fff:ffff::1', // documentation: 2001:db8::/32 and 3fff::/20
+    '100::1', '100::ffff:ffff:ffff:ffff', // 100::/64 discard-only
+    '1000::1', '4000::1', 'e000::1', // not in 2000::/3, the only global unicast block
+  ]) assert.equal(isPublicIp(ip), false, ip);
+  for (const ip of ['2001:200::1', '2001:4860:4860::8888', '2003::1', '2600::1', '3ffe:ffff::1', '::ffff:93.184.216.34']) assert.equal(isPublicIp(ip), true, ip);
+});
+
+test('G7: an allowed host name that resolves to a 6to4, Teredo, site-local or NAT64 address is refused with no request', async () => {
+  for (const address of ['2002:7f00:1::1', '2001:0:4136:e378:8000:63bf:3fff:fdd2', 'fec0::1', '64:ff9b::a00:5']) {
+    const f = fake(() => good());
+    const r = await proxy(f, { lookup: async () => [{ address, family: 6 }] }).get('K', 'https://tk-storage.azoz.uk/a.webp');
+    assert.deepEqual([r.ok, r.error], [false, 'bad_source'], address);
+    assert.equal(f.calls.length, 0, address);
+  }
+});

@@ -73,13 +73,14 @@ test('decide: every answer code of the route maps to one action', () => {
   assert.equal(d(429, 'busy', { retry_after_s: 3 }).waitMs, 3000);
   assert.equal(d(429, 'in_progress').kind, 'retry_same', 'still sending: wait, then the same id');
   assert.equal(plain(core.decide(429, { error: 'busy' }, 8)).keepId, true, 'busy never ends: the id is kept for the next tap');
-  assert.equal(d(429, 'whatsapp_limit', { retry_after_s: 30 }).kind, 'retry_new');
-  assert.equal(d(429, 'whatsapp_limit', { retry_after_s: 0 }).kind, 'fail');
+  assert.equal(d(429, 'whatsapp_limit', { retry_after_s: 30 }).kind, 'reload', 'G1: never an automatic retry');
+  assert.equal(d(429, 'whatsapp_limit', { retry_after_s: 0 }).kind, 'reload');
+  assert.equal(d(503, 'send_failed').kind, 'reload', 'G1');
   assert.equal(d(429, 'picker_rate_limited').kind, 'fail');
   assert.equal(d(409, 'stale').kind, 'stale');
   for (const e of ['lid_only', 'not_found', 'replies_off', 'sending_disabled', 'bad_seen_rev', 'bad_send_id', 'forbidden']) assert.equal(d(409, e).kind, 'stop', e);
   assert.equal(d(401, 'unauthorised').message, 'Sign in again.');
-  for (const e of ['no_pdf', 'pdf_held', 'unknown_listing', 'send_failed', 'bad_text', 'bad_listing']) assert.equal(d(422, e).kind, 'fail', e);
+  for (const e of ['no_pdf', 'pdf_held', 'unknown_listing', 'bad_text', 'bad_listing']) assert.equal(d(422, e).kind, 'fail', e);
 });
 
 test('decide: only a JSON answer of ours with a known code is definite; a proxy page, a cut body, an unknown code and a bare 5xx are LOST', () => {
@@ -151,14 +152,13 @@ test('sendPick: "not sure it went" is never retried', async () => {
   assert.equal(s.posts.length, 1);
 });
 
-test('sendPick: a refusal ends it and the caller makes a new id; a rate limit with a wait asks again as a NEW send; a dead connection keeps the id', async () => {
+test('sendPick: a refusal ends it and the caller makes a new id; a WhatsApp limit stops with a reload (G1); a dead connection keeps the id', async () => {
   const refused = scripted([{ status: 422, body: { error: 'no_pdf', message: 'no pdf' } }]);
   const a = plain(await core.sendPick(sel(), { rev: 1 }, refused.io));
   assert.deepEqual([a.state, a.keepId], ['failed', false]);
   const limit = scripted([{ status: 429, body: { error: 'whatsapp_limit', retry_after_s: 30 } }, { status: 200, body: { ok: true } }]);
-  const sl = sel();
-  assert.equal(plain(await core.sendPick(sl, { rev: 1 }, limit.io)).state, 'sent');
-  assert.notEqual(limit.posts[0].send_id, limit.posts[1].send_id, 'nothing was sent the first time: the second try is its own send');
+  assert.equal(plain(await core.sendPick(sel(), { rev: 1 }, limit.io)).state, 'reload');
+  assert.equal(limit.posts.length, 1, 'G1: no automatic retry, it could only be "stale"');
   const dead = scripted(['net']);
   const d = plain(await core.sendPick(sel(), { rev: 1 }, dead.io));
   assert.deepEqual([d.state, d.keepId], ['failed', true]);
@@ -445,3 +445,212 @@ test('page: after a lost answer the language and the caption are locked and the 
   assert.equal(new Set(posts().map((c) => c.body.caption)).size, 1);
   assert.equal(new Set(posts().map((c) => c.body.lang)).size, 1);
 }, { timeout: 20000 });
+
+/* ---- follow-up of the picker PR (G1-G7) ---- */
+
+test('G1: a WhatsApp limit and a send WhatsApp turned down end this page\'s sending: no automatic retry, no wait, the page asks for a reload', async () => {
+  const d = (status, body) => plain(core.decide(status, body, 1));
+  assert.deepEqual(d(429, { ok: false, error: 'whatsapp_limit', message: 'x', retry_after_s: 30, limit: 'minute' }), { kind: 'reload', message: core.TEXT.limit, code: 'whatsapp_limit' });
+  assert.equal(d(429, { ok: false, error: 'whatsapp_limit', retry_after_s: 0, limit: 'day' }).message, core.TEXT.limitDay);
+  assert.deepEqual(d(503, { ok: false, error: 'send_failed', message: 'Not sent. WhatsApp did not take it.' }), { kind: 'reload', message: core.TEXT.refused, code: 'send_failed' });
+  assert.equal(core.TEXT.limit, 'WhatsApp limit reached. Nothing was sent. Wait a minute. Reload the chat, then send again.');
+  assert.equal(core.TEXT.limitDay, 'WhatsApp limit for today reached. Nothing was sent. Reload the chat, then send again tomorrow.');
+  assert.equal(core.TEXT.refused, 'Not sent. WhatsApp did not take it. Reload the chat, then send again.');
+  for (const [ans, text] of [[{ status: 429, body: { ok: false, error: 'whatsapp_limit', retry_after_s: 30, rev: 99 } }, core.TEXT.limit], [{ status: 503, body: { ok: false, error: 'send_failed', rev: 99 } }, core.TEXT.refused]]) {
+    const s = scripted([ans, { status: 200, body: { ok: true, rev: 100 } }]);
+    let slept = 0;
+    s.io.sleep = async () => { slept += 1; };
+    const ctx = { rev: 5 };
+    const r = plain(await core.sendPick(sel(), ctx, s.io));
+    assert.deepEqual([r.state, r.message, s.posts.length, slept, ctx.rev], ['reload', text, 1, 0, 5], ans.body.error);
+    assert.deepEqual(s.states.at(-1), ['failed', text]);
+  }
+});
+
+test('G1 page: after a WhatsApp limit or a refused send there is ONE post, no lock, the window asks for a reload, and nothing is sent from this page again', async () => {
+  const answers = [
+    { status: 429, body: { ok: false, error: 'whatsapp_limit', message: 'WhatsApp limit reached. Wait and try again.', retry_after_s: 30, limit: 'minute', rev: 99 } },
+    { status: 503, body: { ok: false, error: 'send_failed', message: 'Not sent. WhatsApp did not take it.', rev: 99 } },
+  ];
+  for (const ans of answers) {
+    const p = page({ responses: [ITEMS, ans, ITEMS] });
+    p.tools.children[0].fire('click');
+    await p.tick();
+    let back = p.body.children[0];
+    p.byText(back, 'Send link')[0].fire('click');
+    p.byText(back, 'Send')[0].fire('click');
+    await p.tick(20);
+    const posts = () => p.calls.filter((c) => c.method === 'POST');
+    assert.equal(posts().length, 1, `${ans.body.error}: no automatic retry`);
+    assert.match(back.textContent, /Reload the chat, then send again\./);
+    assert.doesNotMatch(back.textContent, /A new message arrived/, 'no message arrived: the page says what happened');
+    assert.equal(p.byText(back, 'Send')[0].disabled, true);
+    assert.equal(p.byText(back, 'Reload the chat').length, 1, 'the reload link');
+    assert.equal(p.byText(back, 'Close')[0].disabled, false, 'the window is not locked');
+    assert.equal(back.all((n) => n.tagName === 'textarea')[0].disabled, false, 'nor are the words');
+    keydown(back.children[0], 'Escape');
+    assert.equal(p.body.children.length, 0, 'it closes at once');
+    p.tools.children[0].fire('click');
+    await p.tick();
+    back = p.body.children[0];
+    assert.match(back.textContent, /Reload the chat, then send again\./, 'reopening says so again');
+    p.byText(back, 'Send link')[0].fire('click');
+    for (const b of p.byText(back, 'Send')) b.fire('click');
+    await p.tick(20);
+    assert.equal(posts().length, 1, 'no send from this page until it is reloaded');
+  }
+});
+
+test('G2: "Not sent" with keep_id (no outbox row: nothing went, the chat did not move) keeps the send id and is no reload; a plain send_failed still is', async () => {
+  const kept = plain(core.decide(503, { ok: false, error: 'send_failed', message: 'Not sent. Send it again.', keep_id: true }, 1));
+  assert.deepEqual(kept, { kind: 'fail', keepId: true, message: 'Not sent. Send it again.', code: 'send_failed' });
+  assert.equal(plain(core.decide(503, { ok: false, error: 'send_failed', message: 'x', keep_id: 'yes' }, 1)).kind, 'reload', 'only keep_id: true');
+  const s = scripted([{ status: 503, body: { ok: false, error: 'send_failed', message: 'Not sent. Send it again.', keep_id: true } }]);
+  const r = plain(await core.sendPick(sel(), { rev: 5 }, s.io));
+  assert.deepEqual([r.state, r.keepId, r.message, s.posts.length], ['failed', true, 'Not sent. Send it again.', 1]);
+});
+
+test('G2 page: after "Not sent" with keep_id the member can tap Send again: the SAME send id, the same words, no reload asked', async () => {
+  const p = page({ responses: [ITEMS, { status: 503, body: { ok: false, error: 'send_failed', message: 'Not sent. Send it again.', keep_id: true } }, { status: 200, body: { ok: true, rev: 44 } }] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  p.byText(back, 'Send link')[0].fire('click');
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  assert.match(back.textContent, /Not sent\. Send it again\./);
+  assert.equal(p.byText(back, 'Reload the chat').length, 0);
+  const go = p.byText(back, 'Send')[0];
+  assert.equal(go.disabled, false);
+  go.fire('click');
+  await p.tick(20);
+  const posts = p.calls.filter((c) => c.method === 'POST');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0].body.send_id, posts[1].body.send_id, 'the same send');
+  assert.equal(posts[1].body.seen_rev, 41);
+});
+
+test('G3: the dashboard\'s per-address limit (429 rate_limited) and a foreign origin (403 forbidden_origin) are definite answers with their own text, not 4 tries and "not sure"', async () => {
+  assert.deepEqual(plain(core.decide(429, { error: 'rate_limited' }, 1)), { kind: 'fail', keepId: true, message: 'Too many requests. Wait a minute.', code: 'rate_limited' });
+  assert.deepEqual(plain(core.decide(403, { error: 'forbidden_origin' }, 1)), { kind: 'stop', message: 'Reload the page and sign in again.' });
+  for (const [ans, state] of [[{ status: 429, body: { error: 'rate_limited' } }, 'failed'], [{ status: 403, body: { error: 'forbidden_origin' } }, 'stopped']]) {
+    const s = scripted([ans]);
+    const r = plain(await core.sendPick(sel(), { rev: 1 }, s.io));
+    assert.equal(r.state, state, ans.body.error);
+    assert.equal(s.posts.length, 1, ans.body.error);
+  }
+});
+
+test('G3 page: "Too many requests" keeps the send (the next tap repeats the SAME id); a foreign origin offers only the reload', async () => {
+  const p = page({ responses: [ITEMS, { status: 429, body: { error: 'rate_limited' } }, { status: 200, body: { ok: true, rev: 44 } }] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  p.byText(back, 'Send link')[0].fire('click');
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  assert.match(back.textContent, /Too many requests\. Wait a minute\./);
+  assert.doesNotMatch(back.textContent, /Not sure it went/);
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  const posts = p.calls.filter((c) => c.method === 'POST');
+  assert.equal(posts.length, 2);
+  assert.equal(posts[0].body.send_id, posts[1].body.send_id, 'an earlier try may have had a lost answer: never a new send here');
+
+  const q = page({ responses: [ITEMS, { status: 403, body: { error: 'forbidden_origin' } }] });
+  q.tools.children[0].fire('click');
+  await q.tick();
+  const b2 = q.body.children[0];
+  q.byText(b2, 'Send link')[0].fire('click');
+  q.byText(b2, 'Send')[0].fire('click');
+  await q.tick(20);
+  assert.match(b2.textContent, /Reload the page and sign in again\./);
+  assert.equal(q.calls.filter((c) => c.method === 'POST').length, 1);
+  assert.equal(q.byText(b2, 'Send')[0].disabled, true);
+  q.byText(b2, 'Reload the chat')[0].fire('click');
+  assert.equal(q.reloads.length, 1);
+});
+
+test('G4 page: a window opened again keeps its outcome: after "not sure it went" the text stays and the button that reloads says "Reload the chat", never "Cancel"', async () => {
+  const p = page({ responses: [ITEMS, { status: 202, body: { ok: false, error: 'send_uncertain', message: 'Not sure it went. Check WhatsApp before sending it again.' } }, ITEMS] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  let back = p.body.children[0];
+  p.byText(back, 'Send link')[0].fire('click');
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  keydown(back.children[0], 'Escape');
+  assert.equal(p.body.children.length, 0);
+  p.tools.children[0].fire('click');
+  await p.tick();
+  back = p.body.children[0];
+  assert.match(back.textContent, /Not sure it went\. Check WhatsApp before sending it again\./, 'the warning is still there');
+  assert.equal(p.byText(back, 'Cancel').length, 0, 'no "Cancel" that reloads');
+  assert.equal(p.byText(back, 'Send')[0].disabled, true);
+  p.byText(back, 'Reload the chat')[0].fire('click');
+  assert.equal(p.reloads.length, 1);
+  assert.equal(p.calls.filter((c) => c.method === 'POST').length, 1);
+});
+
+test('G4 page: after "still sending" ran out the reopened window shows that text, Send repeats the SAME id, and Cancel only closes', async () => {
+  const still = { status: 429, body: { ok: false, error: 'in_progress', message: 'still', retry_after_s: 0.001 } };
+  const p = page({ responses: [ITEMS, ...Array(8).fill(still), ITEMS, ITEMS, { status: 200, body: { ok: true, rev: 50 } }] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  let back = p.body.children[0];
+  p.byText(back, 'Send link')[0].fire('click');
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(200);
+  const posts = () => p.calls.filter((c) => c.method === 'POST');
+  assert.equal(posts().length, 8);
+  keydown(back.children[0], 'Escape');
+  p.tools.children[0].fire('click');
+  await p.tick();
+  back = p.body.children[0];
+  assert.match(back.textContent, /Still sending\. Check WhatsApp before sending it again\./);
+  assert.equal(p.byText(back, 'Reload the chat').length, 0);
+  p.byText(back, 'Cancel')[0].fire('click');
+  assert.equal(p.reloads.length, 0, 'Cancel closes, it does not reload');
+  assert.equal(p.body.children.length, 0);
+  p.tools.children[0].fire('click');
+  await p.tick();
+  back = p.body.children[0];
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  assert.equal(posts().length, 9);
+  assert.equal(new Set(posts().map((c) => c.body.send_id)).size, 1);
+});
+
+test('G4 page: after a stop (the chat closed) a redraw of the confirm step (the language toggle) keeps the reload label and a dead Send', async () => {
+  const p = page({ responses: [ITEMS, { status: 404, body: { ok: false, error: 'not_found', message: 'This chat is not open for replies.' } }] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  p.byText(back, 'Send link')[0].fire('click');
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  p.byText(back, 'EN')[0].fire('click');
+  assert.match(back.textContent, /This chat is not open for replies\./);
+  assert.equal(p.byText(back, 'Cancel').length, 0);
+  assert.equal(p.byText(back, 'Reload the chat').length, 1);
+  assert.equal(p.byText(back, 'Send')[0].disabled, true);
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  assert.equal(p.calls.filter((c) => c.method === 'POST').length, 1);
+});
+
+test('G5: a refusal code counts only on an error status (4xx/5xx); a 2xx or 3xx without ok:true is a lost answer and the SAME id asks again', async () => {
+  for (const st of [200, 201, 204, 202, 302]) {
+    for (const error of ['send_failed', 'no_pdf', 'listing_changed', 'stale', 'not_found', 'busy', 'whatsapp_limit', 'rate_limited', 'forbidden_origin', 'unauthorised']) {
+      assert.equal(core.decide(st, { ok: false, error, message: 'x', retry_after_s: 3, keep_id: true }, 1).kind, 'lost', `${st} ${error}`);
+    }
+  }
+  assert.equal(core.decide(202, { ok: false, error: 'send_uncertain' }, 1).kind, 'uncertain', 'our own 202 stays "not sure"');
+  assert.equal(core.decide(200, { ok: true }, 1).kind, 'done');
+  assert.equal(core.decide(422, { ok: false, error: 'no_pdf' }, 1).kind, 'fail', 'a real refusal is still one');
+  const s = scripted([{ status: 200, body: { ok: false, error: 'send_failed', message: 'x' } }, { status: 200, body: { ok: true, rev: 6 } }]);
+  const r = plain(await core.sendPick(sel(), { rev: 5 }, s.io));
+  assert.equal(r.state, 'sent');
+  assert.equal(s.posts.length, 2);
+  assert.equal(new Set(s.posts.map((p) => p.send_id)).size, 1, 'a 200 that says send_failed released no id');
+});

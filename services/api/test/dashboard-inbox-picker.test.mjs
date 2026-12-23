@@ -5,13 +5,17 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import vm from 'node:vm';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { createApp } from '../index.mjs';
 import { openDb } from '../lib/db.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { createInboxStore } from '../lib/inbox/store.mjs';
-import { createSender } from '../lib/wa-send.mjs';
+import { createSender, SEND_PER_MIN, PER_RECIPIENT_PER_MIN } from '../lib/wa-send.mjs';
 import { SENDS_PER_MINUTE } from '../lib/dashboard/inbox-picker-routes.mjs';
 
 const NOW = 1_790_500_000_000;
@@ -30,7 +34,7 @@ const NO_PDF = 'BONA-005';
 let sidCounter = 0;
 const sid = () => `pick${String(++sidCounter).padStart(8, '0')}abcdefghijkl`;
 
-async function withApp(fn, { wrap = null, picker = true, attach = false, pickerFetch = null } = {}) {
+async function withApp(fn, { wrap = null, picker = true, attach = false, pickerFetch = null, onRefresh = null } = {}) {
   const db = openDb(':memory:');
   let clock = NOW;
   const now = () => clock;
@@ -59,7 +63,7 @@ async function withApp(fn, { wrap = null, picker = true, attach = false, pickerF
   };
   const real = createSender({ env: ENV, team, inbox: inboxStore, db, fetchImpl, now, log, siteUrl: 'https://bona.azoz.uk' });
   const sender = wrap ? wrap(real) : real;
-  const backfill = { configured: true, phoneJidOf: (l) => (l?.phone_e164 ? `${l.phone_e164}@s.whatsapp.net` : null), async history() { return { stored: 0, scanned: 0, truncated: false }; }, async refresh() { return { stored: 0, scanned: 0, truncated: false }; } };
+  const backfill = { configured: true, phoneJidOf: (l) => (l?.phone_e164 ? `${l.phone_e164}@s.whatsapp.net` : null), async history() { return { stored: 0, scanned: 0, truncated: false }; }, async refresh(lead) { if (onRefresh) await onRefresh(lead); return { stored: 0, scanned: 0, truncated: false }; } };
   const codes = [];
   const thumbCalls = [];
   const app = createApp({
@@ -838,6 +842,240 @@ test('P5: while the first request is still out, the same id for another listing 
     assert.equal(other.json.error, 'send_id_reused');
     gate.release();
     assert.equal((await first).status, 200);
+    assert.equal(sentCalls(h).length, 1);
+  });
+});
+
+/* ---------------- follow-up of the picker PR (G1-G7) ---------------- */
+
+/*
+ * The page's own send rules (assets/inbox-picker.js, its core) against this real server. Unlike `send()` above, which reads the chat's
+ * current revision on every call, this fake page keeps ITS OWN revision: the one the thread was drawn with, then only what a 200 says
+ * (as the page does). That is what showed G1: a refusal that wrote the page's own outbox row leaves the page one step behind.
+ */
+const PICKER_JS = path.join(path.dirname(fileURLToPath(import.meta.url)), '../lib/dashboard/assets/inbox-picker.js');
+function pickerCore() {
+  const sandbox = { module: { exports: {} }, crypto: globalThis.crypto, Uint8Array };
+  vm.runInNewContext(fs.readFileSync(PICKER_JS, 'utf8'), sandbox, { filename: 'inbox-picker.js' });
+  return sandbox.module.exports;
+}
+async function pageOf(h, { cookie, lead = 'LEAD-A' }) {
+  const core = pickerCore();
+  const ctx = { rev: h.inboxStore.revision(lead) }; // the revision in the thread page's reply form
+  const rows = (await h.list({ cookie, lead })).json.items;
+  const posts = [];
+  const waits = [];
+  const io = {
+    post: async (body) => {
+      posts.push(JSON.parse(JSON.stringify(body)));
+      const res = await h.go(`/v1/admin/inbox/${lead}/property`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Bona-Dash': '1', Cookie: cookie }, body: JSON.stringify(body),
+      });
+      let json = null;
+      try { json = await res.json(); } catch { json = null; }
+      return { status: res.status, body: json };
+    },
+    sleep: async (ms) => { waits.push(ms); },
+    onState: () => {},
+  };
+  /** One tap on Send in a fresh confirm step (a new send id), as the page does it. */
+  const send = async (listing, mode = 'link', lang = 'en', sendId = core.newSendId()) => {
+    const sel = { row: rows.find((r) => r.id === listing), mode, lang, caption: '', edited: false, sendId };
+    return JSON.parse(JSON.stringify(await core.sendPick(sel, ctx, io)));
+  };
+  return { core, ctx, posts, waits, send, reload: () => { ctx.rev = h.inboxStore.revision(lead); } };
+}
+const clientMessages = (h, lead = 'LEAD-A') => h.rowsOf("SELECT COUNT(*) AS n FROM wa_messages WHERE lead_id = ? AND direction = 'in'", lead)[0].n;
+
+test('G1: a WhatsApp limit (the real limiter) on the page\'s own revision: nothing more goes, no automatic retry, the page asks for a reload', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const page = await pageOf(h, { cookie: staff });
+    const cap = Math.min(SEND_PER_MIN, PER_RECIPIENT_PER_MIN);
+    for (let i = 0; i < cap; i += 1) assert.equal((await page.send(WITH_PDF, 'link')).state, 'sent', `send ${i + 1}`);
+    assert.equal(page.ctx.rev, h.inboxStore.revision('LEAD-A'), 'the page follows its own sends from their 200');
+    const clientIn = clientMessages(h);
+    const r = await page.send(WITH_PDF, 'link');
+    assert.equal(r.state, 'reload', JSON.stringify(r));
+    assert.equal(r.message, page.core.TEXT.limit);
+    assert.equal(page.posts.length, cap + 1, 'no automatic retry (it could only be refused as "stale")');
+    assert.deepEqual(page.waits, [], 'no 30 s wait with the window locked');
+    assert.equal(sentCalls(h).length, cap, 'nothing more went');
+    // Why a reload: the refused send's own outbox row moved the chat on, and no client message came in.
+    assert.ok(h.inboxStore.revision('LEAD-A') > page.ctx.rev);
+    assert.equal(clientMessages(h), clientIn);
+  });
+});
+
+test('G1: a send WhatsApp turned down, on the page\'s own revision: "Reload the chat, then send again" (not "a new message arrived"); after the reload the next send goes', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const page = await pageOf(h, { cookie: staff });
+    const clientIn = clientMessages(h);
+    h.evo.reply = () => ({ status: 400, body: { message: 'bad' } });
+    const r = await page.send(WITH_PDF, 'link');
+    assert.deepEqual([r.state, r.message], ['reload', 'Not sent. WhatsApp did not take it. Reload the chat, then send again.'], JSON.stringify(r));
+    assert.equal(page.posts.length, 1);
+    assert.ok(h.inboxStore.revision('LEAD-A') > page.ctx.rev, 'the refused send\'s own row moved the chat on');
+    assert.equal(clientMessages(h), clientIn, 'no client message arrived');
+    h.evo.reply = (n) => ({ status: 201, body: { key: { id: `KEY-${n}` } } });
+    page.reload();
+    const again = await page.send(WITH_PDF, 'link');
+    assert.equal(again.state, 'sent', JSON.stringify(again));
+    assert.equal(sentCalls(h).length, 2, 'the turned-down call and the one that went');
+    assert.equal(ledgerOf(h).length, 1);
+  });
+});
+
+test('G2: a sender that throws BEFORE any outbox row: 503 send_failed with keep_id ("Not sent. Send it again."), nothing written, no "chat_gone" line; the SAME id then sends once', async () => {
+  let boom = true;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const sendId = sid();
+    const a = await h.send({ cookie: staff, sendId, mode: 'pdf' });
+    assert.equal(a.status, 503, JSON.stringify(a.json));
+    assert.deepEqual([a.json.error, a.json.message, a.json.keep_id, a.json.send_id], ['send_failed', 'Not sent. Send it again.', true, sendId]);
+    assert.equal(h.rowsOf('SELECT * FROM wa_outbox').length, 0);
+    assert.equal(ledgerOf(h).length, 0);
+    assert.equal(h.evo.calls.length, 0);
+    assert.ok(h.logs.some((e) => e.evt === 'dash.picker.send_threw'));
+    assert.ok(!h.logs.some((e) => e.evt === 'dash.picker.ledger_skipped'), 'a send that never started is not a skipped ledger row');
+    boom = false;
+    const b = await h.send({ cookie: staff, sendId, mode: 'pdf' });
+    assert.equal(b.status, 200, JSON.stringify(b.json));
+    assert.equal(sentCalls(h).length, 1);
+    assert.equal(ledgerOf(h).length, 1);
+  }, { wrap: (real) => ({ ...real, replyMedia: async (o) => { if (boom) throw new Error('boom'); return real.replyMedia(o); } }) });
+});
+
+test('G2: a sender that throws and an outbox lookup that throws too: 202 "not sure it went" (we do not know), no keep_id', async () => {
+  let armed = false;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const real = h.inboxStore.getOutbox;
+    h.inboxStore.getOutbox = (id) => { if (armed) throw new Error('db locked'); return real(id); };
+    const r = await h.send({ cookie: staff, mode: 'link' });
+    armed = false;
+    h.inboxStore.getOutbox = real;
+    assert.equal(r.status, 202, JSON.stringify(r.json));
+    assert.equal(r.json.error, 'send_uncertain');
+    assert.equal(r.json.keep_id, undefined);
+  }, { wrap: (real) => ({ ...real, reply: async () => { armed = true; throw new Error('boom'); } }) });
+});
+
+test('G2: the route itself throws before the sender (a database error after the chat refresh): 503 send_failed with keep_id, nothing went', async () => {
+  let armed = false;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const real = h.db.getLead;
+    h.db.getLead = (...a) => { if (armed) { armed = false; throw new Error('db locked'); } return real.apply(h.db, a); };
+    const r = await h.send({ cookie: staff, mode: 'link' });
+    h.db.getLead = real;
+    assert.equal(r.status, 503, JSON.stringify(r.json));
+    assert.deepEqual([r.json.error, r.json.message, r.json.keep_id], ['send_failed', 'Not sent. Send it again.', true]);
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(h.rowsOf('SELECT * FROM wa_outbox').length, 0);
+    assert.ok(h.logs.some((e) => e.evt === 'dash.picker.failed'));
+  }, { onRefresh: () => { armed = true; } });
+});
+
+test('G2: the log names why no ledger row was written: an answer with no outbox row of this send is "no_row", not "chat_gone"', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const r = await h.send({ cookie: staff, mode: 'link' });
+    assert.equal(r.status, 202, 'an answer the route does not know: not sure');
+    assert.equal(ledgerOf(h).length, 0);
+    const skipped = h.logs.filter((e) => e.evt === 'dash.picker.ledger_skipped');
+    assert.deepEqual(skipped.map((e) => e.code), ['no_row']);
+  }, { wrap: (real) => ({ ...real, reply: async (o) => ({ ok: false, error: 'something_new', sendId: o.sendId }) }) });
+});
+
+test('G2: on the page\'s own revision a "Not sent" with keep_id is not a reload: the next tap sends the SAME id with the same revision, once', async () => {
+  let boom = true;
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const page = await pageOf(h, { cookie: staff });
+    const sendId = page.core.newSendId();
+    const a = await page.send(WITH_PDF, 'pdf', 'en', sendId);
+    assert.deepEqual([a.state, a.keepId, a.message], ['failed', true, 'Not sent. Send it again.'], JSON.stringify(a));
+    assert.equal(page.posts.length, 1, 'a definite answer: no automatic retry');
+    boom = false;
+    const b = await page.send(WITH_PDF, 'pdf', 'en', sendId);
+    assert.equal(b.state, 'sent', JSON.stringify(b));
+    assert.deepEqual(page.posts.map((p) => p.send_id), [sendId, sendId]);
+    assert.equal(page.posts[0].seen_rev, page.posts[1].seen_rev, 'nothing moved the chat');
+    assert.equal(sentCalls(h).length, 1);
+    assert.equal(ledgerOf(h).length, 1);
+  }, { wrap: (real) => ({ ...real, replyMedia: async (o) => { if (boom) throw new Error('boom'); return real.replyMedia(o); } }) });
+});
+
+test('G3: the dashboard\'s own refusals before the route (a foreign origin; the per-address limiter, which the thumbnails fill too) are definite for the page: one post, its own text, no "not sure"', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const page = await pageOf(h, { cookie: staff });
+    const foreign = await h.send({ cookie: staff, headers: { Origin: 'https://evil.example' } });
+    assert.deepEqual([foreign.status, foreign.json], [403, { error: 'forbidden_origin' }]);
+    assert.deepEqual(JSON.parse(JSON.stringify(page.core.decide(foreign.status, foreign.json, 1))), { kind: 'stop', message: 'Reload the page and sign in again.' });
+    let asked = 0;
+    for (;;) {
+      const t = await h.get('/dashboard/picker-thumb/BONA-W999', { cookie: staff });
+      await t.text();
+      asked += 1;
+      if (t.status === 429) break;
+      assert.ok(asked < 400, 'the per-address limiter never answered');
+    }
+    const sendId = page.core.newSendId();
+    const r = await page.send(WITH_PDF, 'link', 'en', sendId);
+    assert.deepEqual([r.state, r.keepId, r.message], ['failed', true, 'Too many requests. Wait a minute.'], JSON.stringify(r));
+    assert.equal(page.posts.length, 1, 'not asked 3 more times');
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(h.rowsOf('SELECT * FROM wa_outbox WHERE send_id = ?', sendId).length, 0, 'the route never saw it: the kept id is still a fresh send');
+    // (The dashboard's limiter runs on the real clock, so the later tap with the same id is shown by the page test, not here.)
+  });
+});
+
+test('G6: a known send id with NO ledger row (its write failed, or the ledger cannot be read) cannot prove which listing went: a repeat is 202 "not sure", never "accepted"; nothing more is sent', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const sendId = sid();
+    const a = await h.send({ cookie: staff, sendId, mode: 'link', listing: WITH_PDF });
+    assert.equal(a.status, 200);
+    h.db.db.exec('DELETE FROM chat_property_files'); // as if the ledger write had failed
+    const other = await h.send({ cookie: staff, sendId, mode: 'link', listing: 'BONA-W014', rev: a.json.rev });
+    assert.equal(other.status, 202, JSON.stringify(other.json));
+    assert.deepEqual([other.json.ok, other.json.error, other.json.duplicate, other.json.listing_id], [false, 'send_uncertain', true, 'BONA-W014']);
+    const same = await h.send({ cookie: staff, sendId, mode: 'link', listing: WITH_PDF, rev: a.json.rev });
+    assert.equal(same.status, 202, 'the first listing cannot be proven either: not sure, never "accepted" on a guess');
+    assert.ok(h.logs.some((e) => e.evt === 'dash.picker.repeat_unproven'));
+    h.db.db.exec('ALTER TABLE chat_property_files RENAME TO chat_property_files_gone');
+    const unreadable = await h.send({ cookie: staff, sendId, mode: 'link', listing: 'BONA-W014', rev: a.json.rev });
+    assert.equal(unreadable.status, 202, JSON.stringify(unreadable.json));
+    const pdf = await h.send({ cookie: staff, sendId, mode: 'pdf', listing: WITH_PDF, rev: a.json.rev });
+    assert.deepEqual([pdf.status, pdf.json.error], [409, 'send_id_reused'], 'a mode that differs is still told by the outbox row');
+    assert.equal(sentCalls(h).length, 1);
+  });
+});
+
+test('G6: a refused first send has no ledger row by design: its repeat (any listing of that mode) still says what its row says, "Not sent"', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    h.evo.reply = () => ({ status: 400, body: { message: 'bad' } });
+    const sendId = sid();
+    const a = await h.send({ cookie: staff, sendId, mode: 'link', listing: WITH_PDF });
+    assert.deepEqual([a.status, a.json.error], [503, 'send_failed']);
+    assert.equal(ledgerOf(h).length, 0);
+    const other = await h.send({ cookie: staff, sendId, mode: 'link', listing: 'BONA-W014' });
+    assert.deepEqual([other.status, other.json.error, other.json.duplicate], [503, 'send_failed', true], JSON.stringify(other.json));
     assert.equal(sentCalls(h).length, 1);
   });
 });

@@ -56,7 +56,11 @@ function ip6Bytes(text) {
   return out;
 }
 
-/** True only for an address on the public internet: not loopback, link-local, private, CGNAT, documentation, multicast or unspecified (IPv4, IPv6, v4-mapped). */
+/**
+ * True only for an address on the public internet: not loopback, link-local, private, CGNAT, documentation, multicast or unspecified
+ * (IPv4, v4-mapped). IPv6: only global unicast (2000::/3), less its blocks that are not global or can lead elsewhere: 2001::/23 (Teredo,
+ * benchmarking, ORCHID), 2001:db8::/32 and 3fff::/20 (documentation), 2002::/16 (6to4, which can embed any IPv4, 127.0.0.1 too).
+ */
 export function isPublicIp(ip) {
   if (net.isIPv4(ip)) {
     const [a, b, c] = ip.split('.').map(Number);
@@ -73,14 +77,14 @@ export function isPublicIp(ip) {
   const v = ip6Bytes(ip);
   if (!v) return false;
   const zero = (from, to) => v.subarray(from, to).every((x) => x === 0);
-  if (zero(0, 15) && (v[15] === 0 || v[15] === 1)) return false; // :: and ::1
   if (zero(0, 10) && v[10] === 0xff && v[11] === 0xff) return isPublicIp(`${v[12]}.${v[13]}.${v[14]}.${v[15]}`); // v4-mapped
-  if (zero(0, 12)) return false; // v4-compatible
-  if (v[0] === 0x00 && v[1] === 0x64 && v[2] === 0xff && v[3] === 0x9b) return false; // NAT64
-  if ((v[0] & 0xfe) === 0xfc) return false; // fc00::/7
-  if (v[0] === 0xfe && (v[1] & 0xc0) === 0x80) return false; // fe80::/10
-  if (v[0] === 0xff) return false; // multicast
-  if (v[0] === 0x20 && v[1] === 0x01 && v[2] === 0x0d && v[3] === 0xb8) return false; // documentation
+  // Outside 2000::/3 nothing is global unicast: ::, ::1, v4-compatible, NAT64 (64:ff9b::/96, 64:ff9b:1::/48), 100::/64 (discard),
+  // fc00::/7 (unique local), fe80::/10 (link-local), fec0::/10 (site-local), ff00::/8 (multicast) and every block not handed out.
+  if ((v[0] & 0xe0) !== 0x20) return false;
+  if (v[0] === 0x20 && v[1] === 0x01 && v[2] < 0x02) return false; // 2001::/23: Teredo 2001::/32, benchmarking, ORCHID
+  if (v[0] === 0x20 && v[1] === 0x01 && v[2] === 0x0d && v[3] === 0xb8) return false; // 2001:db8::/32 documentation
+  if (v[0] === 0x20 && v[1] === 0x02) return false; // 2002::/16 6to4
+  if (v[0] === 0x3f && v[1] === 0xff && v[2] < 0x10) return false; // 3fff::/20 documentation
   return true;
 }
 

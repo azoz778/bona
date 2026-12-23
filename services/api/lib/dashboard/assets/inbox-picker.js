@@ -5,7 +5,8 @@
    What goes out is decided by the server from the listing id alone: this page sends an id, a mode (pdf | link), a language and the
    words the member typed, never an address, a file name or a template. ONE send id per send, made when the confirm step opens and kept
    for every retry (a double tap, a lost answer, "busy", "still sending"), so the server sends it once. A definite refusal makes the
-   next try a new send. "Not sure it went" (202) is never retried by this page. */
+   next try a new send. "Not sure it went" (202) is never retried by this page. A WhatsApp limit or a send WhatsApp turned down stops
+   the page until it is reloaded (their own outbox row moved the chat on). */
 (function (root) {
   'use strict';
 
@@ -20,7 +21,12 @@
     waiting: 'No clear answer. Asking again.',
     unsure: 'Not sure it went. Check WhatsApp before sending it again.',
     still: 'Still sending. Check WhatsApp before sending it again.',
-    stale: 'A new message arrived. Reload the chat, read it, then send again.'
+    stale: 'A new message arrived. Reload the chat, read it, then send again.',
+    limit: 'WhatsApp limit reached. Nothing was sent. Wait a minute. Reload the chat, then send again.',
+    limitDay: 'WhatsApp limit for today reached. Nothing was sent. Reload the chat, then send again tomorrow.',
+    refused: 'Not sent. WhatsApp did not take it. Reload the chat, then send again.',
+    tooMany: 'Too many requests. Wait a minute.',
+    origin: 'Reload the page and sign in again.'
   };
 
   var ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-';
@@ -86,10 +92,10 @@
   var STOP = { unauthorised: 1, forbidden: 1, not_found: 1, replies_off: 1, sending_disabled: 1, lid_only: 1, bad_seen_rev: 1, bad_send_id: 1 };
   var FAIL = {
     bad_body: 1, body_too_big: 1, bad_listing: 1, unknown_listing: 1, bad_mode: 1, bad_lang: 1, bad_text: 1, no_pdf: 1, pdf_held: 1,
-    picker_rate_limited: 1, send_failed: 1, listing_changed: 1, send_id_reused: 1
+    picker_rate_limited: 1, listing_changed: 1, send_id_reused: 1
   };
 
-  /** What to do with an answer. kind: done | uncertain | lost | stale | retry_same | retry_new | stop | fail. */
+  /** What to do with an answer. kind: done | uncertain | lost | stale | reload | retry_same | stop | fail. */
   function decide(status, body, tries) {
     var json = body && typeof body === 'object';
     var err = json ? body.error : undefined;
@@ -97,14 +103,26 @@
     var wait = (json && Number(body.retry_after_s) > 0 ? Number(body.retry_after_s) : 3) * 1000;
     if (status === 200 && json && body.ok === true) return { kind: 'done' };
     if (status === 202 && json && err === 'send_uncertain') return { kind: 'uncertain', message: msg };
-    if (!json || typeof err !== 'string') return { kind: 'lost' };
+    // A refusal code is one of ours only on an error status (4xx, 5xx): our route answers 2xx only with the two answers above, so a
+    // 2xx (or a 3xx) carrying a code is a broken or forged body, a LOST answer that must not release the send id.
+    if (!json || typeof err !== 'string' || !(status >= 400 && status <= 599)) return { kind: 'lost' };
     if (err === 'busy' || err === 'in_progress') {
       return tries < 8 ? { kind: 'retry_same', waitMs: wait, message: msg } : { kind: 'fail', keepId: true, message: err === 'in_progress' ? TEXT.still : msg };
     }
-    if (err === 'whatsapp_limit') {
-      return Number(body.retry_after_s) > 0 && tries < 4 ? { kind: 'retry_new', waitMs: wait, message: msg } : { kind: 'fail', message: msg };
-    }
+    // A WhatsApp limit and a send WhatsApp turned down wrote THIS page's outbox row before they were refused, and that row moved the
+    // chat's revision on. The page takes a revision only from a 200 (another answer's may count messages it never showed), so any
+    // next send from it, automatic or a tap, could only be refused as `stale`: nothing went, and the page asks for a reload.
+    if (err === 'whatsapp_limit') return { kind: 'reload', message: body.limit === 'day' ? TEXT.limitDay : TEXT.limit, code: err };
+    // keep_id: the server found NO outbox row for this send id after a throw, so nothing went and the chat did not move: the same id
+    // may ask again on the next tap (the same rule as inbox-tools.js).
+    if (err === 'send_failed' && body.keep_id === true) return { kind: 'fail', keepId: true, message: msg, code: err };
+    if (err === 'send_failed') return { kind: 'reload', message: TEXT.refused, code: err };
     if (err === 'stale') return { kind: 'stale', message: TEXT.stale };
+    // Two refusals of the dashboard itself, before this route ran, with no message of their own: its per-address limiter (the
+    // thumbnails count too) and a request from another origin. Nothing went with THIS request, but an earlier try of the same id may
+    // have had a lost answer, so the limit keeps the id: the next tap is the same send, never a second one.
+    if (err === 'rate_limited') return { kind: 'fail', keepId: true, message: TEXT.tooMany, code: err };
+    if (err === 'forbidden_origin') return { kind: 'stop', message: TEXT.origin };
     if (err === 'unauthorised') return { kind: 'stop', message: TEXT.unauthorised };
     if (STOP[err]) return { kind: 'stop', message: msg };
     if (FAIL[err]) return { kind: 'fail', message: msg, code: err };
@@ -113,8 +131,8 @@
 
   /**
    * Send one pick. `io.post(body)` resolves `{ status, body }` and rejects on a network error; `io.sleep(ms)`;
-   * `io.onState(state, text)`. Returns `{ state: 'sent'|'uncertain'|'failed'|'stopped'|'stale', message, keepId, code }`. The send id is
-   * fixed when the confirm step opens; it is released ONLY by a definite refusal of ours (`fail`, `retry_new`). A lost answer keeps it.
+   * `io.onState(state, text)`. Returns `{ state: 'sent'|'uncertain'|'failed'|'stopped'|'stale'|'reload', message, keepId, code }`. The send
+   * id is fixed when the confirm step opens; it is released ONLY by a definite refusal of ours (`fail`). A lost answer keeps it.
    * The revision is taken from an answer only when the listing was sent (200); never from `stale`, `busy`, `in_progress`, 202 or an error.
    */
   async function sendPick(sel, ctx, io) {
@@ -142,13 +160,13 @@
       if (d.kind === 'done' && typeof body.rev === 'number') ctx.rev = body.rev;
       if (d.kind === 'done') { io.onState('sent', ''); return { state: 'sent' }; }
       if (d.kind === 'uncertain') { io.onState('uncertain', d.message); return { state: 'uncertain', message: d.message }; }
-      if (d.kind === 'retry_same' || d.kind === 'retry_new') {
+      if (d.kind === 'retry_same') {
         io.onState('waiting', d.message);
         await io.sleep(d.waitMs);
-        if (d.kind === 'retry_new') sel.sendId = newSendId();
         continue;
       }
       if (d.kind === 'stale') { io.onState('failed', d.message); return { state: 'stale', message: d.message }; }
+      if (d.kind === 'reload') { io.onState('failed', d.message); return { state: 'reload', message: d.message, code: d.code }; }
       if (d.kind === 'stop') { io.onState('failed', d.message); return { state: 'stopped', message: d.message }; }
       io.onState('failed', d.message);
       return { state: 'failed', keepId: Boolean(d.keepId), message: d.message, code: d.code };
@@ -188,9 +206,10 @@
   var opener = null;
   var langChosen = false;
   var reloadMode = false;
-  /* After a `stale` answer EVERY send of this page is blocked until the page is reloaded (kept here, not in the window: the toggle, a
-     reopened window and a retry must all stay blocked). The page's own revision is the only one that lets a send through. */
-  var blocked = false;
+  /* After a `stale` answer, a WhatsApp limit or a send WhatsApp turned down EVERY send of this page is blocked until the page is
+     reloaded (kept here, not in the window: the toggle, a reopened window and a retry must all stay blocked). The page's own revision is
+     the only one that lets a send through. The value is the text that says why ('' = not blocked). */
+  var blocked = '';
 
   function el(tag, props, kids) {
     var n = document.createElement(tag);
@@ -270,7 +289,7 @@
     // A send whose outcome is not known stays on screen with its id: closing the window must not make a second send of it.
     if (sel && sel.locked) { showConfirm(true); drawConfirm(); } else { sel = null; showConfirm(false); }
     setLang(lang);
-    say(blocked ? TEXT.stale : 'Loading…', blocked ? 'bad' : '');
+    say(blocked || 'Loading…', blocked ? 'bad' : '');
     clear(ui.list);
     load();
     ui.q.focus();
@@ -323,7 +342,7 @@
       client = b.client || '';
       ledgerOk = b.ledger !== false;
       if (!sel && !langChosen) { langChosen = true; setLang(b.lang); }
-      if (blocked) say(TEXT.stale, 'bad'); else say(ledgerOk ? '' : 'Could not check what was sent before.', ledgerOk ? '' : 'warn');
+      if (blocked) say(blocked, 'bad'); else say(ledgerOk ? '' : 'Could not check what was sent before.', ledgerOk ? '' : 'warn');
       drawList();
     }, function () { if (mine === asked && win) { say(TEXT.network, 'bad'); } });
   }
@@ -374,7 +393,7 @@
   }
   function pick(row, mode) {
     if (sending) return;
-    if (blocked) { say(TEXT.stale, 'bad'); return; }
+    if (blocked) { say(blocked, 'bad'); return; }
     if (sel && sel.locked) { say(TEXT.unsure, 'warn'); return; }
     // A new pick is a new send: its own id, kept until the outcome is known.
     reloadMode = false;
@@ -413,14 +432,16 @@
     ui.side.appendChild(ui.cap);
     ui.status = el('p', { 'class': 'pkr-msg', role: 'status', 'aria-live': 'polite' });
     ui.side.appendChild(ui.status);
+    // Drawn again (a reopened window, the language toggle): the outcome of this send stays on screen, and the button that reloads says so.
+    if (sel.note) setStatus(sel.note.text, sel.note.cls);
     ui.go = button('Send', 'pri');
-    ui.cancel = button('Cancel', '');
+    ui.cancel = button(reloadMode ? 'Reload the chat' : 'Cancel', '');
     ui.go.addEventListener('click', go);
     var locked = Boolean(sel.locked);
     ui.cap.disabled = locked;
     ui.en.disabled = locked;
     ui.ar.disabled = locked;
-    if (blocked || sel.done) ui.go.disabled = true;
+    if (blocked || sel.done || reloadMode) ui.go.disabled = true;
     ui.cancel.addEventListener('click', function () {
       if (sending) return;
       if (reloadMode) { location.reload(); return; }
@@ -432,7 +453,11 @@
     ui.go.focus();
   }
 
-  function setStatus(text, cls) { if (ui.status) { ui.status.textContent = text || ''; ui.status.className = 'pkr-msg' + (cls ? ' ' + cls : ''); } }
+  /** The confirm step's status line; kept on the send itself (`sel.note`) so a redraw shows it again. */
+  function setStatus(text, cls) {
+    if (sel) sel.note = text ? { text: text, cls: cls || '' } : null;
+    if (ui.status) { ui.status.textContent = text || ''; ui.status.className = 'pkr-msg' + (cls ? ' ' + cls : ''); }
+  }
 
   var io = {
     post: function (body) { return api(postUrl, { method: 'POST', body: JSON.stringify(body) }); },
@@ -458,8 +483,9 @@
   }
 
   async function go() {
-    if (sending || !sel || sel.done) return;
-    if (blocked) { setStatus(TEXT.stale, 'bad'); reloadOnly(); return; }
+    // reloadMode: this send ended in "reload the chat" (a stop, not sure, stale); only a reload or a new pick goes on from here.
+    if (sending || !sel || sel.done || reloadMode) return;
+    if (blocked) { setStatus(blocked, 'bad'); reloadOnly(); return; }
     sending = true;
     // From the first try until a definite answer the language and the caption are locked: what goes is what was shown.
     lockUi(true);
@@ -481,11 +507,12 @@
       reloadOnly();
       return;
     }
-    if (r.state === 'stale') {
-      // Nothing was sent, and nothing is adopted from this answer: no send from this page until it is reloaded.
-      blocked = true;
+    if (r.state === 'stale' || r.state === 'reload') {
+      // Nothing was sent, and nothing is adopted from this answer: no send from this page until it is reloaded. `reload` (a WhatsApp
+      // limit, a send WhatsApp turned down): its own outbox row moved the chat on, so a retry could only be `stale`. No wait, no lock.
+      blocked = r.message;
       lockUi(false);
-      setStatus(TEXT.stale, 'bad');
+      setStatus(r.message, 'bad');
       reloadOnly();
       return;
     }
