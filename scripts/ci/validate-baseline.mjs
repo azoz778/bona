@@ -4,7 +4,8 @@
  * and the PR check run, in one go, on a clean checkout, with no live account, no production data and no
  * secret file. It is the same list as the PR check, `.forgejo/workflows/ci.yml` (on our own Git server since
  * 10 Dec 2026, #130; `.github/workflows/ci.yml` gets no pull requests any more), plus the offline smoke of one
- * path per boundary (scripts/ci/smoke-paths.mjs).
+ * path per boundary (scripts/ci/smoke-paths.mjs), minus the PR-only security checks (.forgejo/security-checks.sh:
+ * they need the network and the PR's base branch; see CI_PR_ONLY in scripts/test/validate-baseline.test.mjs).
  *
  *   npm run validate              # everything, about 4-6 minutes: tests, rules, build, dist tests, smoke
  *   npm run validate -- --quick   # no build: the test suites, the rules and the in-process smoke (about 2 min)

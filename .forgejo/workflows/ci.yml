@@ -22,6 +22,10 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
+      # Secrets in this pull request's commits, and vulnerabilities it adds to a lockfile: .forgejo/security-checks.sh
+      # (pinned gitleaks + osv-scanner with a checked sha256; why it fails only on ADDED vulnerabilities: top of the script).
+      - name: Security checks (gitleaks on the new commits, osv-scanner on the lockfiles)
+        run: bash .forgejo/security-checks.sh "origin/$GITHUB_BASE_REF"
       - run: npm ci
       - name: Unit tests (site scripts + social publishers)
         run: npm test

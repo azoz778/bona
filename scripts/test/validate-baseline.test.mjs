@@ -22,6 +22,10 @@ const CI_SETUP = [
   [/^useradd -m tester && chown -R tester \.$/, 'the CI job is root, so the bona-api suite runs as a normal user; on a laptop the caller is one'],
   [/^chown -R root \.$/, 'gives the checkout back to the job after that suite'],
 ];
+// The PR-only checks the laptop run does not have, each with why. They check something, so they are not setup lines.
+const CI_PR_ONLY = [
+  [/^bash \.forgejo\/security-checks\.sh "origin\/\$GITHUB_BASE_REF"$/, 'secrets in the PR commits and vulnerabilities the PR adds: needs the PR base branch and api.osv.dev (network); by hand: SECURITY_CHECKS_USE_PATH=1 bash .forgejo/security-checks.sh origin/main'],
+];
 // The one wrapper a check may carry in CI: the bona-api suite as the user `tester` (the job is root). Nothing else
 // may stand in front of a step's command, so `echo <cmd>` or `npm run lint && <cmd>` is not that step.
 // Only on the bona-api suite, the one CI runs that way.
@@ -103,7 +107,7 @@ test(`STEPS follow ${CI_FILE}: every command it runs is a step or a known setup 
   assert.deepEqual(problems, [], `${CI_FILE}: ${problems.join('; ')}`);
   const matched = [];
   for (const line of runs) {
-    if (CI_SETUP.some(([re]) => re.test(line))) continue;
+    if (CI_SETUP.some(([re]) => re.test(line)) || CI_PR_ONLY.some(([re]) => re.test(line))) continue;
     const steps = stepFor(line);
     // A check added to the PR check and not here would pass on the laptop and fail on the PR.
     assert.equal(steps.length, 1, `${CI_FILE} runs \`${line}\`: add it to STEPS (scripts/ci/validate-baseline.mjs) or, if it checks nothing, to CI_SETUP here`);
@@ -112,7 +116,7 @@ test(`STEPS follow ${CI_FILE}: every command it runs is a step or a known setup 
   // A step whose command left the PR check would keep the laptop run stricter than CI, or point at nothing.
   assert.deepEqual(matched, STEPS.filter((s) => s.ci).map((s) => s.id), 'every ci step is in the PR check, once, in CI order');
   // Each setup pattern still matches a line, so a renamed one cannot hide a new check.
-  for (const [re, why] of CI_SETUP) assert.ok(runs.some((l) => re.test(l)), `setup line gone from ${CI_FILE}: ${re} (${why})`);
+  for (const [re, why] of [...CI_SETUP, ...CI_PR_ONLY]) assert.ok(runs.some((l) => re.test(l)), `setup line gone from ${CI_FILE}: ${re} (${why})`);
   // `ci` is what the step runs, not a label: the runner's command, written as CI writes it, is the CI command
   // (through the npm script for `npm test` and `npm run test:dist`; the runner expands the globs itself, so
   // they work without a shell glob).
