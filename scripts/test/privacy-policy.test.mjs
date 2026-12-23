@@ -931,8 +931,9 @@ test('the AI phone assistant section: who answers, the recording, where the voic
   assert.match(en, /the call is recorded/);
   assert.match(en, /sent to OpenAI/);
   assert.match(en, /outside Saudi Arabia/);
-  assert.match(en, /up to one year/);
-  assert.match(en, /made before 14 December 2026 is still deleted after 90 days/);
+  // Owner, 22 Dec 2026: every recording is kept two years from the call, calls before 14 Dec 2026 too.
+  assert.match(en, /We keep the audio recording for up to two years from the date of the call and then delete it; this also applies to calls made before 22 December 2026\./);
+  for (const gone of ['up to one year', 'still deleted after 90 days']) assert.ok(!en.includes(gone), `en still says: ${gone}`);
   assert.match(en, /no audio recording is kept/);
   assert.match(en, /never asks for ID numbers, bank or payment details/);
   // Phone calls only: a WhatsApp call to the same number never reaches the AI line.
@@ -944,8 +945,8 @@ test('the AI phone assistant section: who answers, the recording, where the voic
   assert.match(ar, /مسجّلة/);
   assert.match(ar, /OpenAI/);
   assert.match(ar, /خارج المملكة/);
-  assert.match(ar, /سنة واحدة/);
-  assert.match(ar, /قبل 14 ديسمبر 2026 بعد تسعين يوماً/);
+  assert.match(ar, /نحتفظ بالتسجيل الصوتي مدةً أقصاها سنتان من تاريخ المكالمة ثم نحذفه، ويشمل ذلك المكالمات التي جرت قبل 22 ديسمبر 2026\./);
+  for (const gone of ['سنة واحدة', 'بعد تسعين يوماً']) assert.ok(!ar.includes(gone), `ar still says: ${gone}`);
   // Phase 1 makes no enquiry from a call (~/bona-line catalogue.py refuses create_lead; POST /v1/calls
   // does not exist yet): the transcript and details stay with the local call record, and the text
   // says where they are rather than pointing at the enquiry store.
@@ -1153,14 +1154,14 @@ test('Changes: the website voice call is flagged for 30 days, after the 11 Decem
 
 test('Changes: the 13 December 2026 line says recordings are kept a year (90 days for earlier calls); only later lines follow it', () => {
   const changes = section('changes');
-  // The 19 December 2026 line (the old planning page) and the 22 December 2026 line (service area, no office address)
-  // are the only ones after it (the planning-page and service-area tests below).
+  // The 19 December 2026 line (the old planning page) and the two 22 December 2026 lines (service area, no office
+  // address; recordings kept two years) are the only ones after it (the tests below).
   const at = (locale, prefix) => changes.body[locale].findIndex((p) => p.startsWith(prefix));
   const en = at('en', '13 December 2026:'), ar = at('ar', '13 ديسمبر 2026:');
   assert.match(changes.body.en[en], /^13 December 2026: recordings of calls to Bona’s phone line are now kept for up to one year instead of 90 days/);
   assert.match(changes.body.ar[ar], /^13 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنة واحدة/);
   assert.equal(en, ar, 'at the same place in both languages');
-  assert.deepEqual(changes.body.en.slice(en + 1).map((p) => p.slice(0, 17)), ['19 December 2026:', '22 December 2026:']);
+  assert.deepEqual(changes.body.en.slice(en + 1).map((p) => p.slice(0, 17)), ['19 December 2026:', '22 December 2026:', '22 December 2026:']);
 });
 
 // The old static planning page (/dashboard/ on the public website): the owner decided on 11 Dec 2026 ("Delete it"); it
@@ -1172,6 +1173,16 @@ const PLANNING_PAGE_TEXT = {
   ar: '19 ديسمبر 2026: أزلنا من الموقع صفحة تخطيط قديمة؛ أما لوحة الموظفين فلم تتغيّر.',
 };
 const PLANNING_PAGE_REMOVED = '2026-12-19';
+// Owner, 22 Dec 2026 (words approved 15:26): every call recording is kept two years, earlier calls too; it comes last.
+const CALLS_2Y_TEXT = {
+  en: '22 December 2026: recordings of calls to Bona’s phone line are now kept for up to two years from the date of the call instead of one year, and recordings of calls made before 14 December 2026 are no longer deleted after 90 days: they are kept for the same two years.',
+  ar: '22 ديسمبر 2026: أصبحت تسجيلات المكالمات إلى خط بونا الهاتفي تُحفظ مدةً أقصاها سنتان من تاريخ المكالمة بدلاً من سنة واحدة، ولم تعد تسجيلات المكالمات التي جرت قبل 14 ديسمبر 2026 تُحذف بعد تسعين يوماً، بل تُحفظ المدة نفسها.',
+};
+
+test('Changes: the 22 December 2026 line (recordings kept two years) is the latest, in both languages', () => {
+  for (const locale of ['en', 'ar']) assert.equal(section('changes').body[locale].at(-1), CALLS_2Y_TEXT[locale], locale);
+  assert.ok(policy.updated >= '2026-12-22', 'the page date moves with the line');
+});
 const PLANNING_PAGE_FLAG_UNTIL = plusDays(PLANNING_PAGE_REMOVED, 30);
 
 test('the internal-dashboard section no longer mentions the old static planning page', () => {
@@ -1188,9 +1199,12 @@ test('the internal-dashboard section no longer mentions the old static planning 
     assert.ok(lines.length <= 1, `${locale}: the planning-page Changes line once`);
     if (today() < PLANNING_PAGE_FLAG_UNTIL) {
       assert.equal(lines.length, 1, `${locale}: the planning-page Changes line stays until ${PLANNING_PAGE_FLAG_UNTIL}`);
-      // Only a later line (22 December 2026, service area) may follow it.
-      const after = section('changes').body[locale].slice(section('changes').body[locale].indexOf(PLANNING_PAGE_TEXT[locale]) + 1);
-      assert.ok(after.every((x) => x.startsWith(SERVICE_AREA_PREFIX[locale])), `${locale}: only the 22 December line comes after the planning-page line`);
+      // Only the two 22 December 2026 lines follow it: the service area, then the recordings (two years).
+      const all = section('changes').body[locale];
+      const after = all.slice(all.indexOf(PLANNING_PAGE_TEXT[locale]) + 1);
+      assert.equal(after.length, 2, `${locale}: two lines come after the planning-page line`);
+      assert.ok(after[0].startsWith(SERVICE_AREA_PREFIX[locale]), `${locale}: first the 22 December service-area line`);
+      assert.equal(after[1], CALLS_2Y_TEXT[locale], `${locale}: then the 22 December recordings line`);
     }
   }
   assert.ok(policy.updated >= PLANNING_PAGE_REMOVED, 'the page date moves with the planning-page line');
@@ -1198,8 +1212,8 @@ test('the internal-dashboard section no longer mentions the old static planning 
 
 // Service area, no office address (owner, 22 Dec 2026: "Service area, no pin"). "Who we are" and the contact line no
 // longer give the office in Al Rawdah District, Jeddah 23432; a dated Changes line says so for the 30 days the page
-// promises, and it is the latest line.
-const SERVICE_AREA_PREFIX = { en: '22 December 2026:', ar: '22 ديسمبر 2026:' };
+// promises; only the recordings line of the same day (CALLS_2Y_TEXT) comes after it.
+const SERVICE_AREA_PREFIX = { en: '22 December 2026: Bona serves clients across Jeddah', ar: '22 ديسمبر 2026: تخدم بونا عملاءها في جدة' };
 const SERVICE_AREA_DATE = '2026-12-22';
 
 test('the policy gives no office address (service area, 22 Dec 2026) and says so in a dated Changes line', () => {
@@ -1212,8 +1226,8 @@ test('the policy gives no office address (service area, 22 Dec 2026) and says so
     const lines = section('changes').body[locale].filter((x) => x.startsWith(SERVICE_AREA_PREFIX[locale]));
     if (today() >= plusDays(SERVICE_AREA_DATE, 30) && !lines.length) continue;
     assert.equal(lines.length, 1, `${locale}: the service-area Changes line, once`);
-    assert.equal(section('changes').body[locale].at(-1), lines[0], `${locale}: it is the latest line, so it comes last`);
+    assert.equal(section('changes').body[locale].at(-2), lines[0], `${locale}: only the recordings line comes after it`);
+    if (locale === 'en') assert.match(lines[0], /“Who we are” and the contact line at the end of this page no longer give a street address or postcode/);
   }
-  assert.match(section('changes').body.en.at(-1), /“Who we are” and the contact line at the end of this page no longer give a street address or postcode/);
   assert.ok(policy.updated >= SERVICE_AREA_DATE, 'the page date moves with the service-area line');
 });
