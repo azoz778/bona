@@ -47,7 +47,7 @@ const notAnswered = (call) => Boolean(call.missed) || (isOutbound(call) && UNANS
 const KIND = { phone: 'Phone', web: 'Website' };
 const AUDIO_NOTE = {
   declined: 'The caller declined recording: no recording is kept.',
-  expired: 'No recording: its keep time has ended (one year; 90 days for a call before 14 Dec 2026), so none is kept.',
+  expired: 'No recording: its keep time has ended (two years from the call), so none is kept.',
   missing: 'No recording: the line could not record this call.',
   failed: 'No recording: it could not be made.',
   none: '',
@@ -136,7 +136,7 @@ export function callsPage({ rows = [], show = 'all', page = 1, total = 0, me = n
     actions: `<div class="seg">${seg}</div>`,
     me,
     body: `${banner}
-<p class="sub">Every call to and from Bona: the phone line (with its recording, unless the caller declined), the calls you place with the Call button, and the website's "Talk to our AI" calls (text only). Recordings are kept for one year (90 days for a call before 14 Dec 2026).</p>
+<p class="sub">Every call to and from Bona: the phone line (with its recording, unless the caller declined), the calls you place with the Call button, and the website's "Talk to our AI" calls (text only). Recordings are kept for two years from the call.</p>
 ${rows.length ? `<div class="card">${rows.map(({ call, lead }) => callRow(call, lead)).join('')}</div>` : '<p class="muted">No calls yet.</p>'}
 ${nav}`,
   });

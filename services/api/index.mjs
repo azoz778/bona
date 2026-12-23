@@ -906,7 +906,7 @@ export function createApp(options = {}) {
       const candidates = step('candidates', () => inboxStore.pruneCandidates({ openBefore: t - CANDIDATE_KEEP_MS, dismissedBefore: t - DISMISSED_KEEP_MS }));
       // The pre-update database copies past 29 days (PLAN T14, "Added 27 Nov"); its own line, counts only.
       step('backups', () => pruneBackups(t));
-      // The Calls page (owner, 13 Dec 2026): recordings after a year, calls after five years; its own line, counts only.
+      // The Calls page (owner, 13 Dec 2026; recordings two years since 22 Dec 2026): recordings after two years, calls after five years; its own line, counts only.
       // A recording due before the next run goes now (one hour of slack), so none is on disk past its limit; the line
       // is written on every run, so a run that silently did nothing shows too.
       step('calls', () => {

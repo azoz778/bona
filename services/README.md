@@ -149,8 +149,8 @@ line's calls with their recordings, and the website voice calls (text only). Pla
   characters; in `bona-vps.env` on the VPS and `~/.secrets/bona-calls-upload.env` on the PC). Unset = the routes
   answer 404. A declined recording is never stored.
 - **Recordings:** `$BONA_DATA/call-audio/<call id>.mp3` (0700 folder, 0600 files), played only through the signed-in
-  route `/dashboard/calls/<id>/audio`. Kept a year (90 days for calls before 14 Dec 2026, as the privacy page then
-  said); call rows 5 years. The daily upkeep deletes them (`calls.retention` log line).
+  route `/dashboard/calls/<id>/audio`. Kept two years from the call, every call (owner, 22 Dec 2026; it was a year, 90 days for calls before
+  14 Dec 2026); call rows 5 years. The daily upkeep deletes them (`calls.retention` log line).
 - **Deleting (a deletion request):** the owner's buttons on a call: this call, or every call from that person.
 - **Website calls:** `lib/webcall.mjs` writes the row when a call ends, with the lead its `create_lead` saved. The
   calls from before 13 Dec: `node services/api/bin/calls-backfill.mjs --apply` once (Retell rows are skipped).

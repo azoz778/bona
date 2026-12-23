@@ -599,7 +599,7 @@ const MIGRATIONS = [
     // caller's number (digits, as leads.phone_e164; null when hidden or a website call), what was said and saved.
     // A recording is a file in <BONA_DATA>/call-audio/ (lib/calls.mjs), never in this table. No foreign key on
     // lead_id: a call outlives a lead purge, and the owner's delete takes its rows by itself. `calls_deleted` holds the
-    // ids (no person in them) of calls the owner deleted, for a year, so a late upload or a backfill never brings one back.
+    // ids (no person in them) of calls the owner deleted, for two years (AUDIO_KEEP_MS), so a late upload or a backfill never brings one back.
     // New tables only: the v11 code never names them, so a code rollback still starts.
     version: 12,
     sql: `

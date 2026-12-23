@@ -4,8 +4,8 @@
  * voice call's (lib/webcall.mjs), and the phone recordings as files in `<BONA_DATA>/call-audio/` (0700; each file
  * 0600, written atomically). Synchronous, no network.
  *
- * Owner rules (13 Dec 2026): a recording is kept 1 year (AUDIO_KEEP_MS; 90 days for a call made before 14 Dec 2026, as
- * the privacy page then said), the call's text 5 years like the WhatsApp chats (CALL_KEEP_MS); every signed-in team member may play and read; the owner deletes (a deletion request).
+ * Owner rules (13 Dec 2026; recordings two years since 22 Dec 2026): a recording is kept two years from its call, every
+ * call (AUDIO_KEEP_MS; the privacy page says so since 22 Dec 2026), the call's text 5 years like the WhatsApp chats (CALL_KEEP_MS); every signed-in team member may play and read; the owner deletes (a deletion request).
  * A caller who declined recording has no audio here, ever: the upload is refused and a stored file is deleted.
  * Logs carry call ids and counts only: never a number, a name or what was said.
  */
@@ -16,21 +16,16 @@ import { normalisePhone, phoneForms } from './phone.mjs';
 import { RETENTION_MS } from './inbox/store.mjs';
 
 export const CALL_RECORD_SCHEMA = 'bona-call-record/1';
-export const AUDIO_KEEP_MS = 365 * 86_400_000;
+/** Owner order 22 Dec 2026: every call's recording is kept two years from the call (was a year; 90 days before 14 Dec). */
+export const AUDIO_KEEP_MS = 730 * 86_400_000;
 /**
- * A recording of a call made before this moment (14 Dec 2026, 00:00 Jeddah) keeps the 90 days the privacy page
- * promised when it was made; a later one is kept a year (owner, 13 Dec 2026).
- */
-export const AUDIO_YEAR_FROM = Date.parse('2026-12-14T00:00:00+03:00');
-export const OLD_AUDIO_KEEP_MS = 90 * 86_400_000;
-/**
- * A recording of a call that started at `started` is past what the privacy page promises at `t`: a year, or 90 days
- * for a call before AUDIO_YEAR_FROM. Nothing past it is taken, kept or played (follow-up of Codex r3 C1).
+ * A recording of a call that started at `started` is past what the privacy page promises at `t`: two years from the
+ * call, for every call. Nothing past it is taken, kept or played (follow-up of Codex r3 C1).
  */
 export function audioExpired(started, t) {
   const s = Number(started);
   if (!Number.isFinite(s)) return false;
-  return s < t - AUDIO_KEEP_MS || (s < AUDIO_YEAR_FROM && s < t - OLD_AUDIO_KEEP_MS);
+  return s < t - AUDIO_KEEP_MS;
 }
 export const CALL_KEEP_MS = RETENTION_MS;
 export const RECORD_MAX_BYTES = 512 * 1024;
@@ -506,15 +501,15 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
       const old = q('SELECT call_id, audio_file FROM calls WHERE started < ?').all(t - CALL_KEEP_MS);
       for (const r of old) if (r.audio_file) files.push(r.audio_file);
       const rows = q('DELETE FROM calls WHERE started < ?').run(t - CALL_KEEP_MS).changes;
-      const expired = q('SELECT call_id, audio_file FROM calls WHERE audio_file IS NOT NULL AND (started < ? OR (started < ? AND started < ?))')
-        .all(tAudio - AUDIO_KEEP_MS, AUDIO_YEAR_FROM, tAudio - OLD_AUDIO_KEEP_MS);
+      const expired = q('SELECT call_id, audio_file FROM calls WHERE audio_file IS NOT NULL AND started < ?')
+        .all(tAudio - AUDIO_KEEP_MS);
       for (const r of expired) {
         files.push(r.audio_file);
         q("UPDATE calls SET audio_file = NULL, audio_bytes = NULL, audio_sha256 = NULL, audio_at = NULL, audio_status = 'expired' WHERE call_id = ?").run(r.call_id);
       }
       // A recording that never came is not "on its way" past its limit either (review r1 Claude C2).
       q(`UPDATE calls SET audio_status = 'expired' WHERE kind = 'phone' AND audio_file IS NULL AND audio_status IN ('ok', 'pending')
-          AND (started < ? OR (started < ? AND started < ?))`).run(t - AUDIO_KEEP_MS, AUDIO_YEAR_FROM, t - OLD_AUDIO_KEEP_MS);
+          AND started < ?`).run(t - AUDIO_KEEP_MS);
       q('DELETE FROM calls_deleted WHERE ts < ?').run(t - AUDIO_KEEP_MS);
       return { rows, recordings: expired.length };
     });
