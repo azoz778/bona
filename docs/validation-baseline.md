@@ -157,7 +157,7 @@ production.
 | Evolution API instance (`wa-api.azoz.uk`), one WhatsApp session per instance | concierge poller/sender, intake | `services/README.md` §10 |
 | `sqlite` via `node:sqlite` (Node 24), `bona.db` and its migrations | concierge | `services/api/lib/db.mjs` |
 | Kuma monitors (health, WhatsApp link probe) | concierge | `services/README.md` §8 |
-| The Git server's CI runner (label `ci`; the job is root, so the bona-api suite runs as user `tester`) | PR check | `.forgejo/workflows/ci.yml` |
+| The Git server's CI runner (label `ci`; the job is root, so the bona-api suite runs as user `tester`). The site job shares it: one site run at a time and none cancelled (`concurrency` in `site.yml`), and a run that waited builds the newest main (`scripts/ci/site-plan.mjs`); `scripts/test/site-queue.test.mjs` plays the queue of 23 Dec 2026 against both | PR check, the site job | `.forgejo/workflows/ci.yml`, `.forgejo/workflows/site.yml` |
 | Chrome for Testing 159.0.8154.112 linux64 from `storage.googleapis.com` (size and sha256 pinned) and the Ubuntu apt mirror of the job container: the runner image has no Chrome, so the site job's step before the fact sheets fetches that build, installs its libraries inside the job container (`apt-get satisfy` of its `deb.deps`), checks `--version` and names it in `BONA_FACTSHEET_CHROME`. Never fatal: if any part fails, the run log has one `Chrome for Testing` warning and the fact sheets say `no_chrome`. A new Chrome = a new pin (version, URL, size, sha256) in the script and its test | website (fact sheets, site job) | `scripts/ci/chrome-for-testing.mjs`, `.forgejo/workflows/site.yml` |
 | GitHub-hosted runners | the deploy (`deploy.yml`) | `.github/workflows/deploy.yml` |
 

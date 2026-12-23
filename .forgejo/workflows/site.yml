@@ -10,15 +10,18 @@
 # push (verify-live.mjs: on our Git server, then on GitHub within 15 minutes), with no IndexNow and no Kuma push. The
 # repo variable BONA_SITE_MODE=apex (set after the switch) makes verify-live poll the real address, and turns IndexNow
 # and the Kuma push on.
+# No run of this file is cancelled, and one runs at a time (concurrency, below); a run that waited in the queue while
+# newer commits of the site were merged builds the newest main, and nothing when gh-pages shows it already (step plan,
+# scripts/ci/site-plan.mjs, 23 Dec 2026, ATO-434).
 # scripts/test/site-workflow.test.mjs pins this file: a change here needs the same change there.
 name: site
 on:
-  # A push to main builds and publishes only when it changes a file the site is built from (22 Dec 2026). Forgejo cancels
-  # the older waiting run of this file at each new push, and the runners take the oldest job first, so with every merge
-  # starting a run (API code too) the site run went to the back of the queue again and again and never built. The list
+  # A push to main builds and publishes only when it changes a file the site is built from (22 Dec 2026). The list
   # is SITE_PATHS of scripts/ci/publish-guard.mjs, the same list (scripts/test/site-workflow.test.mjs); what the build
   # reads is followed by scripts/test/site-paths.test.mjs. A run that waited while main moved on publishes when the
-  # commits since change no file of the list (publish-guard.mjs); else the run of the newer commit publishes.
+  # commits since change no file of the list (publish-guard.mjs); a run that starts after main moved on builds the newest
+  # main instead of its own commit (step plan). Why a run waits at all, and why it is not cancelled any more: concurrency,
+  # below.
   push:
     branches: [main]
     paths:
@@ -34,6 +37,21 @@ on:
   schedule:
     - cron: '0 3 * * *'       # UTC (Forgejo's default) = 06:00 Riyadh: refresh the listings from TK and rebuild
   workflow_dispatch:
+# One run of this file at a time, and none cancelled (23 Dec 2026, ATO-434). Without this block Forgejo 15 treats a push
+# as cancel-in-progress (models/actions/run.go SetDefaultConcurrencyGroup): each push to main that starts a run of this
+# file cancels the earlier run of it, waiting or already building. The runners of lane ci take the oldest waiting job
+# first (models/actions/task.go GetAvailableJobsForRunner: `updated`, then id), shared with the pull-request checks of
+# ci.yml, so in a morning of merges (23 Dec 2026, runs 293 to 299) the site run was cancelled again and again before it
+# could build, and the site stayed old for hours. With a group and cancel-in-progress false, a newer run of the group is
+# held, not cancelled: it stays `waiting` and keeps its place in the queue (getConcurrencyCondition: a run is not picked
+# while an older pending run or a running run of its group exists), and runs when the older one ends. The step `plan`
+# then makes the run that gets a runner build the newest main. The group is one fixed word: every run of this file
+# (push, schedule, by hand) is for main, and two publishes at once would race for gh-pages (the loser's plain push is
+# red). Forgejo lower-cases the group; nothing else in this repo uses it. scripts/test/site-queue.test.mjs plays the
+# morning of 23 Dec 2026 against this block and the step plan.
+concurrency:
+  group: site
+  cancel-in-progress: false
 # Forgejo 15 ignores this block (models/perm/access/repo_permission.go): the job token can write to this repo whatever
 # it says, and the runner puts it into the environment of every step (GITHUB_TOKEN, FORGEJO_TOKEN), as in ci.yml today.
 # Do not rely on it as a limit. It says write because the publish step pushes gh-pages of this repo with that token: a
@@ -51,25 +69,61 @@ jobs:
     steps:
       - uses: https://github.com/actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # Main by name (23 Dec 2026, Codex on PR 249). Without `ref` this action takes the commit the run was started
+          # for, and when main has moved on since, it fetches again with `+<that commit>:refs/remotes/origin/main`
+          # (src/git-source-provider.ts, src/ref-helper.ts getRefSpec): origin/main is then the old commit, and the step
+          # plan below would build the old site. With the name and no commit it leaves origin/main at the newest main.
+          ref: refs/heads/main
           fetch-depth: 0                 # full history: publish-pages-branch.mjs checks the live build is an ancestor
           persist-credentials: false
       - uses: https://github.com/actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
-      - run: npm ci
+      # Before the build (23 Dec 2026, ATO-434, scripts/ci/site-plan.mjs): which commit this run builds. The newest main as
+      # the checkout fetched it (origin/main), not necessarily the commit the run was started for: a run that waited in
+      # the queue while newer commits of the site were merged builds the newest site at once (git checkout, local),
+      # instead of building its own, older commit for the guard below to refuse and leaving the newer one to a later run
+      # that would wait for a runner again. A push run whose newest main is already on gh-pages (an earlier run of the
+      # group built it) has nothing to build: build=no, and every step below is skipped (their `if`); the daily schedule
+      # (the TK refresh) and a run by hand always build. One exception for every run: when a newer commit changed this
+      # file, the steps of this run are old (Forgejo read them at the push), so it builds nothing and the run of that
+      # newer commit, which follows in the group, builds with the new steps. The run's own commit must be on main (red otherwise, as the
+      # guard would be). Outputs: build (yes/no) and sha (the commit built), read by the steps below; the guard after the
+      # build checks that commit against the head of main on the server, as before. Same runs as the publish steps (the
+      # `if` below), same inputs. No git command gets the token (pages-git.mjs cleanGitEnv).
+      - name: Which commit to build (the newest main; nothing when gh-pages shows it already)
+        id: plan
+        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
+        env:
+          FORGEJO_SERVER_URL: ${{ forgejo.server_url }}
+          FORGEJO_REPOSITORY: ${{ forgejo.repository }}
+          FORGEJO_TOKEN: ${{ forgejo.token }}
+          FORGEJO_EVENT_NAME: ${{ forgejo.event_name }}
+          FORGEJO_REF: ${{ forgejo.ref }}
+        run: node scripts/ci/site-plan.mjs ${{ forgejo.sha }}
+      # From here on, every step runs only on build=yes of the step plan (the same `if` on each; the build steps of
+      # deploy.yml, step for step, otherwise), and the commit built is its output sha.
+      - if: steps.plan.outputs.build == 'yes'
+        run: npm ci
       # The unit suites, on the tree as committed (before the TK sync below edits listings.json), as in deploy.yml.
       - name: Unit tests (site scripts + social publishers)
+        if: steps.plan.outputs.build == 'yes'
         run: npm test
       - name: Unit tests (WhatsApp intake)
+        if: steps.plan.outputs.build == 'yes'
         run: node --test services/intake/test/*.test.mjs
       # Fatal on purpose (owner decision 6 Dec 2026, PR #108: "Stop the deploy"): a failed read of TK's list stops the
       # job here, nothing is built or published, and the live site stays as it was. No || and no continue-on-error.
       - name: Sync listings from TK (a failed read stops the run)
+        if: steps.plan.outputs.build == 'yes'
         run: node scripts/sync-listings.mjs
-      - run: node scripts/curate/validate.mjs
-      - run: node scripts/og/gen-llms.mjs
-      - run: npm run build
+      - if: steps.plan.outputs.build == 'yes'
+        run: node scripts/curate/validate.mjs
+      - if: steps.plan.outputs.build == 'yes'
+        run: node scripts/og/gen-llms.mjs
+      - if: steps.plan.outputs.build == 'yes'
+        run: npm run build
       # The one step deploy.yml has not (22 Dec 2026). The runner image of the 'ci' lane has no Chrome, so the fact
       # sheets below made none (factsheet.no_chrome); the decision of 22 Dec 2026 is to fix it here, not on the runner
       # hosts. The script fetches ONE pinned Chrome for Testing build from storage.googleapis.com (version, size and
@@ -78,46 +132,54 @@ jobs:
       # container), proves it with --version and only then names it to the next step (BONA_FACTSHEET_CHROME). Never
       # fatal: every failure is one warning and exit 0 (`|| true` covers a crash); then the fact sheets find no Chrome.
       - name: Chrome for Testing for the fact sheets (pinned, non-fatal)
+        if: steps.plan.outputs.build == 'yes'
         run: node scripts/ci/chrome-for-testing.mjs || true
       # Fact sheets (PR-5), as in deploy.yml: never fatal (the script exits 0 and logs each problem; `|| true` covers a
       # crash). Without a Chrome (the step above failed) it makes none and says so; the publish goes on.
       - name: Fact sheets (non-fatal)
+        if: steps.plan.outputs.build == 'yes'
         run: node scripts/factsheets/build.mjs || true
-      - run: npm run test:dist
-      # {"sha":"<commit>","build":"<run id>-<8 random hex>"}: what verify-live compares and publish-pages-branch reads.
+      - if: steps.plan.outputs.build == 'yes'
+        run: npm run test:dist
+      # {"sha":"<commit>","build":"<run id>-<8 random hex>"}: what verify-live compares and publish-pages-branch reads. The
+      # commit is the one the step plan chose and checked out, not always the run's own (forgejo.sha).
       - name: build.json of this run
-        run: node scripts/ci/write-build-json.mjs dist ${{ forgejo.sha }} ${{ forgejo.run_id }}
+        if: steps.plan.outputs.build == 'yes'
+        run: node scripts/ci/write-build-json.mjs dist ${{ steps.plan.outputs.sha }} ${{ forgejo.run_id }}
       - name: Check dist (W009 files, file sizes, total size)
+        if: steps.plan.outputs.build == 'yes'
         run: node scripts/ci/check-dist.mjs dist
-      # PUBLISH, the same text on the 6 steps below: a push or a run by hand on refs/heads/main, or the daily schedule.
+      # PUBLISH, the same text on the 6 steps below (and on the step plan above): a push or a run by hand on
+      # refs/heads/main, or the daily schedule. The 5 steps that are not the Kuma down also need build=yes of the step plan.
       # Forgejo 15 gives a scheduled run the short ref main (handleSchedules stores the default branch's name), Forgejo 16
       # and later the full ref refs/heads/main; both count for schedule (the short one for schedule only), so the daily
       # run keeps publishing after a server upgrade. Any other event (a pull request, a future trigger) does not publish.
       # Forgejo compares these strings without regard to case (a branch Main would pass), so the guard checks the same
       # four pairs case-sensitively before it asks the server, then proves the commit is the head of main, or an ancestor
-      # of it with no file of the site changed since (22 Dec 2026; the step's name is older).
+      # of it with no file of the site changed since (22 Dec 2026; the step's name is older). The commit is the one the
+      # step plan chose (its output sha): what was built.
       - name: Guard (this commit is the head of main on our Git server now)
-        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
+        if: steps.plan.outputs.build == 'yes' && (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
         env:                             # explicit, although the runner sets the token in every step anyway
           FORGEJO_SERVER_URL: ${{ forgejo.server_url }}
           FORGEJO_REPOSITORY: ${{ forgejo.repository }}
           FORGEJO_TOKEN: ${{ forgejo.token }}
           FORGEJO_EVENT_NAME: ${{ forgejo.event_name }}
           FORGEJO_REF: ${{ forgejo.ref }}
-        run: node scripts/ci/publish-guard.mjs ${{ forgejo.sha }}
+        run: node scripts/ci/publish-guard.mjs ${{ steps.plan.outputs.sha }}
       # The only step that writes the built site: to gh-pages on our Git server, with the job's own token (as a header in
       # git config from the environment, never on a command line or on disk; scripts/ci/pages-git.mjs). The script checks
       # that the job runs for azoz778/bona on https://huawei.tail41aaa6.ts.net. No stored secret goes to git.
       - name: Publish dist to gh-pages on our Git server (the copy job takes it to GitHub)
         id: publish
-        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
+        if: steps.plan.outputs.build == 'yes' && (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
         env:
           FORGEJO_SERVER_URL: ${{ forgejo.server_url }}
           FORGEJO_REPOSITORY: ${{ forgejo.repository }}
           FORGEJO_TOKEN: ${{ forgejo.token }}
         run: node scripts/ci/publish-pages-branch.mjs dist ${{ forgejo.event_name }} ${{ forgejo.run_id }}
       - name: Verify the publish (shadow - gh-pages on our Git server, then on GitHub within 15 minutes; apex - the live build.json within 20)
-        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
+        if: steps.plan.outputs.build == 'yes' && (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))
         env:
           FORGEJO_SERVER_URL: ${{ forgejo.server_url }}
           FORGEJO_REPOSITORY: ${{ forgejo.repository }}
@@ -126,10 +188,10 @@ jobs:
           BONA_SITE_PUSHED_COMMIT: ${{ steps.publish.outputs.commit }}
         run: node scripts/ci/verify-live.mjs dist
       - name: IndexNow ping (non-fatal, apex mode only)
-        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main')) && vars.BONA_SITE_MODE == 'apex'
+        if: steps.plan.outputs.build == 'yes' && (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main')) && vars.BONA_SITE_MODE == 'apex'
         run: node scripts/indexnow.mjs --dir dist || true
       - name: Kuma up (apex mode only)
-        if: (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main')) && vars.BONA_SITE_MODE == 'apex'
+        if: steps.plan.outputs.build == 'yes' && (((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main')) && vars.BONA_SITE_MODE == 'apex'
         env:
           BONA_SITE_KUMA_PUSH_URL: ${{ secrets.BONA_SITE_KUMA_PUSH_URL }}
         run: node scripts/ci/kuma-push.mjs up ${{ forgejo.sha }} ${{ forgejo.run_id }}

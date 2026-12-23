@@ -32,21 +32,33 @@ const STEPS = DOC?.jobs?.site?.steps ?? [];
 // Forgejo 16 and later store the full ref (`Ref: input.Ref.String()`). Both count for the schedule, so the daily 06:00
 // rebuild keeps publishing after a server upgrade; the short name counts for that event only. Any other event (a future
 // trigger) does not publish. Forgejo compares strings here without regard to case, so publish-guard.mjs checks the same
-// four pairs case-sensitively (PUBLISH_RUNS). The same text on all 6 lines.
+// four pairs case-sensitively (PUBLISH_RUNS). The same text on all 7 lines (the step plan and the 6 publish steps).
 const PUBLISH = "(((forgejo.event_name == 'push' || forgejo.event_name == 'workflow_dispatch' || forgejo.event_name == 'schedule') && forgejo.ref == 'refs/heads/main') || (forgejo.event_name == 'schedule' && forgejo.ref == 'main'))";
-const APEX = `${PUBLISH} && vars.BONA_SITE_MODE == 'apex'`;
+/**
+ * 23 Dec 2026 (ATO-434): the step plan (scripts/ci/site-plan.mjs) runs first and says which commit this run builds (its
+ * output sha: the newest main) and whether there is anything to build at all (build=yes, or build=no when gh-pages shows
+ * the newest main already); every step after it runs only on build=yes. The same text on every build step; the publish
+ * steps have it before PUBLISH. The build.json and the guard take the output sha.
+ */
+const BUILD = "steps.plan.outputs.build == 'yes'";
+const PLAN_SHA = '${{ steps.plan.outputs.sha }}';
+const BUILD_PUBLISH = `${BUILD} && ${PUBLISH}`;
+const APEX = `${BUILD_PUBLISH} && vars.BONA_SITE_MODE == 'apex'`;
+/** The Kuma down runs on any failure of a publishing run, also one before or in the step plan: no build condition. */
+const KUMA_DOWN = `failure() && ${PUBLISH} && vars.BONA_SITE_MODE == 'apex'`;
 const at = (pred) => STEPS.findIndex(pred);
 
 /**
- * The value of an if made only of forgejo.event_name, forgejo.ref, string literals, ==, !=, &&, || and parentheses,
- * for one event and ref. Both sides lower-cased: the runner compares strings without regard to case
- * (forgejo-runner act/exprparser/interpreter.go).
+ * The value of an if made only of forgejo.event_name, forgejo.ref, steps.plan.outputs.build, string literals, ==, !=,
+ * &&, || and parentheses, for one event, ref and plan output. Both sides lower-cased: the runner compares strings
+ * without regard to case (forgejo-runner act/exprparser/interpreter.go).
  */
-function evalIf(expr, event, ref) {
-  const rest = expr.replace(/forgejo\.event_name|forgejo\.ref|'[a-z_/]*'|==|!=|&&|\|\||[()\s]/g, '');
-  assert.equal(rest, '', `the if holds only the event, the ref, literals and operators: ${expr}`);
-  const js = expr.replace(/forgejo\.event_name/g, 'e').replace(/forgejo\.ref/g, 'r').replace(/!=/g, '!==').replace(/([^!])==/g, '$1===');
-  return new Function('e', 'r', `return ${js};`)(String(event).toLowerCase(), String(ref).toLowerCase());
+function evalIf(expr, event, ref, build = 'yes', mode = 'apex') {
+  const rest = expr.replace(/forgejo\.event_name|forgejo\.ref|steps\.plan\.outputs\.build|vars\.BONA_SITE_MODE|'[a-z_/]*'|==|!=|&&|\|\||[()\s]/g, '');
+  assert.equal(rest, '', `the if holds only the event, the ref, the plan output, the mode, literals and operators: ${expr}`);
+  const js = expr.replace(/forgejo\.event_name/g, 'e').replace(/forgejo\.ref/g, 'r').replace(/steps\.plan\.outputs\.build/g, 'b')
+    .replace(/vars\.BONA_SITE_MODE/g, 'm').replace(/!=/g, '!==').replace(/([^!])==/g, '$1===');
+  return new Function('e', 'r', 'b', 'm', `return ${js};`)(String(event).toLowerCase(), String(ref).toLowerCase(), String(build).toLowerCase(), String(mode).toLowerCase());
 }
 const runIs = (cmd) => (s) => s.run === cmd;
 const text = (s) => JSON.stringify(s);
@@ -55,28 +67,33 @@ const text = (s) => JSON.stringify(s);
  * The one step site.yml has that deploy.yml has not (22 Dec 2026): a pinned Chrome for Testing for the fact sheets,
  * because the runner image has none (scripts/ci/chrome-for-testing.mjs). Exactly this name and run, nothing else.
  */
-const CHROME_STEP = { name: 'Chrome for Testing for the fact sheets (pinned, non-fatal)', run: 'node scripts/ci/chrome-for-testing.mjs || true' };
+const CHROME_STEP = { name: 'Chrome for Testing for the fact sheets (pinned, non-fatal)', if: BUILD, run: 'node scripts/ci/chrome-for-testing.mjs || true' };
 const FACTSHEETS_RUN = 'node scripts/factsheets/build.mjs || true';
 
 /** Where the job runs and its own token: what publish-pages-branch.mjs and verify-live.mjs check and use (pages-git.mjs). */
 const JOB_ENV = { FORGEJO_SERVER_URL: '${{ forgejo.server_url }}', FORGEJO_REPOSITORY: '${{ forgejo.repository }}', FORGEJO_TOKEN: '${{ forgejo.token }}' };
+/** What the guard reads, before the build (the step plan) and after it: the job, its token, the run's event and ref. */
+const GUARD_ENV = { ...JOB_ENV, FORGEJO_EVENT_NAME: '${{ forgejo.event_name }}', FORGEJO_REF: '${{ forgejo.ref }}' };
+/**
+ * The step plan (23 Dec 2026, ATO-434): which commit to build, exactly this, as the third step (after the checkout and
+ * Node, before npm ci). Same `if` as the publish steps, the inputs of the guard (the job, its token, the run's event and
+ * ref), the run's own commit as the argument, the id the build condition and the sha read.
+ */
+const PLAN_STEP = {
+  name: 'Which commit to build (the newest main; nothing when gh-pages shows it already)', id: 'plan', if: PUBLISH, env: GUARD_ENV,
+  run: 'node scripts/ci/site-plan.mjs ${{ forgejo.sha }}',
+};
 /** The steps after the build, in order, with what each must be exactly. */
 const AFTER_BUILD = [
-  { run: 'node scripts/ci/write-build-json.mjs dist ${{ forgejo.sha }} ${{ forgejo.run_id }}' },
-  { run: 'node scripts/ci/check-dist.mjs dist' },
+  { if: BUILD, run: `node scripts/ci/write-build-json.mjs dist ${PLAN_SHA} \${{ forgejo.run_id }}` },
+  { if: BUILD, run: 'node scripts/ci/check-dist.mjs dist' },
+  { if: BUILD_PUBLISH, run: `node scripts/ci/publish-guard.mjs ${PLAN_SHA}`, env: GUARD_ENV },
   {
-    if: PUBLISH, run: 'node scripts/ci/publish-guard.mjs ${{ forgejo.sha }}',
-    env: {
-      FORGEJO_SERVER_URL: '${{ forgejo.server_url }}', FORGEJO_REPOSITORY: '${{ forgejo.repository }}', FORGEJO_TOKEN: '${{ forgejo.token }}',
-      FORGEJO_EVENT_NAME: '${{ forgejo.event_name }}', FORGEJO_REF: '${{ forgejo.ref }}',
-    },
-  },
-  {
-    id: 'publish', if: PUBLISH, run: 'node scripts/ci/publish-pages-branch.mjs dist ${{ forgejo.event_name }} ${{ forgejo.run_id }}',
+    id: 'publish', if: BUILD_PUBLISH, run: 'node scripts/ci/publish-pages-branch.mjs dist ${{ forgejo.event_name }} ${{ forgejo.run_id }}',
     env: JOB_ENV,
   },
   {
-    if: PUBLISH, run: 'node scripts/ci/verify-live.mjs dist',
+    if: BUILD_PUBLISH, run: 'node scripts/ci/verify-live.mjs dist',
     env: { ...JOB_ENV, BONA_SITE_MODE: '${{ vars.BONA_SITE_MODE }}', BONA_SITE_PUSHED_COMMIT: '${{ steps.publish.outputs.commit }}' },
   },
   { if: APEX, run: 'node scripts/indexnow.mjs --dir dist || true' },
@@ -85,13 +102,21 @@ const AFTER_BUILD = [
     env: { BONA_SITE_KUMA_PUSH_URL: '${{ secrets.BONA_SITE_KUMA_PUSH_URL }}' },
   },
   {
-    if: `failure() && ${APEX}`, run: 'node scripts/ci/kuma-push.mjs down ${{ forgejo.sha }} ${{ forgejo.run_id }}',
+    if: KUMA_DOWN, run: 'node scripts/ci/kuma-push.mjs down ${{ forgejo.sha }} ${{ forgejo.run_id }}',
     env: { BONA_SITE_KUMA_PUSH_URL: '${{ secrets.BONA_SITE_KUMA_PUSH_URL }}' },
   },
 ];
 
 test(`${FILE}: only the keys this test knows (a new key may change what runs)`, () => {
-  assert.deepEqual(Object.keys(DOC).sort(), ['jobs', 'name', 'on', 'permissions']);
+  assert.deepEqual(Object.keys(DOC).sort(), ['concurrency', 'jobs', 'name', 'on', 'permissions']);
+  // 23 Dec 2026 (ATO-434): one run at a time and none cancelled. Without the block Forgejo 15 cancels the earlier run of
+  // this file at each push to main (its default for on.push: cancel-in-progress), and in a morning of merges the site
+  // run never got to build (runs 293 to 299). With the group and cancel-in-progress false a newer run waits, keeping its
+  // place in the runner queue, until the older one ends (scripts/test/site-queue.test.mjs plays it). One fixed word:
+  // every run of this file is for main. A boolean false, not the string 'false' and not an expression.
+  assert.deepEqual(DOC.concurrency, { group: 'site', 'cancel-in-progress': false });
+  assert.equal(DOC.concurrency['cancel-in-progress'], false);
+  assert.match(CODE, /\nconcurrency:\n  group: site\n  cancel-in-progress: false\n/, 'written as read');
   // Forgejo 15 ignores it; write, because the publish pushes gh-pages of this repo with the job token (a Forgejo that
   // honours the block must not turn the publish red).
   assert.deepEqual(DOC.permissions, { contents: 'write' });
@@ -130,9 +155,42 @@ test(`${FILE}: lane ci, 81 minutes, the checkout and Node of ci.yml unchanged (f
   const uses = STEPS.filter((s) => s.uses);
   assert.deepEqual(uses.map((s) => s.uses), ciUses.map((s) => s.uses), 'the same two actions, pinned to the same commits');
   for (const u of uses) assert.match(u.uses, /^https:\/\/github\.com\/actions\/(checkout|setup-node)@[0-9a-f]{40}$/);
-  assert.deepEqual(STEPS[0].with, { 'fetch-depth': 0, 'persist-credentials': false });
+  // ref: main by name, so that origin/main is the newest main also in a run that waited (Codex on PR 249; site.yml says why).
+  assert.deepEqual(STEPS[0].with, { ref: 'refs/heads/main', 'fetch-depth': 0, 'persist-credentials': false });
   assert.deepEqual(STEPS[1].with, ciUses[1].with);
   assert.equal(STEPS[1].with['node-version'], 24);
+});
+
+test(`${FILE}: the step plan is the third step, exactly as reviewed; every later step runs only on its build=yes`, () => {
+  assert.deepEqual(STEPS[2], PLAN_STEP);
+  assert.equal(STEPS.filter((s) => String(s.run ?? '').includes('site-plan.mjs')).length, 1, 'one step plan');
+  assert.equal(STEPS.filter((s) => s.id === 'plan').length, 1);
+  // The commit built is the step plan's choice: build.json and the guard take its output sha; the run's own commit
+  // (forgejo.sha) goes to the step plan (its argument) and to the two Kuma messages (the run's name), nowhere else.
+  assert.deepEqual(STEPS.filter((s) => String(s.run ?? '').includes(PLAN_SHA)).map((s) => s.run.split(' ')[1]),
+    ['scripts/ci/write-build-json.mjs', 'scripts/ci/publish-guard.mjs']);
+  assert.deepEqual(STEPS.filter((s) => text(s).includes('forgejo.sha')).map((s) => s.run.split(' ')[1]),
+    ['scripts/ci/site-plan.mjs', 'scripts/ci/kuma-push.mjs', 'scripts/ci/kuma-push.mjs']);
+  assert.equal((CODE.match(/steps\.plan\.outputs\.sha/g) ?? []).length, 2);
+  // Every step after it: a build step has exactly the build condition; a publish step has it first (AFTER_BUILD); the
+  // Kuma down (failure()) alone has none, so a failed step plan is reported too. Nothing before the step plan has an if.
+  for (const s of STEPS.slice(0, 2)) assert.equal(s.if, undefined, `${text(s)}: no if before the step plan`);
+  for (const s of STEPS.slice(3)) {
+    if (s.if === KUMA_DOWN) continue;
+    assert.ok(String(s.if).startsWith(`${BUILD} && `) || s.if === BUILD, `${s.run}: if is ${s.if}`);
+  }
+  assert.equal(STEPS.filter((s) => s.if === KUMA_DOWN).length, 1);
+  assert.equal((CODE.match(/steps\.plan\.outputs\.build == 'yes'/g) ?? []).length, STEPS.length - 4, 'on every step but the checkout, Node, plan and Kuma down');
+  assert.doesNotMatch(CODE, /steps\.plan\.outputs\.build (?!== 'yes')/, 'no other reading of the output');
+  // build=no, or no output at all (the step plan skipped or failed): nothing after it runs, in any publishing run.
+  for (const s of STEPS.slice(3)) {
+    if (s.if === KUMA_DOWN) continue;
+    for (const [event, ref] of PUBLISH_RUNS) {
+      assert.equal(evalIf(s.if, event, ref, 'yes'), true, `${s.run}: ${event} ${ref} build=yes`);
+      assert.equal(evalIf(s.if, event, ref, 'no'), false, `${s.run}: ${event} ${ref} build=no`);
+      assert.equal(evalIf(s.if, event, ref, ''), false, `${s.run}: ${event} ${ref} no output`);
+    }
+  }
 });
 
 test(`${FILE}: the build is the build job of deploy.yml, the same commands in the same order, the sync fatal`, () => {
@@ -146,15 +204,16 @@ test(`${FILE}: the build is the build job of deploy.yml, the same commands in th
   assert.ok(!want.includes(CHROME_STEP.run), 'deploy.yml stays as it is');
   const chrome = STEPS.filter((s) => String(s.run ?? '').includes('chrome-for-testing'));
   assert.equal(chrome.length, 1, 'one Chrome step');
-  assert.deepEqual(chrome[0], CHROME_STEP, 'exactly its name and run: no env, no if, no id, no with');
+  assert.deepEqual(chrome[0], CHROME_STEP, 'exactly its name, the build condition and run: no env, no id, no with');
   const at0 = STEPS.indexOf(chrome[0]);
   assert.equal(STEPS[at0 + 1]?.run, FACTSHEETS_RUN, 'directly before the fact sheets');
   assert.ok(at0 > at(runIs('npm run build')), 'after the build');
-  const runs = STEPS.filter((s) => s.run && s !== chrome[0]).map((s) => s.run);
-  assert.deepEqual(runs.slice(0, want.length), want, 'without that one step, the commands of deploy.yml in its order');
+  const runs = STEPS.filter((s) => s.run && s !== chrome[0] && s.id !== 'plan').map((s) => s.run);
+  assert.deepEqual(runs.slice(0, want.length), want, 'without that one step and the step plan, the commands of deploy.yml in its order');
   const sync = at(runIs('node scripts/sync-listings.mjs'));
   assert.ok(sync > 0, 'the TK sync runs, and its step is exactly that command: no || and no ; true');
-  for (const s of STEPS.slice(0, at(runIs('npm run test:dist')) + 1)) assert.equal(s.if, undefined, `${text(s)}: no if on a build step`);
+  // 23 Dec 2026: the build steps run only on build=yes of the step plan (exactly that condition, nothing else).
+  for (const s of STEPS.slice(3, at(runIs('npm run test:dist')) + 1)) assert.equal(s.if, BUILD, `${text(s)}: the build condition on a build step`);
   assert.doesNotMatch(CODE, /continue-on-error/);
   assert.doesNotMatch(CODE, /configure-pages|upload-pages-artifact|deploy-pages/, 'nothing of the GitHub Pages actions');
 });
@@ -174,8 +233,11 @@ test(`${FILE}: after the build: build.json, check-dist, then the publish steps, 
 });
 
 test(`${FILE}: the publish if is true for exactly the four runs of publish-guard.mjs, and false for every other event`, () => {
-  const guard = STEPS.find((s) => String(s.run ?? '').includes('publish-guard.mjs'));
-  assert.equal(guard.if, PUBLISH);
+  const guard = STEPS.find((s) => s.run === `node scripts/ci/publish-guard.mjs ${PLAN_SHA}`);
+  assert.equal(guard.if, BUILD_PUBLISH);
+  // The step plan has PUBLISH alone (it writes the build output the others read): the same four runs.
+  assert.equal(STEPS[2].if, PUBLISH);
+  for (const [event, ref] of PUBLISH_RUNS) assert.equal(evalIf(STEPS[2].if, event, ref), true, `plan: ${event} ${ref}`);
   assert.deepEqual(PUBLISH_RUNS.map((p) => [...p]), [
     ['push', 'refs/heads/main'], ['workflow_dispatch', 'refs/heads/main'],
     ['schedule', 'main'], ['schedule', 'refs/heads/main'], // Forgejo 15, Forgejo 16 and later
@@ -220,17 +282,17 @@ test(`${FILE}: no GitHub credential at all (DESIGN-v5 D5-2): no deploy key, no s
 });
 
 test(`${FILE}: every step that names the job token, a secret, the publish, IndexNow or Kuma runs only for main, never for a pull request`, () => {
-  const sensitive = /secrets\.|forgejo\.token|FORGEJO_TOKEN|BONA_SITE_KUMA|publish-guard|publish-pages-branch|verify-live|indexnow|kuma-push|bona-site-publish/i;
-  const allowed = [PUBLISH, APEX, `failure() && ${APEX}`];
+  const sensitive = /secrets\.|forgejo\.token|FORGEJO_TOKEN|BONA_SITE_KUMA|site-plan|publish-guard|publish-pages-branch|verify-live|indexnow|kuma-push|bona-site-publish/i;
+  const allowed = [PUBLISH, BUILD_PUBLISH, APEX, KUMA_DOWN];
   const hits = STEPS.filter((s) => sensitive.test(text(s)));
-  assert.equal(hits.length, 6);
+  assert.equal(hits.length, 7);
   for (const s of hits) assert.ok(allowed.includes(s.if), `${s.run}: if is ${s.if}`);
-  // The job token goes into the env of the guard, the publish and the verify only (the runner adds it to every step
-  // anyway: Forgejo 15); the Kuma URL into the two Kuma steps only; no token or secret in a run line.
+  // The job token goes into the env of the step plan, the guard, the publish and the verify only (the runner adds it to
+  // every step anyway: Forgejo 15); the Kuma URL into the two Kuma steps only; no token or secret in a run line.
   assert.deepEqual(STEPS.filter((s) => text(s).includes('forgejo.token')).map((s) => s.run.split(' ')[1]),
-    ['scripts/ci/publish-guard.mjs', 'scripts/ci/publish-pages-branch.mjs', 'scripts/ci/verify-live.mjs']);
+    ['scripts/ci/site-plan.mjs', 'scripts/ci/publish-guard.mjs', 'scripts/ci/publish-pages-branch.mjs', 'scripts/ci/verify-live.mjs']);
   for (const s of STEPS.filter((x) => text(x).includes('forgejo.token'))) assert.equal(s.env.FORGEJO_TOKEN, '${{ forgejo.token }}');
-  assert.equal((CODE.match(/forgejo\.token/g) ?? []).length, 3);
+  assert.equal((CODE.match(/forgejo\.token/g) ?? []).length, 4);
   assert.equal(STEPS.filter((s) => text(s.env ?? {}).includes('secrets.BONA_SITE_KUMA_PUSH_URL')).length, 2);
   assert.equal((CODE.match(/secrets\./g) ?? []).length, 2);
   for (const s of STEPS) assert.doesNotMatch(String(s.run ?? ''), /secrets\.|forgejo\.token|FORGEJO_TOKEN/, 'no token or secret in a command line');
@@ -245,8 +307,8 @@ test(`${FILE}: nothing forced, nothing echoed, no test-only setting`, () => {
   assert.doesNotMatch(CODE, /\bjob\.env|^env:|^ {4}env:/m, 'no env for the whole workflow or job');
 });
 
-test('check order: check-dist < guard < publish < verify < IndexNow < Kuma', () => {
-  const idx = ['check-dist.mjs', 'publish-guard.mjs', 'publish-pages-branch.mjs', 'verify-live.mjs', 'indexnow.mjs', 'kuma-push.mjs up']
+test('check order: plan < npm ci < build < check-dist < guard < publish < verify < IndexNow < Kuma', () => {
+  const idx = ['site-plan.mjs', 'npm ci', 'npm run build', 'check-dist.mjs', 'publish-guard.mjs', 'publish-pages-branch.mjs', 'verify-live.mjs', 'indexnow.mjs', 'kuma-push.mjs up']
     .map((n) => at((s) => String(s.run ?? '').includes(n)));
   for (const [i, n] of idx.entries()) assert.ok(n > 0, `step ${i} present`);
   assert.deepEqual([...idx].sort((a, b) => a - b), idx);

@@ -103,8 +103,11 @@ const HEAD_TIMEOUT_MS = 30_000;
 const COMPARE_TIMEOUT_MS = 60_000;
 const short = (s) => s.slice(0, 7);
 
-/** One GET with the job token: the 200 answer's text and headers. A network error or a 5xx is tried again. */
-async function getText(url, { token, fetch, sleep, err, timeoutMs }) {
+/**
+ * One GET with the job token: the 200 answer's text and headers. A network error or a 5xx is tried again (ATTEMPTS in
+ * all, PAUSE_MS apart); any other status throws at once. Also used by site-plan.mjs (the step before the build).
+ */
+export async function getText(url, { token, fetch, sleep, err, timeoutMs }) {
   for (let attempt = 1; ; attempt += 1) {
     let res;
     let why;
@@ -123,9 +126,25 @@ async function getText(url, { token, fetch, sleep, err, timeoutMs }) {
   }
 }
 
-function apiBase(server, repo) {
+export function apiBase(server, repo) {
   const [owner, name] = repo.split('/');
   return `${server}/api/v1/repos/${encodeURIComponent(owner)}/${encodeURIComponent(name)}`;
+}
+
+/**
+ * The job's server, repo and token from the environment (FORGEJO_SERVER_URL without trailing slashes, https only;
+ * FORGEJO_REPOSITORY owner/repo; FORGEJO_TOKEN set), or an Error that says what is wrong (a usage error, exit 2 in the
+ * scripts). Also used by site-plan.mjs.
+ */
+export function jobEnv(env) {
+  const server = String(env.FORGEJO_SERVER_URL ?? '').replace(/\/+$/, '');
+  const repo = String(env.FORGEJO_REPOSITORY ?? '');
+  const token = String(env.FORGEJO_TOKEN ?? '');
+  if (!server) throw new Error('FORGEJO_SERVER_URL is not set');
+  if (!server.startsWith('https://')) throw new Error('FORGEJO_SERVER_URL must be an https:// address (the job token goes with the request)');
+  if (!REPO_RE.test(repo) || repo.split('/').some((p) => /^\.+$/.test(p))) throw new Error(`FORGEJO_REPOSITORY must be owner/repo, not ${JSON.stringify(repo)}`);
+  if (!token) throw new Error('FORGEJO_TOKEN is not set (the job token, forgejo.token)');
+  return { server, repo, token };
 }
 
 async function readHead(ctx) {
@@ -179,13 +198,14 @@ export async function main(argv, {
     err(`publish-guard: REFUSED: event ${JSON.stringify(event ?? null)} on ref ${JSON.stringify(ref ?? null)} does not publish; only ${PUBLISH_RUNS.map(([e, r]) => `${e} on ${r}`).join(', ')}`);
     return 1;
   }
-  const server = String(env.FORGEJO_SERVER_URL ?? '').replace(/\/+$/, '');
-  const repo = String(env.FORGEJO_REPOSITORY ?? '');
-  const token = String(env.FORGEJO_TOKEN ?? '');
-  if (!server) { err('publish-guard: FORGEJO_SERVER_URL is not set'); return 2; }
-  if (!server.startsWith('https://')) { err('publish-guard: FORGEJO_SERVER_URL must be an https:// address (the job token goes with the request)'); return 2; }
-  if (!REPO_RE.test(repo) || repo.split('/').some((p) => /^\.+$/.test(p))) { err(`publish-guard: FORGEJO_REPOSITORY must be owner/repo, not ${JSON.stringify(repo)}`); return 2; }
-  if (!token) { err('publish-guard: FORGEJO_TOKEN is not set (the job token, forgejo.token)'); return 2; }
+  let job;
+  try {
+    job = jobEnv(env);
+  } catch (e) {
+    err(`publish-guard: ${e.message}`);
+    return 2;
+  }
+  const { server, repo, token } = job;
   const ctx = { server, repo, token, fetch, sleep, err };
   const host = new URL(server).host;
   let head;
