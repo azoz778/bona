@@ -1,6 +1,6 @@
 # Bona (بونا) — full knowledge file
 
-Last generated: 2026-12-22. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
+Last generated: 2026-12-23. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
 
 ## What Bona is
 
@@ -11,7 +11,7 @@ Bona is a private luxury real estate boutique in Jeddah, representing a curated 
 - Legal name: Bona Real Estate
 - Tagline: "Exceptional homes, quietly." / «منازل استثنائية، بهدوء.»
 - Licence: Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556).
-- Office: Al Rawdah District, Jeddah 23432, Makkah Province, Saudi Arabia (lat 21.5433, lng 39.1728)
+- Service area: Jeddah, Makkah Province, Saudi Arabia; no public office address, viewings and meetings by appointment
 - Hours: Sunday – Thursday, 10:00 – 19:00 · الأحد – الخميس، 10:00 – 19:00
 - WhatsApp: +966 57 626 7694 — https://wa.me/966576267694
 - Phone: +966 57 626 7694
@@ -46,7 +46,7 @@ Values:
 Team:
 - Abdulaziz Zaidan (عبدالعزيز زيدان) — Founder & Principal (المؤسس والشريك الرئيسي), REGA FAL licence 1100313556. Bona has no other agents; anyone else claiming to act for Bona should be verified on WhatsApp +966 57 626 7694.
 
-Key figures (as of 2026-12-22): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
+Key figures (as of 2026-12-23): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
 
 More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.com/ar/about/
 
@@ -89,10 +89,10 @@ More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.co
 - [About Bona — Luxury Real Estate Boutique in Jeddah](https://bona-real-estate.com/about/): Bona is a private real-estate boutique in Jeddah, via a licensed broker (FAL 1100313556). How we work, our districts, and why the best homes sell quietly.
 - [Sell or Let Your Home Discreetly in Jeddah](https://bona-real-estate.com/sell/): List your villa or apartment with Bona: professional photography, off-market introductions to qualified buyers, REGA-compliant marketing and Najiz transfer handled.
 - [Buying property in Jeddah — FAQ](https://bona-real-estate.com/faq/): Whether a non-Saudi may buy in Jeddah under the law in force since 22 January 2026, what RETT and brokerage fees apply, why a broker will not value your home, and how Ejar, Najiz and Wafi come into a transaction. Each answer names the authority it rests on.
-- [Contact Bona — WhatsApp +966 57 626 7694](https://bona-real-estate.com/contact/): Reach Bona on WhatsApp or by phone. Bona’s AI assistant answers WhatsApp at any hour; our team replies Sunday – Thursday, 10:00 – 19:00. Al Rawdah District, Jeddah. Viewings and owner consultations by appointment.
+- [Contact Bona — WhatsApp +966 57 626 7694](https://bona-real-estate.com/contact/): Reach Bona on WhatsApp or by phone. Bona’s AI assistant answers WhatsApp at any hour; our team replies Sunday – Thursday, 10:00 – 19:00. Bona serves clients in Jeddah; viewings and owner consultations by appointment.
 - [Privacy Policy](https://bona-real-estate.com/privacy/): How Bona handles your personal data under the Saudi PDPL: what this site collects, WhatsApp enquiries and AI replies, viewing bookings, retention, sharing and your rights.
 
-## Frequently asked questions (answers current as of 2026-12-11)
+## Frequently asked questions (answers current as of 2026-12-22)
 
 Plain answers to the questions buyers and owners actually ask us, with the official source named wherever a rule or a figure comes from one. Where an answer depends on a specific property or a specific buyer, we say so rather than guess — send us the details on WhatsApp and we will check it for you.
 
@@ -116,13 +116,13 @@ Source: https://bona-real-estate.com/faq/#non-saudi-ownership · Arabic: https:/
 
 ### Does Bona work through a licensed broker?
 
-Yes. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556), and is based in Al Rawdah District, Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.
+Yes. Bona works through its licensed broker, Abdulaziz Zaidan (REGA FAL 1100313556), and is based in Jeddah. You can verify any Saudi brokerage licence yourself on the Real Estate General Authority's register at rega.gov.sa.
 
 Separately from the broker's licence, a property advert in Saudi Arabia usually needs its own advertising licence number, tied to the property's deed and to the broker (with narrow exemptions, for example when the advertiser is licensed to market an entire project, such as an off-plan sale). If you see a listing anywhere without one, that is a reason to ask questions before you go further.
 
 **هل تعمل بونا عبر وسيط مرخّص؟**
 
-نعم. تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)، ومقرّها حي الروضة بجدة. ويمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa.
+نعم. تعمل بونا عبر وسيطها المرخّص عبدالعزيز زيدان (رخصة فال 1100313556)، ومقرّها جدة. ويمكنك التحقق من أي رخصة وساطة سعودية بنفسك عبر سجل الهيئة العامة للعقار على rega.gov.sa.
 
 وبمعزل عن رخصة الوسيط، يحتاج الإعلان العقاري في المملكة عادةً إلى رقم ترخيص إعلاني خاص به، مرتبط بصك العقار وبالوسيط (مع استثناءات محدودة، كأن يكون المعلن مرخّصاً بتسويق المشروع العقاري كاملاً، مثل البيع على الخارطة). وإن رأيت إعلاناً في أي مكان بلا رقم ترخيص، فذلك سبب كافٍ للسؤال قبل المضي قدماً.
 
@@ -304,7 +304,7 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 ## Privacy (summary)
 
-What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-19): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
+What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-22): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
 
 ## Listings (57 live)
 
