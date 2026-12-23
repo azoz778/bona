@@ -143,6 +143,8 @@ test('sendPick: "busy", "still sending" and a lost answer all ask again with the
   assert.equal(s.posts.length, 4);
   assert.equal(new Set(s.posts.map((p) => p.send_id)).size, 1, 'one send id for every try');
   assert.equal(ctx.rev, 9, 'the revision moves on from the answer');
+  await core.sendPick(sel(), ctx, scripted([{ status: 200, body: { ok: true, rev: 6 } }]).io);
+  assert.equal(ctx.rev, 9, 'an old answer never moves it back');
 });
 
 test('sendPick: "not sure it went" is never retried', async () => {

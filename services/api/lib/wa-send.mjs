@@ -465,6 +465,26 @@ export function createSender({
     return { ...out, sendId: row.send_id };
   }
 
+  /**
+   * The revision a page may go on from after its own accepted send: what it had seen plus the steps this send itself adds (its row, the
+   * answer, the message in the thread, whoever stores that first). Not `inbox.revision`: a client's "stop" stored while the file was on
+   * its way would be counted as seen, and the next file of the batch would pass the stale guard. Anything else written meanwhile puts the
+   * chat above this number, so the next send is `stale` and the page shows it first. Kept for a repeat of the same send id.
+   * No number when one of the three steps is missing (a write failed, the chat left the inbox): with fewer steps it would cover for an
+   * unseen message. The page then keeps its old number and the next send is `stale`.
+   */
+  const OWN_REV_STEPS = 3;
+  const revAfter = new Map(); // send id -> that number, the newest 500
+  function seenAfter({ sendId, seenRev, leadId, keyId }) {
+    try {
+      if (inbox.getOutbox(sendId)?.status !== 'accepted' || inbox.messageByKey(keyId)?.lead_id !== leadId) return {};
+    } catch { return {}; }
+    const rev = seenRev + OWN_REV_STEPS;
+    revAfter.set(sendId, rev);
+    if (revAfter.size > 500) revAfter.delete(revAfter.keys().next().value);
+    return { rev };
+  }
+
   /** A second submit of a send id gets the first one's answer — never a second message. */
   function answerFor(row, { leadId, userId }) {
     if (row.sender_kind !== 'staff' || row.lead_id !== String(leadId ?? '') || row.user_id !== (userId ?? null)) {
@@ -477,6 +497,7 @@ export function createSender({
       sendId: row.send_id,
       error: row.status === 'accepted' ? null : (row.error ?? row.status),
     };
+    if (out.ok && revAfter.has(row.send_id)) out.rev = revAfter.get(row.send_id);
     // Still on its way, or perhaps delivered: the thread says "not sure it went — check WhatsApp".
     if (row.status === 'uncertain' || row.status === 'pending') out.uncertain = true;
     return out;
@@ -597,7 +618,7 @@ export function createSender({
       // it from WhatsApp's own copy, matched to this row by its key.
       log({ level: 'error', evt: 'wa.reply.record_failed', error: err?.code ?? err?.name ?? 'error' });
     }
-    return { ok: true, status: 'accepted', sendId, keyId: out.keyId };
+    return { ok: true, status: 'accepted', sendId, keyId: out.keyId, ...seenAfter({ sendId, seenRev, leadId: lead.lead_id, keyId: out.keyId }) };
   }
 
   /** WhatsApp's own placeholder for a media message in the thread (lib/evolution.mjs mediaOf), so our bubble and the poller's agree. */
@@ -688,7 +709,7 @@ export function createSender({
         if (out.limit) res.limit = out.limit;
         return res;
       }
-      return finishMedia({ out, ins, lead, jid, userId, text, sendId, media: file });
+      return finishMedia({ out, ins, lead, jid, userId, seenRev, text, sendId, media: file });
     } finally {
       mediaQueued.delete(sendId);
       freeMediaSlot();
@@ -696,7 +717,7 @@ export function createSender({
   }
 
   /** The thread row after Evolution accepted (moved out of `replyMedia` unchanged). */
-  function finishMedia({ out, ins, lead, jid, userId, text, sendId, media }) {
+  function finishMedia({ out, ins, lead, jid, userId, seenRev, text, sendId, media }) {
     try {
       const t = now();
       const startedAt = Number.isFinite(ins.row?.created) ? ins.row.created : t;
@@ -717,7 +738,7 @@ export function createSender({
     } catch (err) {
       log({ level: 'error', evt: 'wa.reply.record_failed', error: err?.code ?? err?.name ?? 'error' });
     }
-    return { ok: true, status: 'accepted', sendId, keyId: out.keyId };
+    return { ok: true, status: 'accepted', sendId, keyId: out.keyId, ...seenAfter({ sendId, seenRev, leadId: lead.lead_id, keyId: out.keyId }) };
   }
 
   /**

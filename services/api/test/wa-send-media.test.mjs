@@ -123,6 +123,56 @@ test('lead gate is the same as reply: unknown chat, stale revision, inactive aut
   h.s.close();
 });
 
+test('the revision of an accepted send counts this send only: a "stop" stored while file 1 is on its way makes file 2 stale', async () => {
+  const quiet = harness();
+  const q = await quiet.sender.replyMedia(quiet.args());
+  assert.equal(q.rev, quiet.inbox.revision('L-1'), 'nothing else happened: the next file of the batch goes');
+  assert.equal((await quiet.sender.replyMedia(quiet.args({ sendId: 'sid_4444444444444444', seenRev: q.rev }))).ok, true);
+  quiet.s.close();
+
+  let h;
+  const stop = () => h.inbox.upsertMessage({ key_id: 'IN-2', lead_id: 'L-1', jid: CLIENT_JID, direction: 'in', sender_kind: 'client', text: 'stop, not interested', ts: NOW });
+  h = harness({ reply: (n) => { if (n === 1) stop(); return { status: 201, body: { key: { id: `KEY-${n}` } } }; } });
+  const one = await h.sender.replyMedia(h.args());
+  assert.equal(one.ok, true);
+  assert.ok(one.rev < h.inbox.revision('L-1'), 'the message the member has not seen is not counted as seen');
+  assert.equal((await h.sender.replyMedia(h.args({ sendId: 'sid_4444444444444444', seenRev: one.rev }))).error, 'stale');
+  assert.equal(h.calls.length, 1, 'file 2 did not go');
+  const again = await h.sender.replyMedia(h.args());
+  assert.deepEqual([again.duplicate, again.rev], [true, one.rev], 'the same answer again gives the same number');
+  h.s.close();
+});
+
+test('a step that was not written gives no number: a "stop" can never hide behind it', async () => {
+  // The thread row is not written (its write fails), and the client's message lands in the same moment: 3 steps, but not ours.
+  let h;
+  h = harness({ reply: (n) => {
+    if (n === 1) h.inbox.upsertMessage({ key_id: 'IN-2', lead_id: 'L-1', jid: CLIENT_JID, direction: 'in', sender_kind: 'client', text: 'stop', ts: NOW });
+    return { status: 201, body: { key: { id: `KEY-${n}` } } };
+  } });
+  const own = h.inbox.setNeedsHuman;
+  h.inbox.setNeedsHuman = () => { throw new Error('disk full'); };
+  const one = await h.sender.replyMedia(h.args());
+  h.inbox.setNeedsHuman = own;
+  assert.deepEqual([one.ok, one.rev, h.inbox.messageByKey('KEY-1')], [true, undefined, null]);
+  assert.equal(h.inbox.revision('L-1'), 4, 'as many steps as a clean send would have made');
+  assert.equal((await h.sender.replyMedia(h.args())).rev, undefined, 'nor does a repeat give one');
+  assert.equal((await h.sender.replyMedia(h.args({ sendId: 'sid_4444444444444444' }))).error, 'stale');
+  h.s.close();
+});
+
+test('the poller stores our own message first: the number is still right, the next file goes', async () => {
+  let h;
+  h = harness({ reply: (n) => {
+    if (n === 1) h.inbox.upsertMessage({ key_id: 'KEY-1', lead_id: 'L-1', jid: CLIENT_JID, direction: 'out', sender_kind: 'owner_number', media_type: '[image]', ts: NOW });
+    return { status: 201, body: { key: { id: `KEY-${n}` } } };
+  } });
+  const one = await h.sender.replyMedia(h.args());
+  assert.equal(one.rev, h.inbox.revision('L-1'));
+  assert.equal((await h.sender.replyMedia(h.args({ sendId: 'sid_4444444444444444', seenRev: one.rev }))).ok, true);
+  h.s.close();
+});
+
 test('5xx = uncertain, never retried; a 4xx = failed', async () => {
   const h = harness({ reply: () => ({ status: 500, body: {} }) });
   const out = await h.sender.replyMedia(h.args());

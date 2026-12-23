@@ -209,7 +209,7 @@
         continue;
       }
       var body = (r && r.body) || {};
-      if (d.kind === 'done' && typeof body.rev === 'number') ctx.rev = body.rev;
+      if (d.kind === 'done' && typeof body.rev === 'number' && body.rev > ctx.rev) ctx.rev = body.rev;
       if (d.kind === 'done') { io.onState(item, 'sent', '', 100); return { state: 'sent' }; }
       if (d.kind === 'uncertain') { io.onState(item, 'uncertain', d.message, 100); return { state: 'uncertain' }; }
       if (d.kind === 'retry_same' || d.kind === 'retry_new') {
@@ -457,6 +457,8 @@
     for (var n = 0; n < todo.length; n += 1) {
       var r = await sendItem(todo[n], ctx, io);
       if (r.state === 'failed' && !r.keepId) todo[n].sendId = newSendId();
+      // A caption that went is spent, also when the batch stops later: it must not ride under the next file. One typed or changed meanwhile stays.
+      if (todo[n] === carrier && (r.state === 'sent' || r.state === 'uncertain')) caption.value = captionAfterSend(text, caption.value);
       if (r.state === 'stopped') { stopped = r.message; break; }
       if (r.state === 'stale') { stopped = r.message; stale = true; break; }
     }
@@ -466,8 +468,6 @@
     if (stopped) say(stopped, true);
     draw();
     if (!left.length) {
-      // The caption that was just sent is spent: it must not ride under the next file. One typed or changed meanwhile stays.
-      caption.value = captionAfterSend(text, caption.value);
       var calm = function () { return mayReload({ items: queue, recording: recording, preview: preview, caption: caption.value, reply: textarea ? textarea.value : '' }); };
       var fin = finishLine(queue, calm());
       say(fin.text, fin.bad);
@@ -493,6 +493,14 @@
   fileInput.addEventListener('change', function () { add(fileInput.files, 'file'); fileInput.value = ''; });
   audioInput.addEventListener('change', function () { add(audioInput.files, 'voice'); audioInput.value = ''; });
   sendBtn.addEventListener('click', sendAll);
+  // The caption is a field of the reply form: without this, Enter (or Go on a phone) submits the TEXT reply and drops the files.
+  caption.addEventListener('keydown', function (e) {
+    if (e.key !== 'Enter') return;
+    e.preventDefault();
+    // Not for the Enter that ends a word of a keyboard's own suggestion box, and only when a tap on Send would send too.
+    if (e.isComposing || e.keyCode === 229 || sendBtn.disabled) return;
+    sendAll();
+  });
   clearBtn.addEventListener('click', function () { queue = []; caption.value = ''; say(''); draw(); });
   if (textarea) {
     textarea.addEventListener('paste', function (e) {

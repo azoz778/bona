@@ -80,7 +80,7 @@ function page({ caption: _c } = {}) {
   const pick = (name) => { fileInput.files = [{ name, size: 10 }]; fileInput.fire('change'); };
   const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r)); };
   const voiceBtn = byTag('button').find((b) => /Voice note/.test(b.textContent));
-  return { recorders, voiceBtn, byTag, tools, textarea, caption, msg, sendBtn, pick, xhrs, timers, settle, reloads: () => reloads };
+  return { sandbox, recorders, voiceBtn, byTag, tools, textarea, caption, msg, sendBtn, pick, xhrs, timers, settle, reloads: () => reloads };
 }
 
 test('page: one file + caption sent cleanly: the caption is emptied, the line promises a reload, and the reload runs', async () => {
@@ -128,6 +128,82 @@ test('page: a second file after a clean send carries NO caption', async () => {
   await p.settle();
   assert.equal(p.xhrs.length, 2);
   assert.equal(p.xhrs[1].headers['X-Bona-Caption'], undefined);
+});
+
+test('page: Enter in the caption sends the files, never the text reply of the form around it', async () => {
+  const p = page();
+  p.pick('plan.pdf');
+  p.caption.value = 'Floor plan';
+  p.textarea.value = 'a reply that is not finished';
+  let stopped = 0;
+  const key = (more) => p.caption.fire('keydown', { key: 'Enter', preventDefault() { stopped += 1; }, ...more });
+  key({ isComposing: true });
+  key({ keyCode: 229 });
+  p.caption.fire('keydown', { key: 'a', preventDefault() { stopped += 1; } });
+  await p.settle();
+  assert.deepEqual([stopped, p.xhrs.length], [2, 0], 'the Enter that picks a word on an Arabic or phone keyboard sends nothing: no file, no form');
+  key();
+  await p.settle();
+  assert.equal(stopped, 3, 'the form is not submitted');
+  assert.equal(p.xhrs.length, 1);
+  assert.equal(p.xhrs[0].headers['X-Bona-Caption'], 'Floor%20plan');
+  key();
+  await p.settle();
+  assert.deepEqual([stopped, p.xhrs.length], [4, 1], 'Enter again while it is on its way: no submit, no second send');
+  assert.equal(p.textarea.value, 'a reply that is not finished');
+});
+
+test('page: after a stale answer Enter waits, like the Send button, until the new messages are shown; the sent caption is gone', async () => {
+  const p = page();
+  let show;
+  p.sandbox.fetch = () => new Promise((resolve) => { show = resolve; });
+  p.pick('a.pdf'); p.pick('b.pdf');
+  p.caption.value = 'Floor plan';
+  p.sendBtn.click();
+  await p.settle();
+  p.xhrs[0].answer(200, { ok: true, status: 'accepted', rev: 7 });
+  await p.settle();
+  assert.equal(p.caption.value, '', 'the caption went with file 1: it must not go again with file 2');
+  p.xhrs[1].answer(409, { ok: false, error: 'stale' });
+  await p.settle();
+  assert.ok(show, 'the thread is being read again');
+  p.caption.fire('keydown', { key: 'Enter' });
+  await p.settle();
+  assert.equal(p.xhrs.length, 2, 'nothing goes before the person has seen what arrived');
+  show({ ok: false });
+  await p.settle();
+  p.caption.fire('keydown', { key: 'Enter' });
+  await p.settle();
+  assert.equal(p.xhrs.length, 3);
+  assert.equal(p.xhrs[2].headers['X-Bona-Caption'], undefined);
+});
+
+test('page: a caption whose own file was refused stays in the field, also when the next file went', async () => {
+  const p = page();
+  p.pick('notes.pdf'); p.pick('photo.pdf');
+  p.caption.value = 'Floor plan';
+  p.sendBtn.click();
+  await p.settle();
+  p.xhrs[0].answer(415, { ok: false, error: 'file_type' });
+  await p.settle();
+  assert.equal(p.xhrs[1].headers['X-Bona-Caption'], undefined, 'the words belong to file 1');
+  p.xhrs[1].answer(200, { ok: true, status: 'accepted', rev: 7 });
+  await p.settle();
+  assert.equal(p.xhrs.length, 2);
+  assert.equal(p.caption.value, 'Floor plan', 'nobody got these words: they are still there to send');
+});
+
+test('page: the next file goes on from the answer of the one before, and an old answer never moves the number back', async () => {
+  const p = page();
+  p.pick('a.pdf'); p.pick('b.pdf'); p.pick('c.pdf');
+  p.sendBtn.click();
+  await p.settle();
+  p.xhrs[0].answer(200, { ok: true, status: 'accepted', rev: 7 });
+  await p.settle();
+  assert.equal(p.xhrs[1].headers['X-Bona-Seen-Rev'], '7');
+  p.xhrs[1].answer(200, { ok: true, status: 'accepted', rev: 5 });
+  await p.settle();
+  assert.equal(p.xhrs[2].headers['X-Bona-Seen-Rev'], '7');
 });
 
 test('L2: a new recording clears the earlier preview first; when it fails, no preview stays and the page is not held for ever', async () => {

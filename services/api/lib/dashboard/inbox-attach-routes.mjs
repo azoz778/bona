@@ -344,7 +344,7 @@ export function createAttachHandlers(deps = {}) {
       audit?.record({ userId: me.user_id, action: 'reply_sent', target: leadId, meta: { status: a.outcome === 'accepted' ? 'accepted' : a.outcome === 'uncertain' ? 'uncertain' : 'failed', kind: f.kind } });
       log({ evt: 'dash.attach', leadId, kind: f.kind, status: a.outcome });
     }
-    try { a.payload.rev = inbox.revision(leadId); } catch { /* the page reloads */ }
+    if (Number.isSafeInteger(out.rev)) a.payload.rev = out.rev; // what the page has seen plus this send, never the newest: see lib/wa-send.mjs
     return a;
   }
 
@@ -402,7 +402,7 @@ export function createAttachHandlers(deps = {}) {
       if (out.error === 'file_missing') return reply(res, fail(409, 'bad_send_id'));
       const a = mapOutcome(out, { sendId, file: infoOf(known.attach_id ? chatFiles.get(known.attach_id) : null) });
       a.payload.duplicate = true;
-      try { a.payload.rev = inbox.revision(leadId); } catch { /* the page reloads */ }
+      if (Number.isSafeInteger(out.rev)) a.payload.rev = out.rev; // what the page has seen plus this send, never the newest: see lib/wa-send.mjs
       return reply(res, a);
     }
     const reuse = pending.get(sendId);

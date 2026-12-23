@@ -360,7 +360,7 @@ export function createPickerHandlers(deps = {}) {
       audit?.record({ userId: me.user_id, action: 'reply_sent', target: leadId, meta: { status: a.outcome === 'accepted' ? 'accepted' : a.outcome === 'uncertain' ? 'uncertain' : 'failed', kind: 'property', mode } });
       log({ evt: 'dash.picker', leadId, mode, status: a.outcome });
     }
-    try { a.payload.rev = inbox.revision(leadId); } catch { /* the page reloads */ }
+    if (Number.isSafeInteger(out.rev)) a.payload.rev = out.rev; // what the page has seen plus this send, never the newest: see lib/wa-send.mjs
     return a;
   }
 
@@ -442,7 +442,7 @@ export function createPickerHandlers(deps = {}) {
         a = mapOutcome({ ok: false, uncertain: true, duplicate: true, sendId }, { sendId, mode, listingId });
         a.payload.duplicate = true;
       }
-      try { a.payload.rev = inbox.revision(leadId); } catch { /* the page reloads */ }
+      if (Number.isSafeInteger(out.rev)) a.payload.rev = out.rev; // what the page has seen plus this send, never the newest: see lib/wa-send.mjs
       return reply(res, a);
     }
     if (!sendLimiter.take(me.user_id).ok) return rate(res, 'picker_rate_limited', 20);

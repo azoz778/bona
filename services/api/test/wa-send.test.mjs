@@ -95,6 +95,8 @@ const staffOf = (h) => h.team.addUser({ name: 'Sara', phone: '966500000077' });
  * drawn at.
  */
 const SEEN_REV = 1;
+/** The number the page goes on from after its own send: what it saw, the row, the answer, the message in the thread. None when one of them is missing. */
+const REV_AFTER = SEEN_REV + 3;
 const replyArgs = (staff, patch = {}) => ({ sendId: SID, leadId: 'L-1', userId: staff.user_id, text: 'hello', seenRev: SEEN_REV, ...patch });
 
 /* ------------------------------ the gate (Phase 1, kept) ------------------------------ */
@@ -564,7 +566,7 @@ test('reply: sent to the phone jid, stored as the member\'s message, and the cha
   seedChat(h, { needs_human: 1 });
   assert.equal(h.inbox.revision('L-1'), SEEN_REV, 'the revision replyArgs says its page was drawn at');
   const out = await h.sender.reply(replyArgs(staff));
-  assert.deepEqual(out, { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-1' });
+  assert.deepEqual(out, { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-1', rev: REV_AFTER });
   assert.equal(h.calls.length, 1);
   assert.deepEqual(h.calls[0].body, { number: CLIENT, text: 'hello' });
 
@@ -652,7 +654,7 @@ test('reply: a double submit with the same send id makes one call and returns th
   const staff = staffOf(h);
   seedChat(h);
   assert.equal((await h.sender.reply(replyArgs(staff))).ok, true);
-  assert.deepEqual(await h.sender.reply(replyArgs(staff)), { ok: true, duplicate: true, status: 'accepted', sendId: SID, error: null });
+  assert.deepEqual(await h.sender.reply(replyArgs(staff)), { ok: true, duplicate: true, status: 'accepted', sendId: SID, error: null, rev: REV_AFTER });
   assert.equal(h.calls.length, 1);
   assert.equal(h.inbox.messagesFor('L-1').filter((m) => m.direction === 'out').length, 1);
   h.s.close();
@@ -663,7 +665,7 @@ test('reply: two submits at once make one call; the second is told the first is 
   const staff = staffOf(h);
   seedChat(h);
   const [first, second] = await Promise.all([h.sender.reply(replyArgs(staff)), h.sender.reply(replyArgs(staff))]);
-  assert.deepEqual(first, { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-1' });
+  assert.deepEqual(first, { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-1', rev: REV_AFTER });
   assert.deepEqual(second, { ok: false, duplicate: true, status: 'pending', sendId: SID, error: 'pending', uncertain: true });
   assert.equal(h.calls.length, 1);
   h.s.close();
@@ -850,7 +852,7 @@ test('reply: a second member on a page drawn before an accepted reply is stale, 
   const R = h.inbox.revision('L-1');
   h.tick(700);
   const first = await h.sender.reply(replyArgs(sara, { seenRev: R }));
-  assert.deepEqual(first, { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-1' });
+  assert.deepEqual(first, { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-1', rev: R + 3 });
   assert.equal(h.inbox.messageByKey('KEY-1').ts, T, "stored at the second its send started: T+700 ms floors to T");
   assert.equal(h.inbox.newestTs('L-1'), T, "so no timestamp can tell that Omar's page is out of date");
   const OTHER_SID = 'sid_fedcba9876543210';
@@ -992,11 +994,11 @@ test('reply: replies_off until the owner turns dashboard replies on — nothing 
   assert.equal(h.calls.length, 1);
 
   h.team.setSetting('inbox_replies', '1');
-  assert.deepEqual(await h.sender.reply(replyArgs(staff)), { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-2' });
+  assert.deepEqual(await h.sender.reply(replyArgs(staff)), { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-2', rev: REV_AFTER });
 
   // Off again: the reply that went keeps its answer; a new one is refused before anything is written.
   h.team.setSetting('inbox_replies', '0');
-  assert.deepEqual(await h.sender.reply(replyArgs(staff)), { ok: true, duplicate: true, status: 'accepted', sendId: SID, error: null });
+  assert.deepEqual(await h.sender.reply(replyArgs(staff)), { ok: true, duplicate: true, status: 'accepted', sendId: SID, error: null, rev: REV_AFTER });
   assert.deepEqual(await h.sender.reply(replyArgs(staff, { sendId: 'sid_fedcba9876543210' })), { ok: false, error: 'replies_off' });
   assert.equal(h.inbox.getOutbox('sid_fedcba9876543210'), null);
   assert.equal(h.calls.length, 2);
@@ -1080,13 +1082,13 @@ test('reply: the poller seeing the message go while the call is out wins over a 
     assert.deepEqual(seen, { stored: true, inserted: true, senderKind: 'staff' }, name);
     assert.equal(h.inbox.getOutbox(SID).status, 'accepted', `${name}: the poller has proof it went`);
     answer(failure);
-    assert.deepEqual(await sending, { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-SEEN' }, `${name}: never "failed" for a message the thread shows`);
+    assert.deepEqual(await sending, { ok: true, status: 'accepted', sendId: SID, keyId: 'KEY-SEEN', rev: REV_AFTER }, `${name}: never "failed" for a message the thread shows`);
     const row = h.inbox.getOutbox(SID);
     assert.deepEqual({ status: row.status, key_id: row.key_id, error: row.error }, { status: 'accepted', key_id: 'KEY-SEEN', error: null }, name);
     assert.equal(h.inbox.countSentSince(NOW - DAY), 1, `${name}: still counted against the day`);
     assert.equal(h.inbox.messagesFor('L-1').filter((m) => m.direction === 'out').length, 1, `${name}: stored once`);
     assert.equal(h.s.getLead('L-1').first_reply_ts, NOW, name);
-    assert.deepEqual(await h.sender.reply(replyArgs(staff)), { ok: true, duplicate: true, status: 'accepted', sendId: SID, error: null }, name);
+    assert.deepEqual(await h.sender.reply(replyArgs(staff)), { ok: true, duplicate: true, status: 'accepted', sendId: SID, error: null, rev: REV_AFTER }, name);
     assert.equal(h.calls.length, 1, name);
     assert.ok(h.logs.some((l) => l.evt === 'wa.send.seen_sent'), `${name}: logged`);
     h.s.close();

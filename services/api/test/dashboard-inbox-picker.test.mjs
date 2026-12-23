@@ -504,6 +504,27 @@ test('the body is checked: JSON only, small, a send id of the right shape, a mod
 
 /* ---------------- idempotency ---------------- */
 
+test('a message that arrives while a property is on its way is not in the number of the answer, nor in the answer to a repeat', async () => {
+  for (const mode of ['link', 'pdf']) {
+    await withApp(async (h) => {
+      seedScene(h);
+      const staff = await h.staff();
+      const sendId = sid();
+      const rev = h.inboxStore.revision('LEAD-A');
+      h.evo.reply = (n) => {
+        if (n === 1) h.inboxStore.upsertMessage({ key_id: 'IN-STOP', lead_id: 'LEAD-A', jid: 'x@s.whatsapp.net', direction: 'in', sender_kind: 'client', text: 'stop', ts: Date.now() });
+        return { status: 201, body: { key: { id: `KEY-${n}` } } };
+      };
+      const a = await h.send({ cookie: staff, sendId, mode, rev });
+      assert.deepEqual([a.status, a.json.rev, h.inboxStore.revision('LEAD-A')], [200, rev + 3, rev + 4], mode);
+      const again = await h.send({ cookie: staff, sendId, mode, rev });
+      assert.deepEqual([again.json.duplicate, again.json.rev], [true, rev + 3], mode);
+      const b = await h.send({ cookie: staff, mode, rev: a.json.rev });
+      assert.deepEqual([b.status, b.json.error], [409, 'stale'], mode);
+    });
+  }
+});
+
 test('the same send id twice, one after the other: one message, one ledger row, the second answer is the first one marked duplicate', async () => {
   await withApp(async (h) => {
     seedScene(h);

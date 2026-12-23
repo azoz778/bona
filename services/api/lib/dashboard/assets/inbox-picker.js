@@ -164,7 +164,7 @@
         continue;
       }
       var body = (r && r.body) || {};
-      if (d.kind === 'done' && typeof body.rev === 'number') ctx.rev = body.rev;
+      if (d.kind === 'done' && typeof body.rev === 'number' && body.rev > ctx.rev) ctx.rev = body.rev;
       if (d.kind === 'done') { io.onState('sent', ''); return { state: 'sent' }; }
       if (d.kind === 'uncertain') { io.onState('uncertain', d.message); return { state: 'uncertain', message: d.message }; }
       if (d.kind === 'retry_same') {

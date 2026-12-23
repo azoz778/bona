@@ -420,6 +420,25 @@ test('a double tap (two requests with one send id at the same time) sends once a
   });
 });
 
+test('a message that arrives while file 1 is on its way is not in the number of its answer, nor in the answer to a repeat: file 2 is stale', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const sendId = sid();
+    const rev = h.inboxStore.revision('LEAD-A');
+    h.evo.reply = (n) => {
+      if (n === 1) h.inboxStore.upsertMessage({ key_id: 'IN-STOP', lead_id: 'LEAD-A', jid: 'x@s.whatsapp.net', direction: 'in', sender_kind: 'client', text: 'stop', ts: NOW });
+      return { status: 201, body: { key: { id: `KEY-${n}` } } };
+    };
+    const a = await h.up(h, { cookie: staff, sendId, rev });
+    assert.deepEqual([a.status, a.json.rev, h.inboxStore.revision('LEAD-A')], [200, rev + 3, rev + 4]);
+    const again = await h.up(h, { cookie: staff, sendId, rev });
+    assert.deepEqual([again.json.duplicate, again.json.rev], [true, rev + 3]);
+    const b = await h.up(h, { cookie: staff, rev: a.json.rev });
+    assert.deepEqual([b.status, b.json.error, mediaCalls(h).length], [409, 'stale', 1]);
+  });
+});
+
 test('a retry with the same send id after the answer is lost is answered from the first send: the row says accepted, no second message', async () => {
   await withApp(async (h) => {
     seedScene(h);
