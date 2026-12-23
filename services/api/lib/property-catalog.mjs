@@ -43,10 +43,15 @@ export function pdfFor(listing, lang, { siteUrl = null, factsheetExists = () => 
   return { source: null };
 }
 
-/** pdfFor after a fresh answer of `check` (createFactsheetCheck) for the fact sheet: what a send path uses before it sends. */
+/**
+ * pdfFor after an answer of `check` (createFactsheetCheck: its cache, else a HEAD it waits for) for the fact sheet: what a send path
+ * uses before it sends. A brochure, a held-back listing or no listing does not depend on the sheet: decided here with no HEAD.
+ */
 export async function pdfForChecked(listing, lang, { siteUrl = null, check, blocked = BLOCKED_BROCHURES } = {}) {
+  const known = pdfFor(listing, lang, { siteUrl, blocked });
   const fs = factsheetUrl(listing, lang, siteUrl);
-  const there = fs && check ? (await check.check(fs)) === true : false;
+  if (known.source || !fs || !check || pdfFor(listing, lang, { siteUrl, blocked, factsheetExists: () => true }).source !== 'factsheet') return known;
+  const there = (await check.check(fs)) === true;
   return pdfFor(listing, lang, { siteUrl, blocked, factsheetExists: (u) => there && u === fs });
 }
 
@@ -57,6 +62,24 @@ export const FACTSHEET_CACHE_MS = 12 * 3_600_000;
 export const FACTSHEET_FAIL_CACHE_MS = 10 * 60_000;
 export const FACTSHEET_HEAD_MS = 5_000;
 const FACTSHEET_CACHE_MAX = 500;
+/** HEADs out at once for the whole check: a send, the rows a list shows and the background warm all share these. */
+export const FACTSHEET_MAX_IN_FLIGHT = 4;
+/** Who goes first when a HEAD ends: a send waiting for its answer, then a row a list shows, then the background warm. */
+const PRIO_SEND = 0;
+const PRIO_ROW = 1;
+const PRIO_WARM = 2;
+
+/** Every fact-sheet address the listings would offer (pdfFor's rule: no brochure on the site, not held, a good slug), EN then AR, in order. */
+export function factsheetUrls(listings, siteUrl, { blocked = BLOCKED_BROCHURES } = {}) {
+  const out = [];
+  for (const l of Array.isArray(listings) ? listings : []) {
+    for (const lang of ['en', 'ar']) {
+      const want = pdfFor(l, lang, { siteUrl, blocked, factsheetExists: () => true });
+      if (want.source === 'factsheet') out.push(want.url);
+    }
+  }
+  return out;
+}
 
 /** `url` when it is a fact-sheet address on the configured site's own https origin (and passes brochureUrlOn), else null. */
 function factsheetOnSite(url, siteUrl) {
@@ -72,13 +95,30 @@ function factsheetOnSite(url, siteUrl) {
  * Whether the site build made a listing's fact sheet: a HEAD on its address must answer 200 with `application/pdf`. Only fact-sheet
  * addresses on the configured site are asked (any other URL is a no, with no request), no redirect is followed, 5 s at most. A yes is
  * kept 12 h, a no or a failure only 10 min, so a sheet that the next site build makes shows up soon. Nothing here throws.
- *   check(url)  -> Promise<boolean>  the answer (cached; one HEAD in flight per address)
- *   exists(url) -> boolean           pdfFor's `factsheetExists`: the cached answer now; with none it starts the HEAD and says no
- *   warm(listings) -> Promise        asks for the sheets of the listings that have no brochure, 4 at a time
+ *
+ * At most FACTSHEET_MAX_IN_FLIGHT (4) HEADs are out at once. An address asked for waits in ONE queue (each address once: asking again
+ * only moves it ahead), and a slot that frees takes the first by priority: a send that waits for its answer, then a row a list shows,
+ * then the background warm. A queue and not "skip and try again": a send must get an answer it can wait for, and the queue can never
+ * hold more than the distinct sheet addresses. A send waits at most for one HEAD to end before its own starts (5 s each).
+ *   check(url)  -> Promise<boolean>  the answer (cached; else asked first in the queue)
+ *   exists(url) -> boolean           pdfFor's `factsheetExists`: the cached answer now; with none it asks (as a row) and says no
+ *   peek(url)   -> true|false|null   the cached answer only, null when there is none (never asks; not a sheet of the site = false)
+ *   start(url)  -> boolean           asks as a row (not awaited); true when that is new or moved it ahead of the background warm
+ *   warm(listings) -> Promise<number> asks (last in the queue) for every sheet of the listings with no answer; resolves with how many
+ *                                     when all have their answer; never rejects
+ *   warmAll(listings) -> number|null  warm() of the whole catalogue, not awaited: the number of its sheet addresses, or null (nothing
+ *                                     done) when the same addresses were warmed less than FACTSHEET_FAIL_CACHE_MS (10 min) ago
  */
-export function createFactsheetCheck({ siteUrl = null, fetchImpl = globalThis.fetch, now = Date.now, log = () => {}, headMs = FACTSHEET_HEAD_MS } = {}) {
+export function createFactsheetCheck({
+  siteUrl = null, fetchImpl = globalThis.fetch, now = Date.now, log = () => {}, headMs = FACTSHEET_HEAD_MS, maxInFlight = FACTSHEET_MAX_IN_FLIGHT,
+} = {}) {
   const cache = new Map();
+  /** address -> the promise of its answer, from the moment it is asked until its answer is kept (waiting or out). */
   const pending = new Map();
+  /** address -> { prio, seq, go } while it waits for a slot. */
+  const waiting = new Map();
+  let inFlight = 0;
+  let seq = 0;
   const fresh = (url) => {
     const hit = cache.get(url);
     return hit && now() - hit.at < hit.ttl ? hit : null;
@@ -102,42 +142,84 @@ export function createFactsheetCheck({ siteUrl = null, fetchImpl = globalThis.fe
       clearTimeout(timer);
     }
   }
-  function check(url) {
-    const u = factsheetOnSite(url, siteUrl);
-    if (!u) return Promise.resolve(false);
-    const hit = fresh(u);
-    if (hit) return Promise.resolve(hit.ok);
+  /** Starts the waiting addresses while a slot is free: the lowest priority number first, the oldest first within one. */
+  function pump() {
+    while (inFlight < maxInFlight && waiting.size) {
+      let pick = null;
+      for (const [u, w] of waiting) if (!pick || w.prio < pick.w.prio || (w.prio === pick.w.prio && w.seq < pick.w.seq)) pick = { u, w };
+      waiting.delete(pick.u);
+      inFlight += 1;
+      pick.w.go();
+    }
+  }
+  /** The answer of a checked fact-sheet address. Asked already: the same promise, moved ahead when `prio` comes first. */
+  function ask(u, prio) {
+    const w = waiting.get(u);
+    if (w && prio < w.prio) { w.prio = prio; seq += 1; w.seq = seq; }
     if (pending.has(u)) return pending.get(u);
-    const p = head(u).then((ok) => {
+    let go;
+    const slot = new Promise((resolve) => { go = resolve; });
+    seq += 1;
+    waiting.set(u, { prio, seq, go });
+    const p = slot.then(() => head(u)).then((ok) => {
       const t = now();
       for (const [k, v] of cache) if (t - v.at >= v.ttl) cache.delete(k);
       if (cache.size >= FACTSHEET_CACHE_MAX) cache.delete(cache.keys().next().value);
       cache.set(u, { at: t, ok, ttl: ok ? FACTSHEET_CACHE_MS : FACTSHEET_FAIL_CACHE_MS });
       return ok;
-    }).finally(() => pending.delete(u));
+    }).finally(() => { inFlight -= 1; pending.delete(u); pump(); });
     pending.set(u, p);
+    pump();
     return p;
+  }
+  function check(url) {
+    const u = factsheetOnSite(url, siteUrl);
+    if (!u) return Promise.resolve(false);
+    const hit = fresh(u);
+    if (hit) return Promise.resolve(hit.ok);
+    return ask(u, PRIO_SEND);
   }
   function exists(url) {
     const u = factsheetOnSite(url, siteUrl);
     if (!u) return false;
     const hit = fresh(u);
     if (hit) return hit.ok;
-    check(u);
+    ask(u, PRIO_ROW);
     return false;
   }
-  async function warm(listings) {
-    const urls = [];
-    for (const l of Array.isArray(listings) ? listings : []) {
-      if (!l || BLOCKED_BROCHURES.includes(l.id) || (typeof l.brochureUrl === 'string' && l.brochureUrl.trim())) continue;
-      for (const lang of ['en', 'ar']) {
-        const u = factsheetUrl(l, lang, siteUrl);
-        if (u) urls.push(u);
-      }
-    }
-    for (let i = 0; i < urls.length; i += 4) await Promise.all(urls.slice(i, i + 4).map(check));
+  function peek(url) {
+    const u = factsheetOnSite(url, siteUrl);
+    if (!u) return false;
+    const hit = fresh(u);
+    return hit ? hit.ok : null;
   }
-  return { check, exists, warm };
+  function start(url) {
+    const u = factsheetOnSite(url, siteUrl);
+    if (!u || fresh(u)) return false;
+    if (pending.has(u) && !(waiting.get(u)?.prio > PRIO_ROW)) return false; // out already, or waiting at row priority or before
+    ask(u, PRIO_ROW); // never rejects: head() answers false on any failure
+    return true;
+  }
+  function warmUrls(urls) {
+    const asked = [];
+    for (const url of urls) {
+      const u = factsheetOnSite(url, siteUrl);
+      if (u && !fresh(u)) asked.push(ask(u, PRIO_WARM));
+    }
+    return Promise.all(asked).then(() => asked.length, () => asked.length);
+  }
+  const warm = (listings) => warmUrls(factsheetUrls(listings, siteUrl));
+  /** The last whole-catalogue warm: when, and which addresses (a listing that came, went or got a brochure changes them). */
+  let lastAll = { at: 0, sig: null };
+  function warmAll(listings) {
+    const urls = factsheetUrls(listings, siteUrl);
+    const sig = urls.join(' ');
+    if (sig === lastAll.sig && now() - lastAll.at < FACTSHEET_FAIL_CACHE_MS) return null;
+    lastAll = { at: now(), sig };
+    warmUrls(urls); // never rejects; each answer is kept as it comes
+    return urls.length;
+  }
+  return { check, exists, peek, start, warm, warmAll };
 }
 
 /** The picker's row of one listing. `thumb` is the listing's own thumbnail URL: the page never loads it (a same-origin proxy does). */

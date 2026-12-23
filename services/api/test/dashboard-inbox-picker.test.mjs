@@ -16,7 +16,8 @@ import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { createInboxStore } from '../lib/inbox/store.mjs';
 import { createSender, SEND_PER_MIN, PER_RECIPIENT_PER_MIN } from '../lib/wa-send.mjs';
-import { SENDS_PER_MINUTE } from '../lib/dashboard/inbox-picker-routes.mjs';
+import { SENDS_PER_MINUTE, LIST_FACTSHEET_HEADS } from '../lib/dashboard/inbox-picker-routes.mjs';
+import { createFactsheetCheck, factsheetUrls, listPickerItems } from '../lib/property-catalog.mjs';
 
 const NOW = 1_790_500_000_000;
 const ENV = { EVOLUTION_API_URL: 'http://evo.test/', EVOLUTION_API_KEY: 'k', BONA_WA_INSTANCE: 'abdulaziz-personal' };
@@ -34,12 +35,37 @@ const NO_PDF = 'BONA-005';
 let sidCounter = 0;
 const sid = () => `pick${String(++sidCounter).padStart(8, '0')}abcdefghijkl`;
 
-async function withApp(fn, { wrap = null, picker = true, attach = false, pickerFetch = null, onRefresh = null } = {}) {
+/**
+ * `factsheets(url)` answers the HEAD of a fact sheet: a truthy value = 200 application/pdf, null = 404, an Error = a failed request,
+ * 'hold' = no answer until `fsRelease()` (all held) or `fsReleaseOne()` (the oldest). Every app here gets this fake check, so no test
+ * asks the real site; `fsMax()` is the most HEADs it ever had out at once. `appCheck: true` lets createApp build its own check instead,
+ * through `appFetch` (handed in as the app's `fetchImpl`). `inv` replaces the inventory (a test that changes it).
+ */
+async function withApp(fn, { wrap = null, picker = true, attach = false, pickerFetch = null, onRefresh = null, factsheets = () => null, appCheck = false, appFetch = null, inv = inventory } = {}) {
   const db = openDb(':memory:');
   let clock = NOW;
   const now = () => clock;
   const logs = [];
   const log = (e) => logs.push(e);
+  const fsCalls = [];
+  const fsHeld = [];
+  let fsOut = 0;
+  let fsMax = 0;
+  const fsFetch = async (url, init = {}) => {
+    fsCalls.push({ url: String(url), method: init.method });
+    fsOut += 1;
+    fsMax = Math.max(fsMax, fsOut);
+    const a = factsheets(String(url));
+    if (a === 'hold') return new Promise((resolve) => { fsHeld.push(() => { fsOut -= 1; resolve(new Response(null, { status: 200, headers: { 'content-type': 'application/pdf' } })); }); });
+    fsOut -= 1;
+    if (a instanceof Error) throw a;
+    if (!a) return new Response(null, { status: 404, headers: { 'content-type': 'text/html' } });
+    return new Response(null, { status: 200, headers: { 'content-type': 'application/pdf' } });
+  };
+  const realCheck = createFactsheetCheck({ siteUrl: 'https://bona.azoz.uk', fetchImpl: fsFetch, now, log });
+  /** The addresses a send asked the check for (`check()`, the call it waits on). */
+  const fsAsked = [];
+  const factsheetCheck = appCheck ? undefined : { ...realCheck, check: (u) => { fsAsked.push(u); return realCheck.check(u); } };
   const team = createTeam(db, { now });
   team.setSetting('inbox_replies', '1');
   if (picker) team.setSetting('inbox_picker', '1');
@@ -77,7 +103,8 @@ async function withApp(fn, { wrap = null, picker = true, attach = false, pickerF
       pickerLookup: async () => [{ address: '93.184.216.34', family: 4 }],
       pickerFetch: pickerFetch ?? (async (u, init) => { thumbCalls.push({ url: u, init }); return { status: 200, headers: new Headers(), arrayBuffer: async () => WEBP.buffer.slice(WEBP.byteOffset, WEBP.byteOffset + WEBP.length) }; }),
     },
-    inventory, db, team, inboxStore, sender, backfill, now, log,
+    inventory: inv, db, team, inboxStore, sender, backfill, now, log,
+    ...(appCheck ? { fetchImpl: appFetch } : { factsheetCheck }),
     probeRetell: async () => 'ok',
     sendWhatsApp: async () => ({ ok: true }),
     sendCode: async ({ text }) => { codes.push(text); return { ok: true }; },
@@ -127,10 +154,15 @@ async function withApp(fn, { wrap = null, picker = true, attach = false, pickerF
   try {
     await fn({
       app, db, team, inboxStore, evo, logs, staffUser, go, list, send, rowsOf, thumbCalls, clockTick: (ms) => { clock += ms; },
+      fsCalls, fsRelease: () => { while (fsHeld.length) fsHeld.shift()(); }, settle: () => new Promise((r) => setImmediate(r)),
+      fsReleaseOne: () => fsHeld.shift()?.(), fsHeldCount: () => fsHeld.length, fsMax: () => fsMax, fsAsked,
+      /** Answers every held HEAD, and the ones they let start, until none is left. */
+      async drain() { for (let i = 0; i < 100 && fsHeld.length; i += 1) { while (fsHeld.length) fsHeld.shift()(); await new Promise((r) => setImmediate(r)); } },
       staff: () => login('0500000001'), boss: () => login('0593296933'),
       get: (p, { cookie } = {}) => go(p, { headers: cookie ? { Cookie: cookie } : {} }),
     });
   } finally {
+    while (fsHeld.length) fsHeld.shift()(); // no HEAD left waiting on its 5 s timer
     await app.dashboard.auth.flush();
     await new Promise((resolve) => app.server.close(resolve));
     db.close();
@@ -1078,4 +1110,242 @@ test('G6: a refused first send has no ledger row by design: its repeat (any list
     assert.deepEqual([other.status, other.json.error, other.json.duplicate], [503, 'send_failed', true], JSON.stringify(other.json));
     assert.equal(sentCalls(h).length, 1);
   });
+});
+
+/* ---------------- fact sheets (PR-5 files, design-bona.md §2.7) ---------------- */
+
+const SITE = 'https://bona.azoz.uk';
+const NO_PDF_SLUG = inventory.exact(NO_PDF).slug;
+const sheetOf = (lang, slug = NO_PDF_SLUG) => `${SITE}/listings/${slug}/factsheet-${lang}.pdf`;
+const allSheets = () => ({});
+
+test('fact sheet, switch OFF: the list, a PDF send and a thumbnail fetch nothing at all, from the check or anywhere', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const boss = await h.boss();
+    assert.equal((await h.list({ cookie: boss })).status, 404);
+    assert.equal((await h.send({ cookie: boss, listing: NO_PDF, mode: 'pdf', lang: 'en' })).status, 404);
+    assert.equal((await h.get(`/dashboard/picker-thumb/${NO_PDF}`, { cookie: boss })).status, 404);
+    await h.settle();
+    assert.deepEqual(h.fsCalls, []);
+    assert.equal(h.evo.calls.length, 0);
+    assert.equal(h.thumbCalls.length, 0);
+  }, { picker: false, factsheets: allSheets });
+});
+
+test('fact sheet: createApp makes ONE check through its own fetch; it asks nothing while the switch is OFF and asks the site once it is ON', async () => {
+  const calls = [];
+  const appFetch = async (url, init = {}) => {
+    calls.push({ url: String(url), method: init.method ?? 'GET' });
+    return new Response(null, { status: 200, headers: { 'content-type': 'application/pdf' } });
+  };
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    assert.equal((await h.list({ cookie: staff })).status, 404);
+    assert.equal((await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf', lang: 'en' })).status, 404);
+    await h.settle();
+    assert.deepEqual(calls, [], 'switch OFF: not one request');
+    h.team.setSetting('inbox_picker', '1');
+    const r = await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf', lang: 'en' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(calls, [{ url: sheetOf('en'), method: 'HEAD' }], 'the HEAD went through the app\'s fetch');
+    assert.equal(sentCalls(h)[0].body.media, sheetOf('en'));
+  }, { picker: false, appCheck: true, appFetch });
+});
+
+test('fact sheet: Send PDF of a listing with no brochure confirms the sheet with a HEAD first; Evolution gets it by its address, named BONA-xxx-fact-sheet-<lang>.pdf; one ledger row of source factsheet', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const en = await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf', lang: 'en' });
+    assert.equal(en.status, 200, JSON.stringify(en.json));
+    const ar = await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf', lang: 'ar' });
+    assert.equal(ar.status, 200, JSON.stringify(ar.json));
+    assert.deepEqual(h.fsCalls, [{ url: sheetOf('en'), method: 'HEAD' }, { url: sheetOf('ar'), method: 'HEAD' }]);
+    const calls = sentCalls(h);
+    assert.equal(calls.length, 2);
+    assert.deepEqual([calls[0].body.mediatype, calls[0].body.mimetype, calls[0].body.media, calls[0].body.fileName],
+      ['document', 'application/pdf', sheetOf('en'), `${NO_PDF}-fact-sheet-en.pdf`]);
+    assert.deepEqual([calls[1].body.media, calls[1].body.fileName], [sheetOf('ar'), `${NO_PDF}-fact-sheet-ar.pdf`]);
+    const led = ledgerOf(h);
+    assert.deepEqual(led.map((r) => [r.listing_id, r.mode, r.source, r.status]), [[NO_PDF, 'pdf', 'factsheet', 'accepted'], [NO_PDF, 'pdf', 'factsheet', 'accepted']]);
+    const again = await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf', lang: 'en' });
+    assert.equal(again.status, 200);
+    assert.equal(h.fsCalls.length, 2, 'a confirmed sheet is kept: no second HEAD');
+  }, { factsheets: allSheets });
+});
+
+test('fact sheet: a sheet the HEAD does not confirm (404, not a PDF, a failed request) is never sent: 422 no_pdf, nothing out, no ledger row; its link still goes', async () => {
+  for (const [name, answer] of [['404', () => null], ['error', () => new Error('ECONNRESET')]]) {
+    await withApp(async (h) => {
+      seedScene(h);
+      const staff = await h.staff();
+      const r = await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf', lang: 'en' });
+      assert.equal(r.status, 422, name);
+      assert.deepEqual([r.json.error, r.json.message], ['no_pdf', 'This property has no PDF. Send the link instead.'], name);
+      assert.equal(h.fsCalls.length, 1, name);
+      assert.equal(h.evo.calls.length, 0, name);
+      assert.equal(ledgerOf(h).length, 0, name);
+      assert.ok(h.logs.some((e) => e.evt === 'dash.picker.factsheet_unconfirmed' && e.listing === NO_PDF && e.lang === 'en'), name);
+      const link = await h.send({ cookie: staff, listing: NO_PDF, mode: 'link', lang: 'en' });
+      assert.equal(link.status, 200, name);
+      assert.match(sentCalls(h)[0].url, /sendText/);
+      assert.doesNotMatch(sentCalls(h)[0].body.text, /factsheet/, 'the link text carries the page, not the sheet');
+    }, { factsheets: answer });
+  }
+  // A sheet that is there in one language only goes in that language only.
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    assert.equal((await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf', lang: 'ar' })).json.error, 'no_pdf');
+    assert.equal((await h.send({ cookie: staff, listing: NO_PDF, mode: 'pdf', lang: 'en' })).status, 200);
+  }, { factsheets: (u) => (u === sheetOf('en') ? {} : null) });
+});
+
+test('fact sheet: a brochure send is unchanged (no HEAD); a held-back brochure is still link-only (no HEAD)', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const b = await h.send({ cookie: staff, listing: WITH_PDF, mode: 'pdf', lang: 'en' });
+    assert.equal(b.status, 200, JSON.stringify(b.json));
+    assert.deepEqual([sentCalls(h)[0].body.media, sentCalls(h)[0].body.fileName], [WITH_PDF_URL, `${WITH_PDF}-brochure.pdf`]);
+    assert.equal(ledgerOf(h)[0].source, 'brochure');
+    const held = await h.send({ cookie: staff, listing: HELD, mode: 'pdf', lang: 'en' });
+    assert.deepEqual([held.status, held.json.error], [422, 'pdf_held']);
+    const link = await h.send({ cookie: staff, listing: HELD, mode: 'link', lang: 'en' });
+    assert.equal(link.status, 200);
+    await h.settle();
+    assert.deepEqual(h.fsCalls, [], 'neither asked for a sheet');
+  }, { factsheets: allSheets });
+});
+
+/* The catalogue's sheets as the picker sees them: the offered listings, the pdfFor rule (64 today: 32 listings, 2 languages). */
+const SHEETS = factsheetUrls(listPickerItems({ inventory }).map((i) => inventory.exact(i.id)), SITE);
+const LATE_SLUG = /\/listings\/([a-z0-9-]+)\//.exec(SHEETS.at(-1))[1];
+const warmLines = (h) => h.logs.filter((e) => e.evt === 'dash.picker.factsheet_warm');
+
+test('fact sheet, the list: a cold cache answers at once with "No PDF"; ONE background warm then asks every sheet once, never more than 4 at a time, the 8 rows shown first; then the rows say factsheet', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    assert.equal(SHEETS.length, 64);
+    const cold = await h.list({ cookie: staff });
+    assert.equal(cold.status, 200);
+    const row = (r, id = NO_PDF) => r.json.items.find((i) => i.id === id);
+    assert.deepEqual([row(cold).pdf.en, row(cold).pdf.ar, row(cold).pdf_name.ar], [null, null, null], 'cold: No PDF');
+    assert.equal(cold.json.warming, 64, '32 listings without a brochure, 2 languages, none known yet');
+    await h.settle();
+    assert.equal(h.fsCalls.length, 4, 'the cap: 4 out, the rest wait');
+    assert.deepEqual(warmLines(h), [{ evt: 'dash.picker.factsheet_warm', sheets: 64 }]);
+    await h.drain();
+    assert.equal(h.fsMax(), 4, 'never more than 4 HEADs out at once');
+    const order = h.fsCalls.map((c) => c.url);
+    assert.equal(order.length, 64);
+    assert.deepEqual([...order].sort(), [...SHEETS].sort(), 'every sheet asked once');
+    assert.ok(h.fsCalls.every((c) => c.method === 'HEAD'));
+    assert.equal(LIST_FACTSHEET_HEADS, 8);
+    assert.deepEqual(order.slice(0, 8), SHEETS.filter((u) => u.endsWith('-ar.pdf')).slice(0, 8), 'the rows shown first: the first 8, in the client\'s language (Arabic)');
+    assert.equal(order[8], sheetOf('en'), 'then the background warm in its own order: the 9th Arabic row was not moved ahead');
+    const warm = await h.list({ cookie: staff });
+    assert.equal(warm.json.warming, 0);
+    assert.deepEqual([row(warm).pdf.ar, row(warm).pdf_name.ar, row(warm).pdf_url.ar], ['factsheet', `${NO_PDF}-fact-sheet-ar.pdf`, sheetOf('ar')]);
+    assert.deepEqual([row(warm).pdf.en, row(warm).pdf_name.en, row(warm).pdf_url.en], ['factsheet', `${NO_PDF}-fact-sheet-en.pdf`, sheetOf('en')]);
+    assert.equal(warm.json.items.filter((i) => i.pdf.en === 'factsheet' && i.pdf.ar === 'factsheet').length, 32);
+    assert.equal(row(warm, WITH_PDF).pdf.en, 'brochure', 'a brochure row is unchanged');
+    assert.deepEqual([row(warm, HELD).pdf.en, row(warm, HELD).held], [null, true], 'a held row is unchanged');
+    await h.list({ cookie: staff });
+    await h.settle();
+    assert.equal(h.fsCalls.length, 64, 'all known: no HEAD');
+    assert.equal(warmLines(h).length, 1, 'a list within 10 min starts no other warm');
+  }, { factsheets: () => 'hold' });
+});
+
+test('fact sheet, the list: a search\'s rows go ahead of the background warm that waits; a sheet already out is not asked again; thumbnails ask nothing', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    await h.list({ cookie: staff, lead: 'LEAD-E', q: WITH_PDF }); // a brochure row: only the background warm asks
+    await h.settle();
+    assert.equal(h.fsCalls.length, 4);
+    assert.equal(warmLines(h).length, 1);
+    const late = await h.list({ cookie: staff, lead: 'LEAD-E', q: LATE_SLUG });
+    assert.ok(late.json.items.length >= 1);
+    await h.settle();
+    assert.equal(h.fsCalls.length, 4, 'still 4 out: the search waits for a slot like everyone');
+    h.fsRelease();
+    await h.settle();
+    const lateSheets = [SHEETS.at(-2), SHEETS.at(-1)];
+    assert.match(lateSheets[0], /-en\.pdf$/);
+    assert.deepEqual(h.fsCalls.slice(4, 6).map((c) => c.url), lateSheets, 'the searched row next, English first (the client\'s), before 58 older background asks');
+    assert.equal(h.fsCalls.length, 8);
+    await h.list({ cookie: staff, lead: 'LEAD-E', q: LATE_SLUG });
+    for (const id of [NO_PDF, WITH_PDF, 'BONA-014']) assert.equal((await h.get(`/dashboard/picker-thumb/${id}`, { cookie: staff })).status, 200);
+    await h.settle();
+    assert.equal(h.fsCalls.length, 8, 'out already: not asked again; a thumbnail asks for no sheet');
+    await h.drain();
+    assert.deepEqual([h.fsCalls.length, new Set(h.fsCalls.map((c) => c.url)).size, h.fsMax()], [64, 64, 4]);
+  }, { factsheets: () => 'hold' });
+});
+
+test('fact sheet, the list: a send waiting for its sheet goes ahead of the background warm', async () => {
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    await h.list({ cookie: staff, q: WITH_PDF });
+    await h.settle();
+    assert.equal(h.fsCalls.length, 4);
+    const lateId = inventory.all().find((l) => l.slug === LATE_SLUG).id;
+    const sending = h.send({ cookie: staff, listing: lateId, mode: 'pdf', lang: 'ar' });
+    for (let i = 0; i < 200 && !h.fsAsked.length; i += 1) await new Promise((r) => setTimeout(r, 10));
+    assert.deepEqual(h.fsAsked, [SHEETS.at(-1)], 'the send waits on its sheet');
+    assert.equal(h.fsCalls.length, 4, 'behind the 4 out');
+    h.fsReleaseOne();
+    await h.settle();
+    assert.equal(h.fsCalls[4].url, SHEETS.at(-1), 'the send\'s sheet starts in the first free slot');
+    await h.drain();
+    const r = await sending;
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.equal(sentCalls(h)[0].body.media, SHEETS.at(-1));
+    assert.equal(h.fsMax(), 4);
+  }, { factsheets: () => 'hold' });
+});
+
+test('fact sheet, the list: a sheet that is not there stays "No PDF"; the background warm runs again only after 10 minutes or when the inventory changes', async () => {
+  const extra = { on: false, listing: { ...inventory.exact(NO_PDF), id: 'BONA-998', slug: 'test-new-villa' } };
+  const inv = new Proxy(inventory, {
+    get(t, k) {
+      if (k === 'all') return () => (extra.on ? [...t.all(), extra.listing] : t.all());
+      const v = Reflect.get(t, k);
+      return typeof v === 'function' ? v.bind(t) : v;
+    },
+  });
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    const q = WITH_PDF; // a brochure row: only the background warm asks
+    await h.list({ cookie: staff, q });
+    await h.settle();
+    assert.equal(h.fsCalls.length, 64);
+    const all = await h.list({ cookie: staff });
+    assert.equal(all.json.warming, 0);
+    assert.ok(all.json.items.filter((i) => i.pdf.en || i.pdf.ar).every((i) => i.pdf.en === 'brochure'), 'no fact sheet offered');
+    await h.list({ cookie: staff, q });
+    await h.settle();
+    assert.deepEqual([h.fsCalls.length, warmLines(h).length], [64, 1], 'a "no" is kept, and no second warm within 10 min');
+    extra.on = true;
+    await h.list({ cookie: staff, q });
+    await h.settle();
+    assert.equal(warmLines(h).length, 2, 'the inventory changed: a new warm');
+    assert.deepEqual(h.fsCalls.slice(64).map((c) => c.url), [sheetOf('en', 'test-new-villa'), sheetOf('ar', 'test-new-villa')], 'only the new sheets: the others are known');
+    await h.list({ cookie: staff, q });
+    await h.settle();
+    assert.deepEqual([h.fsCalls.length, warmLines(h).length], [66, 2]);
+    h.clockTick(10 * 60_000 + 1);
+    const again = await h.list({ cookie: staff, q });
+    await h.settle();
+    assert.equal(warmLines(h).length, 3, 'after 10 min: warmed again');
+    assert.equal(h.fsCalls.length, 132, 'every "no" asked again');
+    assert.equal(again.json.warming, 0, 'the brochure row shown has no sheet to warm');
+  }, { inv });
 });

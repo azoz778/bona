@@ -654,3 +654,69 @@ test('G5: a refusal code counts only on an error status (4xx/5xx); a 2xx or 3xx 
   assert.equal(s.posts.length, 2);
   assert.equal(new Set(s.posts.map((p) => p.send_id)).size, 1, 'a 200 that says send_failed released no id');
 });
+
+/* ---- fact sheets (PR-5): a sheet may be there in one language only, and a cold server finds them a few at a time ---- */
+const SHEET_EN = 'https://bona-real-estate.com/listings/contemporary-villa/factsheet-en.pdf';
+const sheetRow = (pdf) => ({
+  id: 'BONA-005', status: 'available', title: { en: 'Contemporary Villa', ar: 'فيلا معاصرة' }, price: { en: 'SAR 2', ar: 'SAR 2' }, thumb: null, held: false,
+  pdf, pdf_name: { en: pdf.en ? 'BONA-005-fact-sheet-en.pdf' : null, ar: pdf.ar ? 'BONA-005-fact-sheet-ar.pdf' : null },
+  pdf_url: { en: pdf.en ? SHEET_EN : null, ar: pdf.ar ? SHEET_EN.replace('-en.pdf', '-ar.pdf') : null },
+  link_text: { en: 'Contemporary Villa\nhttps://x/en', ar: 'فيلا معاصرة\nhttps://x/ar' }, caption: { en: 'Contemporary Villa', ar: 'فيلا معاصرة' }, sent: null,
+});
+const sheetList = (pdf, extra = {}) => ({ status: 200, body: { ok: true, client: 'Alya Client', lang: 'en', ledger: true, items: [sheetRow(pdf)], ...extra } });
+
+test('page: a fact-sheet row says "Fact sheet"; its confirm step names BONA-xxx-fact-sheet-<lang>.pdf with a Preview; a language with no sheet says so and Send is off', async () => {
+  const p = page({ responses: [sheetList({ en: 'factsheet', ar: null }), { status: 200, body: { ok: true, status: 'accepted', rev: 42 } }] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  assert.match(back.textContent, /Fact sheet/);
+  assert.equal(p.byText(back, 'Send PDF')[0].disabled, false);
+  p.byText(back, 'Send PDF')[0].fire('click');
+  assert.match(back.textContent, /PDF file: BONA-005-fact-sheet-en\.pdf/);
+  assert.equal(back.all((n) => n.tagName === 'a')[0].getAttribute('href'), SHEET_EN);
+  p.byText(back, 'AR')[0].fire('click');
+  assert.match(back.textContent, /No PDF in Arabic for this property\. Send the link instead\./);
+  assert.doesNotMatch(back.textContent, /PDF file:/, 'no file is named for a language that has none');
+  assert.equal(p.byText(back, 'Send')[0].disabled, true, 'nothing to send in Arabic');
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  assert.equal(p.calls.filter((c) => c.method === 'POST').length, 0);
+  p.byText(back, 'EN')[0].fire('click');
+  assert.match(back.textContent, /PDF file: BONA-005-fact-sheet-en\.pdf/);
+  const go = p.byText(back, 'Send')[0];
+  assert.equal(go.disabled, false);
+  go.fire('click');
+  await p.tick(20);
+  const posts = p.calls.filter((c) => c.method === 'POST');
+  assert.deepEqual([posts.length, posts[0].body.listing_id, posts[0].body.mode, posts[0].body.lang], [1, 'BONA-005', 'pdf', 'en']);
+  assert.ok(!('url' in posts[0].body) && !('file_name' in posts[0].body), 'the page names no file and no address');
+});
+
+test('page: a list whose fact sheets are still being looked up (warming) is asked for once more after a moment, and only once', async () => {
+  assert.equal(core.WARM_AGAIN_MS, 1500);
+  const p = page({ responses: [sheetList({ en: null, ar: null }, { warming: 2 }), sheetList({ en: 'factsheet', ar: 'factsheet' }, { warming: 1 }), sheetList({ en: 'factsheet', ar: 'factsheet' })] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  assert.match(back.textContent, /No PDF/);
+  assert.equal(p.calls.length, 1);
+  await p.tick(core.WARM_AGAIN_MS + 100);
+  assert.equal(p.calls.length, 2, 'asked once more');
+  assert.equal(p.calls[1].url, '/v1/admin/inbox/picker?lead=LEAD-A');
+  assert.match(back.textContent, /Fact sheet/);
+  await p.tick(core.WARM_AGAIN_MS + 100);
+  assert.equal(p.calls.length, 2, 'never a second time, though it still said warming');
+
+  const q = page({ responses: [sheetList({ en: null, ar: null }, { warming: 2 }), sheetList({ en: 'factsheet', ar: null })] });
+  q.tools.children[0].fire('click');
+  await q.tick();
+  q.byText(q.body.children[0], 'Close')[0].fire('click');
+  await q.tick(core.WARM_AGAIN_MS + 100);
+  assert.equal(q.calls.length, 1, 'a closed window asks nothing more');
+
+  const r = page({ responses: [ITEMS] });
+  r.tools.children[0].fire('click');
+  await r.tick(core.WARM_AGAIN_MS + 100);
+  assert.equal(r.calls.length, 1, 'no warming: one list');
+});

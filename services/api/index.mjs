@@ -71,6 +71,7 @@ import { createFundsWatch, fundsOutSince } from './lib/dana-funds.mjs';
 import { createDashboardRoutes } from './lib/dashboard/routes.mjs';
 import { createChatFiles } from './lib/chat-files.mjs';
 import { createLedger, botPdfInOutbox } from './lib/property-ledger.mjs';
+import { createFactsheetCheck } from './lib/property-catalog.mjs';
 // The module seams of the WhatsApp + email automation (PR-F2b; DESIGN §2, §7.1, §8.4). Each is a
 // stub that keeps today's behaviour until its own PR replaces it (PLAN §1.13).
 import { createOwnerTest } from './lib/owner-test.mjs';
@@ -592,6 +593,9 @@ export function createApp(options = {}) {
   // bytes go with the next upkeep (`chatFiles.sweepOrphans`), because a purge subscriber writes rows only.
   const chatFiles = options.chatFiles ?? createChatFiles({ db, dataDir: cfg.dataDir ?? null, now: clock, log });
   const propertyLedger = options.propertyLedger ?? createLedger({ db, now: clock });
+  // The fact sheets the site build makes for the listings without a brochure (PR-5, design-bona.md §2.7): ONE cached HEAD check for
+  // the process, used only by the property picker. Making it asks nothing; only a picker request (switch inbox_picker ON) asks the site.
+  const factsheetCheck = options.factsheetCheck ?? createFactsheetCheck({ siteUrl: cfg.siteUrl, fetchImpl, now: clock, log });
   purgeSubscribers.push((leadId) => chatFiles.purgeRows(leadId));
   // Bona Reach (2026-12-11, PR 1: the daily list of old TK leads, planned and shown to the owner; NOTHING is sent).
   // TK's view is read with its own file, ~/.secrets/bona-reach.env (no unit change; without it the planner alerts once
@@ -1034,7 +1038,7 @@ export function createApp(options = {}) {
   // to cancelled and a lead leaving tell the viewing bookings. Unread until then.
   const dashboard = options.dashboard ?? createDashboardRoutes({
     db, cfg, inventory, fanout, app, log, sendWhatsApp, probeRetell, team, audit, sendCode,
-    inbox: inboxStore, sender, backfill, alerts, ownerTest, calls, chatFiles, propertyLedger,
+    inbox: inboxStore, sender, backfill, alerts, ownerTest, calls, chatFiles, propertyLedger, factsheetCheck,
     onSettingChanged: (key, value) => { ownerTest.onSettingChanged?.(key, value); flushDeferredBrainAlert(); },
     hooks: {
       onTaskChange: (task, patch) => viewing.onTaskChange?.(task, patch),

@@ -48,6 +48,13 @@
     if (!src) return { ok: false, label: 'No PDF', cls: 'no' };
     return { ok: true, label: src === 'factsheet' ? 'Fact sheet' : 'Brochure', cls: 'ok' };
   }
+  /** The confirm step's line when the chosen language has no PDF (a fact sheet can be there in one language only). */
+  function noPdfLine(row, lang) {
+    if (row.held) return 'The PDF of this property is held back. Send the link instead.';
+    return 'No PDF in ' + (lang === 'en' ? 'English' : 'Arabic') + ' for this property. Send the link instead.';
+  }
+  /* A list that says `warming` (fact sheets the server is still looking up) is asked for once more after this long. */
+  var WARM_AGAIN_MS = 1500;
 
   var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
   /** "12 Dec" in Riyadh time (UTC+3, no daylight saving). */
@@ -175,7 +182,7 @@
 
   var core = {
     MAX_CAPTION: MAX_CAPTION, TEXT: TEXT, newSendId: newSendId, pdfState: pdfState, dayLabel: dayLabel, sentLine: sentLine,
-    bodyFor: bodyFor, decide: decide, sendPick: sendPick
+    bodyFor: bodyFor, decide: decide, sendPick: sendPick, noPdfLine: noPdfLine, WARM_AGAIN_MS: WARM_AGAIN_MS
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = core;
   if (typeof document === 'undefined') return;
@@ -331,7 +338,8 @@
     }).then(function (v) { return v; }, function (e) { done(); throw e; });
   }
 
-  function load() {
+  /* `again`: this is the one extra ask after a list that said `warming`; it never asks once more itself. */
+  function load(again) {
     var mine = (asked += 1);
     var q = ui.q.value.trim();
     api(listUrl + (q ? '&q=' + encodeURIComponent(q) : '')).then(function (r) {
@@ -344,6 +352,9 @@
       if (!sel && !langChosen) { langChosen = true; setLang(b.lang); }
       if (blocked) say(blocked, 'bad'); else say(ledgerOk ? '' : 'Could not check what was sent before.', ledgerOk ? '' : 'warn');
       drawList();
+      // Fact sheets of these rows are still being looked up (the server asks the site a few at a time): ask once more in a moment so
+      // the ones found show. A search typed meanwhile, or closing the window, cancels it (the same timer).
+      if (again !== true && Number(b.warming) > 0) { clearTimeout(timer); timer = setTimeout(function () { load(true); }, WARM_AGAIN_MS); }
     }, function () { if (mine === asked && win) { say(TEXT.network, 'bad'); } });
   }
 
@@ -409,7 +420,11 @@
     ui.side.appendChild(el('h3', { text: 'Send to ' + (client || 'this client') }));
     ui.side.appendChild(el('div', { dir: 'auto', 'class': 'pkr-tt', text: ((row.title && (row.title[sel.lang] || row.title.en)) || row.id) + ' (' + row.id + ')' }));
     var what;
-    if (sel.mode === 'pdf') {
+    // A fact sheet can be there in one language only: after the toggle the chosen language may have no PDF, and then nothing is named.
+    var noPdf = sel.mode === 'pdf' && !pdfState(row, sel.lang).ok;
+    if (noPdf) {
+      what = el('div', { 'class': 'pkr-what' }, [el('span', { text: noPdfLine(row, sel.lang) })]);
+    } else if (sel.mode === 'pdf') {
       var name = (row.pdf_name && row.pdf_name[sel.lang]) || 'brochure.pdf';
       what = el('div', { 'class': 'pkr-what' }, [el('span', { text: 'PDF file: ' + name })]);
       var href = row.pdf_url && row.pdf_url[sel.lang];
@@ -441,7 +456,7 @@
     ui.cap.disabled = locked;
     ui.en.disabled = locked;
     ui.ar.disabled = locked;
-    if (blocked || sel.done || reloadMode) ui.go.disabled = true;
+    if (blocked || sel.done || reloadMode || noPdf) ui.go.disabled = true;
     ui.cancel.addEventListener('click', function () {
       if (sending) return;
       if (reloadMode) { location.reload(); return; }
@@ -485,6 +500,7 @@
   async function go() {
     // reloadMode: this send ended in "reload the chat" (a stop, not sure, stale); only a reload or a new pick goes on from here.
     if (sending || !sel || sel.done || reloadMode) return;
+    if (sel.mode === 'pdf' && !pdfState(sel.row, sel.lang).ok) return; // no PDF in the chosen language: Send is off
     if (blocked) { setStatus(blocked, 'bad'); reloadOnly(); return; }
     sending = true;
     // From the first try until a definite answer the language and the caption are locked: what goes is what was shown.

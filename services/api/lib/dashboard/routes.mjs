@@ -391,6 +391,8 @@ export function createDashboardRoutes({
   // and for tests and the local run only, the fetch and the provider table the sign-in providers use.
   sendAlert = null, fetchImpl = globalThis.fetch, oidcProviders = null,
   calls = null, chatFiles = null, propertyLedger = null,
+  // The picker's fact-sheet check (property-catalog.mjs createFactsheetCheck), one per process, made by index.mjs.
+  factsheetCheck = null,
   // The Call button's limits (lib/dial.mjs DIAL_LIMITS); replaceable for the tests only, like `now`.
   dialLimits = DIAL_LIMITS,
 } = {}) {
@@ -2887,7 +2889,7 @@ export function createDashboardRoutes({
   const media = createInboxMediaRoutes({
     team, deps: { team, inbox, sender, chatFiles, propertyLedger, inventory, db, log, now, cfg, openChat, currentUser, sameOrigin, hasMarker,
       // PR-2 (attach + file routes) also needs these:
-      sendJson, audit, refreshChat, securityHeaders: SECURITY_HEADERS },
+      sendJson, audit, refreshChat, securityHeaders: SECURITY_HEADERS, factsheetCheck },
   });
 
   async function handleAdmin({ req, res, url, p, ip }) {

@@ -12,6 +12,14 @@
  * PDF refuse the PDF and still send the link. `caption` is only the words the member typed (<= 500): for a PDF it replaces the default
  * caption (title and price), for a link it goes in front of the link text.
  *
+ * Fact sheets (PR-5: the site build makes `/listings/<slug>/factsheet-<en|ar>.pdf` for a listing without a brochure) are known only by
+ * the process's one check (`deps.factsheetCheck`, a cached HEAD, at most 4 out at once). The list marks a row `factsheet` from the
+ * check's kept answer only and asks for at most LIST_FACTSHEET_HEADS of the sheets it shows with no answer (not awaited); `warming`
+ * says how many of those are still unknown. Then, on the first list of the process and again when the last full warm is 10 min old
+ * or the catalogue's sheet addresses changed, ONE background warm asks for every sheet (behind the rows shown). Nothing is asked while
+ * the switch is OFF or at start-up. A PDF send confirms the sheet first (the kept answer, else a HEAD it waits for, first in the
+ * queue): no sheet = 422 `no_pdf`.
+ *
  * Order of `property` (the cheap refusals first, PR-2's order): marker -> chat is open for replies (openChat) -> replies + sending
  * switches -> the body (8 KB cap, JSON only) -> its fields -> session and chat again -> a send id already known (answered without a
  * second send) -> per-member limiter -> the listing -> the mode -> read the chat from WhatsApp -> session and chat again -> send ->
@@ -24,7 +32,9 @@
 import { createLimiter } from '../ratelimit.mjs';
 import { readRaw } from '../calls-upload.mjs';
 import { createThumbProxy } from '../thumb-proxy.mjs';
-import { listPickerItems, getPickerItem, searchItems, pdfFor, clientLang, linkText } from '../property-catalog.mjs';
+import {
+  listPickerItems, getPickerItem, searchItems, pdfFor, pdfForChecked, clientLang, linkText,
+} from '../property-catalog.mjs';
 
 export const MAX_CAPTION = 500;
 export const MAX_BODY_BYTES = 8 * 1024;
@@ -34,6 +44,11 @@ export const SENDS_PER_MINUTE = 20;
 /** Picker lists / thumbnails one member may ask for in a minute. */
 export const LISTS_PER_MINUTE = 60;
 export const THUMBS_PER_MINUTE = 300;
+/**
+ * Sheets of the rows shown that one list request asks for ahead of the background warm (not awaited): the list answers from the
+ * check's cache at once. The check itself has at most 4 HEADs out (property-catalog FACTSHEET_MAX_IN_FLIGHT), so 64 never go at once.
+ */
+export const LIST_FACTSHEET_HEADS = 8;
 const SEND_ID_RE = /^[A-Za-z0-9_-]{16,64}$/;
 const LEAD_ID_RE = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -87,11 +102,14 @@ export const cleanText = (v) => String(v ?? '').replace(/\r\n?/g, '\n').replace(
 /** The default caption of a PDF: the listing's title and price in the client's language. */
 export const defaultCaption = (item, lang) => [item.title[lang] || item.title.en, item.price[lang]].filter(Boolean).join('\n');
 
-/** @param {object} deps team, inbox, sender, propertyLedger, inventory, db, log, now, cfg, audit, openChat, currentUser, hasMarker, sendJson, refreshChat, securityHeaders */
+/**
+ * @param {object} deps team, inbox, sender, propertyLedger, inventory, db, log, now, cfg, audit, openChat, currentUser, hasMarker, sendJson,
+ *   refreshChat, securityHeaders, factsheetCheck (property-catalog createFactsheetCheck: the process's one cached HEAD check of the fact sheets)
+ */
 export function createPickerHandlers(deps = {}) {
   const {
     team, inbox, sender, propertyLedger, inventory, db, log = () => {}, now = () => Date.now(), cfg = {}, audit = null,
-    openChat, currentUser, hasMarker, sendJson, refreshChat = null, securityHeaders = {},
+    openChat, currentUser, hasMarker, sendJson, refreshChat = null, securityHeaders = {}, factsheetCheck = null,
   } = deps;
   if (!team || !inbox || !sender || !propertyLedger || !inventory || !db || typeof openChat !== 'function' || typeof currentUser !== 'function'
     || typeof hasMarker !== 'function' || typeof sendJson !== 'function' || typeof sender.replyMedia !== 'function' || typeof sender.reply !== 'function') {
@@ -99,9 +117,15 @@ export function createPickerHandlers(deps = {}) {
   }
 
   const siteUrl = cfg.siteUrl ?? inventory.siteUrl ?? null;
-  // The fact sheets arrive with PR-5 (build-time PDFs): until a caller says one exists, none is offered.
+  // The fact sheets (PR-5, build-time PDFs) are offered only on the word of the check: a HEAD that found the file. Without a check (a
+  // bare build) a caller may still say it with `cfg.factsheetExists`; else none is offered.
+  const fsCheck = factsheetCheck && ['check', 'peek', 'start'].every((k) => typeof factsheetCheck[k] === 'function') ? factsheetCheck : null;
   const factsheetExists = typeof cfg.factsheetExists === 'function' ? cfg.factsheetExists : () => false;
   const catalog = { siteUrl, factsheetExists };
+  /** What the list trusts: the check's kept answer only (never a request; warmSheets starts those), else the caller's word. */
+  const listed = fsCheck ? { siteUrl, factsheetExists: (u) => fsCheck.peek(u) === true } : catalog;
+  /** The thumbnail and the send's own lookup need no PDF answer: no fact sheet is asked for there. */
+  const bare = { siteUrl };
   const sendLimiter = createLimiter({ capacity: SENDS_PER_MINUTE, perMs: 60_000, now });
   const listLimiter = createLimiter({ capacity: LISTS_PER_MINUTE, perMs: 60_000, now });
   const thumbLimiter = createLimiter({ capacity: THUMBS_PER_MINUTE, perMs: 60_000, now });
@@ -155,8 +179,41 @@ export function createPickerHandlers(deps = {}) {
     return marks;
   }
 
+  /**
+   * Starts the HEADs of the fact sheets the list shows that have no answer yet: the rows in the order shown, the client's language
+   * first, at most LIST_FACTSHEET_HEADS for this request (one already out is not started again), none awaited. Returns how many of
+   * those sheets still have no answer (the page asks for the list once more when it is not 0).
+   */
+  function warmSheets(items, byId, lang) {
+    if (!fsCheck) return 0;
+    let started = 0;
+    let unknown = 0;
+    for (const l of lang === 'en' ? ['en', 'ar'] : ['ar', 'en']) {
+      for (const it of items) {
+        const want = pdfFor(byId.get(it.id), l, { siteUrl, factsheetExists: () => true });
+        if (want.source !== 'factsheet' || fsCheck.peek(want.url) !== null) continue;
+        unknown += 1;
+        if (started < LIST_FACTSHEET_HEADS && fsCheck.start(want.url)) started += 1;
+      }
+    }
+    return unknown;
+  }
+
+  /**
+   * ONE background warm of every sheet the offered listings have (the check's warmAll(): last in its queue, so the rows shown go
+   * first), not awaited. The check does it again only when its last one is 10 min old (the life of a "no") or the addresses changed (a
+   * listing came, went, got a brochure or a new slug); it keeps that time on its own clock. Called by a list request only: never while
+   * the switch is OFF, never at start-up.
+   */
+  function warmCatalogue(all, byId) {
+    if (!fsCheck || typeof fsCheck.warmAll !== 'function') return;
+    let sheets = null;
+    try { sheets = fsCheck.warmAll(all.map((it) => byId.get(it.id)).filter(Boolean)); } catch { /* the rows already have their answer */ }
+    if (sheets !== null) log({ evt: 'dash.picker.factsheet_warm', sheets });
+  }
+
   function rowOf(item, listing, marks) {
-    const pdf = { en: pdfFor(listing, 'en', catalog), ar: pdfFor(listing, 'ar', catalog) };
+    const pdf = { en: pdfFor(listing, 'en', listed), ar: pdfFor(listing, 'ar', listed) };
     return {
       id: item.id, status: item.status,
       title: item.title, district: item.district, price: item.price,
@@ -185,12 +242,15 @@ export function createPickerHandlers(deps = {}) {
     let ledger = true;
     try { marks = sentMarks(leadId); } catch (err) { ledger = false; log({ level: 'error', evt: 'dash.picker.ledger_unreadable', code: err?.code ?? err?.name ?? 'error' }); }
     try {
-      const all = listPickerItems({ inventory, ...catalog });
+      const all = listPickerItems({ inventory, ...listed });
       const items = searchItems(all, q);
       const byId = new Map((inventory.all?.() ?? []).map((l) => [l.id, l]));
       const rows = items.map((it) => rowOf(it, byId.get(it.id), marks));
+      const lang = clientLang(lead, lastClientText(leadId));
+      const warming = warmSheets(items, byId, lang);
+      warmCatalogue(all, byId); // after the rows shown: they are first in the check's queue
       return sendJson(res, 200, {
-        ok: true, lead: leadId, client: String(lead.name ?? '').trim().slice(0, 80), lang: clientLang(lead, lastClientText(leadId)), ledger, total: all.length, items: rows,
+        ok: true, lead: leadId, client: String(lead.name ?? '').trim().slice(0, 80), lang, ledger, total: all.length, items: rows, warming,
       });
     } catch (err) {
       log({ level: 'error', evt: 'dash.picker.list_failed', code: err?.code ?? err?.name ?? 'error' });
@@ -228,14 +288,21 @@ export function createPickerHandlers(deps = {}) {
 
   /** Everything after the checks that need no catalogue: the listing, the mode, the send, the ledger. */
   async function work({ req, me, leadId, sendId, seenRev, listingId, mode, lang, caption, shown }) {
-    const got = getPickerItem(inventory, listingId, catalog);
+    const got = getPickerItem(inventory, listingId, bare);
     if (!got) return fail(404, 'unknown_listing');
     const { listing, item } = got;
     let pdf = null;
     if (mode === 'pdf') {
       if (item.held) return fail(422, 'pdf_held');
-      pdf = pdfFor(listing, lang, catalog);
-      if (!pdf.source) return fail(422, 'no_pdf');
+      // A fact sheet goes only when the check confirms it now (its kept answer, else a HEAD this send waits for, 5 s at most): a sheet
+      // the site does not have (a 404, not a PDF, a failed HEAD) is "No PDF", the link only. A brochure asks no HEAD.
+      pdf = fsCheck ? await pdfForChecked(listing, lang, { siteUrl, check: fsCheck }) : pdfFor(listing, lang, catalog);
+      if (!pdf.source) {
+        if (fsCheck && pdfFor(listing, lang, { siteUrl, factsheetExists: () => true }).source === 'factsheet') {
+          log({ level: 'warn', evt: 'dash.picker.factsheet_unconfirmed', listing: item.id, lang });
+        }
+        return fail(422, 'no_pdf');
+      }
     }
 
     // What the member SAW is what goes: the default caption and the link text are built here, from the listing as it is now. If
@@ -400,7 +467,7 @@ export function createPickerHandlers(deps = {}) {
     const notFound = () => sendJson(res, 404, { error: 'not_found' });
     if (!me) return sendJson(res, 401, { error: 'unauthorised' });
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' }, { Allow: 'GET, HEAD' });
-    const got = getPickerItem(inventory, listingId, catalog);
+    const got = getPickerItem(inventory, listingId, bare);
     if (!got?.item.thumb) return notFound();
     if (!thumbLimiter.take(me.user_id).ok) return sendJson(res, 429, { error: 'rate_limited' }, { 'Retry-After': '10' });
     const r = await thumbs.get(got.item.id, got.item.thumb);
