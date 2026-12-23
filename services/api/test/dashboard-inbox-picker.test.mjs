@@ -3,7 +3,7 @@
  * counts every request: the catalogue (`/picker`), the send (`/property`, a PDF by URL or a link) and the thumbnail proxy. The data is
  * the repo's own public listings; numbers and names are made up here.
  */
-import test from 'node:test';
+import test, { mock } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
@@ -1077,16 +1077,23 @@ test('G3: the dashboard\'s own refusals before the route (a foreign origin; the 
     const foreign = await h.send({ cookie: staff, headers: { Origin: 'https://evil.example' } });
     assert.deepEqual([foreign.status, foreign.json], [403, { error: 'forbidden_origin' }]);
     assert.deepEqual(JSON.parse(JSON.stringify(page.core.decide(foreign.status, foreign.json, 1))), { kind: 'stop', message: 'Reload the page and sign in again.' });
-    let asked = 0;
-    for (;;) {
-      const t = await h.get('/dashboard/picker-thumb/BONA-W999', { cookie: staff });
-      await t.text();
-      asked += 1;
-      if (t.status === 429) break;
-      assert.ok(asked < 400, 'the per-address limiter never answered');
-    }
+    // The clock stands still from the first thumbnail to the send: the limiter hands out a new token every fraction of a
+    // second, and on a slow machine (CI, 23 Dec) one came in between and the send went out.
+    const at = Date.now();
+    const still = mock.method(Date, 'now', () => at);
     const sendId = page.core.newSendId();
-    const r = await page.send(WITH_PDF, 'link', 'en', sendId);
+    let r;
+    try {
+      let asked = 0;
+      for (;;) {
+        const t = await h.get('/dashboard/picker-thumb/BONA-W999', { cookie: staff });
+        await t.text();
+        asked += 1;
+        if (t.status === 429) break;
+        assert.ok(asked < 400, 'the per-address limiter never answered');
+      }
+      r = await page.send(WITH_PDF, 'link', 'en', sendId);
+    } finally { still.mock.restore(); }
     assert.deepEqual([r.state, r.keepId, r.message], ['failed', true, 'Too many requests. Wait a minute.'], JSON.stringify(r));
     assert.equal(page.posts.length, 1, 'not asked 3 more times');
     assert.equal(h.evo.calls.length, 0);
