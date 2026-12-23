@@ -13,6 +13,12 @@ import { connect, stageForUpload, unstage } from '../social/lib/cdp.mjs';
 import { checkCaptionHeld } from '../social/lib/browser-sites.mjs';
 import { run } from '../social/browser-publish.mjs';
 
+// Every temp folder this file makes is remembered and removed when the test process ends, also after a failed test.
+// Only the exact paths mkdtemp returned are removed (never HOME, TMPDIR, or a parent).
+const MADE_TMP_DIRS = new Set();
+function mkdtempTracked(prefix) { const d = fs.mkdtempSync(prefix); MADE_TMP_DIRS.add(d); return d; }
+process.on('exit', () => { for (const d of MADE_TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} } });
+
 // 2026-10-21 18:45Z = 21:45 Riyadh, a Wednesday: inside both the TikTok window (evening) and a LinkedIn day.
 const NOW = new Date('2026-10-21T18:45:00Z');
 const advertiser = { name: { ar: 'المعلن التجريبي', en: 'Fixture advertiser' }, fal: '1100000000', phone: '+966500000000' };
@@ -149,7 +155,7 @@ test('cdp client: evaluates by value and sets files by objectId; staging maps to
   const set = sockets[0].sent.find(m => m.method === 'DOM.setFileInputFiles');
   assert.deepEqual(set.params, { objectId: 'obj-1', files: ['C:\\x\\a.mp4'] });
   s.close();
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-stage-'));
+  const tmp = mkdtempTracked(path.join(os.tmpdir(), 'bona-stage-'));
   const src = path.join(tmp, 'reel.mp4'); fs.writeFileSync(src, 'x');
   const out = stageForUpload([src], 'tiktok-2026-10-21-1', { wslDir: path.join(tmp, 'win'), winDir: 'C:\\U\\up' });
   assert.deepEqual(out, ['C:\\U\\up\\tiktok-2026-10-21-1\\reel.mp4']);
@@ -160,7 +166,7 @@ test('cdp client: evaluates by value and sets files by objectId; staging maps to
 
 // ------------------------------------------------------------------ run(): ledger, idempotency, uncertain
 function sandbox({ repeatDays = 30 } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-browser-'));
+  const dir = mkdtempTracked(path.join(os.tmpdir(), 'bona-browser-'));
   const root = path.join(dir, 'repo'), data = path.join(dir, 'data');
   fs.mkdirSync(path.join(root, 'marketing/daily'), { recursive: true });
   fs.writeFileSync(path.join(root, 'marketing/daily/property-policy.json'), JSON.stringify({ repeatDays, countries: ['SA'], categories: ['buy', 'rent', 'off-plan'], renders: 'off-plan-only', reviewValidDays: 90, adLicence: { requirement: 'waived', by: 'owner', on: '2026-10-05' } }));
@@ -467,7 +473,7 @@ test('fix 7: a dry run takes the channel lock, so it cannot discard a live run\'
 test('fix 8: ensure-deps never leaves the tree without node_modules when npm ci fails; the unit sets a writable npm cache', () => {
   const here = path.dirname(fileURLToPath(import.meta.url));
   const script = path.join(here, '../../ops/systemd/ensure-deps.sh');
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-deps-'));
+  const tmp = mkdtempTracked(path.join(os.tmpdir(), 'bona-deps-'));
   const tree = path.join(tmp, 'tree'), bin = path.join(tmp, 'bin');
   fs.mkdirSync(path.join(tree, 'node_modules'), { recursive: true }); fs.mkdirSync(bin);
   fs.writeFileSync(path.join(tree, 'node_modules/marker'), 'old');
@@ -623,7 +629,7 @@ const firstLine = c => new Promise(res => { let out = ''; c.stdout.on('data', d 
 
 test('round 3 fix 1: the channel lock is a kernel flock — one winner across processes, freed the instant a holder is SIGKILLed, file contents irrelevant', async () => {
   for (let round = 0; round < 3; round++) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-flock-'));
+    const dir = mkdtempTracked(path.join(os.tmpdir(), 'bona-flock-'));
     const lock = path.join(dir, '.publish.lock'), go = path.join(dir, 'go');
     fs.writeFileSync(lock, '999999999 deadbeef stale\n');
     const kids = Array.from({ length: 10 }, () => {
@@ -636,7 +642,7 @@ test('round 3 fix 1: the channel lock is a kernel flock — one winner across pr
     setTimeout(() => fs.writeFileSync(go, ''), 700);
     assert.equal((await Promise.all(kids)).filter(x => x === 'GOT').length, 1, `round ${round}: exactly one winner`);
   }
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-flock-'));
+  const dir = mkdtempTracked(path.join(os.tmpdir(), 'bona-flock-'));
   const lock = path.join(dir, '.publish.lock');
   const h = holder(lock, 'setInterval(() => {}, 1000);');
   assert.equal(await firstLine(h), 'GOT');
@@ -650,7 +656,7 @@ test('round 3 fix 1: the channel lock is a kernel flock — one winner across pr
 });
 
 test('round 3 fix 1: under the unit, the inherited flock fd is verified, never trusted blind', () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-flock-'));
+  const dir = mkdtempTracked(path.join(os.tmpdir(), 'bona-flock-'));
   const lock = path.join(dir, '.publish.lock'), other = path.join(dir, 'other.lock');
   const probe = `import { acquireLock } from ${JSON.stringify(libDaily)}; try { acquireLock(process.argv[1]); console.log('verified'); } catch (e) { console.log('refused'); }`;
   const wrap = (target) => spawnSync('bash', ['-c', `exec 9>>"$1" && /usr/bin/flock -n -E 75 9 && BONA_LOCK_FD=9 exec "$3" --input-type=module -e "$4" "$2"`, 'x', target, lock, process.execPath, probe], { encoding: 'utf8' }).stdout.trim();
@@ -1095,7 +1101,7 @@ test('R4 item 7: add-browser-monitors.py stops before touching anything when a m
   const py = spawnSync('python3', ['--version']);
   if (py.status !== 0) return; // no python3 on this box: the script is run by hand with uv
   const here = path.dirname(fileURLToPath(import.meta.url));
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kuma-mock-'));
+  const tmp = mkdtempTracked(path.join(os.tmpdir(), 'kuma-mock-'));
   try {
     fs.mkdirSync(path.join(tmp, 'mod')); fs.mkdirSync(path.join(tmp, 'home', '.secrets'), { recursive: true });
     fs.writeFileSync(path.join(tmp, 'home', '.secrets', 'uptime-kuma.env'), 'KUMA_USER=u\nKUMA_PASSWORD=p\nKUMA_URL=https://kuma.example\n');
@@ -1204,7 +1210,7 @@ test('R6: bona-chrome.sh show opens only an https:// URL (never a Chrome switch)
 });
 
 function kumaMock(monitors, notifications) {
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'kuma-mock-'));
+  const tmp = mkdtempTracked(path.join(os.tmpdir(), 'kuma-mock-'));
   fs.mkdirSync(path.join(tmp, 'mod')); fs.mkdirSync(path.join(tmp, 'home', '.secrets'), { recursive: true });
   fs.writeFileSync(path.join(tmp, 'home', '.secrets', 'uptime-kuma.env'), 'KUMA_USER=u\nKUMA_PASSWORD=p\nKUMA_URL=https://kuma.example\n');
   fs.writeFileSync(path.join(tmp, 'mod', 'uptime_kuma_api.py'), `

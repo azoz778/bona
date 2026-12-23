@@ -9,6 +9,12 @@ import {
   postPhoto, postPhotos, postVideo, publishEntry, readLedger, redact, refusal, refuseText, whoami, withLock,
 } from '../social/lib/facebook.mjs';
 
+// Every temp folder this file makes is remembered and removed when the test process ends, also after a failed test.
+// Only the exact paths mkdtemp returned are removed (never HOME, TMPDIR, or a parent).
+const MADE_TMP_DIRS = new Set();
+function mkdtempTracked(prefix) { const d = fs.mkdtempSync(prefix); MADE_TMP_DIRS.add(d); return d; }
+process.on('exit', () => { for (const d of MADE_TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} } });
+
 /** A fetch that records every request and answers from a script of JSON bodies. */
 function fakeFetch(replies) {
   const calls = [];
@@ -27,7 +33,7 @@ function fakeFetch(replies) {
   return { fetch, calls };
 }
 
-const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'fb-test-'));
+const tmp = mkdtempTracked(path.join(os.tmpdir(), 'fb-test-'));
 const png = path.join(tmp, 'a.png'); fs.writeFileSync(png, Buffer.from([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]));
 const jpg = path.join(tmp, 'b.jpg'); fs.writeFileSync(jpg, Buffer.from([0xff, 0xd8, 0xff, 1, 2]));
 const mp4 = path.join(tmp, 'c.mp4'); fs.writeFileSync(mp4, Buffer.alloc(16, 1));

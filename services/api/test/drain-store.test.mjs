@@ -8,10 +8,16 @@ import { createApp } from '../index.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
 
+// Every temp folder this file makes is remembered and removed when the test process ends, also after a failed test.
+// Only the exact paths mkdtemp returned are removed (never TMPDIR itself, HOME, or a parent).
+const MADE_TMP_DIRS = new Set();
+process.on('exit', () => { for (const d of MADE_TMP_DIRS) { try { fs.rmSync(d, { recursive: true, force: true }); } catch {} } });
+
 const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.azoz.uk' });
 
 function make() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-drain-'));
+  MADE_TMP_DIRS.add(dataDir);
   const app = createApp({
     config: {
       port: 0, host: '127.0.0.1', siteUrl: 'https://bona.azoz.uk', publicApi: 'https://bona-api.azoz.uk', dataDir, inventoryFile: WORKTREE_LISTINGS,

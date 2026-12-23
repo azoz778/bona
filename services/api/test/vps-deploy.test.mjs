@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
-import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, lutimesSync, mkdirSync, mkdtempSync as rawMkdtempSync, readFileSync, readdirSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import net from 'node:net';
 import { tmpdir, userInfo } from 'node:os';
 import path from 'node:path';
@@ -10,6 +10,12 @@ import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
 import { PHONE_JID_RE } from '../lib/wa.mjs';
 import { parseEnvText } from '../lib/env.mjs';
+
+// Every temp folder this file makes is remembered and removed when the test process ends, also after a failed test.
+// Only the exact paths mkdtemp returned are removed (never HOME, TMPDIR, or a parent).
+const MADE_TMP_DIRS = new Set();
+function mkdtempSync(prefix) { const d = rawMkdtempSync(prefix); MADE_TMP_DIRS.add(d); return d; }
+process.on('exit', () => { for (const d of MADE_TMP_DIRS) { try { rmSync(d, { recursive: true, force: true }); } catch {} } });
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VPS = path.resolve(HERE, '../../deploy/vps');
