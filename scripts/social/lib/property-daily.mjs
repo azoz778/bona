@@ -232,6 +232,9 @@ export function photoNoteText(p) {
   const count = (s, re) => (s.match(re) ?? []).length;
   return count(en, /[A-Za-z]/g) >= 3 && count(ar, /[\u0621-\u063A\u0641-\u064A\u0671-\u06D3]/g) >= 3 ? { ar, en } : {};
 }
+/** A rent period in the Arabic caption line: the words of PERIOD in property-cards.mjs (not imported from there: that
+    module loads sharp and the fonts and imports this one, whose MEDIA_SIZE it reads at load). Any other value: the fallback. */
+const AR_PERIOD = Object.freeze({ year: 'سنوياً', month: 'شهرياً' });
 export function propertyCaption(p, advertiser, disclosures = {}, { renders = 'none', cards = false } = {}) {
   const n = x => Number(x).toLocaleString('en-US');
   const ar = [], en = [];
@@ -244,7 +247,7 @@ export function propertyCaption(p, advertiser, disclosures = {}, { renders = 'no
   if (p.specs?.plotSqm) { ar.push(`مساحة الأرض ${n(p.specs.plotSqm)} م²`); en.push(`${n(p.specs.plotSqm)} m² plot`); }
   else if (p.specs?.areaSqm) { ar.push(`المساحة ${n(p.specs.areaSqm)} م²`); en.push(`${n(p.specs.areaSqm)} m²`); }
   if (showsPrice(p)) {
-    ar.push(`${p.price.from ? 'تبدأ الأسعار من ' : ''}${n(p.price.amount)} ريال${p.category === 'rent' ? ' — '+(p.price.period ?? 'مدة الإيجار عند الاستفسار') : ''}`);
+    ar.push(`${p.price.from ? 'تبدأ الأسعار من ' : ''}${n(p.price.amount)} ريال${p.category === 'rent' ? ' — '+(Object.hasOwn(AR_PERIOD, p.price.period) ? AR_PERIOD[p.price.period] : 'مدة الإيجار عند الاستفسار') : ''}`);
     en.push(`${p.price.from ? 'From ' : ''}SAR ${n(p.price.amount)}${p.category === 'rent' ? ' / '+(p.price.period ?? 'enquire for rental period') : ''}`);
   }
   const url = `${SITE}/properties/${encodeURIComponent(p.slug)}/`;

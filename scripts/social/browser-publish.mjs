@@ -278,9 +278,20 @@ export async function run(channel, opts = {}, deps = null) {
     }
     // Otherwise a property (education only as the fallback), as before.
     if (!video) {
-      let live = null;
+      let live = null, catalogueFailed = false, why = '';
       try { live = await deps.catalogue(deps.fetchImpl ?? fetch, now); }
-      catch (e) { log(`${channel}: live catalogue unavailable (${redact(e)}); property posts are off for this run`); }
+      catch (e) { catalogueFailed = true; why = redact(e); }
+      if (catalogueFailed) {
+        // A failed fetch is not "no property today": before the day's last timer run (lastRun, judged on the clock as
+        // browserBeat() judges a run's end) nothing is posted or recorded and the next tick retries. The last run keeps
+        // the education fallback, as does a healthy catalogue with no eligible property. --kind education needs no catalogue.
+        const t = ksaNow(clock());
+        if (kind !== 'education' && t.date === date && t.time < CHANNELS[channel].lastRun) {
+          log(`${channel}: live catalogue unavailable (${why}); not the day's last run (${CHANNELS[channel].lastRun} Riyadh), so nothing is posted or recorded and the next run retries`);
+          return { status: 'not-due', reason: 'live catalogue unavailable' };
+        }
+        log(`${channel}: live catalogue unavailable (${why}); property posts are off for this run`);
+      }
       const reviews = read(path.join(root, 'marketing/daily/property-reviews.json'));
       const pool = educationPool(read(path.join(root, 'marketing/daily/content.json')));
       // Media fallback (before any intent record only): a property whose reviewed media is unavailable or changed

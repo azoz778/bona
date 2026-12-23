@@ -11,7 +11,7 @@ import {
 } from '../social/lib/browser-daily.mjs';
 import { connect, stageForUpload, unstage } from '../social/lib/cdp.mjs';
 import { checkCaptionHeld } from '../social/lib/browser-sites.mjs';
-import { run } from '../social/browser-publish.mjs';
+import { run, browserBeat } from '../social/browser-publish.mjs';
 
 // Every temp folder this file makes is remembered and removed when the test process ends, also after a failed test.
 // Only the exact paths mkdtemp returned are removed (never HOME, TMPDIR, or a parent).
@@ -243,7 +243,7 @@ test('run: a failure before the click is confirmed-not-published and the next ti
   assert.deepEqual(readLedger(ledgerPath(sb2.data, 'tiktok')).map(x => x.status), ['intent', 'uncertain']);
 });
 
-test('run: dry run fills then discards and writes nothing; outside the window nothing happens; stale catalogue → education', async () => {
+test('run: dry run fills then discards and writes nothing; outside the window nothing happens; stale catalogue on the last run → education', async () => {
   const sb = sandbox(), { d, calls } = deps();
   const r = await run('tiktok', { dry: true, env: sb.env, root: sb.root, now: NOW, clock: () => NOW, log: quiet, kind: 'property' }, d);
   assert.equal(r.status, 'dry-run-filled');
@@ -253,10 +253,41 @@ test('run: dry run fills then discards and writes nothing; outside the window no
   assert.equal((await run('tiktok', { env: sb.env, root: sb.root, now: new Date('2026-10-21T16:00:00Z'), log: quiet }, early.d)).status, 'not-due');
   assert.deepEqual(early.calls, []);
   const stale = deps({ catalogue: async () => { throw new Error('Live catalogue is stale'); } });
-  const date = '2026-10-21';
-  const res = await run('tiktok', { env: sb.env, root: sb.root, now: NOW, clock: () => NOW, log: quiet }, stale.d);
+  const date = '2026-10-21', last = new Date('2026-10-21T19:45:00Z'); // 22:45 Riyadh: CHANNELS.tiktok.lastRun
+  const res = await run('tiktok', { env: sb.env, root: sb.root, now: last, clock: () => last, log: quiet }, stale.d);
   assert.equal(res.status, 'published');
   assert.equal(res.choice.kind, 'education', `property is off without a live catalogue (preferred today: ${preferredKind(date)})`);
+});
+
+test('run: a failed catalogue fetch before the day\'s last run is not-due with no ledger row, and the next tick posts the property; the last run still falls back to education (u25.cor.1)', async () => {
+  const down = () => deps({ catalogue: async () => { throw new Error('fetch failed (fixture)'); } });
+  const at = hhmm => new Date(`2026-10-21T${String(Number(hhmm.slice(0, 2)) - 3).padStart(2, '0')}:${hhmm.slice(3)}:00Z`); // Riyadh = UTC+3
+  const opts = (sb, when, extra = {}) => ({ env: sb.env, root: sb.root, now: when, clock: () => when, log: quiet, ...extra });
+  const touched = calls => calls.filter(c => c === 'tab' || c === 'POST' || (Array.isArray(c) && ['reel', 'edu-reel', 'download'].includes(c[0])));
+  assert.equal(CHANNELS.tiktok.lastRun, '22:45');
+  // Tick 1 (21:45, a property day): nothing rendered, opened, posted or recorded; Uptime Kuma hears nothing yet.
+  const sb = sandbox(), t1 = down();
+  const r1 = await run('tiktok', opts(sb, at('21:45')), t1.d);
+  assert.equal(r1.status, 'not-due');
+  assert.equal(fs.existsSync(ledgerPath(sb.data, 'tiktok')), false, 'no ledger row');
+  assert.deepEqual(touched(t1.calls), []);
+  assert.equal(browserBeat('tiktok', { result: r1, now: at('21:45'), end: at('21:46') }), null, 'a retried tick is quiet');
+  // Tick 2 (22:15) with a good catalogue: the property goes out.
+  const t2 = deps();
+  const r2 = await run('tiktok', opts(sb, at('22:15')), t2.d);
+  assert.equal(r2.status, 'published');
+  assert.deepEqual([r2.choice.kind, r2.choice.itemId], ['property', 'BONA-A']);
+  assert.deepEqual(readLedger(ledgerPath(sb.data, 'tiktok')).map(x => [x.status, x.kind]), [['intent', 'property'], ['published', 'property']]);
+  // The last tick (22:45) with a failing catalogue still posts education; so does a run whose fetch ends at or after it.
+  for (const [start, clock] of [['22:45', '22:45'], ['22:44', '22:45']]) {
+    const sbl = sandbox(), x = down();
+    const r = await run('tiktok', { ...opts(sbl, at(start)), clock: () => at(clock) }, x.d);
+    assert.deepEqual([r.status, r.choice.kind], ['published', 'education'], `${start} → ${clock}`);
+    assert.deepEqual(readLedger(ledgerPath(sbl.data, 'tiktok')).map(e => [e.status, e.kind]), [['intent', 'education'], ['published', 'education']]);
+  }
+  // A hand run that asks for education needs no catalogue: it is not held back.
+  const sbe = sandbox();
+  assert.equal((await run('tiktok', opts(sbe, at('21:45'), { kind: 'education' }), down().d)).choice.kind, 'education');
 });
 
 test('run: the slot is re-checked on the real clock before intent', async () => {

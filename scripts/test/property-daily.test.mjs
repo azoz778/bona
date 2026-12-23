@@ -187,6 +187,22 @@ test('caption: bedroom counts read correctly in Arabic and English', () => {
   assert.deepEqual(beds(11), ['11 غرفة نوم', '11 bedrooms']);
   assert.deepEqual(beds(24), ['24 غرفة نوم', '24 bedrooms']);
 });
+test('caption: a rent price line names the period in Arabic in the Arabic line and in English in the English line (u32.cor.1)', () => {
+  const { listing, advertiser: a } = fixture();
+  // The specs + price block (second block); the price is its last item.
+  const price = period => { const c = propertyCaption({ ...listing, category: 'rent', price: { amount: 90000, currency: 'SAR', from: false, period, onRequest: false } }, a, {});
+    return { c, ar: c.ar.split('\n\n')[1].split(' · ').at(-1), en: c.en.split('\n\n')[1].split(' · ').at(-1) }; };
+  for (const [period, ar] of [['year', 'سنوياً'], ['month', 'شهرياً']]) {
+    const x = price(period);
+    assert.equal(x.ar, `90,000 ريال — ${ar}`, period);
+    assert.ok(x.c.ar.split('\n\n')[1].endsWith(ar), `${period}: the Arabic line ends with ${ar}`);
+    assert.doesNotMatch(x.c.ar, /\b(year|month)\b/i, `${period}: no English period word in the Arabic caption`);
+    assert.equal(x.en, `SAR 90,000 / ${period}`, period);
+  }
+  // No period, or one the schema does not allow: the existing fallback of the Arabic line.
+  for (const period of [null, undefined, 'weekly', 'constructor']) assert.equal(price(period).ar, '90,000 ريال — مدة الإيجار عند الاستفسار', String(period));
+  assert.equal(price(null).en, 'SAR 90,000 / enquire for rental period');
+});
 test('caption: off-plan asks about the project without promising a viewing; both languages give the page after the call to action', () => {
   const { listing: op, advertiser: a } = offPlanFixture();
   const after = (text, line) => { const xs = text.split('\n'), i = xs.indexOf(line); assert.ok(i >= 0, `has the line ${line}`); return xs[i + 1]; };
