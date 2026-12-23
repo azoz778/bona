@@ -288,6 +288,31 @@ test('a long Latin name is no English sentence; an English sentence next to an A
     // A name, a clock time, a link or a short question next to it says nothing.
     for (const m of ['Mohammed Saleh Al Ghamdi', 'Khalid Alharbi Sunday 10 am', 'Mohammed A. Al Ghamdi', 'Khalid Mohammed An Naimi', 'Abdullah Saleh At Tamimi', 'Contemporary Villa, Al Khalidiyah, Jeddah', 'Modern Villa Al Shati Jeddah https://bona-real-estate.com/properties/modern-villa-in-al-shati-jeddah/', 'https://example.com/english/villa', 'How much?']) assert.equal(lang([t, m], [AR]), 'ar', `${t} / ${m}`);
   }
+  // Nor does a pasted listing title with of / in / the, or a link without its https; `share3` is a name, not "share".
+  for (const m of ['Modern Villa in Al Shati, Jeddah', 'Plot of 980 sqm, Durrat Al Basateen', 'The River Residences, Al Salamah, Jeddah', 'Plot of 1,200 sqm behind the Corniche, Al Shati',
+    'Contemporary Villa, Al Khalidiyah bona-real-estate.com/properties/the-villa-in-jeddah', 'Contemporary Villa, Al Khalidiyah www.bona-real-estate.com/the-villa', 'Modern Villa in Al Shati, Jeddah bona-real-estate.com/properties/villa-1', 'Villa english.com/villa-1', 'share3 al amir sultan']) {
+    for (const t of ['شكراً', 'السلام عليكم']) {
+      assert.equal(lang([t, m]), 'ar', m);
+      assert.equal(lang([`${t} ${m}`]), 'ar', `${m}: in one message`);
+      assert.equal(lang([`${t}، ${m}`], [EN]), 'en', `${m}: in one message, English chat`);
+      assert.equal(lang([t, m], [AR]), 'ar', m);
+      assert.equal(lang([t, m], [EN]), 'en', `${m}: an English chat stays English`);
+    }
+  }
+  // A long list of words with commas is read at once (each comma could be matched in two ways: 2^n steps).
+  const t0 = performance.now();
+  assert.equal(lang(['شكراً', `${'Aa, '.repeat(2000)}of x!`]), 'en');
+  assert.ok(performance.now() - t0 < 1000);
+  // A link alone, after a greeting: the greeting's language.
+  for (const m of ['https://bona-real-estate.com/properties/villa-1', 'bona-real-estate.com/properties/villa-1']) {
+    assert.equal(lang([m], ['السلام عليكم']), 'ar', m);
+    assert.equal(lang([m], ['Hello']), 'en', m);
+  }
+  // A sentence stays one, with a title's words or capitals in it, and next to a link.
+  for (const m of ['Interested in Trump Tower', 'INTERESTED IN THE VILLA IN AL SHATI', 'Buying in Al Shati', 'Size of the Plot', 'I Can Come In The Morning', 'Is the villa in Al Shati', 'The Villa In Al Shati Still Available', 'Viewing in the late afternoon', 'Is this one still available bona-real-estate.com/properties/villa-1']) {
+    assert.equal(lang(['شكراً', m]), 'en', m);
+    assert.equal(lang([`شكراً ${m}`]), 'en', `${m}: in one message`);
+  }
   assert.equal(lang(['متوفر؟', 'I can come on Sunday morning'], [AR]), 'ar', 'a word of his own in Arabic: Arabic, as before');
 });
 

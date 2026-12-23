@@ -809,9 +809,10 @@ set the mark back and start it (the VPS has no `sqlite3` program, so with the pi
 ~/.local/opt/node-v24.19.0-linux-x64/bin/node -e 'const { DatabaseSync } = require("node:sqlite");
 new DatabaseSync(process.argv[1]).prepare(`INSERT INTO settings (key, value) VALUES (?, ?)
   ON CONFLICT(key) DO UPDATE SET value = excluded.value`).run("legacy_import_until", process.argv[2]);' \
-  ~/bona-data/bona.db <time in ms>
+  ~/bona-data/bona.db <time in ms, above 0>
 ```
 
+The time must be above 0 (0 counts as no mark: nothing older comes in); 1 reads every line that has a time.
 Every line after that time whose lead is not in the store comes in, also a person deleted by hand.
 
 ### The automatic deploy (since 16 Dec 2026)

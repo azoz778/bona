@@ -67,6 +67,8 @@ export function importJsonl(db, dataDir, { now = Date.now() } = {}) {
       const phone = normalisePhone(rec.phone);
       const channel = CHANNEL_MAP[rec.channel] ?? (CHANNELS.includes(rec.channel) ? rec.channel : 'manual');
       const concierge = channel.startsWith('concierge');
+      // A lead tied to a click only by its time stays one: its listing is a guess that Dana is not told (dana-wa.mjs).
+      const guessed = channel === 'whatsapp' && rec.match_method === 'time_window';
       const source = concierge ? 'concierge' : (clean(rec.source, 100) ?? channel);
       const listingId = clean(rec.listingId, 16)?.toUpperCase() ?? null;
       const meta = { legacy_id: id, conversation_id: rec.conversationId ?? null, page: rec.page ?? null };
@@ -82,7 +84,7 @@ export function importJsonl(db, dataDir, { now = Date.now() } = {}) {
       db.insertLead({
         lead_id: id, created, updated: created, phone_e164: phone, wa_jid: null, wa_lid: null,
         name: clean(rec.name, 200), channel, source, medium: '(none)', campaign: null, campaign_id: null, content: null, click_ids: null,
-        ref: clean(rec.ref, 8)?.toUpperCase() ?? null, match_method: concierge ? 'concierge' : (channel === 'form' ? 'form' : 'phone'),
+        ref: clean(rec.ref, 8)?.toUpperCase() ?? null, match_method: concierge ? 'concierge' : (channel === 'form' ? 'form' : (guessed ? 'time_window' : 'phone')),
         session_id: clean(rec.session_id, 24), anon_id: null, listing_id: /^BONA-W?\d{3}$/.test(listingId ?? '') ? listingId : null,
         first_touch: null, last_touch: null,
         interest: clean(rec.interest), budget: clean(rec.budget, 200), timeline: clean(rec.timeline, 200), district: clean(rec.district, 200),

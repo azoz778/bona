@@ -183,6 +183,10 @@ const FEW_LATIN_WORDS = 3;
 const ENGLISH_WORD_RE = /(?<![\p{L}'’])(?:i|i['’]m|we|you|it|this|that|my|your|me|the|is|are|was|do|does|did|can|could|will|would|to|of|in|on|for|with|from|and|or|but|not|any|about|how|what|when|where|which|who|why|have|has|want|need|like|there|please|price|send|share|still|available|location|photos|good|morning|evening)(?![\p{L}\p{N}])/iu;
 /** A name: every word starts with a capital ('Sara Ahmed Omar Bakr'), or letters only with a name particle ('mohammed saleh al ghamdi') (languageOf). */
 const NAME_RES = [/^(?:\p{Lu}[\p{L}'’.-]*(?:\s+|$))+$/u, /^(?=.*(?<!\p{L})(?:al|el|bin|ibn|bint|abu|abdul)(?!\p{L}))[\p{L}'’.\s-]+$/iu];
+/** The small words a listing title has too. */
+const TITLE_WORDS_RE = /(?<![\p{L}\p{N}'’])(?:of|in|the)(?![\p{L}\p{N}])/giu;
+/** Every word starts with a capital or a digit, but of / in / the / behind and sqm: a pasted listing title ('Modern Villa in Al Shati, Jeddah'). */
+const TITLE_RE = /^(?:(?:(?:of|in|the|behind|sqm)[,.;:]?|[-–—|&·]|[\p{Lu}\p{N}(]\S*)(?:\s+|$))+$/u;
 /** How many of a chat's stored client messages languageOf may look back over. */
 const LANGUAGE_ROWS = 60;
 const PLACEHOLDER_RE = /^\[[^\]\n]{1,40}\]$/;
@@ -241,6 +245,8 @@ function linkSpans(text) {
   }
   return out;
 }
+/** The text with a space in the place of every link (sureLanguage). */
+const withoutLinks = (text) => linkSpans(text).reduceRight((s, l) => `${s.slice(0, l.index)} ${s.slice(l.index + l.raw.length)}`, text);
 /** Every link a brain chat's text carries (r17-r19), as written (a trailing stop included). */
 export const linksIn = (text) => linkSpans(text).map((l) => l.raw);
 const hasLink = (text) => linksIn(text).length > 0;
@@ -311,16 +317,21 @@ const wordsIn = (text, letter) => text.split(/\s+/).filter((w) => letter.test(w)
  * The language these messages say by themselves, or null when they are too short to say it (bona.u04.ar.1): a Saudi
  * client answers "Ok", a Latin name or a link in an Arabic chat, an English one writes a «شكراً». Arabic: more than one
  * word. English: one message of more than FEW_LATIN_WORDS words that is no long name, or one that asks for English. Next
- * to Arabic (courtesies only: «شكراً») it must be a sentence, with an ENGLISH_WORD_RE word in it. A link says nothing.
+ * to Arabic (courtesies only: «شكراً») it must be a sentence, with an ENGLISH_WORD_RE word in it, and no listing title
+ * (of / in / the are its only such words). A link says nothing, with or without its https.
  */
 function sureLanguage(texts) {
-  const asksEnglish = (t) => /\benglish\b/i.test(t.replace(LINK_RE, ' '));
+  const asksEnglish = (t) => /\benglish\b/i.test(withoutLinks(t));
   const long = (t) => wordsIn(t, LATIN_RE) > FEW_LATIN_WORDS;
-  const sentence = (t) => long(t) && ENGLISH_WORD_RE.test(t.replace(LINK_RE, ' '));
+  const sentence = (t) => long(t) && ENGLISH_WORD_RE.test(withoutLinks(t));
+  // Without its Arabic: «شكراً Modern Villa in Al Shati, Jeddah» in one message is a title too.
+  const latin = (t) => withoutLinks(t).replace(/[\u0600-\u06FF]+/g, ' ').trim();
+  // The comma before a capital tells it from 'Interested in Trump Tower'.
+  const title = (t) => TITLE_RE.test(latin(t)) && /,\s+\p{Lu}/u.test(latin(t)) && !ENGLISH_WORD_RE.test(latin(t).replace(TITLE_WORDS_RE, ' '));
   if (texts.some((t) => ARABIC_RE.test(t))) {
     const arabic = texts.reduce((n, t) => n + wordsIn(t, ARABIC_WORD_RE), 0);
     if (arabic > 1) return 'ar';
-    return arabic === 0 && texts.some((t) => asksEnglish(t) || sentence(t)) ? 'en' : null;
+    return arabic === 0 && texts.some((t) => asksEnglish(t) || (sentence(t) && !title(t))) ? 'en' : null;
   }
   return texts.some((t) => asksEnglish(t) || sentence(t) || (long(t) && !NAME_RES.some((re) => re.test(t.trim())))) ? 'en' : null;
 }
@@ -337,7 +348,7 @@ function languageIn(said, batch) {
   }
   const arabic = (texts) => texts.some((t) => ARABIC_RE.test(t));
   if (arabic(batch) || said.flat().some((t) => wordsIn(t, ARABIC_WORD_RE) > 0)) return 'ar';
-  if (said.some((texts) => !arabic(texts) && texts.some((t) => wordsIn(t, LATIN_RE) > 0))) return 'en';
+  if (said.some((texts) => !arabic(texts) && texts.some((t) => wordsIn(withoutLinks(t), LATIN_RE) > 0))) return 'en';
   return said.some(arabic) ? 'ar' : null;
 }
 /**

@@ -135,6 +135,24 @@ test('a restored snapshot gets the leads taken after it back from the raw log, w
   }
 });
 
+test('a WhatsApp lead tied to a click by its time only comes back as that, not as a sure match', () => {
+  const dir = dataDirWith([]);
+  const live = openDb(':memory:');
+  const add = (phone, matchMethod) => createOrMergeLead(live, { phone, listingId: 'BONA-005' }, { channel: 'whatsapp', matchMethod, dataDir: dir, now: Date.parse('2026-12-20T10:00:00Z') }).lead.lead_id;
+  const [guessed, sure] = [add('0500000011', 'time_window'), add('0500000012', 'ref')];
+  live.close();
+  fs.appendFileSync(path.join(dir, 'leads.jsonl'), `${JSON.stringify({ id: 'LEAD-F', ts: '2026-12-20T11:00:00Z', channel: 'form', phone: '0500000013', match_method: 'time_window' })}\n${JSON.stringify({ id: 'LEAD-M', ts: '2026-12-20T11:00:00Z', channel: 'manual', phone: '0500000014', match_method: 'time_window' })}\n`);
+  const restored = openDb(':memory:');
+  importJsonl(restored, dir);
+  assert.equal(restored.getLead(guessed).match_method, 'time_window');
+  assert.equal(restored.getLead(guessed).listing_id, 'BONA-005');
+  assert.equal(restored.getLead(sure).match_method, 'phone', 'as before');
+  assert.equal(restored.getLead('LEAD-F').match_method, 'form', 'only a WhatsApp line can be such a guess');
+  assert.equal(restored.getLead('LEAD-M').match_method, 'phone');
+  restored.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('an undated line comes in on a new store and never again; a failed import leaves no mark', () => {
   const dir = dataDirWith([{ ...LEGACY[0], ts: undefined }]);
   const db = openDb(':memory:');
