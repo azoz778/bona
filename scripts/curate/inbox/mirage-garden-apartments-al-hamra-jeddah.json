@@ -1,0 +1,384 @@
+{
+  "id": "BONA-W030",
+  "slug": "mirage-garden-apartments-al-hamra-jeddah",
+  "sourceRef": "WA-20261224-3EB06F",
+  "status": "available",
+  "category": "off-plan",
+  "type": "apartment",
+  "kind": "apartment",
+  "featured": false,
+  "title": {
+    "en": "Mirage Garden Apartments, Al Hamra, Jeddah",
+    "ar": "شقق ميراج جاردن، حي الحمراء، جدة"
+  },
+  "location": {
+    "district": {
+      "en": "Al Hamra",
+      "ar": "الحمراء"
+    },
+    "city": {
+      "en": "Jeddah",
+      "ar": "جدة"
+    },
+    "country": {
+      "en": "Saudi Arabia",
+      "ar": "المملكة العربية السعودية"
+    },
+    "countryCode": "SA"
+  },
+  "price": {
+    "amount": 680000,
+    "currency": "SAR",
+    "from": true,
+    "period": null,
+    "onRequest": false
+  },
+  "specs": {
+    "beds": null,
+    "baths": null,
+    "areaSqm": null,
+    "plotSqm": null,
+    "yearBuilt": null,
+    "floors": null
+  },
+  "images": [
+    {
+      "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/01.jpg",
+      "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/01-thumb.webp",
+      "alt": {
+        "en": "Façade at night — Mirage Garden Apartments, Al Hamra, Jeddah",
+        "ar": "الواجهة ليلاً — شقق ميراج جاردن، حي الحمراء، جدة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.52
+      }
+    },
+    {
+      "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/02.jpg",
+      "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/02-thumb.webp",
+      "alt": {
+        "en": "Exterior — Mirage Garden Apartments, Al Hamra, Jeddah",
+        "ar": "الواجهة الخارجية — شقق ميراج جاردن، حي الحمراء، جدة"
+      },
+      "focus": {
+        "x": 0.56,
+        "y": 0.5
+      }
+    },
+    {
+      "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/03.jpg",
+      "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/03-thumb.webp",
+      "alt": {
+        "en": "Entrance — Mirage Garden Apartments, Al Hamra, Jeddah",
+        "ar": "المدخل — شقق ميراج جاردن، حي الحمراء، جدة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.55
+      }
+    },
+    {
+      "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/04.jpg",
+      "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/04-thumb.webp",
+      "alt": {
+        "en": "Lobby — Mirage Garden Apartments, Al Hamra, Jeddah",
+        "ar": "البهو — شقق ميراج جاردن، حي الحمراء، جدة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.65
+      }
+    },
+    {
+      "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/05.jpg",
+      "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/05-thumb.webp",
+      "alt": {
+        "en": "Exterior — Mirage Garden Apartments, Al Hamra, Jeddah",
+        "ar": "الواجهة الخارجية — شقق ميراج جاردن، حي الحمراء، جدة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.5
+      }
+    },
+    {
+      "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/06.jpg",
+      "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/06-thumb.webp",
+      "alt": {
+        "en": "Lounge — Mirage Garden Apartments, Al Hamra, Jeddah",
+        "ar": "الصالة — شقق ميراج جاردن، حي الحمراء، جدة"
+      },
+      "focus": {
+        "x": 0.5,
+        "y": 0.66
+      }
+    }
+  ],
+  "videos": [],
+  "description": {
+    "en": "Mirage Garden is a residential project in the Al Hamra district of Jeddah, close to Al Hamra Corniche and the Jeddah Central project. Hospitals and shopping centres are nearby, and the main roads are easy to reach.\n\nThe project has a parking and services level at its base, four typical floors and a roof level, with a stated total area of 1,800 m². The façade is composed of tall vertical panels and dark-framed windows, with planting along the roof edge.\n\nFour unit models are offered. Model A is 89 m² with two bedrooms, two bathrooms, a living room and two kitchens; Model B is 68 m² with two bedrooms, two bathrooms, a living room and a kitchen. On the roof, Model C-1 is 166 m² with three bedrooms and Model C-2 is 168 m² with two bedrooms, each with a terrace.\n\nShared services include a gym, a private lounge, a central self-service laundry, landscaping, electric vehicle charging and two floors of parking. Units have smart access and ducted split air conditioning. The project is offered under off-plan sales licence no. 894, and the images shown are visualisations.",
+    "ar": "ميراج جاردن مشروع سكني في حي الحمراء بمدينة جدة، على مقربة من كورنيش الحمراء ومشروع وسط جدة. تتوفر في محيطه مستشفيات ومراكز تسوق، ويسهل الوصول منه إلى الطرق الرئيسية.\n\nيتكون المشروع من طابق سفلي للمواقف والخدمات، وأربعة طوابق متكررة، وطابق الروف، بمساحة إجمالية معلنة تبلغ 1800 م². وتتألف واجهته من ألواح رأسية طويلة ونوافذ بإطارات داكنة، مع أحواض مزروعة على امتداد حافة السطح.\n\nيضم المشروع أربعة نماذج من الوحدات. تبلغ مساحة النموذج A نحو 89 م² وفيه غرفتا نوم ودورتا مياه وغرفة معيشة ومطبخان، أما النموذج B فمساحته 68 م² وفيه غرفتا نوم ودورتا مياه وغرفة معيشة ومطبخ. وفي الروف نموذجان لكل منهما تراس: C-1 بمساحة 166 م² وثلاث غرف نوم، وC-2 بمساحة 168 م² وغرفتي نوم.\n\nتشمل الخدمات المشتركة ناديًا رياضيًا ولاونجًا خاصًا وغرفة غسيل مركزية ذاتية الخدمة ومساحات منسقة وشحنًا للسيارات الكهربائية وطابقين للمواقف. والوحدات مزودة بدخول ذكي وتكييف سبليت دكت. يُعرض المشروع بموجب رخصة البيع على الخارطة رقم 894، والصور المعروضة تصورية."
+  },
+  "highlights": {
+    "en": [
+      "Four unit models, 68–168 m²",
+      "Two and three bedrooms",
+      "Roof units with terraces",
+      "Near Al Hamra Corniche",
+      "Two floors of parking",
+      "Smart access to units"
+    ],
+    "ar": [
+      "أربعة نماذج من 68 إلى 168 م²",
+      "غرفتا نوم أو ثلاث غرف",
+      "وحدات روف مع تراس",
+      "بالقرب من كورنيش الحمراء",
+      "طابقان لمواقف السيارات",
+      "دخول ذكي للوحدات"
+    ]
+  },
+  "models": [
+    {
+      "name": {
+        "en": "Model A",
+        "ar": "نموذج A"
+      },
+      "bedrooms": 2,
+      "bathrooms": 2,
+      "areaSqm": 89,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Two kitchens"
+        ],
+        "ar": [
+          "غرفة معيشة",
+          "مطبخان"
+        ]
+      },
+      "availability": {
+        "en": "North Building, Zone A",
+        "ar": "العمارة الشمالية، المنطقة A"
+      },
+      "price": 890000,
+      "subsidisedPrice": null,
+      "floorPlan": {
+        "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/plan-01.jpg",
+        "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/plan-01-thumb.webp"
+      }
+    },
+    {
+      "name": {
+        "en": "Model B",
+        "ar": "نموذج B"
+      },
+      "bedrooms": 2,
+      "bathrooms": 2,
+      "areaSqm": 68,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Kitchen"
+        ],
+        "ar": [
+          "غرفة معيشة",
+          "مطبخ"
+        ]
+      },
+      "availability": {
+        "en": "North Building, Zone A",
+        "ar": "العمارة الشمالية، المنطقة A"
+      },
+      "price": 680000,
+      "subsidisedPrice": null,
+      "floorPlan": {
+        "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/plan-02.jpg",
+        "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/plan-02-thumb.webp"
+      }
+    },
+    {
+      "name": {
+        "en": "Model C-1",
+        "ar": "نموذج C-1"
+      },
+      "bedrooms": 3,
+      "bathrooms": 2,
+      "areaSqm": 166,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Kitchen",
+          "Terrace"
+        ],
+        "ar": [
+          "غرفة معيشة",
+          "مطبخ",
+          "تراس"
+        ]
+      },
+      "availability": {
+        "en": "Roof, North Building, Zone A",
+        "ar": "الروف، العمارة الشمالية، المنطقة A"
+      },
+      "price": 1660000,
+      "subsidisedPrice": null,
+      "floorPlan": {
+        "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/plan-03.jpg",
+        "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/plan-03-thumb.webp"
+      }
+    },
+    {
+      "name": {
+        "en": "Model C-2",
+        "ar": "نموذج C-2"
+      },
+      "bedrooms": 2,
+      "bathrooms": 2,
+      "areaSqm": 168,
+      "rooms": {
+        "en": [
+          "Living room",
+          "Kitchen",
+          "Terrace"
+        ],
+        "ar": [
+          "غرفة معيشة",
+          "مطبخ",
+          "تراس"
+        ]
+      },
+      "availability": {
+        "en": "Roof, North Building, Zone A",
+        "ar": "الروف، العمارة الشمالية، المنطقة A"
+      },
+      "price": 1680000,
+      "subsidisedPrice": null,
+      "floorPlan": {
+        "src": "/listings/mirage-garden-apartments-al-hamra-jeddah/plan-04.jpg",
+        "thumb": "/listings/mirage-garden-apartments-al-hamra-jeddah/plan-04-thumb.webp"
+      }
+    }
+  ],
+  "amenities": {
+    "en": [
+      "Gym",
+      "Private lounge",
+      "Central self-service laundry",
+      "Landscaped areas",
+      "Two floors of parking",
+      "Electric vehicle charging",
+      "Smart access to units",
+      "Comprehensive security system",
+      "Ducted split air conditioning",
+      "Garden view",
+      "Homeowners' association for two years",
+      "Post-sale leasing service"
+    ],
+    "ar": [
+      "نادٍ رياضي",
+      "لاونج خاص",
+      "غرفة غسيل مركزية ذاتية الخدمة",
+      "مساحات خارجية منسقة",
+      "طابقان لمواقف السيارات",
+      "شحن السيارات الكهربائية",
+      "دخول ذكي للوحدات",
+      "نظام أمني متكامل",
+      "تكييف سبليت دكت",
+      "إطلالة على حديقة",
+      "اتحاد الملاك لمدة عامين",
+      "خدمة التأجير بعد البيع"
+    ]
+  },
+  "nearby": {
+    "en": [
+      "Al Hamra Corniche",
+      "Jeddah Central project",
+      "Hospitals",
+      "Shopping centres",
+      "Main roads"
+    ],
+    "ar": [
+      "كورنيش الحمراء",
+      "مشروع وسط جدة",
+      "مستشفيات",
+      "مراكز تسوق تجارية",
+      "الطرق الرئيسية"
+    ]
+  },
+  "warranties": {
+    "en": [
+      "Structural frame warranty",
+      "Residential infrastructure warranty",
+      "Two-year air conditioning warranty",
+      "Two-year windows and insulation warranty"
+    ],
+    "ar": [
+      "ضمان الهيكل الإنشائي",
+      "ضمان البنية التحتية السكنية",
+      "ضمان التكييف لمدة عامين",
+      "ضمان النوافذ والعزل لمدة عامين"
+    ]
+  },
+  "virtualTourUrl": null,
+  "brochureUrl": "https://bona-real-estate.com/listings/mirage-garden-apartments-al-hamra-jeddah/brochure.pdf",
+  "project": {
+    "name": {
+      "en": "Mirage Garden",
+      "ar": "ميراج جاردن"
+    },
+    "developer": {
+      "en": "Mirage Real Estate Development",
+      "ar": "ميراج للتطوير العقاري"
+    }
+  },
+  "unit": null,
+  "map": null,
+  "mapPrecision": null,
+  "listedAt": "2026-12-24",
+  "hidden": false,
+  "_intake": {
+    "source": "whatsapp",
+    "pdfSha256": "93d31b1842eccec3029a8aefa19ea5fbae264ff8172f2e8b8f38f435f1f6c9a0",
+    "model": "opus",
+    "confidence": 0.84,
+    "warnings": [
+      "model-flagged",
+      "map-unconfirmed"
+    ],
+    "images": [
+      {
+        "n": 1,
+        "candidate": 1,
+        "room": "facade_night"
+      },
+      {
+        "n": 2,
+        "candidate": 12,
+        "room": "exterior"
+      },
+      {
+        "n": 3,
+        "candidate": 10,
+        "room": "entrance"
+      },
+      {
+        "n": 4,
+        "candidate": 3,
+        "room": "lobby"
+      },
+      {
+        "n": 5,
+        "candidate": 11,
+        "room": "exterior"
+      },
+      {
+        "n": 6,
+        "candidate": 9,
+        "room": "lounge"
+      }
+    ],
+    "createdAt": "2026-12-24T13:10:08.173Z",
+    "site": "https://bona-real-estate.com"
+  }
+}
