@@ -27,6 +27,11 @@
 @font-face { font-family: "Cormorant Garamond"; src: url("/fonts/cormorant-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
 @font-face { font-family: "Montserrat"; src: url("/fonts/montserrat-400.woff2") format("woff2"); font-weight: 400; font-style: normal; font-display: swap; }
 @font-face { font-family: "Montserrat"; src: url("/fonts/montserrat-600.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; }
+/* English property list: until the 600 file is there (it is not preloaded: that would delay the main picture), the preloaded
+   400 file stands in for it, made as wide as 600. The phone's own font is narrower: the filter row broke differently and the
+   list jumped (24 Dec 2026). Only there: an Arabic page would fetch the 400 file for nothing. */
+@font-face { font-family: "Montserrat Stand-in"; src: url("/fonts/montserrat-400.woff2") format("woff2"); font-weight: 600; font-style: normal; font-display: swap; size-adjust: 102%; }
+html[dir="ltr"] [data-properties] { --font-sans: "Montserrat", "Montserrat Stand-in", ui-sans-serif, system-ui, sans-serif; font-family: var(--font-sans); }
 /* Arabic faces are two files each (24 Dec 2026): "-core" holds the letters, marks and digits our pages use and is less than
    half the size; the whole face comes only for a page with a sign outside it. The two ranges must not overlap
    (scripts/test/arabic-fonts.test.mjs). Core files: pyftsubset <face>.woff2 --unicodes=<the core range below>
