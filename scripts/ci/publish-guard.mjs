@@ -15,27 +15,36 @@
  * Main has moved on (22 Dec 2026). site.yml starts a run only for a push that changes a file of SITE_PATHS (its paths
  * filter is this list), so a merge of API code after the site's merge starts no run of its own, and the run that waits
  * in the queue must publish. It does so only with proof, and refuses in every other case (fail closed):
- *   1. GET compare/<head>...<sha> answers 0 commits: <sha> is an ancestor of the head (not another branch, not a
- *      rewritten main);
- *   2. GET compare/<sha>...<head> lists the commits since and the files each one changed (Forgejo 15: `files` is every
- *      commit's file list, one after another; a merge commit's list is its diff to its first parent). The answer must be
- *      whole: `total_commits` = the number of `commits`, at least 1 and at most MAX_COMMITS, `files` = the per-commit
- *      lists end to end, no paging header. Read live on 22 Dec 2026: 251 commits in one answer, and every file of
- *      `git diff --name-only` of that range was in it (a file that a commit added and a later one removed is in it too:
- *      more to check, never less);
+ *   1. <sha> is an ancestor of the head (git merge-base --is-ancestor): not another branch, not a rewritten main;
+ *   2. git names every commit since (git rev-list <sha>..<head>, at least 1 and at most MAX_COMMITS) and, for each one,
+ *      the files it changed (git diff-tree of the commit and its first parent, both names of a renamed file). So a file
+ *      that one commit added and a later one removed counts too: more to check, never less. The files that differ between
+ *      <sha> and <head> count as well (a merge can drop a change of <sha> that its first parent never had);
  *   3. every file is known and not of the site: it matches NON_SITE_PATHS and no SITE_PATHS entry. A site file means a
  *      newer commit changed the site, and the run of that commit publishes it: REFUSED here. A path that neither list
  *      knows (a new top-level folder) is REFUSED as well: scripts/test/site-paths.test.mjs makes every file of the repo
  *      fall in one of the two lists, so a new folder is sorted on its pull request.
- * A failed or timed-out request, an answer of another shape, or any doubt is red; nothing is published then. The second
- * half of "never an older site over a newer one" is in publish-pages-branch.mjs (the build.json on gh-pages must be an
- * ancestor).
+ * The commits come from git, not from the API (24 Dec 2026): Forgejo 15 answers 404 to compare/<a>...<b> when a job token
+ * asks for a private repo (it checks the job's user as a normal user, not as a job of the repo), so every run during
+ * which main moved was red and published nothing (site run 318). The job's checkout has the full history up to the
+ * commit it built (site.yml, fetch-depth: 0) and no stored sign-in; one `git fetch` of refs/heads/main from OUR_REMOTE
+ * adds the commits since, with the job token the way publish-pages-branch.mjs sends it (pages-git.mjs tokenGitEnv: a
+ * header in git config from the environment, for that one command; no other git command gets the token). It stores the
+ * commits only (and FETCH_HEAD): no branch, file or config of the checkout changes. Before it, jobProblem: the job runs
+ * for azoz778/bona on our Git server, and no git config rewrites that address (insteadOf).
  *
- * A network error or a 5xx is tried 3 times in all, 5 s apart; any other answer that is not 200 is red at once.
+ * A failed or timed-out request or git command, an answer of another shape, or any doubt is red; nothing is published
+ * then. The second half of "never an older site over a newer one" is in publish-pages-branch.mjs (the build.json on
+ * gh-pages must be an ancestor).
+ *
+ * A network error or a 5xx is tried 3 times in all, 5 s apart; any other answer that is not 200 is red at once. A fetch
+ * that fails is tried 3 times as well, whatever the reason (git does not say which).
  * Exit 0 = go; 1 = refused or no proof; 2 = a usage error. The token is sent only over https and never printed.
  */
+import { spawnSync } from 'node:child_process';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { OUR_REMOTE, jobProblem, cleanGitEnv, tokenGitEnv, authHeader } from './pages-git.mjs';
 
 const SHA_RE = /^[0-9a-f]{40}$/;
 /**
@@ -83,7 +92,7 @@ export const NON_SITE_PATHS = Object.freeze([
   'services/**',
   'test/**',
 ]);
-/** The longest range of commits since <sha> the guard reads in one answer (251 read whole, live, on 22 Dec 2026). */
+/** The longest range of commits since <sha> the guard reads: far more than main ever gets during one run. */
 export const MAX_COMMITS = 200;
 
 /** The entry of `list` that takes `file` (the three forms of SITE_PATHS), or null. */
@@ -100,11 +109,11 @@ const REPO_RE = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
 const ATTEMPTS = 3;
 const PAUSE_MS = 5000;
 const HEAD_TIMEOUT_MS = 30_000;
-const COMPARE_TIMEOUT_MS = 60_000;
+const GIT_TIMEOUT_MS = 60_000;
 const short = (s) => s.slice(0, 7);
 
 /**
- * One GET with the job token: the 200 answer's text and headers. A network error or a 5xx is tried again (ATTEMPTS in
+ * One GET with the job token: the 200 answer's text. A network error or a 5xx is tried again (ATTEMPTS in
  * all, PAUSE_MS apart); any other status throws at once. Also used by site-plan.mjs (the step before the build).
  */
 export async function getText(url, { token, fetch, sleep, err, timeoutMs }) {
@@ -113,7 +122,7 @@ export async function getText(url, { token, fetch, sleep, err, timeoutMs }) {
     let why;
     try {
       res = await fetch(url, { method: 'GET', headers: { authorization: `token ${token}`, accept: 'application/json' }, signal: AbortSignal.timeout(timeoutMs) });
-      if (res.status === 200) return { text: await res.text(), headers: res.headers };
+      if (res.status === 200) return { text: await res.text() };
       why = `HTTP ${res.status}`;
       if (res.status < 500) throw new Error(`${url} answered ${why}`);
     } catch (e) {
@@ -156,35 +165,63 @@ async function readHead(ctx) {
   return id;
 }
 
-/** compare/<from>...<to>: the commits and files, checked whole (point 2 of the header), or an error. */
-async function readCompare(ctx, from, to) {
-  const url = `${apiBase(ctx.server, ctx.repo)}/compare/${from}...${to}`;
-  const { text, headers } = await getText(url, { ...ctx, timeoutMs: COMPARE_TIMEOUT_MS });
-  const paged = ['link', 'x-total-count', 'x-hasmore'].filter((h) => headers?.get?.(h) != null);
-  if (paged.length) throw new Error(`the answer of ${url} is paged (${paged.join(', ')}): no whole list`);
-  let c;
-  try { c = JSON.parse(text); } catch { c = undefined; }
-  const n = c?.total_commits;
-  if (!Number.isInteger(n) || n < 0 || !Array.isArray(c?.commits) || c.commits.length !== n || !Array.isArray(c?.files)) {
-    throw new Error(`the answer of ${url} is not a whole compare (total_commits, commits, files)`);
+/** The default git: spawnSync, at most GIT_TIMEOUT_MS; status is 0 only when the command ended well. */
+function spawnGit(args, { cwd, env }) {
+  const r = spawnSync('git', args, { cwd, env, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024, timeout: GIT_TIMEOUT_MS });
+  return { status: r.error ? -1 : r.status, stdout: r.stdout ?? '', stderr: r.error ? r.error.message : (r.stderr ?? '') };
+}
+const whyFailed = (r) => r.stderr.trim().replace(/\s+/g, ' ') || `exit ${r.status}`;
+
+/**
+ * Fetch main from our Git server into the checkout, with the job token: the objects only, no branch or tag moves.
+ * --no-auto-maintenance: git's own clean-up after a fetch would run with the header in its environment.
+ */
+const FETCH = Object.freeze(['fetch', '--quiet', '--no-tags', '--no-auto-maintenance']);
+async function fetchMain({ git, cwd, env, token, remote, sleep, err }) {
+  const url = git(['ls-remote', '--get-url', remote], { cwd, env: cleanGitEnv(env, token) });
+  if (url.status !== 0) throw new Error(`git ls-remote --get-url failed: ${whyFailed(url)}`);
+  if (url.stdout.trim() !== remote) throw new Error(`the git config rewrites ${remote} to ${url.stdout.trim()} (insteadOf)`);
+  const header = authHeader(token).split(' ').at(-1);
+  for (let attempt = 1; ; attempt += 1) {
+    const r = git([...FETCH, remote, 'refs/heads/main'], { cwd, env: tokenGitEnv(env, token, remote) });
+    if (r.status === 0) return;
+    const why = whyFailed(r).replaceAll(header, '***').replaceAll(token, '***'); // git prints what the server says
+    if (attempt >= ATTEMPTS) throw new Error(`git fetch of main from ${remote} failed, ${ATTEMPTS} tries (last: ${why})`);
+    err(`publish-guard: try ${attempt} of ${ATTEMPTS}: git fetch of main failed: ${why}; again in ${PAUSE_MS / 1000} s`);
+    await sleep(PAUSE_MS);
   }
-  // Every commit carries its own list (none missing, none null), and `files` is exactly those lists end to end, name
-  // for name (review round 1: a count alone, or a missing list counted as empty, could pass a cut answer).
-  const perCommit = [];
-  for (const cm of c.commits) {
-    if (!Array.isArray(cm?.files)) throw new Error(`the answer of ${url} has a commit without a list of files`);
-    for (const f of cm.files) perCommit.push(f?.filename);
-  }
-  const files = c.files.map((f) => f?.filename);
-  if (![...files, ...perCommit].every((f) => typeof f === 'string' && f !== '')) throw new Error(`the answer of ${url} has a file without a name`);
-  if (perCommit.length !== files.length || perCommit.some((f, i) => f !== files[i])) {
-    throw new Error(`the answer of ${url} lists ${files.length} files, its commits ${perCommit.length}, not the same names: cut`);
-  }
-  return { commits: n, files };
 }
 
+/** The ids of the commits of <head> that <sha> does not have, or null when <sha> is not an ancestor of <head>. */
+function commitsSince(run, sha, head) {
+  const anc = run(['merge-base', '--is-ancestor', sha, head]);
+  if (anc.status === 1) return null;
+  if (anc.status !== 0) throw new Error(`git merge-base failed: ${whyFailed(anc)}`);
+  const list = run(['rev-list', `${sha}..${head}`]);
+  if (list.status !== 0) throw new Error(`git rev-list failed: ${whyFailed(list)}`);
+  const ids = list.stdout.split('\n').filter(Boolean);
+  if (!ids.every((id) => SHA_RE.test(id))) throw new Error('git rev-list answered something else than commit ids');
+  return ids;
+}
+
+/**
+ * Every file that differs between two commits. For the files one commit changed, from = its first parent, `<id>^1` (a merge
+ * commit: what the merge brought to main; no parent: an error). --no-renames: a file that moved is listed under both
+ * names; -z: names as they are, not quoted.
+ */
+function changedFiles(run, from, to) {
+  const r = run(['diff-tree', '-r', '-z', '--no-renames', '--name-only', from, to]);
+  if (r.status !== 0) throw new Error(`git diff-tree of ${short(to)} failed: ${whyFailed(r)}`);
+  return r.stdout.split('\0').filter(Boolean);
+}
+
+/**
+ * remote, git: only the tests pass others (a local bare repo, a local http server, a fake git); the job runs main(argv)
+ * alone. cwd: the checkout (the job's workspace).
+ */
 export async function main(argv, {
-  env = process.env, fetch = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), out = console.log, err = console.error,
+  env = process.env, cwd = process.cwd(), fetch = globalThis.fetch, sleep = (ms) => new Promise((r) => setTimeout(r, ms)),
+  out = console.log, err = console.error, git = spawnGit, remote = OUR_REMOTE,
 } = {}) {
   if (argv.length !== 1) {
     err('usage: node scripts/ci/publish-guard.mjs <sha>   (env FORGEJO_SERVER_URL, FORGEJO_REPOSITORY, FORGEJO_TOKEN, FORGEJO_EVENT_NAME, FORGEJO_REF)');
@@ -221,32 +258,37 @@ export async function main(argv, {
   }
   // Main has moved on: publish only with the proof of points 1 to 3 of the header.
   let since;
+  let files;
   try {
-    const back = await readCompare(ctx, head, sha);
-    if (back.commits !== 0) {
+    const problem = jobProblem(env);
+    if (problem) throw new Error(problem);
+    await fetchMain({ git, cwd, env, token, remote, sleep, err });
+    const run = (args) => git(args, { cwd, env: cleanGitEnv(env, token) });
+    since = commitsSince(run, sha, head);
+    if (since === null) {
       err(`publish-guard: REFUSED: this run built ${short(sha)}, which is not an ancestor of main on ${host} (now ${short(head)}): nothing is published here.`);
       return 1;
     }
-    since = await readCompare(ctx, sha, head);
+    if (since.length < 1 || since.length > MAX_COMMITS) {
+      err(`publish-guard: RED: main on ${host} is now ${short(head)}, ${since.length} commits after ${short(sha)} (1 to ${MAX_COMMITS} are read): no proof, nothing is published here.`);
+      return 1;
+    }
+    files = [...since.flatMap((id) => changedFiles(run, `${id}^1`, id)), ...changedFiles(run, sha, head)];
   } catch (e) {
     err(`publish-guard: RED: main on ${host} is now ${short(head)}, and the commits since ${short(sha)} cannot be read whole: ${e.message}. Nothing is published here.`);
     return 1;
   }
-  if (since.commits < 1 || since.commits > MAX_COMMITS) {
-    err(`publish-guard: RED: main on ${host} is now ${short(head)}, ${since.commits} commits after ${short(sha)} (1 to ${MAX_COMMITS} are read): no proof, nothing is published here.`);
-    return 1;
-  }
-  const site = since.files.find((f) => classify(f) === 'site');
+  const site = files.find((f) => classify(f) === 'site');
   if (site) {
     err(`publish-guard: REFUSED: this run built ${short(sha)}, but main on ${host} is now ${short(head)}, and a commit since changed ${site}, a file of the site (${matchPath(SITE_PATHS, site)}). The run of that commit publishes it; nothing is published here.`);
     return 1;
   }
-  const unknown = since.files.find((f) => classify(f) !== 'other');
+  const unknown = files.find((f) => classify(f) !== 'other');
   if (unknown) {
     err(`publish-guard: REFUSED: main on ${host} is now ${short(head)}, and a commit since ${short(sha)} changed ${unknown}, which neither SITE_PATHS nor NON_SITE_PATHS knows: no proof, nothing is published here.`);
     return 1;
   }
-  out(`publish-guard: ${short(sha)} is an ancestor of the head of main on ${host} (${short(head)}), and the ${since.commits} commit(s) since change no file of the site (${new Set(since.files).size} files, each in NON_SITE_PATHS): go`);
+  out(`publish-guard: ${short(sha)} is an ancestor of the head of main on ${host} (${short(head)}), and the ${since.length} commit(s) since change no file of the site (${new Set(files).size} files, each in NON_SITE_PATHS): go`);
   return 0;
 }
 

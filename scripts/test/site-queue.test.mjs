@@ -21,9 +21,10 @@
 // - A run that is picked goes `running`; a cancelled or finished run frees its slot. Minutes are the unit.
 // What the site run does when it runs is the real code: scripts/ci/site-plan.mjs (the step plan: which commit to build,
 // the newest main; or nothing when gh-pages shows it) with a fake git over the model's history, and then, after the
-// build time, publish-guard.mjs (go = the build goes live; refused = red, nothing published). The server is a fake fetch
-// over the model's linear history of main and its live build. The build steps between them are time (12 minutes: run
-// 300 of 23 Dec 2026 took 12, build to verify).
+// build time, publish-guard.mjs (go = the build goes live; refused = red, nothing published), with the same kind of fake
+// git for the commits since. The server is a fake fetch over the model's linear history of main and its live build; as
+// Forgejo 15 does for a job token, it answers 404 to compare/<a>...<b>. The build steps between them are time (12
+// minutes: run 300 of 23 Dec 2026 took 12, build to verify).
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -124,25 +125,18 @@ class Forgejo {
       this.log(`run ${r.index} (${r.workflow}${r.sha ? ' ' + r.sha.slice(-3) : ' ' + r.name}) starts after ${this.now - r.created} min in the queue`);
     }
   }
-  /** The fake server: branches/main, compare/<a>...<b> over the linear history and the live build.json, in Forgejo 15's shapes. */
+  /** The fake server: branches/main and the live build.json, in Forgejo 15's shapes; 404 to anything else. */
   fetch = async (url) => {
     const u = String(url);
     const json = (body) => new Response(JSON.stringify(body), { status: 200, headers: { 'content-type': 'application/json' } });
     if (u.endsWith('/branches/main')) return json({ name: 'main', commit: { id: this.head } });
     if (u.endsWith('/raw/build.json?ref=gh-pages')) return json({ sha: this.live, build: '1-00000000' });
-    const m = u.match(/\/compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/);
-    if (!m) return new Response('{}', { status: 404 });
-    const from = this.history.findIndex((c) => c.sha === m[1]);
-    const to = this.history.findIndex((c) => c.sha === m[2]);
-    if (from < 0 || to < 0) return new Response('{}', { status: 404 });
-    const commits = to > from ? this.history.slice(from + 1, to + 1) : [];
-    const list = commits.map((c) => ({ sha: c.sha, files: c.files.map((filename) => ({ filename, status: 'modified' })) }));
-    return json({ total_commits: list.length, commits: list, files: list.flatMap((c) => c.files) });
+    return new Response('{}', { status: 404 });
   };
   /** The job env of a site run, as site.yml passes it to the step plan and the guard. */
   jobEnv(run, file) {
     return {
-      FORGEJO_SERVER_URL: 'https://forgejo.test', FORGEJO_REPOSITORY: 'azoz778/bona', FORGEJO_TOKEN: 'job-token',
+      FORGEJO_SERVER_URL: 'https://huawei.tail41aaa6.ts.net', FORGEJO_REPOSITORY: 'azoz778/bona', FORGEJO_TOKEN: 'job-token',
       FORGEJO_EVENT_NAME: run.event, FORGEJO_REF: 'refs/heads/main', GITHUB_OUTPUT: file,
     };
   }
@@ -170,10 +164,28 @@ class Forgejo {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   }
-  /** The real guard after the build, on the commit built. */
+  /** The real guard after the build, on the commit built, with a git that answers from the model (main fetched first). */
   async guard(run) {
+    const index = (x) => this.history.findIndex((c) => c.sha === x);
+    let fetched = false;
+    const git = (args) => {
+      const ok = (stdout = '') => ({ status: 0, stdout, stderr: '' });
+      if (args[0] === 'ls-remote' && args[1] === '--get-url') return ok(`${args[2]}\n`);
+      if (args[0] === 'fetch') { fetched = true; return ok(); }
+      if (fetched && args[0] === 'merge-base') return { status: index(args[2]) >= 0 && index(args[2]) <= index(args[3]) ? 0 : 1, stdout: '', stderr: '' };
+      if (fetched && args[0] === 'rev-list') {
+        const [from, to] = args[1].split('..').map(index);
+        return ok(this.history.slice(from + 1, to + 1).map((c) => `${c.sha}\n`).reverse().join(''));
+      }
+      if (fetched && args[0] === 'diff-tree') { // <id>^1 <id>, or two commits of main
+        const to = index(args.at(-1));
+        const from = args.at(-2).endsWith('^1') ? to - 1 : index(args.at(-2));
+        return ok(this.history.slice(from + 1, to + 1).flatMap((c) => c.files).map((f) => `${f}\0`).join(''));
+      }
+      return { status: 1, stdout: '', stderr: `unexpected git ${args.join(' ')}` };
+    };
     const out = [];
-    const code = await guard([run.build], { env: this.jobEnv(run, ''), fetch: this.fetch, sleep: async () => {}, out: (s) => out.push(s), err: (s) => out.push(s) });
+    const code = await guard([run.build], { env: this.jobEnv(run, ''), cwd: '/checkout', git, fetch: this.fetch, sleep: async () => {}, out: (s) => out.push(s), err: (s) => out.push(s) });
     return { code, text: out.join(' ') };
   }
   async step(run) {
@@ -324,6 +336,26 @@ test('a merge that changes site.yml while an older run waits: the older run buil
     [sha(0xa01), 'skipped', sha(0xa01)], [sha(0xa02), 'published', sha(0xa03)], [sha(0xa03), 'skipped', sha(0xa03)],
   ], text);
   assert.equal(f.live, sha(0xa03), text);
+});
+
+test('a merge lands while the site run builds: API code only (site run 318, 24 Dec 2026): the run publishes what it built; a file of the site: red, and the run of that merge publishes', async () => {
+  const f = new Forgejo({ slots: 1, config: NEW_CONFIG, live: sha(0x900) });
+  const building = async (n) => { for (let i = 0; i < n; i += 1) await f.tick(); };
+  f.push(SITE(0xa01));
+  await building(5);
+  assert.equal(f.runs[0].status, 'running');
+  f.push(API(0xa02));
+  await building(BUILD_MIN);
+  assert.equal(f.runs[0].status, 'published', f.events.join('\n'));
+  assert.equal(f.live, sha(0xa01));
+  f.push(SITE(0xa03));
+  await building(5);
+  assert.equal(f.runs[1].status, 'running');
+  f.push(API(0xa04));
+  f.push(SITE(0xa05));
+  while (f.runs.some((r) => ['waiting', 'running'].includes(r.status))) await f.tick();
+  assert.deepEqual(f.runs.map((r) => [r.build, r.status]), [[sha(0xa01), 'published'], [sha(0xa03), 'red'], [sha(0xa05), 'published']], f.events.join('\n'));
+  assert.equal(f.live, sha(0xa05));
 });
 
 test('a day of merges every 30 minutes on a queue that never drains: as it was, nothing ever goes live; as it is now, the site keeps up', async () => {

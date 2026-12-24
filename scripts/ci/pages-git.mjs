@@ -1,6 +1,6 @@
 /**
  * The git side of the site branch (DESIGN-v5 D5-1, D5-2, D5-5): where gh-pages lives, and the environment of every git
- * command of publish-pages-branch.mjs and verify-live.mjs.
+ * command of publish-pages-branch.mjs, verify-live.mjs, site-plan.mjs and publish-guard.mjs (which reads main there).
  *
  * The site job pushes the branch gh-pages of azoz778/bona to OUR Git server, with the job's own token
  * (forgejo.token). The copy job on the main PC (HomeLab-Plan git-server/github-copy, copy.conf line `bona gh-pages`)
@@ -67,7 +67,7 @@ export function nodeDebugProblem(env) {
  * Null when the job runs for azoz778/bona on our Git server (FORGEJO_SERVER_URL, trailing slashes aside, is exactly
  * OUR_SERVER over https, FORGEJO_REPOSITORY is exactly OUR_REPOSITORY), FORGEJO_TOKEN is set, and NODE_DEBUG does not
  * name child_process (nodeDebugProblem); else why not. The job token is good only for its own repo, so a run anywhere
- * else must not send it, and goes red here. Both scripts ask this before any git command.
+ * else must not send it, and goes red here. Every script that sends it to git asks this before any git command.
  */
 export function jobProblem(env) {
   const debug = nodeDebugProblem(env);
