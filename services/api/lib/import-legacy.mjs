@@ -9,6 +9,10 @@
  * belongs to another lead is attached as a touchpoint rather than duplicated.
  * Nothing here fans out or notifies: it is history.
  *
+ * A Reach try that was undone (lib/reach/send.mjs `unsend`: nothing went, the person stays planned) has a second line
+ * with its id and `undone`: neither line is a lead. Every other Reach line is one, so that after a restored snapshot
+ * Reach still knows who it wrote to and never writes to them again.
+ *
  * Each line is read in once. The setting `legacy_import_until` holds the time of
  * the last good run; a line dated up to it is never imported again, so a person
  * deleted by hand does not come back at the next restart. It lives in `bona.db`,
@@ -49,16 +53,17 @@ export function importJsonl(db, dataDir, { now = Date.now() } = {}) {
   const counts = { scanned: 0, imported: 0, merged: 0, skipped: 0, bad: 0 };
   const file = path.join(dataDir, 'leads.jsonl');
   if (!fs.existsSync(file)) return counts;
-  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l.trim());
+  const lines = fs.readFileSync(file, 'utf8').split(/\r?\n/).filter((l) => l.trim())
+    .map((l) => { try { return JSON.parse(l); } catch { return null; } });
+  const undone = new Set(lines.filter((r) => r?.undone === true).map((r) => String(r.id)));
 
   db.transaction(() => {
     const until = readUntil(db);
-    for (const line of lines) {
+    for (const rec of lines) {
       counts.scanned += 1;
-      let rec;
-      try { rec = JSON.parse(line); } catch { counts.bad += 1; continue; }
       if (!rec || typeof rec !== 'object' || !rec.id) { counts.bad += 1; continue; }
       const id = String(rec.id);
+      if (undone.has(id)) { counts.skipped += 1; continue; }
       const ts = Date.parse(rec.ts);
       if (until !== null && !(ts > until)) { counts.skipped += 1; continue; }
       if (db.getLead(id) || db.getLeadByLegacyId(id)) { counts.skipped += 1; continue; }

@@ -41,7 +41,7 @@
  * Nothing here logs a number, a name, a need or a text: event names, reasons and counts only.
  */
 import { createHash, randomBytes } from 'node:crypto';
-import { createOrMergeLead } from '../leads.mjs';
+import { appendJsonl, createOrMergeLead } from '../leads.mjs';
 import { canonicalDistrict, DISTRICT_ALIASES, fold } from './districts.mjs';
 import { openerFor, variantFor } from './messages.mjs';
 import { reachOptOut } from './opt-out.mjs';
@@ -322,6 +322,8 @@ export function createSendSide(c) {
         if (sql("DELETE FROM reach_contacts WHERE phone_e164 = ? AND send_id = ? AND status = 'sending'").run(p, sendId).changes !== 1) throw new Error('reach: the row moved');
         const cols = Object.keys(before);
         sql(`INSERT INTO reach_contacts (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`).run(...cols.map((k) => before[k]));
+        // The raw log is only ever added to: this line says that the lead's own line is no lead (import-legacy.mjs).
+        if (c.db.dataDir) appendJsonl(c.db.dataDir, 'leads.jsonl', { id: leadId, ts: new Date(c.clock()).toISOString(), undone: true });
         return true;
       }, { immediate: true });
     } catch (err) {

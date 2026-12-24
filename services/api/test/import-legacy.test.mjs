@@ -153,6 +153,25 @@ test('a WhatsApp lead tied to a click by its time only comes back as that, not a
   fs.rmSync(dir, { recursive: true, force: true });
 });
 
+test('a Reach try that was undone is no lead: its line is left out, also in a restored store; every other Reach line comes in', () => {
+  const reach = (id, phone) => ({ id, ts: '2026-12-20T10:00:00.000Z', source: 'reengagement', channel: 'whatsapp', phone, match_method: 'reach' });
+  // One person: a try undone, then the send that went. Another: undone, never written to since. A third: sent at once.
+  const lines = [
+    reach('LEAD-20261220-aaaaaaaa', '0500000021'), { id: 'LEAD-20261220-aaaaaaaa', ts: '2026-12-20T10:00:05.000Z', undone: true },
+    reach('LEAD-20261220-bbbbbbbb', '0500000022'), { id: 'LEAD-20261220-bbbbbbbb', ts: '2026-12-20T10:30:05.000Z', undone: true },
+    reach('LEAD-20261220-cccccccc', '0500000021'),
+    reach('LEAD-20261220-dddddddd', '0500000023'),
+  ];
+  const dir = dataDirWith(lines);
+  const db = openDb(':memory:');
+  assert.deepEqual(importJsonl(db, dir), { scanned: 6, imported: 2, merged: 0, skipped: 4, bad: 0 });
+  assert.deepEqual(db.listLeads().map((l) => l.lead_id).sort(), ['LEAD-20261220-cccccccc', 'LEAD-20261220-dddddddd'],
+    'who was written to stays known, so Reach never writes to them again');
+  assert.equal(db.touchpointsForLead('LEAD-20261220-cccccccc').length, 1, 'no second touchpoint of the undone try');
+  db.close();
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
 test('an undated line comes in on a new store and never again; a failed import leaves no mark', () => {
   const dir = dataDirWith([{ ...LEGACY[0], ts: undefined }]);
   const db = openDb(':memory:');

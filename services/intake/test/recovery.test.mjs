@@ -222,6 +222,7 @@ async function world(run) {
       push: async () => {},   // runs between the commit and its arrival on the remote
       rebuild: async () => {},
       away: false,  // WhatsApp does not take a message
+      unreadable: false, // WhatsApp does not give the chat
       land() { remote = head; },
       /** The same listing is on the site again. */
       publishAgain() { head = first; remote = first; checkout(); },
@@ -235,7 +236,10 @@ async function world(run) {
       boot: () => loadDaemon({ cfg, evo, fakes }),
     };
     const evo = {
-      findMessages: async () => ({ records: [...w.chat], pages: 1 }),
+      findMessages: async (jid, { pageSize = 30, page = 1 } = {}) => {
+        if (w.unreadable) throw new Error('fetch failed');
+        return { records: w.chat.slice((page - 1) * pageSize, page * pageSize), pages: Math.max(1, Math.ceil(w.chat.length / pageSize)) };
+      },
       sendText: async (jid, text) => { assert.equal(jid, GROUP.id); if (w.away) throw new Error('fetch failed'); w.sent.push({ text, status: w.job(w.command)?.status }); },
       downloadMedia: (key) => w.download(key),
     };
@@ -554,6 +558,188 @@ describe('index.mjs on fakes — an owner command survives a restart, and is nev
     await cutAndGitAway((w, dies) => { w.commit = dies; }, (w) => {
       assert.equal(w.pushes.length, 2);
       assert.match(w.sent[0].text, /Removed/);
+    });
+  });
+
+  // A `remove` that a restart cut or held up runs late. It must not undo what the owner sent for that listing since
+  // (Codex C9 of the bona group 2 review, 24 Dec 2026): then the listing stays, and the group is asked.
+  const ASKED = /^⚠️ I restarted while I was publishing `remove BONA-W990`.*check the listing.*send the command again only if nothing changed/;
+  /** A `remove` whose run stops for ever in `at` ('commit' = its job says "pushing", 'rebuild' = it does not yet); then the process is gone. */
+  const cutRemoveAt = async (w, at) => {
+    createState(w.cfg.statePath).recordPublished(HASH, { id: ID, slug: SLUG, url: 'https://bona.invalid/' });
+    w.type(`remove ${ID}`);
+    let stopped = false;
+    w[at] = async () => { stopped = true; await forever(); };
+    const first = await w.boot();
+    await first.tick(GROUP);
+    await waitFor(() => stopped);
+    deadLock(w);
+    w[at] = async () => {};
+    assert.equal(Boolean(w.job('CMD1').pushStartedAt), at === 'commit');
+  };
+  const stays = (w) => {
+    assert.ok(w.site(), 'still on the site');
+    assert.equal(w.pushes.filter((p) => p.message.startsWith('intake: remove')).length, w.removesBefore ?? 0, 'no late removal');
+    assert.equal(w.sent.filter((s) => ASKED.test(s.text)).length, 1, w.sent.map((s) => s.text).join(' | '));
+    assert.equal(w.job('CMD1').status, 'done');
+    assert.ok(createState(w.cfg.statePath).publishedFor(HASH), 'its brochure is still known as published');
+  };
+
+  for (const newer of [`price ${ID} SAR 1,250,000`, `show ${ID}`, `hide ${ID}`, `sold ${ID}`, `licence ${ID.toLowerCase()} 7200012345 2099-03-01`, `price ${ID} two million`]) {
+    it(`a kept \`remove\`, then \`${newer}\` ran: the listing stays, the group is asked once`, async () => {
+      await world(async (w) => {
+        await cutRemoveAt(w, 'commit');
+        w.removesBefore = w.pushes.length;
+        w.gitAway = true;
+        const next = await w.boot();
+        next.replayPendingJobs();
+        await next.idle();
+        assert.equal(w.job('CMD1').status, 'pending', 'kept: git is away');
+
+        w.gitAway = false;
+        w.say('CMD2', { conversation: newer });
+        await next.tick(GROUP);
+        await next.idle();
+        assert.equal(w.job('CMD2').status, 'done');
+        const site = w.site();
+        assert.equal(await later(next, w), 'done');
+        stays(w);
+        assert.deepEqual(w.site(), site, 'as the newer command left it');
+        const third = await w.boot(); // one more restart, and the poll reads the old messages again
+        third.replayPendingJobs();
+        await third.tick(GROUP);
+        await third.idle();
+        stays(w);
+        assert.deepEqual(w.site(), site, 'the old `remove` never comes back');
+      });
+    });
+  }
+
+  for (const at of ['rebuild', 'commit']) {
+    for (const [what, message] of [['command', { conversation: `price ${ID} SAR 1,250,000` }], ['clip', { videoMessage: { mimetype: 'video/mp4', fileLength: 4096, caption: `video ${ID}` } }]]) {
+      it(`\`remove\` cut in its ${at}, a newer ${what} for the listing sent while the daemon was down: seen before the removal runs`, async () => {
+        await world(async (w) => {
+          await cutRemoveAt(w, at);
+          w.removesBefore = w.pushes.length;
+          w.say('CMD2', message);
+          const next = await w.boot();
+          next.replayPendingJobs(); // main() does this before its first poll
+          await next.idle();
+          assert.equal(w.job('CMD2'), null, 'not polled yet');
+          stays(w);
+          await next.tick(GROUP);
+          await next.idle();
+          assert.deepEqual(w.sent.filter((x) => x.text === msg.notFound(ID)), [], 'the clone the killed `remove` left was cleaned first');
+          if (what === 'command') assert.equal(w.site().price.amount, 1250000, 'the newer command is done');
+        });
+      });
+    }
+
+    it(`\`remove\` cut in its ${at}: an older command, another listing, chat and somebody else's command do not stop it`, async () => {
+      await world(async (w) => {
+        w.say('CMD0', { conversation: `price ${ID} SAR 1,100,000` });
+        const before = await w.boot();
+        await before.tick(GROUP);
+        await before.idle();
+        await cutRemoveAt(w, at);
+        w.say('CMD2', { conversation: 'price BONA-W001 SAR 1,250,000' });
+        w.say('CHAT1', { conversation: `is ${ID} gone yet?` });
+        w.chat.unshift({ key: { id: 'CMD3', fromMe: false, remoteJid: GROUP.id, participant: '966500000001@s.whatsapp.net' }, messageTimestamp: Math.floor(Date.now() / 1000), message: { conversation: `show ${ID}` } });
+        const next = await w.boot();
+        next.replayPendingJobs();
+        await next.idle();
+        assert.equal(w.site(), null, 'removed');
+        assert.match(w.sent.at(-1).text, /Removed/);
+        assert.equal(w.job('CMD1').status, 'done');
+      });
+    });
+
+    it(`\`remove\` cut in its ${at}, the chat cannot be read at the start: it waits, and runs when it can`, async () => {
+      await world(async (w) => {
+        await cutRemoveAt(w, at);
+        w.unreadable = true;
+        const next = await w.boot();
+        next.replayPendingJobs();
+        await next.idle();
+        assert.ok(w.site(), 'not known is not "no newer command"');
+        assert.equal(w.job('CMD1').status, 'pending');
+        assert.deepEqual(w.sent, []);
+        w.unreadable = false;
+        assert.equal(await later(next, w), 'done');
+        assert.equal(w.site(), null);
+        assert.match(w.sent.at(-1).text, /Removed/);
+      });
+    });
+  }
+
+  it('`remove` cut in its rebuild, the chat unreadable at the start, a newer command before the next try: that one is done, the listing stays', async () => {
+    await world(async (w) => {
+      await cutRemoveAt(w, 'rebuild');
+      w.unreadable = true;
+      const next = await w.boot();
+      next.replayPendingJobs();
+      await next.idle();
+      w.unreadable = false;
+      w.say('CMD2', { conversation: `hide ${ID}` });
+      await next.tick(GROUP);
+      await next.idle();
+      assert.equal(w.site().hidden, true);
+      w.chat.length = 0; // the chat does not show it any more: the saved job does
+      assert.equal(await later(next, w), 'done');
+      stays(w);
+    });
+  });
+
+  it('a newer command counts under 40 later messages, and when it was sent in the same second', async () => {
+    for (const later40 of [true, false]) {
+      await world(async (w) => {
+        await cutRemoveAt(w, 'commit');
+        w.removesBefore = w.pushes.length;
+        w.say('CMD2', { conversation: `hide ${ID}` });
+        if (later40) for (let i = 0; i < 40; i += 1) w.say(`CHAT${i}`, { conversation: 'ok' });
+        else w.chat[0].messageTimestamp = w.chat[1].messageTimestamp;
+        const next = await w.boot();
+        next.replayPendingJobs();
+        await next.idle();
+        stays(w);
+      });
+    }
+  });
+
+  it('a `remove` typed now runs at once, also with an older command before it and a newer one waiting behind it', async () => {
+    await world(async (w) => {
+      w.say('CMD0', { conversation: `price ${ID} SAR 1,100,000` });
+      w.type(`remove ${ID}`);
+      w.say('CMD2', { conversation: `hide ${ID}` });
+      const d = await w.boot();
+      await d.tick(GROUP); // one poll reads all three: they run in the order he typed them
+      await d.idle();
+      assert.equal(w.site(), null);
+      assert.deepEqual(w.pushes.map((p) => p.message), [`intake: price (${ID})`, `intake: remove Example Villa (${ID})`]);
+      assert.match(w.sent[1].text, /Removed/);
+      assert.equal(w.sent[2].text, msg.notFound(ID));
+      assert.equal(w.sent.length, 3);
+    });
+  });
+
+  it('the question about an overtaken `remove` is owed until it is sent; the same `remove` sent after it is done', async () => {
+    await world(async (w) => {
+      await cutRemoveAt(w, 'commit');
+      w.removesBefore = w.pushes.length;
+      w.say('CMD2', { conversation: `hide ${ID}` });
+      w.away = true;
+      const next = await w.boot();
+      next.replayPendingJobs();
+      await next.idle();
+      assert.equal(w.job('CMD1').status, 'pending');
+      w.away = false;
+      assert.equal(await later(next, w), 'done');
+      stays(w);
+      w.say('CMD3', { conversation: `remove ${ID}` });
+      await next.tick(GROUP);
+      await next.idle();
+      assert.equal(w.site(), null, 'a new `remove` is the owner\'s last word');
+      assert.match(w.sent.at(-1).text, /Removed/);
     });
   });
 

@@ -891,15 +891,33 @@ async function handleUnsupported({ group, record, doc }) {
 /** How long the warning about a command cut in its push waits when WhatsApp did not take it. */
 const WARNING_RETRY_MS = 5 * 60 * 1000;
 
-async function handleCommand({ group, record, command }) {
+/**
+ * Has the owner sent a command (or a clip) for this listing since `job`, done or not? Asked before a `remove` that a
+ * restart held up runs late: what he wrote after it stands. The chat is read as well as the jobs: what he sent while
+ * the daemon was down is no job yet, because the replay starts before the first poll. A chat that cannot be read throws.
+ */
+async function commandedSince(job, id) {
+  const sentAt = (j) => j.ts ?? Math.floor(Date.parse(j.at) / 1000);
+  const chat = (await fetchSince(evo, job.jid, sentAt(job))).filter((r) => r?.key?.id && isFromOwner(r, cfg.ownerJid)).map((r) => {
+    const text = textOf(r);
+    // No send time: it may be newer, so it counts as that.
+    return { id: r.key.id, ts: messageTs(r) ?? Infinity, text, kind: videoOf(r) ? 'video' : (parseCommand(text).cmd ? 'command' : null) };
+  });
+  return [...Object.values(state.raw.jobs), ...chat].some((j) => j.id !== job.id && (j.kind === 'command' || j.kind === 'video')
+    && sentAt(j) >= sentAt(job) && findListingId(j.text ?? j.caption) === id);
+}
+
+async function handleCommand({ group, record, command, replay = false }) {
   const jid = group.id;
   const messageId = record?.key?.id ?? null;
-  // The process died while this command was being pushed, so the change may be on the remote. It is not pushed a
+  // Cut: the process died while this command was being pushed, so the change may be on the remote. It is not pushed a
   // second time (`hero` moves a photo by its place: twice is another cover): the owner looks, and decides.
-  // `remove` can run again: the pulled clone says whether the listing is still there.
+  // `remove` can run again: the pulled clone says whether the listing is still there. But a `remove` that comes back
+  // after a restart (cut or not) runs only when nothing newer was sent for that listing; else it is asked about too.
   const job = state.getJob(messageId);
-  if (job?.pushStartedAt) {
-    log.warn('command.interrupted', { id: messageId, cmd: command.cmd, listing: command.id ?? null });
+  const cut = Boolean(job?.pushStartedAt);
+  if (cut || (job && replay && command.cmd === 'remove')) {
+    if (cut) log.warn('command.interrupted', { id: messageId, cmd: command.cmd, listing: command.id ?? null });
     try {
       // `tell`: what the group is owed once the clone is settled. Saved before it is sent, so a later try only sends it:
       // no git, and no second look at a listing that may be on the site again by then.
@@ -908,22 +926,26 @@ async function handleCommand({ group, record, command }) {
         // A commit whose push was cut goes out first. If "nothing changed" on the site after this, nothing is waiting
         // here either, and sending the command again makes the change once.
         const stillThere = await withLock(cfg.lockPath, async () => {
+          // Killed before its push: the clone may still hold its half-done edit (a `remove` leaves the record deleted),
+          // and the newer command would be told "no such listing" about one that is on the site.
+          if (!cut) { await resetTree(cfg.repo); return true; }
           const { held } = await prepareRepo();
           if (held) throw new Error(`the publishing clone holds ${held} commit(s) that are not only the intake's, so the cut push is not finished`);
           return Boolean(edits.locate(cfg.repo, command.id));
         }, { timeoutMs: cfg.lockWaitMs, label: `command ${command.id}` });
-        if (command.cmd !== 'remove') {
-          tell = `⚠️ I restarted while I was publishing \`${job.text}\`, so it may already be done. Please check the listing in a few minutes, and send the command again only if nothing changed.`;
-        } else if (!stillThere) {
+        if (command.cmd === 'remove' && !stillThere) {
           state.forgetPublished((info) => info.id === command.id); // gone from the remote too: its brochure can be sent again
           tell = `🗑️ I restarted while I was removing ${command.id}: it is removed. It comes off the site with the next deploy.`;
+        } else if (command.cmd !== 'remove' || await commandedSince(job, command.id)) {
+          if (command.cmd === 'remove') log.warn('command.remove_overtaken', { id: messageId, listing: command.id });
+          tell = `⚠️ I restarted while I was publishing \`${job.text}\`, so it may already be done. Please check the listing in a few minutes, and send the command again only if nothing changed.`;
         }
         if (tell) state.updateJob(messageId, { tell });
       }
       if (tell) return await sendReply(jid, tell);
-      // A `remove` whose commit was never made: it runs below, like a new one.
+      // A `remove` whose commit was never made, and nothing newer for its listing: it runs below, like a new one.
     } catch (err) {
-      // The only word the group gets about a cut command (WhatsApp or git can be away just after a restart): kept, and
+      // The only word the group gets about such a command (WhatsApp or git can be away just after a restart): kept, and
       // tried again later.
       log.error('command.warning_kept', { id: messageId, error: err.message, retryInMs: WARNING_RETRY_MS });
       state.updateJob(messageId, { retryAt: new Date(Date.now() + WARNING_RETRY_MS).toISOString() });

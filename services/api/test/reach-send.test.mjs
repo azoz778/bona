@@ -8,7 +8,11 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { openDb } from '../lib/db.mjs';
+import { importJsonl } from '../lib/import-legacy.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { createInboxStore } from '../lib/inbox/store.mjs';
 import { createIngest } from '../lib/inbox/ingest.mjs';
@@ -1134,6 +1138,30 @@ test('LOW wave bona-2-P2: a full sender minute during "typing…" (refused rate_
   assert.equal(toPerson(), 1);
   assert.deepEqual([h.team.getSetting('reach_enabled'), h.alerts], ['1', []]);
   assertCleanLogs(h);
+});
+
+test('an undone try is no lead at the next start of the API; the send that went comes back in a restored store', async () => {
+  const { SEND_PER_MIN } = await import('../lib/wa-send.mjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-reach-log-'));
+  try {
+    const store = openDb(path.join(dir, 'bona.db'));
+    const busy = async (x) => { for (let i = 0; i < SEND_PER_MIN; i += 1) await x.sender.sendTo({ jid: `9665000099${String(i).padStart(2, '0')}@s.whatsapp.net`, text: 'x', kind: 'staff', userId: 'U1' }); };
+    const h = harness({ store, state: { typing: busy } });
+    for (const k of ['reach_enabled', 'dana_enabled', 'sending_enabled']) h.team.setSetting(k, '1');
+    seedReleased(h, { n: 1 });
+    await h.tick();
+    assert.equal(h.row(1).status, 'planned', 'undone');
+    const leads = () => store.db.prepare('SELECT COUNT(*) AS n FROM leads').get().n;
+    assert.deepEqual([importJsonl(store, dir, { now: h.now() }).imported, leads()], [0, 0], 'the person stays unknown, so the opener can still go');
+    h.at(riyadh(12, 10, 32));
+    await h.tick();
+    assert.equal(h.row(1).status, 'sent');
+    const restored = openDb(':memory:');
+    assert.equal(importJsonl(restored, dir).imported, 1);
+    assert.deepEqual(restored.listLeads().map((l) => [l.lead_id, l.phone_e164]), [[h.row(1).lead_id, phone(1)]]);
+    restored.close();
+    store.close();
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
 test('LOW wave bona-2-P2: every other refusal keeps the old path (the row failed, never sent again, reach paused, one alert): a full sender day, another local refusal, a minute refusal the store does not back, an answer from Evolution', async () => {

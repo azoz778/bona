@@ -418,6 +418,12 @@ id is marked seen, so a crash between the two replays the job instead of losing 
 (`TimeoutStopSec=45`) — it never `process.exit()`s in the middle of a git push or a sharp
 encode.
 
+A command is a job too, and the next start runs what is left. One whose push had started is not pushed again: the group
+is asked to look at the listing. A `remove` whose commit was never made does run again, but only when no newer command
+(or clip) for that listing was sent since, also while the daemon was down; else the listing stays and the group is asked
+the same question. While that cannot be known or said (WhatsApp away, or git after a push had started), it waits and is
+tried again every 5 minutes.
+
 **Host storage failures.** The unit retries every 75 s, below its five-starts-per-300-s
 budget, so an extended disk-full/startup failure does not permanently disable intake.
 Atomic state writes keep the last saved jobs and PDF hashes intact. Before recovery,
