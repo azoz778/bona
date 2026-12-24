@@ -70,6 +70,8 @@ import {
 } from './render.mjs';
 import { createInboxMediaRoutes, ADMIN_MEDIA_POST, FILE_PATH, THUMB_PATH, PICKER_LIST_PATH } from './inbox-media-routes.mjs';
 import { threadFiles } from './inbox-attach-routes.mjs';
+import { createLook, LOOK_KEY } from './day/look.mjs';
+import { createDayRoutes } from './day/routes.mjs';
 
 /** Set on every dashboard and admin response, HTML or JSON, success or failure. */
 export const SECURITY_HEADERS = {
@@ -395,6 +397,8 @@ export function createDashboardRoutes({
   factsheetCheck = null,
   // The Call button's limits (lib/dial.mjs DIAL_LIMITS); replaceable for the tests only, like `now`.
   dialLimits = DIAL_LIMITS,
+  // The new look's photos (day/photo.mjs): its own thumb proxy unless a test gives one.
+  photoProxy = null,
 } = {}) {
   const statistics = stats ?? createStats({ db, now });
   const accounts = tiktokAccounts ?? createTiktokAccounts({ cfg, now });
@@ -458,6 +462,9 @@ export function createDashboardRoutes({
     dialUser: createLimiter({ ...dialLimits.perUser, now }),
     dialAll: createLimiter({ ...dialLimits.total, now }),
   };
+
+  /** Which look the dashboard has, and who may open the new one while it is `old` (day/look.mjs). */
+  const look = createLook({ team, ownerTest });
 
   /* -------------------- seams for the modules other tasks build -------------------- */
 
@@ -1134,6 +1141,16 @@ export function createDashboardRoutes({
     }
   }
 
+  /** Every row `page` gives, read to the end: an owner's own list, with no exclusion test (they see every lead). */
+  function everyRow(page) {
+    const out = [];
+    for (let offset = 0; ; offset += STAFF_PAGE) {
+      const rows = page({ limit: STAFF_PAGE, offset });
+      out.push(...rows);
+      if (rows.length < STAFF_PAGE) return out;
+    }
+  }
+
   /* -------------------- HTML pages -------------------- */
 
   /** The Desk's "Use Face ID next time" card (spec §3.2): no passkey yet, and no "Not now" from this browser in 30 days. */
@@ -1190,7 +1207,8 @@ export function createDashboardRoutes({
     if (!parsed.ok) return refuseBody(req, res, parsed);
     if (!hasMarker(req, parsed.fields)) return refuse();
     addSetCookie(res, `${PK_LATER_COOKIE}=1; HttpOnly; Secure; SameSite=Lax; Path=/dashboard; Max-Age=${30 * 86_400}`);
-    return redirect(res, '/dashboard');
+    // The card stands on both looks; `back` is one word, never an address.
+    return redirect(res, parsed.fields.back === 'day' && look.mayOpen(me) ? '/dashboard/day' : '/dashboard');
   }
 
   /** Cards per column. The counts beside them are a COUNT(*), never this slice. */
@@ -1539,6 +1557,8 @@ export function createDashboardRoutes({
         pcStaleSince: team.pcStaleSince(),
       }),
       ops: opsCounts(),
+      // Which look the staff dashboard has (day/look.mjs), who changed it last, and whether this account may open the new one now.
+      look: { isNew: look.isNew(), mayOpen: look.mayOpen(me), mayTurn: look.isNew() || look.isOwnerAccount(me), who: team.changedBy(LOOK_KEY) },
       // The AI spend limits (lib/spend-limits.mjs): the stops in force, the env ceilings, the owner's values, and what the
       // AI has spent today and this month (brain.ops(), null when it cannot be read), so the owner sees what a number means.
       // `webChatBrain`: the website chat runs on the AI (BONA_WEB_CHAT_BRAIN=1); else on Retell, which the limits do not cover.
@@ -1945,6 +1965,20 @@ export function createDashboardRoutes({
   }
 
   /**
+   * Which look the staff dashboard has (day/look.mjs): owner only (OWNER_WRITES). The field `look` is exactly `old` or `new`;
+   * team.setSetting refuses anything else. Not through /v1/admin/settings: that form takes the 0/1 switches.
+   * `new` changes the dashboard for the whole team, so only the owner's own account turns it on; the way back is any owner's.
+   */
+  function saveLook(ctx) {
+    return teamWrite(ctx, () => {
+      const value = asText(ctx.fields.look);
+      if (value === 'new' && !look.isOwnerAccount(ctx.me)) throw new TeamError('owner_only');
+      team.setSetting(LOOK_KEY, value, { by: ctx.me.user_id });
+      audit?.record({ userId: ctx.me.user_id, action: 'setting', target: LOOK_KEY, meta: { value } });
+    }, 'setting', 'switches');
+  }
+
+  /**
    * The AI spend limits (2026-12-11 design §3, lib/spend-limits.mjs): owner only (OWNER_WRITES), behind the same origin
    * check and marker as every write. One limit per post: '' (= the server's env ceiling) or whole USD written the one way,
    * from 0 up to that ceiling, so a limit can only lower the AI's spend. Only an exactly empty value clears it. Anything
@@ -2087,7 +2121,7 @@ export function createDashboardRoutes({
    * its Phone alerts panel only when it is there. Public by design — it is what every
    * browser hands the push service — so it is no secret on a page.
    */
-  const withKey = (u) => (alerts?.configured ? { ...u, pushKey: alerts.publicKey } : u);
+  const withKey = (u) => ({ ...u, ...(alerts?.configured ? { pushKey: alerts.publicKey } : {}), ...(look.mayOpen(u) ? { newLook: true } : {}) });
 
   /**
    * The signed-in person as a page draws them: their row plus `unread`, the Inbox badge,
@@ -2773,7 +2807,7 @@ export function createDashboardRoutes({
   /** The owner's decisions on a real-estate chat to check (D17): his alone. */
   const ADMIN_CANDIDATE = /^\/v1\/admin\/inbox\/candidates\/([A-Za-z0-9_-]{1,64})\/(move|dismiss)$/;
   const OWNER_WRITES = new Set(['/v1/admin/team', '/v1/admin/never', '/v1/admin/never/remove', '/v1/admin/settings', '/v1/admin/stop-all', '/v1/admin/limits', '/v1/admin/inbox/add',
-    '/v1/admin/dial']);
+    '/v1/admin/dial', '/v1/admin/look']);
   /** A member's own device's alerts (P3-5): anyone on the team, their own subscriptions only. */
   const PUSH_WRITES = new Set(['/v1/admin/push/subscribe', '/v1/admin/push/unsubscribe']);
   /** Passkeys (spec §3.2, §3.4): anyone on the team adds their own; removing another's is the owner's (passkeyWrite). */
@@ -2850,6 +2884,10 @@ export function createDashboardRoutes({
     // A deep link to a lead or a chat (a note's lead link) keeps where it was going (DESIGN §3.3).
     if (!user) return toLogin(res, withNext('', loginNext(p)));
     if (req.method !== 'GET' && req.method !== 'HEAD') return sendJson(res, 405, { error: 'method_not_allowed' });
+    // The new look (day/): its own pages, and the old addresses whose new page is ready while the look is `new`.
+    if (day.owns(p)) return day.handle({ req, res, url, p, me: user });
+    const moved = day.movedTo(p, url);
+    if (moved) return redirect(res, moved, 302);
     // A thread marks itself read before it is drawn, so it counts its own badge.
     const threadMatch = INBOX_PATH.exec(p);
     if (threadMatch) return inboxThread({ res, url, user }, threadMatch[1]);
@@ -2894,6 +2932,15 @@ export function createDashboardRoutes({
     team, deps: { team, inbox, sender, chatFiles, propertyLedger, inventory, db, log, now, cfg, openChat, currentUser, sameOrigin, hasMarker,
       // PR-2 (attach + file routes) also needs these:
       sendJson, audit, refreshChat, securityHeaders: SECURITY_HEADERS, factsheetCheck },
+  });
+
+  // The new look reads through the same rules as the pages above: who sees which lead, chat and call is decided here only.
+  const day = createDayRoutes({
+    look, db, inbox, calls, inventory, siteUrl: cfg.siteUrl ?? null, photoProxy, photoHeaders: SECURITY_HEADERS, now, log,
+    sendHtml, sendJson, redirect, addSetCookie, cookiesOf, notFound: noSuchPage,
+    // Not the 200 rows of the Inbox page: past them somebody who waits would be missing without a word.
+    withUnread, leadFor, chatsFor: (me) => inboxRows(me, 1000), leadOfCall, offerFaceId: pkOfferFor,
+    waitingFor: (me) => (ownerSees(me) ? everyRow((o) => db.waitingLeads(o)) : staffRows((o) => db.waitingLeads(o))),
   });
 
   async function handleAdmin({ req, res, url, p, ip }) {
@@ -3000,6 +3047,7 @@ export function createDashboardRoutes({
     if (p === '/v1/admin/settings') return saveSetting(ctx);
     if (p === '/v1/admin/stop-all') return stopAllPost(ctx);
     if (p === '/v1/admin/limits') return saveLimit(ctx);
+    if (p === '/v1/admin/look') return saveLook(ctx);
     if (p === '/v1/admin/dial') return dialStart({ ...ctx, req });
     return sendJson(res, 404, { error: 'not_found' });
   }

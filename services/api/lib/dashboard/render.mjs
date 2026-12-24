@@ -727,6 +727,10 @@ export function layout({ title, body, active = null, chrome = true, counts = {},
     return { group, html: `<a class="it${href === active ? ' on' : ''}" href="${esc(href)}"` +
       `${href === active ? ' aria-current="page"' : ''}><svg class="i" viewBox="0 0 16 16" aria-hidden="true">${icon}</svg>${esc(label)}${c}</a>` };
   });
+  // Who may open the new look (day/look.mjs decides, routes.mjs puts `newLook` on `me`) has it first in the menu.
+  if (me?.newLook === true) {
+    items.unshift({ group: 'New', html: '<a class="it" href="/dashboard/day"><svg class="i" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 3.5h11v9h-11zM2.5 6.5h11M6.5 6.5v6"/></svg>New look</a>' });
+  }
   const groups = [];
   for (const it of items) {
     const last = groups[groups.length - 1];

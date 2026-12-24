@@ -581,6 +581,23 @@ export function confirmSwitchPage({ me, def, to, isOn, reachSeen = '', tests = 0
   return layout({ title: `Turn ${word} ${noun}?`, active: '/dashboard/team', me, body });
 }
 
+/**
+ * Which look the staff dashboard has (2026-12-24 daybook design §2): drawn like a switch, but its own form (`POST /v1/admin/look`,
+ * the field `look` = old or new), because it is a choice and not one of the 0/1 switches. `look`: `{ isNew, mayOpen, mayTurn, who }`; without `mayTurn` it only tells.
+ */
+function lookRow(look) {
+  if (!look || typeof look !== 'object') return '';
+  const isNew = look.isNew === true;
+  const line = isNew ? 'Everyone on the team sees the new dashboard.' : `The team sees the old dashboard. Only ${look.mayOpen === true ? 'your own' : 'the first owner’s'} account can open the new one.`;
+  const more = isNew
+    ? 'An old address opens its new page as soon as that page is ready; the others stay as they are. Turn it off and everyone is back on the old dashboard at the next page they open. Nothing is lost either way: both show the same clients, chats and switches.'
+    : 'Turn it on when the new pages are ready. Until then that account opens them from “New look” in the menu, and nobody else can.';
+  const form = look.mayTurn !== true ? '' : `<form method="post" action="/v1/admin/look" class="swf"><input type="hidden" name="_dash" value="1"><input type="hidden" name="look" value="${isNew ? 'old' : 'new'}"><button type="submit" class="tgl" role="switch" aria-checked="${isNew}" aria-label="${isNew ? 'Turn off' : 'Turn on'} the new dashboard"><span class="kn"></span></button></form>`;
+  return `<h2 class="swg">Dashboard</h2>
+<div class="swr" id="sw-look"><div class="sw">${form}<div class="swt"><b>The new dashboard</b><span class="sub">${esc(line)}${look.mayOpen === true ? ' <a href="/dashboard/day">Open it</a>' : ''}</span></div></div>
+<details class="swm"><summary>more</summary><p class="sub">${esc(more)}${esc(whoLine(look.who))}</p></details></div>`;
+}
+
 /** The Team page's tabs (2026-12-13 spec §1.1), in the strip's order: each its own page, /dashboard/team/<key>. */
 export const TEAM_TABS = Object.freeze([['people', 'People'], ['switches', 'Switches'], ['money', 'Money'], ['stats', 'Stats'], ['signins', 'Sign-ins']]);
 const TAB_KEYS = TEAM_TABS.map(([k]) => k);
@@ -609,7 +626,7 @@ function tabStrip(tab, checks) {
  * hand-off's env. `who` maps a switch key to team.changedBy's answer (whoLine), and `warnings` lists
  * controlWarnings' lines, drawn in a box at the top of the Switches tab. `ops` is the injected `ops()` result, `brainOut` the `brain_out` marker (ms) or null.
  */
-export function teamPage({ me, tab = 'switches', users = [], never = [], passkeys = {}, sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaSeen = '', danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, fundsOut = null, brainOut = null, switches = {}, controls = {}, pc = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, signin = {}, history = null, ok = null, error = null }) {
+export function teamPage({ me, tab = 'switches', users = [], never = [], passkeys = {}, sendingEnabled = true, repliesEnabled = false, danaEnabled = false, danaStopped = false, danaSeen = '', danaConfigured = false, danaTests = 0, reachEnabled = false, reachPaused = false, fundsOut = null, brainOut = null, switches = {}, controls = {}, pc = {}, telegramReady = false, who = {}, warnings = [], ops = {}, limits = null, signin = {}, history = null, look = null, ok = null, error = null }) {
   const current = typeof tab === 'string' && TAB_KEYS.includes(tab) ? tab : 'switches';
   const checks = Array.isArray(warnings) ? warnings : [];
   // Fails closed like the setting itself: only a real `true` from team.repliesEnabled() is on.
@@ -741,7 +758,8 @@ ${scrollTable('<th>Number</th><th>Note</th><th></th>', nevers, 'The list is empt
 
   const switchesTab = `${checks.length ? `<div class="err"><b>Check these</b><ul>${checks.map((x) => `<li>${esc(String(x))}</li>`).join('')}</ul></div>` : ''}
 <p class="sub">Tap a switch to turn it on or off; “more” says what it does. Sending, the AI assistant, Bona Reach and Website AI chat ask first.</p>
-${switchList}`;
+${switchList}
+${lookRow(look)}`;
 
   const moneyTab = limitsSection(limits) || '<p class="sub">No limits to show.</p>';
   const tabs = { people: peopleTab, switches: switchesTab, money: moneyTab, stats: opsPanel(ops), signins: signinsTab({ history: history ?? {}, users }) };

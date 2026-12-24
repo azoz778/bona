@@ -18,6 +18,8 @@ const FILES = [
   // The inbox's files and property picker (2026-12-21 design-bona.md): loaded only by a thread whose switch is on.
   ['/dashboard/inbox-tools.js', 'inbox-tools.js', JS],
   ['/dashboard/inbox-picker.js', 'inbox-picker.js', JS],
+  // The new look's own script (2026-12-24 daybook design §3): on every page under /dashboard/day, beside app.js.
+  ['/dashboard/day.js', 'day.js', JS],
   // The manifest's `scope` is `/dashboard` with no trailing slash (a manifest cannot hold
   // this comment): the overview lives at `/dashboard` itself and every login lands there,
   // and a `/dashboard/` scope would open it out of scope — on an iPhone that is a second

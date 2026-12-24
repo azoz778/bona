@@ -22,6 +22,21 @@ export function tasksForLead(db, leadId) {
 export function openTasks(db, { limit=100, offset=0 }={}) {
   return db.db.prepare("SELECT t.*, l.name AS lead_name, l.phone_e164 AS lead_phone FROM lead_tasks t LEFT JOIN leads l ON l.lead_id = t.lead_id WHERE t.status IN ('open','requested','confirmed') ORDER BY CASE WHEN t.kind='handoff' THEN 0 ELSE 1 END,t.due_ts IS NULL,t.due_ts,t.created,t.task_id LIMIT ? OFFSET ?").all(Math.max(1,Math.min(500,limit)),Math.max(0,Math.floor(offset))).map(decode);
 }
+/** A task as the new look's pages list it: with its lead's name, number and home (dashboard/day/pages/today.mjs). */
+const TASK_ROW = 'SELECT t.*, l.name AS lead_name, l.phone_e164 AS lead_phone, l.listing_id FROM lead_tasks t LEFT JOIN leads l ON l.lead_id = t.lead_id';
+/** One day's tasks in time order, the done ones too; never a cancelled one. */
+export function tasksBetween(db, from, to) {
+  return db.db.prepare(`${TASK_ROW} WHERE t.due_ts >= ? AND t.due_ts < ? AND t.status <> 'cancelled' ORDER BY t.due_ts, t.created, t.task_id`).all(from, to).map(decode);
+}
+/** Open tasks that stand on no day line from `before` on: late ones first (the oldest first), then those without a time (the newest first). */
+export function looseTasks(db, before) {
+  return db.db.prepare(`${TASK_ROW} WHERE t.status IN ('open','requested','confirmed') AND (t.due_ts IS NULL OR t.due_ts < ?)
+    ORDER BY t.due_ts IS NULL, t.due_ts, t.created DESC, t.task_id`).all(before).map(decode);
+}
+/** Every open viewing with a time from `from` on: `{ lead_id, due_ts }`. */
+export function openViewings(db, from) {
+  return db.db.prepare("SELECT lead_id, due_ts FROM lead_tasks WHERE kind = 'viewing' AND status IN ('requested','confirmed') AND due_ts >= ? ORDER BY due_ts").all(from);
+}
 export function taskCounts(db, now=Date.now()) {
   const rows=db.db.prepare("SELECT kind,COUNT(*) count FROM lead_tasks WHERE status IN ('open','requested','confirmed') GROUP BY kind").all();
   return { ...Object.fromEntries(rows.map(r=>[r.kind,r.count])), overdue:db.db.prepare("SELECT COUNT(*) count FROM lead_tasks WHERE status IN ('open','requested','confirmed') AND due_ts < ?").get(now).count, automaticReminders:false, telegramConfigured:false };

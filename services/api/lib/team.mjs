@@ -64,6 +64,9 @@ export const SETTINGS_DEFAULTS = {
   mcp_writes: '0', mcp_sends: '0',
   // Files, voice notes and the property picker in the inbox, and the AI's brochure rule (2026-12-21 design-bona.md §3): all ship off.
   inbox_attach: '0', inbox_picker: '0', bot_brochure_ask: '0',
+  // Which look the staff dashboard has (dashboard/day/look.mjs, 2026-12-24 design §2): 'old' or 'new'. A choice, not one of the
+  // 0/1 switches: it starts and stops nothing, so it is not in SWITCH_KEYS, the `ai_switches` view or Stop everything.
+  dashboard_look: 'old',
   // The mirror's last report (savePcReport): one fixed row, never a person. Not a switch, and the Team page's form cannot post it.
   pc_switch_report: '',
 };
@@ -123,6 +126,7 @@ export const SETTINGS_ALLOWED = {
   phone_ai_minutes_day: /^(?:|[1-9]\d{0,2}|1[0-3]\d{2}|14[0-3]\d|1440)$/,
   mcp_writes: SWITCH, mcp_sends: SWITCH,
   inbox_attach: SWITCH, inbox_picker: SWITCH, bot_brochure_ask: SWITCH,
+  dashboard_look: Object.freeze(['old', 'new']),
   // What the mirror reported (JSON, see savePcReport): the shape only; the writer and the reader check each entry.
   pc_switch_report: /^(?:|\{"revision":"\d{1,20}","applied":\{[^{}]{0,1500}\},"local_off":\[[^\[\]]{0,600}\]\})$/,
 };
