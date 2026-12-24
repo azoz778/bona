@@ -11,6 +11,7 @@ import path from 'node:path';
 import { createApp, BROWSER_ROUTES, BILLABLE_ROUTES } from '../index.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
+import { stopClock } from './helpers/stop-clock.mjs';
 import { createFakeBrain } from '../lib/brain/fake.mjs';
 import { KEY_NAME } from '../lib/brain.mjs';
 import { createBudget } from '../lib/budget.mjs';
@@ -249,7 +250,8 @@ test('a 25 KB offer is accepted on start; the other call routes keep the 16 KB b
   });
 });
 
-test('start sits on the tight token limiter (6 a minute per IP), like the old call token', async () => {
+test('start sits on the tight token limiter (6 a minute per IP), like the old call token', async (t) => {
+  stopClock(t);
   const webcalls = fakeWebcalls();
   // A share of the day (lib/budget.mjs) bigger than the limiter, so the limiter is what this sees.
   await withCalls({ options: { webcalls, budget: createBudget({ maxCalls: 60, maxCallsPerIp: 60 }) } }, async ({ call }) => {

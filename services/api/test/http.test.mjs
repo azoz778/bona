@@ -14,6 +14,7 @@ import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
 import { RetellError } from '../lib/retell.mjs';
 import { createFakeBrain } from '../lib/brain/fake.mjs';
+import { stopClock } from './helpers/stop-clock.mjs';
 
 const TOKEN = 'a'.repeat(32);
 const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.azoz.uk' });
@@ -467,7 +468,8 @@ test('an unauthenticated tool call is rejected before its body is read', async (
   });
 });
 
-test('repeated bad tokens are throttled to 10 a minute, while Retell keeps working', async () => {
+test('repeated bad tokens are throttled to 10 a minute, while Retell keeps working', async (t) => {
+  stopClock(t);
   await withServer({}, async ({ call, tool }) => {
     const body = JSON.stringify({ call: { call_id: 'c1' }, args: {} });
     const bad = () => call('/v1/tools/search_properties', { method: 'POST', body, headers: { 'X-Bona-Token': 'wrong' } });
@@ -480,7 +482,8 @@ test('repeated bad tokens are throttled to 10 a minute, while Retell keeps worki
   });
 });
 
-test('the generous tool bucket still has a ceiling', async () => {
+test('the generous tool bucket still has a ceiling', async (t) => {
+  stopClock(t);
   await withServer({ config: { toolRatePerMin: 3 } }, async ({ tool }) => {
     const body = { call: { call_id: 'c1' }, args: { id: KHALIDIYAH.id } };
     for (let i = 0; i < 3; i += 1) assert.equal((await tool('/v1/tools/show_property', body)).status, 200);
@@ -581,7 +584,8 @@ test('malformed JSON is 400, not 500', async () => {
   });
 });
 
-test('the chat rate limit closes after its budget, with Retry-After', async () => {
+test('the chat rate limit closes after its budget, with Retry-After', async (t) => {
+  stopClock(t);
   await withServer({ config: { chatRatePerMin: 3 } }, async ({ call }) => {
     const body = JSON.stringify({ locale: 'en' });
     for (let i = 0; i < 3; i += 1) {
@@ -593,7 +597,8 @@ test('the chat rate limit closes after its budget, with Retry-After', async () =
   });
 });
 
-test('the call-token budget is separate and tighter than chat', async () => {
+test('the call-token budget is separate and tighter than chat', async (t) => {
+  stopClock(t);
   await withServer({ config: { tokenRatePerMin: 2, chatRatePerMin: 30 } }, async ({ call }) => {
     const body = JSON.stringify({ locale: 'en' });
     assert.equal((await call('/v1/call/token', { method: 'POST', body })).status, 200);
@@ -1012,7 +1017,8 @@ test('events carry the server\'s view of the visitor: IP, user agent and Cloudfl
   });
 });
 
-test('the events bucket is its own: wide, and separate from chat', async () => {
+test('the events bucket is its own: wide, and separate from chat', async (t) => {
+  stopClock(t);
   await withServer({ config: { eventsRatePerMin: 2, chatRatePerMin: 1 } }, async ({ call }) => {
     assert.equal((await postEvent(call, sampleEvent())).status, 204);
     assert.equal((await postEvent(call, sampleEvent())).status, 204);
@@ -1198,7 +1204,8 @@ test('an enquiry with a bad phone or a missing name is 400 and creates nothing',
   });
 });
 
-test('the enquiry route is origin-checked, takes the form\'s text/plain, and is limited to six a minute', async () => {
+test('the enquiry route is origin-checked, takes the form\'s text/plain, and is limited to six a minute', async (t) => {
+  stopClock(t);
   await withServer({}, async ({ call }) => {
     const body = JSON.stringify(enquiryBody());
     const foreign = await call('/v1/enquiry', { method: 'POST', body, headers: { Origin: 'https://evil.example' } });

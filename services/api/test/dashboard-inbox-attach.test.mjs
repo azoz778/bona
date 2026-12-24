@@ -19,6 +19,7 @@ import { createInboxStore } from '../lib/inbox/store.mjs';
 import { createSender } from '../lib/wa-send.mjs';
 import { MAX_FILE_BYTES } from '../lib/chat-files.mjs';
 import { ATTACH_PER_MINUTE } from '../lib/dashboard/inbox-attach-routes.mjs';
+import { stopClock } from './helpers/stop-clock.mjs';
 
 const NOW = 1_790_500_000_000;
 const ENV = { EVOLUTION_API_URL: 'http://evo.test/', EVOLUTION_API_KEY: 'k', BONA_WA_INSTANCE: 'abdulaziz-personal' };
@@ -629,7 +630,8 @@ test('a real WhatsApp refusal (http 400) deletes the stored file and the row say
   });
 });
 
-test('the limit per member and chat: the eleventh file in a minute is 429 before its body is read', async () => {
+test('the limit per member and chat: the eleventh file in a minute is 429 before its body is read', async (t) => {
+  stopClock(t);
   await withApp(async (h) => {
     seedScene(h);
     const staff = await h.staff();

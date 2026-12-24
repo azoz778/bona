@@ -19,6 +19,7 @@ import { createInboxStore } from '../lib/inbox/store.mjs';
 import { createSender, SEND_PER_MIN, PER_RECIPIENT_PER_MIN } from '../lib/wa-send.mjs';
 import { SENDS_PER_MINUTE, LIST_FACTSHEET_HEADS } from '../lib/dashboard/inbox-picker-routes.mjs';
 import { createFactsheetCheck, factsheetUrls, listPickerItems } from '../lib/property-catalog.mjs';
+import { stopClock } from './helpers/stop-clock.mjs';
 
 const NOW = 1_790_500_000_000;
 const ENV = { EVOLUTION_API_URL: 'http://evo.test/', EVOLUTION_API_KEY: 'k', BONA_WA_INSTANCE: 'abdulaziz-personal' };
@@ -623,7 +624,8 @@ test('"in_progress" from the sender (a send that still waits) answers 429 with R
   }, { wrap: (real) => ({ ...real, replyMedia: async (o) => { if (waiting) { waiting = false; return { ok: false, error: 'in_progress' }; } return real.replyMedia(o); } }) });
 });
 
-test('the member limiter: past the cap a send is refused before the listing is even looked up', async () => {
+test('the member limiter: past the cap a send is refused before the listing is even looked up', async (t) => {
+  stopClock(t);
   await withApp(async (h) => {
     seedScene(h);
     const staff = await h.staff();
