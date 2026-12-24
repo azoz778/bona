@@ -31,6 +31,7 @@ import { loadPrompts, systemPrompt, contextNote, clientTurn } from '../lib/brain
 import { identity } from '../lib/persona.mjs';
 import { NAV_ROUTES } from '../lib/actions.mjs';
 import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
+import { endsAt } from './helpers/time.mjs';
 
 const KEY = 'sk-test-not-a-real-key-000000000000';
 const LEAD = 'LEAD-20261127-0000aaaa';
@@ -1603,17 +1604,16 @@ test('a cut-off answer (incomplete at max_output_tokens) is bad_response: it goe
   assert.deepEqual(await repair.brain.turn(turnArgs()), { ok: false, code: 'bad_response' }, 'a cut-off repair is not an answer either');
 });
 
-test('no answer in 15 s is timeout (backup if time remains); the turn never passes its deadline', async () => {
-  const h = harness({ now: Date.now, limits: { callMs: 40, turnMs: 400, backupMinMs: 50 }, script: ['hang', reply('Backup.')] });
-  const r = await h.brain.turn(turnArgs());
+test('no answer in 15 s is timeout (backup if time remains); the turn never passes its deadline', async (t) => {
+  const now = () => Date.now(); // read at each call: endsAt mocks Date
+  const h = harness({ now, limits: { callMs: 40, turnMs: 400, backupMinMs: 50 }, script: ['hang', reply('Backup.')] });
+  const r = await endsAt(t, 40, () => h.brain.turn(turnArgs()), 'the main model\'s call');
   assert.equal(r.ok, true);
   assert.equal(r.backup, true);
-  const both = harness({ now: Date.now, limits: { callMs: 40, turnMs: 400, backupMinMs: 50 }, script: ['hang', 'hang'] });
-  assert.deepEqual(await both.brain.turn(turnArgs()), { ok: false, code: 'timeout' });
-  const short = harness({ now: Date.now, limits: { callMs: 1000, turnMs: 60, backupMinMs: 50 }, script: ['hang'] });
-  const started = Date.now();
-  assert.deepEqual(await short.brain.turn(turnArgs()), { ok: false, code: 'timeout' });
-  assert.ok(Date.now() - started < 900, 'the call was cut at the turn deadline, not the call limit');
+  const both = harness({ now, limits: { callMs: 40, turnMs: 400, backupMinMs: 50 }, script: ['hang', 'hang'] });
+  assert.deepEqual(await endsAt(t, 80, () => both.brain.turn(turnArgs()), 'both calls'), { ok: false, code: 'timeout' });
+  const short = harness({ now, limits: { callMs: 1000, turnMs: 60, backupMinMs: 50 }, script: ['hang'] });
+  assert.deepEqual(await endsAt(t, 60, () => short.brain.turn(turnArgs()), 'the turn deadline, not the call limit'), { ok: false, code: 'timeout' });
 });
 
 test('a refusal is never retried on another model; unparsable or empty answers go to the backup (bad_response)', async () => {

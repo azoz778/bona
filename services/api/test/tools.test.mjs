@@ -14,6 +14,7 @@ import { recordFor, unitSummary } from '../lib/units-summary.mjs';
 import { createStore } from '../lib/store.mjs';
 import { normaliseLead, leadNote, appendLead, appendJsonl } from '../lib/leads.mjs';
 import { openDb } from '../lib/db.mjs';
+import { endsAt } from './helpers/time.mjs';
 
 const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.azoz.uk' });
 const KHALIDIYAH = inventory.all().find((l) => l.location.district.en === 'Al Khalidiyah');
@@ -1183,7 +1184,7 @@ test('send_brochure: BLOCKED_BROCHURES (W011, W018, W024) and a home without one
   } finally { h.cleanup(); }
 });
 
-test('send_brochure size (#18): a HEAD on brochureUrl, 5 s; 22 MB, no Content-Length, a 404 or a timeout → the link; cached 12 h per URL', async () => {
+test('send_brochure size (#18): a HEAD on brochureUrl, 5 s; 22 MB, no Content-Length, a 404 or a timeout → the link; cached 12 h per URL', async (t) => {
   assert.equal(BROCHURE_HEAD_MS, 5_000);
   assert.equal(BROCHURE_CACHE_MS, 12 * 3_600_000);
   assert.equal(BROCHURE_MAX_BYTES, 8 * MB);
@@ -1209,9 +1210,7 @@ test('send_brochure size (#18): a HEAD on brochureUrl, 5 s; 22 MB, no Content-Le
   const slow = b4({ fetchImpl: (url, init) => { signal = init.signal; return new Promise(() => {}); }, extra: { brochureHeadMs: 30 } });
   try {
     slow.lead();
-    const t0 = Date.now();
-    await slow.wa('send_brochure');
-    assert.ok(Date.now() - t0 < 2_000);
+    await endsAt(t, 30, () => slow.wa('send_brochure'), 'the HEAD');
     assert.equal(signal?.aborted, true);
   } finally { slow.cleanup(); }
   // The cache: a second call within 12 h makes no HEAD, whatever the first answered; after 12 h it asks again.

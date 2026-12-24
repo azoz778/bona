@@ -1,6 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { detectBrochureRequest, anyAsksForBrochure, normalize, askedInBatch } from '../lib/brochure-ask.mjs';
+import { cpuMs, assertLinear } from './helpers/time.mjs';
+
+/** Each [unit, count] repeated: read in linear time. 28 units first: a pattern of 2^n steps is red after seconds, on the full text it would never end. */
+const staysFast = (inputs) => {
+  for (const [unit, count] of inputs) for (const full of [28, count]) assertLinear(JSON.stringify(unit), (n) => detectBrochureRequest(unit.repeat(n)), full, 100);
+};
 
 // Fake, generic lines only (the repo is public).
 const YES = [
@@ -97,10 +103,7 @@ test('R1 B2: inside one batch the LAST ask-or-refusal decides; a thank-you or a 
 });
 
 test('R1 C5: long hostile inputs stay fast', () => {
-  const inputs = ['a'.repeat(100_000), ' '.repeat(100_000), 'i have '.repeat(20_000), 'already '.repeat(20_000), 'ال'.repeat(50_000), 'ـ'.repeat(100_000), '​'.repeat(100_000), 'ك '.repeat(50_000)];
-  const t0 = performance.now();
-  for (const t of inputs) detectBrochureRequest(t);
-  assert.ok(performance.now() - t0 < 500, `took ${performance.now() - t0} ms`);
+  staysFast([['a', 100_000], [' ', 100_000], ['i have ', 20_000], ['already ', 20_000], ['ال', 50_000], ['ـ', 100_000], ['\u200b', 100_000], ['ك ', 50_000]]);
 });
 
 /* ---------------- fix round 2: S4 + S5 + Claude C7 (an acknowledgement cancels only its own clause) ---------------- */
@@ -199,15 +202,11 @@ test('F2: a client-send clause cancels only itself; a request to us in another c
 });
 
 test('F2: the client-send clause cut stays fast on long hostile inputs', () => {
-  const inputs = ['i can share '.repeat(10_000), 'i will send you '.repeat(10_000), 'برسل '.repeat(20_000), `${'x'.repeat(1_990)} i can send`, "can't open the pdf send it ".repeat(5_000)];
-  const t0 = performance.now();
-  for (const t of inputs) detectBrochureRequest(t);
-  assert.ok(performance.now() - t0 < 500, `took ${performance.now() - t0} ms`);
+  staysFast([['i can share ', 10_000], ['i will send you ', 10_000], ['برسل ', 20_000], ["can't open the pdf send it ", 5_000]]);
+  const late = cpuMs(() => detectBrochureRequest(`${'x'.repeat(1_990)} i can send`));
+  assert.ok(late < 500, `took ${Math.round(late)} ms CPU`);
 });
 
 test('F1: possession and acknowledgement spans stay fast on long hostile inputs', () => {
-  const inputs = ['already have '.repeat(10_000), 'i have a copy of '.repeat(5_000), 'brochure is '.repeat(10_000), 'البروشور وصل '.repeat(10_000), 'thanks for sending me '.repeat(5_000)];
-  const t0 = performance.now();
-  for (const t of inputs) detectBrochureRequest(t);
-  assert.ok(performance.now() - t0 < 500, `took ${performance.now() - t0} ms`);
+  staysFast([['already have ', 10_000], ['i have a copy of ', 5_000], ['brochure is ', 10_000], ['البروشور وصل ', 10_000], ['thanks for sending me ', 5_000]]);
 });

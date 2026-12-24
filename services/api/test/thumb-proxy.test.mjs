@@ -2,6 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createThumbProxy, sniffImage, isPublicIp, THUMB_MAX_BYTES, THUMB_CACHE_ITEMS } from '../lib/thumb-proxy.mjs';
+import { endsAt } from './helpers/time.mjs';
 
 const WEBP = Buffer.concat([Buffer.from('RIFF'), Buffer.alloc(4), Buffer.from('WEBP'), Buffer.alloc(64, 1)]);
 const JPG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(64, 1)]);
@@ -140,17 +141,14 @@ test('two requests for the same listing at once make one fetch', async () => {
   assert.equal(f.calls.length, 1);
 });
 
-test('P6: ONE deadline for the whole chain: slow redirect hops and a stalled body together end at the limit, not at 3 times it', async () => {
+test('P6: ONE deadline for the whole chain: slow redirect hops and a stalled body together end at the limit, not at 3 times it', async (t) => {
   const slow = (ms) => new Promise((r) => setTimeout(r, ms));
   const f = fake(async (u, n) => { if (n < 3) { await slow(45); return redirect('/next'); } await slow(500); return good(); });
-  const t0 = Date.now();
-  const r = await proxy(f, { timeoutMs: 100 }).get('A', 'https://tk-storage.azoz.uk/a.webp');
-  assert.deepEqual([r.ok, r.error], [false, 'unreachable']);
-  assert.ok(Date.now() - t0 < 250, `took ${Date.now() - t0} ms`);
+  const r = await endsAt(t, 100, () => proxy(f, { timeoutMs: 100 }).get('A', 'https://tk-storage.azoz.uk/a.webp'), 'slow hops');
+  assert.deepEqual([r.ok, r.error, f.calls.length], [false, 'unreachable', 3]);
   const stalled = fake(() => ({ status: 200, headers: new Headers(), body: new ReadableStream({ start() { /* never delivers */ } }) }));
-  const t1 = Date.now();
-  assert.equal((await proxy(stalled, { timeoutMs: 80 }).get('B', 'https://tk-storage.azoz.uk/a.webp')).error, 'unreachable');
-  assert.ok(Date.now() - t1 < 250);
+  const s = await endsAt(t, 80, () => proxy(stalled, { timeoutMs: 80 }).get('B', 'https://tk-storage.azoz.uk/a.webp'), 'a stalled body');
+  assert.equal(s.error, 'unreachable');
 });
 
 test('P7: isPublicIp refuses loopback, private, link-local, CGNAT, documentation, multicast, unspecified, v4-mapped and unique-local addresses', () => {

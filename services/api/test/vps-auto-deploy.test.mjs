@@ -1086,11 +1086,12 @@ test('auto-deploy.sh: a fetch that stalls is stopped at the limit (120 s; here 1
   const realGit = spawnSync('bash', ['-c', 'command -v git'], { encoding: 'utf8', env: { PATH: process.env.PATH } }).stdout.trim();
   const slow = path.join(w.root, 'slowbin');
   mkdirSync(slow);
-  exe(path.join(slow, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" fetch "*) exec sleep 20 ;; esac\nexec '${realGit}' "$@"\n`);
+  // A stalled fetch that is not stopped ends by itself after 60 s and leaves a file: the test reads no clock.
+  const ended = path.join(w.root, 'fetch-ended');
+  exe(path.join(slow, 'git'), `#!/usr/bin/env bash\ncase " $* " in *" fetch "*) sleep 60; : > '${ended}'; exit 0 ;; esac\nexec '${realGit}' "$@"\n`);
   const extra = { PATH: `${slow}:${w.env.PATH}`, BONA_FETCH_TIMEOUT: '1' };
-  const t0 = Date.now();
   const r = w.run(extra);
-  assert.ok(Date.now() - t0 < 15000, `stopped at the limit (${Date.now() - t0} ms)`);
+  assert.ok(!existsSync(ended), 'stopped at the limit');
   assert.equal(r.status, 1, r.out);
   assert.match(r.out, /could not fetch main/);
   const stamp = path.join(w.deployDir, 'fetch-failing-since');
@@ -1100,6 +1101,7 @@ test('auto-deploy.sh: a fetch that stalls is stopped at the limit (120 s; here 1
   assert.equal(w.messages().length, 1);
   assert.match(w.messages()[0], /^Bona API automatic deploy: main could not be fetched from GitHub since /);
   assert.match(readFileSync(AUTO, 'utf8'), /^FETCH_TIMEOUT=\$\{BONA_FETCH_TIMEOUT:-120\}$/m);
+  assert.match(readFileSync(AUTO, 'utf8'), /^if ! timeout "\$FETCH_TIMEOUT" git .* fetch /m, 'that limit, not another one under 60 s');
 });
 
 // 2. C1: the states an automatic deploy may restart

@@ -14,6 +14,7 @@ import { DEFAULT_ORIGINS } from '../lib/cors.mjs';
 import { createFakeBrain } from '../lib/brain/fake.mjs';
 import { KEY_NAME } from '../lib/brain.mjs';
 import { createBudget } from '../lib/budget.mjs';
+import { endsAt } from './helpers/time.mjs';
 
 const ORIGIN = 'https://bona.azoz.uk';
 const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: ORIGIN });
@@ -326,7 +327,7 @@ test('the Team page\'s Website AI chat switch off (web_chat_enabled 0): /v1/call
   });
 });
 
-test('shutdown (app.drain, review r1 #1) waits for the live calls\' hang-ups, bounded, and no new call starts meanwhile', async () => {
+test('shutdown (app.drain, review r1 #1) waits for the live calls\' hang-ups, bounded, and no new call starts meanwhile', async (t) => {
   let releaseHangup;
   const hangGate = new Promise((resolve) => { releaseHangup = resolve; });
   const openai = [];
@@ -357,9 +358,9 @@ test('shutdown (app.drain, review r1 #1) waits for the live calls\' hang-ups, bo
     if (u === 'https://api.openai.com/v1/realtime/calls') return new Response(ANSWER, { status: 201, headers: { Location: '/v1/realtime/calls/rtc_stuck' } });
     return new Promise(() => {});
   } }, async ({ app, call }) => {
-    assert.equal((await call('/v1/call/start', { sdp: OFFER, locale: 'en' })).status, 200);
-    const t0 = Date.now();
-    await app.drain({ waitMs: 100 });
-    assert.ok(Date.now() - t0 < 2000);
+    const start = await call('/v1/call/start', { sdp: OFFER, locale: 'en' });
+    assert.equal(start.status, 200);
+    await start.text(); // the request is over before the test takes the timers
+    await endsAt(t, 100, () => app.drain({ waitMs: 100 }), 'the drain');
   });
 });

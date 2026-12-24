@@ -33,6 +33,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureHandoff } from '../lib/lead-tasks.mjs';
+import { assertLinear } from './helpers/time.mjs';
 
 /* A real brain (lib/brain.mjs) on a fake OpenAI: only for the request-body tests. */
 const brainTmp = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-dana-brain-'));
@@ -299,10 +300,11 @@ test('a long Latin name is no English sentence; an English sentence next to an A
       assert.equal(lang([t, m], [EN]), 'en', `${m}: an English chat stays English`);
     }
   }
-  // A long list of words with commas is read at once (each comma could be matched in two ways: 2^n steps).
-  const t0 = performance.now();
-  assert.equal(lang(['شكراً', `${'Aa, '.repeat(2000)}of x!`]), 'en');
-  assert.ok(performance.now() - t0 < 1000);
+  // A long list of words with commas is read at once (each comma could be matched in two ways: 2^n steps). 28 words
+  // first: with 2^n steps they are red after seconds, 2,000 words would never end.
+  const commas = (n) => lang(['شكراً', `${'Aa, '.repeat(n)}of x!`]);
+  for (const full of [28, 2000]) assertLinear(`${full} words with commas`, commas, full, 1000);
+  assert.equal(commas(2000), 'en');
   // A link alone, after a greeting: the greeting's language.
   for (const m of ['https://bona-real-estate.com/properties/villa-1', 'bona-real-estate.com/properties/villa-1']) {
     assert.equal(lang([m], ['السلام عليكم']), 'ar', m);

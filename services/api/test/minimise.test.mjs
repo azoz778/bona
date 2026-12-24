@@ -7,29 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { minimise, minimiseParts, readable, phonesIn, clipWhole, CLIP_SLACK } from '../lib/brain/minimise.mjs';
-
-/** CPU time of this test process in ms (node --test runs each file in its own process). */
-const cpuMs = (run) => {
-  const c0 = process.cpuUsage();
-  run();
-  const c = process.cpuUsage(c0);
-  return (c.user + c.system) / 1000;
-};
-/**
- * `run(n)` masks a crafted text of n units: linear means 4 times the text costs about 4 times the CPU, a quadratic reading
- * costs 16 times. CPU time, not the clock: a full CI machine stretched 0.8 s of work to 10.8 s (bona PR 261). Smallest text
- * first, so a slow pattern is red after seconds, before the full text takes minutes. 300 ms is the room for a garbage
- * collection or for compiling the patterns; `limit` is the loose bound on the full text.
- */
-function assertLinear(label, run, full, limit) {
-  let before = cpuMs(() => run(Math.ceil(full / 64)));
-  for (const n of [Math.ceil(full / 16), Math.ceil(full / 4), full]) {
-    const ms = cpuMs(() => run(n));
-    assert.ok(ms < 10 * before + 300, `${label}: ${n} units took ${Math.round(ms)} ms CPU, a quarter of it ${Math.round(before)} ms: not linear`);
-    before = ms;
-  }
-  assert.ok(before < limit, `${label}: ${full} units took ${Math.round(before)} ms CPU`);
-}
+import { cpuMs, assertLinear } from './helpers/time.mjs';
 
 test('phone shapes are masked after Arabic-Indic digits and the separators inside digit groups are normalised', () => {
   for (const [input, want] of [
@@ -703,7 +681,7 @@ test('crafted text of dates or of U+2029-joined digits is masked in linear time 
     assertLinear(label, (rows) => {
       const out = minimiseParts(Array.from({ length: rows }, () => row));
       assert.equal(out.length, rows);
-    }, 200, 15_000);
+    }, 200, 6_000);
   }
   // the masks themselves stay: dates are left alone, the long digit run is one account number
   assert.equal(minimise('visit 1/1/2026 or 3/4/2027'), 'visit 1/1/2026 or 3/4/2027');

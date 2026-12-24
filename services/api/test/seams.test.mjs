@@ -22,6 +22,7 @@ import { createViewing } from '../lib/viewing.mjs';
 import { createWaLink } from '../lib/wa-link.mjs';
 import { createPacing } from '../lib/pacing.mjs';
 import { createPushPolicy } from '../lib/push-policy.mjs';
+import { endsAt } from './helpers/time.mjs';
 import { createDanaCommit } from '../lib/dana-commit.mjs';
 import { createMail } from '../lib/mail/index.mjs';
 import { createBrain } from '../lib/brain.mjs';
@@ -135,7 +136,7 @@ const LEAD = {
   budget: '3M', listing_id: 'BONA-W003', source: 'form', medium: '(none)', channel: 'form', match_method: 'form', created: NOW,
 };
 
-test("owner-notes stub, why 'form': today's note byte for byte, notify_status sent or uncertain, the request waits at most the limit", async () => {
+test("owner-notes stub, why 'form': today's note byte for byte, notify_status sent or uncertain, the request waits at most the limit", async (t) => {
   const db = openDb(':memory:');
   try {
     db.insertLead({ lead_id: LEAD.lead_id, created: NOW, updated: NOW, channel: 'form', stage: 'new' });
@@ -143,7 +144,7 @@ test("owner-notes stub, why 'form': today's note byte for byte, notify_status se
     const status = (id) => db.db.prepare('SELECT notify_status FROM enquiry_receipts WHERE event_id=?').get(id).notify_status;
     const logs = [];
     const sent = [];
-    const ok = createOwnerNotes({ db, siteUrl: SITE, log: (e) => logs.push(e), sendNote: async (t) => { sent.push(t); return { ok: true }; } });
+    const ok = createOwnerNotes({ db, siteUrl: SITE, log: (e) => logs.push(e), sendNote: async (text) => { sent.push(text); return { ok: true }; } });
     receipt('ev-ok-0000000001');
     await ok.leadEvent(LEAD, { why: 'form', created: true, eventId: 'ev-ok-0000000001' });
     assert.deepEqual(sent, [leadNote(LEAD, { siteUrl: SITE })]);
@@ -171,9 +172,7 @@ test("owner-notes stub, why 'form': today's note byte for byte, notify_status se
 
     const slow = createOwnerNotes({ db, siteUrl: SITE, log: (e) => logs.push(e), formWaitMs: 30, sendNote: () => new Promise(() => {}) });
     receipt('ev-slow-00000001');
-    const started = Date.now();
-    await slow.leadEvent(LEAD, { why: 'form', created: true, eventId: 'ev-slow-00000001' });
-    assert.ok(Date.now() - started < 2000);
+    await endsAt(t, 30, () => slow.leadEvent(LEAD, { why: 'form', created: true, eventId: 'ev-slow-00000001' }), 'the form request');
     assert.equal(status('ev-slow-00000001'), 'uncertain');
     assert.deepEqual(logs.at(-1), { evt: 'lead.wa_error', id: LEAD.lead_id, error: 'owner notification unconfirmed' });
     assert.doesNotMatch(JSON.stringify(logs), /Sara|966500000000|Rawdah/, 'never a name, a number or a word of the note');

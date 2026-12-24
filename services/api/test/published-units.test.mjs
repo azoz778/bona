@@ -8,6 +8,7 @@ import {
   createPublishedUnits, decodeEntities, isBedLabel, listingPageUrl, parsePublishedUnits,
   DEFAULT_SITE, FETCH_TIMEOUT_MS, MAX_PAGE_BYTES,
 } from '../lib/published-units.mjs';
+import { endsAt } from './helpers/time.mjs';
 
 const SITE = 'https://site.example.com';
 const LISTING = { id: 'BONA-W014', slug: 'darco-prime-waterfront-fixture', status: 'available' };
@@ -316,7 +317,7 @@ test('get: a failure on the next call (an HTTP error, a network error, a body ov
   }
 });
 
-test('get: a timeout on the next call (no answer, a signal that is ignored, a body that never ends) → null within the timeout, no fallback', async () => {
+test('get: a timeout on the next call (no answer, a signal that is ignored, a body that never ends) → null within the timeout, no fallback', async (t) => {
   for (const hang of ['headers', 'headers, signal ignored', 'body']) {
     let up = true;
     const h = harness((url, init) => {
@@ -328,9 +329,7 @@ test('get: a timeout on the next call (no answer, a signal that is ignored, a bo
     }, { timeoutMs: 20 });
     assert.deepEqual(await h.get(), DATA, hang);
     up = false;
-    const started = Date.now();
-    assert.equal(await h.get(), null, `${hang}: null, not the summary of the call before`);
-    assert.ok(Date.now() - started < 5_000, `${hang}: the timeout ends the wait`);
+    assert.equal(await endsAt(t, 20, () => h.get(), hang), null, `${hang}: null, not the summary of the call before`);
     assert.deepEqual(failures(h).map((l) => l.reason), ['timeout'], `${hang}: logged as a timeout`);
     up = true;
     assert.deepEqual(await h.get(), DATA, `${hang}: back`);
