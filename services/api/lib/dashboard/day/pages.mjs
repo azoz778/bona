@@ -7,12 +7,13 @@
  * - `stays`: query names that keep a visit on the old page (its own controls).
  */
 import { todayPage } from './pages/today.mjs';
+import { pipelinePage } from './pages/pipeline.mjs';
 
 export const DAY = '/dashboard/day';
 export const PAGES = Object.freeze([
   { key: 'today', path: DAY, old: '/dashboard', icon: 'house', group: 'work', page: todayPage, stays: ['days', 'tasks_page'] },
   { key: 'inbox', path: `${DAY}/inbox`, old: '/dashboard/inbox', icon: 'message-circle', group: 'work', page: null },
-  { key: 'pipeline', path: `${DAY}/pipeline`, old: '/dashboard/leads', icon: 'columns-3', group: 'work', page: null },
+  { key: 'pipeline', path: `${DAY}/pipeline`, old: '/dashboard/leads', icon: 'columns-3', group: 'work', page: pipelinePage },
   { key: 'viewings', path: `${DAY}/viewings`, old: null, icon: 'calendar-days', group: 'work', page: null },
   { key: 'listings', path: `${DAY}/listings`, old: '/dashboard/listings', icon: 'building-2', group: 'work', page: null },
   { key: 'calls', path: `${DAY}/calls`, old: '/dashboard/calls', icon: 'phone', group: 'work', page: null },
@@ -25,7 +26,8 @@ export const PAGES = Object.freeze([
   { key: 'chat', path: `${DAY}/inbox/:id`, old: '/dashboard/inbox/:id', page: null, under: 'inbox' },
   { key: 'client', path: `${DAY}/clients/:id`, old: '/dashboard/leads/:id', page: null, under: 'pipeline' },
   { key: 'call', path: `${DAY}/calls/:id`, old: '/dashboard/calls/:id', page: null, under: 'calls' },
-  { key: 'search', path: `${DAY}/search`, old: '/dashboard/leads', page: null, moves: false },
+  // Until lane 4 builds it, the search of the top bar is the Pipeline's list.
+  { key: 'search', path: `${DAY}/search`, old: `${DAY}/pipeline`, page: null, moves: false },
 ]);
 const byKey = new Map(PAGES.map((p) => [p.key, p]));
 

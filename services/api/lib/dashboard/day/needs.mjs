@@ -18,7 +18,7 @@ export const OLD_MS = 7 * 86_400_000;
  * @param {object[]} o.later  phone calls of the same time (only the answered ones count)
  * @param {(call: object) => object|null} o.leadOfCall
  * @param {object[]} o.viewings  open viewings: `{ lead_id, due_ts }`
- * @returns {{ list: object[], older: number }} each `{ lead, call, since, ms, soon, missed, chat, text, media }`; `chat`: there is a chat to open
+ * @returns {{ list: object[], older: number, late: object[] }} `late`: the ones only counted in `older`, the latest first; each `{ lead, call, since, ms, soon, missed, chat, text, media }`; `chat`: there is a chat to open
  */
 export function collectNeeds({ now, chats, firstUnanswered, waiting, missed, later, leadOfCall, viewings }) {
   const soon = new Map();
@@ -55,7 +55,8 @@ export function collectNeeds({ now, chats, firstUnanswered, waiting, missed, lat
   const all = [...needs.values()].map((n) => ({ ...n, ms: Math.max(0, now - n.since), soon: soon.get(n.lead?.lead_id) ?? null }));
   const list = all.filter((n) => n.soon !== null || n.ms <= OLD_MS)
     .sort((a, b) => (b.soon !== null) - (a.soon !== null) || a.since - b.since);
-  return { list, older: all.length - list.length };
+  const late = all.filter((n) => !list.includes(n)).sort((a, b) => b.since - a.since);
+  return { list, older: late.length, late };
 }
 
 /** The client the "Next" button opens after an answer to `leadId`: the first in the order who is somebody else, or null. */

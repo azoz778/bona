@@ -38,7 +38,8 @@ import { normaliseHost } from '../legacy.mjs';
 import { tasksForLead, openTasks, countOpenTasks, addTask, updateTask, CALENDAR_BOOKED } from '../lead-tasks.mjs';
 import { STAGES, tokenHash } from '../db.mjs';
 import { createLimiter } from '../ratelimit.mjs';
-import { enqueueStage } from '../fanout.mjs';
+import { enqueueStage, STAGE_HOLD_MS } from '../fanout.mjs';
+import { createStageUndo } from './stage-undo.mjs';
 import { createStats, dayKey } from './stats.mjs';
 import { createAuth, parseCookies, ipBucket, CODE_TTL_MS } from './auth.mjs';
 import { createPasskeys, labelFromUa, pkCookieValue, clearedPkCookie, PK_COOKIE_NAME, CHALLENGE_TTL_MS } from './passkeys.mjs';
@@ -1216,7 +1217,8 @@ export function createDashboardRoutes({
   /** Leads on one page of the Leads list (?page=0, 1, ...). */
   const LIST_PAGE = 200;
 
-  function leads({ res, url, me }) {
+  /** The Leads page's data for this person: the filter, one page of the list, and the counts. Both looks read it. */
+  function leadList({ url, me }) {
     const stage = STAGES.includes(url.searchParams.get('stage')) ? url.searchParams.get('stage') : '';
     const q = String(url.searchParams.get('q') ?? '').slice(0, 100);
     const board = Object.fromEntries(STAGES.map((s) => [s, []]));
@@ -1250,14 +1252,31 @@ export function createDashboardRoutes({
       list = db.listLeads({ ...filter, limit: LIST_PAGE, offset: page * LIST_PAGE });
       waitingTotal = db.countUnrepliedLeads(filter);
     }
-    return sendHtml(res, 200, leadsPage({
+    return {
       board,
       counts,
       leads: list,
       stage, q, now: t, total: mine ? mine.length : db.countLeads(),
       listTotal, waitingTotal, page, pageSize: LIST_PAGE,
-      me,
-    }));
+    };
+  }
+  const leads = ({ res, url, me }) => sendHtml(res, 200, leadsPage({ ...leadList({ url, me }), me }));
+
+  /**
+   * The new look's board: `limit` leads of each stage, who moved or wrote last first, so a stage of old deals has its cards however
+   * many new leads there are. Who sees what is `leadList`'s rule: `rows`, `mine` and `value` are of the leads this person may see,
+   * `count` is the whole pipeline's for everyone.
+   * @returns {{ total: number, stages: object[] }}
+   */
+  function boardFor(me, limit) {
+    const values = ownerSees(me) ? statistics.stageValues() : null;
+    const seen = ownerSees(me) ? null : staffRows((o) => db.listLeads({ ...o, active: true }));
+    const stages = statistics.pipeline().map(({ stage, count }) => {
+      if (!seen) return { stage, count, mine: count, value: values[stage] ?? 0, rows: db.listLeads({ stage, limit, active: true }) };
+      const own = seen.filter((l) => l.stage === stage);
+      return { stage, count, mine: own.length, value: own.reduce((n, l) => n + (Number(l.value_sar) || 0), 0), rows: own.slice(0, limit) };
+    });
+    return { total: seen ? seen.length : db.countLeads(), stages };
   }
 
   function leadDetail({ res, url, me }, leadId) {
@@ -1636,18 +1655,38 @@ export function createDashboardRoutes({
   const answer = (res, { form, back, status, payload }) =>
     (form ? redirect(res, back) : sendJson(res, status, payload));
 
+  const stageUndo = createStageUndo({ db, now });
+
+  /**
+   * `from` (the new look sends it): the stage the person saw. Somebody moved the lead since: they are told, nothing is written over.
+   * `undo`: takes this person's own last move back, whole or not at all (stage-undo.mjs).
+   */
   function setStage({ res, fields, form, me }, leadId) {
     const lead = leadFor(me, leadId);
     if (!lead) return answer(res, { form, back: '/dashboard/leads', status: 404, payload: { error: 'not_found' } });
 
     const stage = String(fields.stage ?? '');
     const back = `/dashboard/leads/${encodeURIComponent(leadId)}`;
-    if (!STAGES.includes(stage)) return answer(res, { form, back: `${back}?error=bad_stage`, status: 400, payload: { error: 'bad_stage', stages: STAGES } });
+    // A form of the new look's Pipeline, sent without a script, comes back to the board, or to its panel with the reason.
+    const board = fields.back === 'day' && look.mayOpen(me) ? '/dashboard/day/pipeline' : null;
+    const refused = (code) => (board ? `${board}?move=${encodeURIComponent(leadId)}&error=${code}` : `${back}?error=${code}`);
+    if (!STAGES.includes(stage)) return answer(res, { form, back: refused('bad_stage'), status: 400, payload: { error: 'bad_stage', stages: STAGES } });
+
+    if (String(fields.undo ?? '') === '1') {
+      if (!stageUndo.take(leadId, { userId: me.user_id, stage, from: fields.from })) return answer(res, { form, back: refused('undo_late'), status: 409, payload: { error: 'undo_late' } });
+      const after = db.getLead(leadId);
+      log({ evt: 'dash.stage_undo', leadId, stage: after.stage, from: stage });
+      audit?.record({ userId: me.user_id, action: 'stage_undo', target: leadId, meta: { stage: after.stage, from: stage } });
+      return answer(res, { form, back: `${back}?ok=stage`, status: 200, payload: { ok: true, undone: true, lead: withFullPhone(after), stage: null, event_id: null, dests: [] } });
+    }
+    if (STAGES.includes(fields.from) && lead.stage !== fields.from) {
+      return answer(res, { form, back: refused('moved_since'), status: 409, payload: { error: 'moved_since', stage: lead.stage } });
+    }
 
     const rawValue = fields.value_sar;
     const valueSar = rawValue === undefined || rawValue === null || String(rawValue).trim() === '' ? undefined : Number(rawValue);
     if (valueSar !== undefined && !(Number.isFinite(valueSar) && valueSar >= 0)) {
-      return answer(res, { form, back: `${back}?error=bad_value`, status: 400, payload: { error: 'bad_value' } });
+      return answer(res, { form, back: refused('bad_value'), status: 400, payload: { error: 'bad_value' } });
     }
     const note = trimTo(fields.note, MAX_NOTE);
     const t = now();
@@ -1658,12 +1697,13 @@ export function createDashboardRoutes({
     // The worker's bound method and the bare function are the same code — `fanout` is
     // optional in this factory only so a test can construct routes without a worker.
     const queue = fanout?.enqueueStage ?? ((lead, opts) => enqueueStage(db, lead, opts));
-    const queued = queue(updated, { stage, valueSar: updated.value_sar, now: t });
+    const queued = queue(updated, { stage, valueSar: updated.value_sar, now: t, holdMs: STAGE_HOLD_MS });
+    stageUndo.remember({ before: lead, stage, userId: me.user_id, historyId: history.id, eventId: queued.event.event_id, at: t });
     log({ evt: 'dash.stage', leadId, stage, dests: queued.dests });
     audit?.record({ userId: me.user_id, action: 'stage', target: leadId, meta: { stage } });
 
     return answer(res, {
-      form, back: `${back}?ok=stage`, status: 200,
+      form, back: board ? `${board}?stage=${stage}` : `${back}?ok=stage`, status: 200,
       payload: { ok: true, lead: withFullPhone(updated), stage: history, event_id: queued.event.event_id, dests: queued.dests },
     });
   }
@@ -2939,7 +2979,7 @@ export function createDashboardRoutes({
     look, db, inbox, calls, inventory, siteUrl: cfg.siteUrl ?? null, photoProxy, photoHeaders: SECURITY_HEADERS, now, log,
     sendHtml, sendJson, redirect, addSetCookie, cookiesOf, notFound: noSuchPage,
     // Not the 200 rows of the Inbox page: past them somebody who waits would be missing without a word.
-    withUnread, leadFor, chatsFor: (me) => inboxRows(me, 1000), leadOfCall, offerFaceId: pkOfferFor,
+    withUnread, leadFor, chatsFor: (me) => inboxRows(me, 1000), leadOfCall, offerFaceId: pkOfferFor, leadList, boardFor,
     waitingFor: (me) => (ownerSees(me) ? everyRow((o) => db.waitingLeads(o)) : staffRows((o) => db.waitingLeads(o))),
   });
 

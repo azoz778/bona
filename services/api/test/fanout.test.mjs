@@ -442,3 +442,16 @@ test('a stage saved twice sends one conversion; a real change of stage sends the
   assert.equal(back.queued, 3, 'a return to a stage after another stage sends again');
   db.close();
 });
+
+test('only who asks for it waits: a stage move without holdMs is due at once, and every other event too', () => {
+  const at = (db, id) => db.db.prepare('SELECT DISTINCT next_at FROM fanout WHERE event_id = ?').all(id).map((r) => r.next_at);
+  const db = seeded();
+  assert.deepEqual(at(db, 'ev-1'), [NOW]);
+  db.setStage('LEAD-20260908-abcdef01', 'won', { now: NOW });
+  const now = enqueueStage(db, db.getLead('LEAD-20260908-abcdef01'), { stage: 'won', now: NOW });
+  assert.deepEqual(at(db, now.event.event_id), [NOW], 'the assistant’s own way (mcp-action) stays as it was');
+  db.setStage('LEAD-20260908-abcdef01', 'viewing', { now: NOW });
+  const later = enqueueStage(db, db.getLead('LEAD-20260908-abcdef01'), { stage: 'viewing', now: NOW, holdMs: 60_000 });
+  assert.deepEqual(at(db, later.event.event_id), [NOW + 60_000]);
+  assert.equal(later.event.ts, NOW);
+});

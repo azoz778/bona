@@ -318,6 +318,11 @@ export function createStats({ db, now = () => Date.now(), tzOffsetMs = TZ_OFFSET
     });
   }
 
+  /** The deal values of each stage together, in SAR; a stage without one is not in it. */
+  function stageValues() {
+    return Object.fromEntries(all('SELECT stage, SUM(value_sar) AS sar FROM leads WHERE value_sar > 0 GROUP BY stage').map((r) => [r.stage, num(r.sar)]));
+  }
+
   /**
    * How long the owner takes to answer a first WhatsApp message. Only leads with both
    * timestamps count; a reply logged before the inbound message is a clock artefact
@@ -707,5 +712,5 @@ export function createStats({ db, now = () => Date.now(), tzOffsetMs = TZ_OFFSET
     };
   }
 
-  return { overviewDaily, sources, matchQuality, pipeline, responseTimes, listingFunnel, cplByCampaign, roi, leadJourney, overview, ownerSummary, mailCounts };
+  return { overviewDaily, sources, matchQuality, pipeline, stageValues, responseTimes, listingFunnel, cplByCampaign, roi, leadJourney, overview, ownerSummary, mailCounts };
 }

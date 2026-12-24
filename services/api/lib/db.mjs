@@ -1086,10 +1086,12 @@ export function openDb(file = ':memory:') {
     return { where, vals };
   }
 
-  function listLeads({ stage = null, q = null, limit = 100, offset = 0, inboxState = null } = {}) {
+  /** Newest first; `active`: who moved or wrote last first (the new look's board). */
+  function listLeads({ stage = null, q = null, limit = 100, offset = 0, inboxState = null, active = false } = {}) {
     const { where, vals } = leadFilter({ stage, q, inboxState });
     vals.push(Math.max(1, Math.min(1000, Number(limit) || 100)), Math.max(0, Number(offset) || 0));
-    const sql = `SELECT * FROM leads ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY created DESC, rowid DESC LIMIT ? OFFSET ?`;
+    const order = active ? 'MAX(COALESCE(stage_ts, 0), COALESCE(last_msg_ts, 0), COALESCE(created, 0))' : 'created';
+    const sql = `SELECT * FROM leads ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order} DESC, rowid DESC LIMIT ? OFFSET ?`;
     return prep(sql).all(...vals).map((r) => unwrap('leads', r));
   }
 
@@ -1187,19 +1189,39 @@ export function openDb(file = ':memory:') {
     });
   }
 
+  /**
+   * Takes a stage move back as if it had not been made (lib/dashboard/stage-undo.mjs): the lead's stage, its date and its value are
+   * those of `before`, the move's history row and event go, and its rows for the ad platforms are closed unsent. All or nothing, and
+   * false when it cannot be whole: the lead was moved again since, or a platform may have the event already.
+   */
+  function undoStage({ leadId, historyId, eventId = null, before, now = Date.now() }) {
+    return transaction(() => {
+      if (stageHistory(leadId).at(-1)?.id !== historyId) return false;
+      const rows = eventId ? prep('SELECT status, attempts, next_at FROM fanout WHERE event_id = ?').all(eventId) : [];
+      if (rows.some((r) => r.status !== 'pending' || r.attempts > 0 || r.next_at <= toInt(now))) return false;
+      prep('DELETE FROM lead_stage_history WHERE id = ?').run(historyId);
+      if (eventId) {
+        prep("UPDATE fanout SET status = 'skipped', last_error = 'undone' WHERE event_id = ?").run(eventId);
+        prep('DELETE FROM events WHERE event_id = ?').run(eventId);
+      }
+      updateLead(leadId, { stage: before.stage, stage_ts: before.stage_ts, value_sar: before.value_sar, updated: toInt(now) });
+      return true;
+    });
+  }
+
   function stageHistory(leadId) {
     return prep('SELECT * FROM lead_stage_history WHERE lead_id = ? ORDER BY ts ASC, rowid ASC').all(String(leadId ?? '')).map((r) => ({ ...r }));
   }
 
   /* -------------------- fan-out queue -------------------- */
 
-  /** @returns {number} rows actually queued (a destination already queued for this event is left alone) */
-  function enqueueFanout(eventId, dests, { now = Date.now() } = {}) {
+  /** `holdMs`: due that much later. @returns {number} rows actually queued (a destination already queued for this event is left alone) */
+  function enqueueFanout(eventId, dests, { now = Date.now(), holdMs = 0 } = {}) {
     let n = 0;
     for (const dest of dests) {
       if (!FANOUT_DESTS.includes(dest)) throw new RangeError(`unknown fan-out dest ${dest}`);
       n += prep('INSERT OR IGNORE INTO fanout (event_id, dest, status, attempts, next_at, last_error, response, ts) VALUES (?,?,\'pending\',0,?,NULL,NULL,?)')
-        .run(String(eventId), dest, toInt(now), toInt(now)).changes;
+        .run(String(eventId), dest, toInt(now + holdMs), toInt(now)).changes;
     }
     return n;
   }
@@ -1309,7 +1331,7 @@ export function openDb(file = ':memory:') {
     upsertSession, getSession, getSessionByRef,
     insertEvent, getEvent, eventsForSession, recentEvents, setEventLead,
     insertLead, getLead, getLeadByPhone, getLeadByJid, getLeadByLegacyId, updateLead, listLeads, countLeads, countUnrepliedLeads, waitingLeads, countWaitingLeads,
-    addTouchpoint, touchpointsForLead, setStage, stageHistory,
+    addTouchpoint, touchpointsForLead, setStage, undoStage, stageHistory,
     enqueueFanout, dueFanout, markFanout, fanoutCounts,
     createAuthSession, checkAuthSession, deleteAuthSession,
     waCursorGet, waCursorSet, waSeenHas, waSeenAdd, pruneWaSeen,

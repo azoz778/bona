@@ -14,6 +14,8 @@ export const TEXTS = Object.freeze({
   unread: ['unread', 'غير مقروءة'], no_name: ['No name', 'بلا اسم'], no_photo: ['No photo', 'لا توجد صورة'],
   undo: ['Undo', 'تراجع'], undone: ['Undone', 'تم التراجع'], saved: ['Saved', 'تم الحفظ'],
   part_failed: ['This part did not load', 'لم يُحمَّل هذا الجزء'], part_failed_2: ['The rest of the page is right. Open the page again in a minute', 'بقية الصفحة صحيحة. افتح الصفحة مجددًا بعد دقيقة'],
+  s_new: ['New', 'جديد'], s_contacted: ['Contacted', 'تم التواصل'], s_qualified: ['Qualified', 'مؤهل'], s_viewing: ['Viewing', 'معاينة'],
+  s_offer: ['Offer', 'عرض'], s_negotiation: ['Negotiation', 'تفاوض'], s_won: ['Won', 'تمت'], s_lost: ['Lost', 'لم تتم'],
   // What day.js says when a write is refused or gets no answer.
   err_generic: ['Not saved. Open the page again and try once more', 'لم يُحفظ. افتح الصفحة مجددًا وحاول مرة أخرى'],
   err_network: ['No answer from the server. Look at the page before you try again', 'لم يصل رد من الخادم. راجع الصفحة قبل أن تحاول مجددًا'],
@@ -21,12 +23,15 @@ export const TEXTS = Object.freeze({
   err_not_found: ['This is no longer there', 'لم يعد هذا موجودًا'],
   err_rate: ['Too many requests. Wait a minute', 'طلبات كثيرة. انتظر دقيقة'],
   err_bad_task: ['Not saved. Check the date and the time', 'لم يُحفظ. تحقق من التاريخ والوقت'],
+  err_bad_value: ['Not saved. The deal value is a number, without words', 'لم يُحفظ. قيمة الصفقة رقم بلا كلمات'],
+  err_moved_since: ['Not moved: somebody else moved this client. Open the page again to see where', 'لم يُنقل: نقل شخص آخر هذا العميل. افتح الصفحة مجددًا لترى مرحلته'],
+  err_undo_late: ['Too late for Undo. Move the client back yourself', 'فات وقت التراجع. انقل العميل إلى مرحلته السابقة بنفسك'],
   err_calendar_booked: ['Booked on the calendar. Move it in Google Calendar', 'الموعد محجوز في التقويم. غيّره في تقويم Google'],
 });
 /** Server error code → the text above; anything else is err_generic. */
 export const ERROR_TEXTS = Object.freeze({
   network: 'err_network', forbidden: 'err_forbidden', owner_only: 'err_forbidden', forbidden_origin: 'err_forbidden', not_found: 'err_not_found', not_in_inbox: 'err_not_found',
-  rate_limited: 'err_rate', bad_task: 'err_bad_task', calendar_booked: 'err_calendar_booked',
+  rate_limited: 'err_rate', bad_task: 'err_bad_task', bad_value: 'err_bad_value', moved_since: 'err_moved_since', undo_late: 'err_undo_late', calendar_booked: 'err_calendar_booked',
 });
 
 export function translator(lang, ...more) {
@@ -57,6 +62,13 @@ export const localInput = (ts) => new Date(ts + RIYADH_MS).toISOString().slice(0
 export const clock = (ts) => localInput(ts).slice(11);
 /** The first moment of this Riyadh day. */
 export const dayStart = (ts) => Math.floor((ts + RIYADH_MS) / DAY_MS) * DAY_MS - RIYADH_MS;
+/** `SAR 3.15m` / `3.15 مليون ريال`: a price at a glance; the whole number stands on the client's page. */
+export function moneyShort(sar, lang) {
+  const n = Number(sar); const big = n >= 999_500;
+  const s = big ? String(Math.round(n / 10_000) / 100) : n >= 1000 ? String(Math.round(n / 1000)) : String(Math.round(n));
+  if (lang === 'ar') return `${s}${big ? ' مليون' : n >= 1000 ? ' ألف' : ''} ريال`;
+  return `SAR ${s}${big ? 'm' : n >= 1000 ? 'k' : ''}`;
+}
 /** `47 min`, `2 h 8 min`, `3 d`. */
 export function waitText(ms, lang) {
   const m = Math.max(0, Math.floor(ms / 60_000)); const h = Math.floor(m / 60); const r = m % 60;

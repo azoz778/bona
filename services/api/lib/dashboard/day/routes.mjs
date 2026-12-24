@@ -15,7 +15,7 @@ const isDay = (p) => p === DAY || p.startsWith(`${DAY}/`);
 export function createDayRoutes({
   look, db, inbox, calls, inventory, siteUrl, photoProxy, photoHeaders, now, log,
   sendHtml, sendJson, redirect, addSetCookie, cookiesOf, notFound,
-  withUnread, leadFor, chatsFor, waitingFor, leadOfCall, offerFaceId,
+  withUnread, leadFor, chatsFor, waitingFor, leadOfCall, offerFaceId, leadList, boardFor,
 }) {
   const photo = createDayPhoto({ inventory, siteUrl, now, proxy: photoProxy, headers: photoHeaders, sendJson });
 
@@ -33,6 +33,10 @@ export function createDayRoutes({
       /** Only an owner may write a task (the old route refuses everyone else), so only an owner gets the buttons. */
       canWrite: me.role === 'owner',
       mayRead: (task) => me.role === 'owner' || Boolean(leadFor(me, task.lead_id)),
+      /** A lead as this person may see it, else null. */
+      lead: (id) => (id ? leadFor(me, id) : null),
+      leadList: () => leadList({ url, me }),
+      board: (limit) => boardFor(me, limit),
       chats: () => chatsFor(me),
       waitingLeads: () => waitingFor(me),
       leadOfCall: (call) => leadOfCall(me, call),

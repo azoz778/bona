@@ -85,6 +85,12 @@ export function stageDests(stage) {
   return out;
 }
 
+/**
+ * How long a move made on the dashboard stands in the queue before it is due: the time in which Undo can take it back whole
+ * (lib/dashboard/stage-undo.mjs). The due time is in the row, so a restart loses nothing; the event keeps the time of the move.
+ */
+export const STAGE_HOLD_MS = 60_000;
+
 /** Give up after this many tries; the row then reads `failed` on the Integrations board. */
 export const MAX_ATTEMPTS = 6;
 /** 1 min, 2, 4, 8, 16, 32 — capped, so a long outage does not push a row a day out. */
@@ -271,10 +277,10 @@ export function configuredDests(cfg) {
  *
  * @param {ReturnType<import('./db.mjs').openDb>} db
  * @param {object} lead                              a `leads` row
- * @param {{ stage: string, valueSar?: number|null, now?: number }} o
+ * @param {{ stage: string, valueSar?: number|null, now?: number, holdMs?: number }} o  `holdMs`: queued now, due that much later
  * @returns {{ event: object, dests: string[], queued: number }}
  */
-export function enqueueStage(db, lead, { stage, valueSar = null, now = Date.now() } = {}) {
+export function enqueueStage(db, lead, { stage, valueSar = null, now = Date.now(), holdMs = 0 } = {}) {
   // A stage saved again (a double tap, a form resent, a value correction) is not a new conversion:
   // the platforms could not dedupe it (new event_id) and would count the sale twice. The caller has
   // already written the history row, so the last two rows both naming this stage mean "no move".
@@ -302,7 +308,7 @@ export function enqueueStage(db, lead, { stage, valueSar = null, now = Date.now(
   };
   db.insertEvent(event);
   const dests = stageDests(stage);
-  const queued = dests.length ? db.enqueueFanout(event.event_id, dests, { now }) : 0;
+  const queued = dests.length ? db.enqueueFanout(event.event_id, dests, { now, holdMs }) : 0;
   return { event, dests, queued };
 }
 

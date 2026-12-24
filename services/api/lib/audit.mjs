@@ -20,7 +20,8 @@ export const AUDIT_ACTIONS = [
   'identity_link', 'identity_remove', 'oauth_unknown', 'qr_approve', 'alert_signout', 'session_signout', 'signin_emails',
   'team_add', 'team_deactivate', 'team_reactivate', 'team_role',
   'never_add', 'never_remove', 'setting', 'stop_all', 'limit',
-  'stage', 'note', 'lead_task',
+  // `stage_undo` (page Pipeline): a move taken back by its maker; meta the stage the lead has again and the one it left.
+  'stage', 'stage_undo', 'note', 'lead_task',
   'reply_sent', 'inbox_move', 'inbox_out', 'inbox_add', 'handler', 'dana_chat',
   // The owner's delete on the Calls page (2026-12-13): target the call id, meta the scope and counts, never a number.
   'call_delete',
