@@ -10,6 +10,7 @@ import { todayPage } from './pages/today.mjs';
 import { inboxPage } from './pages/inbox.mjs';
 import { chatPage } from './pages/chat.mjs';
 import { pipelinePage } from './pages/pipeline.mjs';
+import { clientPage } from './pages/client.mjs';
 
 export const DAY = '/dashboard/day';
 export const PAGES = Object.freeze([
@@ -26,7 +27,7 @@ export const PAGES = Object.freeze([
   { key: 'devices', path: `${DAY}/devices`, old: '/dashboard/account', icon: 'key-round', group: 'account', page: null },
   // Opened from other pages: no place in the menu.
   { key: 'chat', path: `${DAY}/inbox/:id`, old: '/dashboard/inbox/:id', page: chatPage, under: 'inbox' },
-  { key: 'client', path: `${DAY}/clients/:id`, old: '/dashboard/leads/:id', page: null, under: 'pipeline' },
+  { key: 'client', path: `${DAY}/clients/:id`, old: '/dashboard/leads/:id', page: clientPage, under: 'pipeline' },
   { key: 'call', path: `${DAY}/calls/:id`, old: '/dashboard/calls/:id', page: null, under: 'calls' },
   // Until lane 4 builds it, the search of the top bar is the Pipeline's list.
   { key: 'search', path: `${DAY}/search`, old: `${DAY}/pipeline`, page: null, moves: false },

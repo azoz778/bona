@@ -19,7 +19,7 @@ function page({ answer, form = {}, pulses = [] }) {
   const element = (tag) => ({ tagName: tag.toUpperCase(), children: [], textContent: '', listeners: {}, appendChild(c) { this.children.push(c); }, addEventListener(k, f) { this.listeners[k] = f; } });
   const toast = { ...element('div'), hidden: true };
   Object.defineProperty(toast, 'textContent', { get() { return this.children.map((c) => c.textContent).join('|'); }, set() { this.children = []; } });
-  const part = (id, name) => ({ id, childNodes: [], contains: () => false, closest: () => null, querySelector: (s) => (s === '[data-bona-busy]' && state.busy && (state.where ?? 'live') === name ? {} : null), replaceChildren(...n) { this.childNodes = n; this.drawn = (this.drawn ?? 0) + 1; } });
+  const part = (id, name) => ({ id, childNodes: [], contains: () => false, closest: () => null, querySelectorAll: () => [], querySelector: (s) => (s === '[data-bona-busy]' && state.busy && (state.where ?? 'live') === name ? {} : null), replaceChildren(...n) { this.childNodes = n; this.drawn = (this.drawn ?? 0) + 1; } });
   const live = part('live', 'live');
   const side = part('side', 'side');
   const forms = [];
@@ -62,6 +62,21 @@ test('a form goes out as JSON with the dashboard marker, then the server draws t
   assert.deepEqual(JSON.parse(init.body), { task_id: 't1', status: 'confirmed' }, 'the form marker is not a field of the JSON');
   assert.equal(p.sent[1][0], '/dashboard/day'); assert.equal(p.live.drawn, 1);
   assert.equal(p.toast.textContent, 'Saved it'); assert.equal(p.toast.hidden, false);
+});
+
+test('a form that always stands open: typed words hold its part of the page, sending lets go, a refusal holds again', async () => {
+  let answer = refused(400, { error: 'x' });
+  const p = page({ answer: (url, init) => answer(url, init) });
+  const marks = new Set();
+  const { el } = p.make();
+  Object.assign(el, { setAttribute: (k) => marks.add(k), removeAttribute: (k) => marks.delete(k), closest: (s) => (s === '[data-bona-busy]' ? (marks.has('data-bona-busy') ? el : null) : s === 'form[data-keep]' ? el : null) });
+  const type = (value) => p.on.input({ target: { value, closest: el.closest } });
+  type('Wants park'); assert.ok(marks.has('data-bona-busy'));
+  type('  '); assert.ok(!marks.has('data-bona-busy'), 'an empty box holds nothing');
+  p.on.input({ target: { value: 'elsewhere', closest: () => null } }); assert.equal(marks.size, 0);
+  type('Wants parking'); p.press(el); assert.ok(!marks.has('data-bona-busy'), 'on its way');
+  await settle(); assert.ok(marks.has('data-bona-busy'), 'refused: the words are still there');
+  answer = saved; p.press(el); await settle(); assert.ok(!marks.has('data-bona-busy')); assert.equal(p.live.drawn, 1);
 });
 
 test('Undo posts the same fields with the old state over them; the next step is a link', async () => {

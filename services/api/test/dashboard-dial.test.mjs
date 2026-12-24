@@ -72,7 +72,8 @@ test('call page: "Call back" next to the caller of a phone call, for the owner w
 function runDialApp({ buttons = [['lead', 'LEAD-20261218-dial0001']], answers = [], words = {} } = {}) {
   const calls = { fetch: [], assign: [], timers: [] };
   const queue = [...answers];
-  const made = buttons.map(([kind, id]) => {
+  const heard = {};
+  const make = ([kind, id]) => {
     const msg = { hidden: true, textContent: '' };
     const parent = { querySelector: (q) => (q === '[data-dial-msg]' ? msg : null) };
     const btn = {
@@ -81,14 +82,15 @@ function runDialApp({ buttons = [['lead', 'LEAD-20261218-dial0001']], answers = 
       getAttribute: (k) => ({ 'data-dial': kind, 'data-dial-id': id, ...words })[k] ?? null,
     };
     return { btn, msg };
-  });
+  };
+  const made = buttons.map(make);
   // A field and a box like the other pages' (they answer any query): never taken for a Call button.
   const stray = [{ value: '' }, { hidden: true, addEventListener() { throw new Error('bound a stray element'); }, getAttribute: () => null }];
   vm.runInNewContext(ASSETS.get('/dashboard/app.js').body.toString('utf8'), {
     document: {
       querySelector: () => null,
       querySelectorAll: (q) => (q === '[data-dial]' ? [...made.map((m) => m.btn), ...stray] : []),
-      addEventListener() {},
+      addEventListener(k, fn) { heard[k] = fn; },
     },
     window: { addEventListener() {} },
     navigator: { userAgent: 'test' },
@@ -103,7 +105,9 @@ function runDialApp({ buttons = [['lead', 'LEAD-20261218-dial0001']], answers = 
     location: { origin: 'https://api.example.test', assign: (u) => calls.assign.push(u) },
   }, { filename: 'app.js' });
   const fire = () => { const ts = calls.timers.splice(0); for (const t of ts) t.fn(); };
-  return { calls, made, fire, click: (i = 0) => made[i].btn.listeners.click({ currentTarget: made[i].btn, preventDefault() {} }) };
+  /** What day.js does after a save and each minute: new buttons from the server in the place of the old ones. */
+  const redraw = () => { made.splice(0, made.length, ...buttons.map(make)); heard['bona:drawn']?.({}); };
+  return { calls, made, fire, redraw, click: (i = 0) => made[i].btn.listeners.click({ currentTarget: made[i].btn, preventDefault() {} }) };
 }
 
 const DESK = 'https://call.bona-real-estate.com/#call=dial1.eyJ2IjoxfQ.AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA';
@@ -256,4 +260,11 @@ test('app.js: a page may bring its own words for a refusal (the new look, Arabic
   await p.click(); assert.equal(p.made[0].msg.textContent, 'مكالمات كثيرة');
   const q = runDialApp({ answers: [new Error('offline')], words: { 'data-w-failed': 'تعذّر بدء المكالمة' } });
   await q.click(); assert.equal(q.made[0].msg.textContent, 'تعذّر بدء المكالمة');
+});
+
+test('app.js: in the new look a Call button that was drawn again after a save shows and works', async () => {
+  const p = runDialApp({ answers: [{ body: { ok: true, url: DESK } }] });
+  p.redraw();
+  assert.equal(p.made[0].btn.hidden, false); await p.click();
+  assert.equal(p.calls.fetch.length, 1); assert.deepEqual(p.calls.assign, [DESK]);
 });

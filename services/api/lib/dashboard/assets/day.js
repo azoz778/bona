@@ -11,6 +11,8 @@
  *                       the screen, and the page is read again when it changed.
  *   img[data-photo]     taken out when it does not load, so the quiet tile behind it shows.
  *   details.when        while one is open its part of the page is busy (`data-bona-busy`): not drawn again, and a tapped alert asks first.
+ *   form[data-keep]      while words stand in it its part of the page is busy too, and leaving the page asks first.
+ *   details[id]          a fold to read: open again after its part was drawn.
  *
  * For a page's own script: `window.bonaDay` = `{ post, redraw, toast, wordsFor }`, and the event `bona:drawn` on document after a redraw.
  */
@@ -121,9 +123,12 @@
   }
 
   var readings = 0;
+  /** The parts the last reading had to leave: a new one is worth it only when one of them is free. */
+  var owed = [];
   /** Reads this page again and draws every part that is not in use; for the others it only remembers that they are due: see `settle`. */
   async function redraw() {
     due = true;
+    owed = [];
     if (held()) return;
     var mine = (readings += 1);
     var next;
@@ -142,13 +147,18 @@
     if (next.body.className && (' ' + document.body.className + ' ').indexOf(' ' + next.body.className + ' ') < 0) { elsewhere(); return; }
     told = false;
     var focus = document.activeElement && document.activeElement.id;
-    var left = false;
+    var left = [];
     parts().forEach(function (el) {
-      if (inUse(el)) { left = true; return; }
+      if (inUse(el)) { left.push(el.id); return; }
       var made = next.getElementById(el.id);
-      if (made) el.replaceChildren.apply(el, Array.prototype.slice.call(made.childNodes));
+      if (!made) return;
+      // What somebody opened to read (a fold with an id) is open again afterwards.
+      var folds = Array.prototype.filter.call(el.querySelectorAll('details[id]'), function (d) { return d.open; }).map(function (d) { return d.id; });
+      el.replaceChildren.apply(el, Array.prototype.slice.call(made.childNodes));
+      folds.forEach(function (id) { var d = document.getElementById(id); if (d) d.open = true; });
     });
-    due = left;
+    owed = left;
+    due = left.length > 0;
     drawnAt = Date.now();
     if (focus && document.getElementById(focus)) document.getElementById(focus).focus({ preventScroll: true });
     photos();
@@ -156,7 +166,10 @@
   }
 
   /** What had to wait for an open panel or a field is drawn as soon as nothing holds the page any more. */
-  function settle() { if (due && waiting === 0 && !held()) redraw(); }
+  function settle() {
+    var free = !owed.length || owed.some(function (id) { var el = document.getElementById(id); return el && !inUse(el); });
+    if (due && free && waiting === 0 && !held()) redraw();
+  }
   function look() { if (document.visibilityState === 'visible' && waiting === 0 && (due || Date.now() - drawnAt >= EVERY_MS - 1000)) redraw(); }
   setInterval(look, EVERY_MS);
   document.addEventListener('visibilitychange', look);
@@ -204,8 +217,11 @@
       }
       waiting -= 1;
       if (job.sent) { due = true; return; }
+      // Signed out while words stand in a box that keeps them, or were just sent from it: they stay, to be copied. Else the login opens.
+      if (out && out.status === 401 && (said.keeps || document.querySelector('form[data-keep][data-bona-busy]'))) { if (refused) refused(); toast(words.signedOut, [{ words: words.signIn, href: '/dashboard/login' }]); return; }
       if (out && out.status === 401) { leave(function () { location.assign('/dashboard/login'); }); return; }
       if (why && refused) refused();
+      if (!why && said.keeps) said.keeps();
       if (why) trouble = why;
       // Without an answer it may have been saved: the page shows what is true.
       if (!why || !out) due = true;
@@ -237,12 +253,22 @@
     var buttons = Array.prototype.slice.call(form.querySelectorAll('button'));
     buttons.forEach(function (b) { b.disabled = true; });
     // This form's own panel and field hold the page no longer: what was typed here is on its way.
-    var panel = form.closest('details[data-bona-busy]');
+    var panel = form.closest('[data-bona-busy]');
     if (panel) panel.removeAttribute('data-bona-busy');
     if (document.activeElement && form.contains(document.activeElement)) document.activeElement.blur();
-    send(action, fields, { done: form.dataset.done || words.saved, actions: actions, go: form.dataset.go }, function () {
+    /** The box of a form that always stands open: what was saved leaves it, what was typed meanwhile stays and can be saved too. */
+    function saved() {
+      var left = false;
+      form.querySelectorAll('textarea, input').forEach(function (el) {
+        if (el.name && el.value === fields[el.name]) el.value = el.defaultValue;
+        if (el.value !== el.defaultValue && el.value.trim()) left = true;
+      });
       buttons.forEach(function (b) { b.disabled = false; });
-      if (panel && panel.open) panel.setAttribute('data-bona-busy', '');
+      if (!left) form.removeAttribute('data-bona-busy');
+    }
+    send(action, fields, { done: form.dataset.done || words.saved, actions: actions, go: form.dataset.go, keeps: form.matches('form[data-keep]') ? saved : null }, function () {
+      buttons.forEach(function (b) { b.disabled = false; });
+      if (panel && (panel === form || panel.open)) panel.setAttribute('data-bona-busy', '');
     });
   }, true);
 
@@ -252,6 +278,18 @@
   /** A photo that failed before this script ran, or came with a redraw. */
   function photos() { document.querySelectorAll('img[data-photo]').forEach(function (img) { if (img.complete && img.naturalWidth === 0) dropPhoto(img); }); }
   document.addEventListener('error', function (e) { dropPhoto(e.target); }, true);
+
+  // A form that always stands open: words typed into it hold its part of the page as an open panel does.
+  document.addEventListener('input', function (e) {
+    var form = e.target && e.target.closest ? e.target.closest('form[data-keep]') : null;
+    if (!form) return;
+    if (String(e.target.value || '').trim()) { form.setAttribute('data-bona-busy', ''); return; }
+    form.removeAttribute('data-bona-busy');
+    settle();
+  });
+
+  // It asks on our own way out too: the words would be gone all the same.
+  window.addEventListener('beforeunload', function (e) { if (document.querySelector('form[data-keep][data-bona-busy]')) { e.preventDefault(); e.returnValue = ''; } });
 
   // `toggle` does not bubble; it is caught on its way down.
   document.addEventListener('toggle', function (e) {

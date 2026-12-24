@@ -10,7 +10,7 @@ import { maskPhone } from '../../render.mjs';
 export const INBOX_TEXTS = Object.freeze({
   lists: ['Chat lists', 'قوائم المحادثات'], l_all: ['All', 'الكل'], l_waiting: ['Waiting', 'بانتظار الرد'], l_mine: ['Mine', 'عملائي'], l_nobody: ['No agent', 'بلا مسؤول'],
   new_n: ['new', 'جديدة'], no_agent: ['No agent', 'بلا مسؤول'], dana_said: ['Dana', 'دانة'], bona_said: ['Bona', 'بونا'],
-  visit_at: ['Visit at', 'معاينة الساعة'], missed_call: ['Missed call', 'مكالمة فائتة'], wants_person: ['Asked for a person', 'طلب التحدث مع الفريق'], new_lead: ['New client', 'عميل جديد'],
+  visit_at: ['Visit at', 'معاينة الساعة'], missed_call: ['Missed call', 'مكالمة فائتة'], wants_person: ['Needs a person', 'يحتاج إلى الفريق'], new_lead: ['New client', 'عميل جديد'],
   choose: ['Choose a chat', 'اختر محادثة'], choose_2: ['Who waits longest is at the top', 'الأطول انتظارًا في الأعلى'], start_with: ['Start with {name}', 'ابدأ مع {name}'],
   none: ['No chats here', 'لا توجد محادثات هنا'],
   none_all: ['A chat joins when a client writes from an ad, with a Ref code or a listing number, or when Bona’s number sends them a link or a brochure', 'تظهر المحادثة حين يكتب العميل من إعلان أو برمز مرجعي أو برقم عقار، أو حين يرسل إليه رقم بونا رابطًا أو كتيبًا'],

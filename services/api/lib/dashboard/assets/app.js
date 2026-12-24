@@ -391,11 +391,15 @@
   };
   var DIAL_FAILED = 'Could not start the call.';
   var dialKind = function (b) { return b && typeof b.getAttribute === 'function' ? b.getAttribute('data-dial') : null; };
-  var dialAll = document.querySelectorAll ? document.querySelectorAll('[data-dial]') : [];
-  Array.prototype.filter.call(dialAll || [], function (b) {
-    var k = dialKind(b);
-    return (k === 'lead' || k === 'call') && typeof b.addEventListener === 'function';
-  }).forEach(function (btn) {
+  // The new look draws parts of its page again (day.js): a new button comes hidden, one that is bound is shown.
+  var bindDials = function () {
+    var all = document.querySelectorAll ? document.querySelectorAll('[data-dial]') : [];
+    Array.prototype.filter.call(all || [], function (b) {
+      var k = dialKind(b);
+      return (k === 'lead' || k === 'call') && b.hidden && typeof b.addEventListener === 'function';
+    }).forEach(bindDial);
+  };
+  var bindDial = function (btn) {
     var busy = false;
     var msg = btn.parentNode && typeof btn.parentNode.querySelector === 'function' ? btn.parentNode.querySelector('[data-dial-msg]') : null;
     var say = function (text) {
@@ -428,5 +432,7 @@
       }
       say(words);
     });
-  });
+  };
+  bindDials();
+  if (document.addEventListener) document.addEventListener('bona:drawn', bindDials);
 }());

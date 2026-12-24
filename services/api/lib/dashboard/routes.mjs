@@ -1279,18 +1279,30 @@ export function createDashboardRoutes({
     return { total: seen ? seen.length : db.countLeads(), stages };
   }
 
-  function leadDetail({ res, url, me }, leadId) {
+  /** Everything one lead's page shows, for this person; null when they may not see it. Both looks read it. */
+  function leadRecord(me, leadId) {
     const lead = leadFor(me, leadId);
-    if (!lead) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'No lead with that id.', me }));
+    if (!lead) return null;
+    const chatHidden = viaHidden(lead);
+    return {
+      lead, chatHidden, journey: statistics.leadJourney(leadId), tasks: tasksForLead(db, leadId), notifications: enquiryNotifications(db, leadId), calls: calls ? calls.forLead(lead) : [],
+      agent: lead.handler_user_id ? team.getUser(lead.handler_user_id)?.name ?? null : null,
+      canOpen: Boolean(inbox) && lead.inbox_state === 'in' && Boolean(lead.wa_jid || lead.wa_lid) && !chatHidden,
+    };
+  }
+
+  function leadDetail({ res, url, me }, leadId) {
+    const record = leadRecord(me, leadId);
+    if (!record) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'No lead with that id.', me }));
     const saved = url.searchParams.get('ok');
     const error = url.searchParams.get('error');
     return sendHtml(res, 200, leadDetailPage({
-      lead,
-      journey: statistics.leadJourney(leadId),
-      tasks: tasksForLead(db, leadId),
-      notifications: enquiryNotifications(db, leadId),
-      chatHidden: viaHidden(lead),
-      callsHtml: calls ? leadCallsPanel(calls.forLead(lead)) : '',
+      lead: record.lead,
+      journey: record.journey,
+      tasks: record.tasks,
+      notifications: record.notifications,
+      chatHidden: record.chatHidden,
+      callsHtml: leadCallsPanel(record.calls),
       canDial: ownerSees(me) && dialOn(),
       saved: saved === 'stage' || saved === 'note' || saved === 'task' ? saved : null,
       error: knownError(error),
@@ -3002,7 +3014,7 @@ export function createDashboardRoutes({
     waitingFor: (me) => (ownerSees(me) ? everyRow((o) => db.waitingLeads(o)) : staffRows((o) => db.waitingLeads(o))),
     // The Inbox pages' own reads, one rule for both looks. The chat list's token is over the old page's rows: the pulse answers that.
     desk: {
-      openThread, threadHeaders, unsureLists, unsureCount, fundsOut: fundsOutNow, listToken: (me) => listToken(inboxRowsFor(me)),
+      leadRecord, openThread, threadHeaders, unsureLists, unsureCount, fundsOut: fundsOutNow, listToken: (me) => listToken(inboxRowsFor(me)),
       pushKey: () => (alerts?.configured ? alerts.publicKey : null),
       mayDial: (me, digits) => mayDial(me, ownerSees(me) && dialOn(), digits),
     },

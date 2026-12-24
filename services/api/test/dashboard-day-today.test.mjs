@@ -124,7 +124,7 @@ test('a missed call waits too; without a lead it shows the last digits and opens
   h.call('call-000002', { minutes: 15, caller: '966511111234' });
   const w = part(await page(h, await h.login(OWNER)), 'waiting');
   assert.equal((flat(w).match(/Missed call/g) ?? []).length, 2);
-  assert.match(w, /href="\/dashboard\/leads\/L1"/);
+  assert.match(w, /href="\/dashboard\/day\/clients\/L1"/);
   assert.match(w, /href="\/dashboard\/calls\/call-000002"/);
   assert.match(w, /…1234/);
   assert.doesNotMatch(w, /966511111234/);
@@ -190,13 +190,13 @@ test('a hand-over is said in words, never by the assistant’s code word; a pers
   addTask(h.db, { leadId: 'L1', kind: 'handoff', reason: 'send_failed', now: NOW });
   addTask(h.db, { leadId: 'L2', kind: 'handoff', reason: 'Asks about the bank', now: NOW });
   const open = flat(part(await page(h, await h.login(OWNER)), 'open'));
-  assert.doesNotMatch(open, /send_failed/); assert.match(open, /Asked for a person/); assert.match(open, /Asks about the bank/);
+  assert.doesNotMatch(open, /send_failed|Asked for a person/); assert.match(open, /A message to them did not go out/); assert.match(open, /Asks about the bank/);
 }));
 
 test('a waiting client without a chat to open leads to the client’s page', () => withDay(async (h) => {
   h.client('L1', { first_reply_ts: null, stage: 'new', wa_jid: null, last_msg_ts: null });
   const waiting = part(await page(h, await h.login(OWNER)), 'waiting');
-  assert.match(waiting, /href="\/dashboard\/leads\/L1"/); assert.doesNotMatch(waiting, /inbox\/L1"/);
+  assert.match(waiting, /href="\/dashboard\/day\/clients\/L1"/); assert.doesNotMatch(waiting, /inbox\/L1"/);
 }));
 
 test('somebody who waits is found behind 200 unread chats', () => withDay(async (h) => {

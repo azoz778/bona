@@ -4,7 +4,7 @@
  * the old page's own route, which only an owner may use, so staff see the same day without the buttons.
  */
 import { box, avatar, personName, homePhoto, homeTitle, postForm, empty, esc, icon } from '../parts.mjs';
-import { clock, dateLong, dateShort, dayStart, localInput, waitText, mediaWord, DAY_MS } from '../texts.mjs';
+import { clock, dateLong, dateShort, dayStart, handoffWords, localInput, waitText, mediaWord, DAY_MS } from '../texts.mjs';
 import { collectNeeds } from '../needs.mjs';
 import { tasksBetween, looseTasks, openViewings } from '../../../lead-tasks.mjs';
 
@@ -18,7 +18,7 @@ export const TODAY_TEXTS = Object.freeze({
   t_confirmed: ['Confirmed. The client was not told', 'تم التأكيد. لم يُبلَّغ العميل'], t_moved: ['New time saved. It is to confirm again', 'حُفظ الموعد الجديد. يحتاج إلى تأكيد من جديد'],
   t_done: ['Marked as done', 'حُددت كمنجزة'], t_open: ['Open again', 'أُعيد فتحها'], open_client: ['Open the client', 'فتح ملف العميل'],
   mark_done: ['Mark as done', 'تحديد كمنجزة'],
-  k_handoff: ['Asked for a person', 'طلب التحدث مع الفريق'], k_followup: ['Follow-up', 'متابعة'], k_viewing: ['Viewing without a time', 'معاينة بلا موعد'], k_viewing_late: ['Viewing', 'معاينة'],
+  k_followup: ['Follow-up', 'متابعة'], k_viewing: ['Viewing without a time', 'معاينة بلا موعد'], k_viewing_late: ['Viewing', 'معاينة'],
   late: ['Late, {day}', 'متأخرة، {day}'], outside: ['Needs a home from outside our listings', 'يحتاج إلى عقار من خارج قائمتنا'],
   visit_at: ['Visit at', 'معاينة الساعة'], missed_call: ['Missed call', 'مكالمة فائتة'], new_lead: ['New, no reply yet', 'جديد، لم يصله رد'],
   nobody: ['Nobody is waiting', 'لا أحد بانتظارك'], nobody_2: ['Every message and call has an answer', 'تم الرد على كل الرسائل والمكالمات'],
@@ -78,8 +78,12 @@ const STYLES = `
 
 /** What a task is about: the note somebody wrote, else its reason, else its kind. */
 const wordsOf = (t, task) => {
-  const kind = { handoff: 'k_handoff', followup: 'k_followup', viewing: task.due_ts ? 'k_viewing_late' : 'k_viewing' }[task.kind] ?? 'k_followup';
-  // The assistant gives a code as its reason (`send_failed`, `needs_human`): that is for us, not for the page.
+  if (task.kind === 'handoff') {
+    // The assistant gives a code as its reason (`send_failed`): the page says it in words.
+    const why = handoffWords(t, task.reason); const own = /^[a-z_]+$/.test(why.more) ? '' : why.more;
+    return why.first ? why.title : task.details?.note || own || why.title;
+  }
+  const kind = task.kind === 'viewing' ? (task.due_ts ? 'k_viewing_late' : 'k_viewing') : 'k_followup';
   const reason = task.kind === 'viewing' || /^[a-z_]+$/.test(task.reason ?? '') ? '' : task.reason;
   return task.details?.note || reason || t(kind);
 };

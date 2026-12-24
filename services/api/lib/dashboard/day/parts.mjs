@@ -32,8 +32,8 @@ export function homePhoto(t, listing, { large = false, className = '' } = {}) {
 }
 
 /** A titled box. `id` marks it for the script and the tests; `link` is `[href, words]`. */
-export function box({ id, title, link = null, body, className = '' }) {
-  return `<section class="${cls('box', className)}" id="${esc(id)}"><header><h2>${esc(title)}</h2>${link ? `<a href="${esc(link[0])}">${esc(link[1])}</a>` : ''}</header>${body}</section>`;
+export function box({ id, title, link = null, body, className = '', again = false }) {
+  return `<section class="${cls('box', className)}" id="${esc(id)}"${again ? ' data-again' : ''}><header><h2>${esc(title)}</h2>${link ? `<a href="${esc(link[0])}">${esc(link[1])}</a>` : ''}</header>${body}</section>`;
 }
 
 /** What a list says when there is nothing in it. */
@@ -43,10 +43,10 @@ export const empty = (iconName, title, line = '') => `<div class="empty">${icon(
  * The attributes and hidden fields of a form day.js posts in place (`data-day`); without the script it is the same plain post.
  * `done` is what the toast says after it was saved. `undo`: the fields to post again, over the form's own, to take it back.
  * `next`: `[href, words]`, a link in the toast to the step that follows. `go`: the page that opens once it was saved, for a form
- * whose own page is then gone. `{lead_id}` in either address is the id the server answered.
+ * whose own page is then gone. `keep`: words typed into it are not drawn over (a form that always stands open). `{lead_id}` in either address is the id the server answered.
  */
-export function postForm({ action, fields = {}, done, undo = null, next = null, go = null, className = '', body }) {
-  const data = ` data-done="${esc(done)}"${undo ? ` data-undo="${esc(JSON.stringify(undo))}"` : ''}${next ? ` data-next="${esc(next[0])}" data-next-words="${esc(next[1])}"` : ''}${go ? ` data-go="${esc(go)}"` : ''}`;
+export function postForm({ action, fields = {}, done, undo = null, next = null, go = null, keep = false, className = '', body }) {
+  const data = ` data-done="${esc(done)}"${undo ? ` data-undo="${esc(JSON.stringify(undo))}"` : ''}${next ? ` data-next="${esc(next[0])}" data-next-words="${esc(next[1])}"` : ''}${go ? ` data-go="${esc(go)}"` : ''}${keep ? ' data-keep' : ''}`;
   const hidden = Object.entries({ _dash: '1', ...fields }).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('');
   return `<form method="post" action="${esc(action)}" data-day${className ? ` class="${esc(className)}"` : ''}${data}>${hidden}${body}</form>`;
 }

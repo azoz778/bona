@@ -8,7 +8,7 @@
  * so it also stands there after a file or a home, and it opens nothing by itself.
  */
 import { avatar, personName, homePhoto, homeTitle, postForm, empty, esc, icon } from '../parts.mjs';
-import { clock, dateShort, dayStart, dayWord, stageWord, mediaWord, waitText } from '../texts.mjs';
+import { clock, dateShort, dayStart, dayWord, handoffWords, stageWord, mediaWord, waitText } from '../texts.mjs';
 import { nextNeed } from '../needs.mjs';
 import { chatList, flashOf, listTabs, needHref, showOf, withShow, INBOX_TEXTS, LIST_STYLES } from './inbox.mjs';
 import { TOOL_WORDS_AR } from '../tool-words.mjs';
@@ -33,12 +33,11 @@ export const CHAT_TEXTS = Object.freeze({
   no_number: ['This chat has no phone number. Reply from your phone', 'لا يوجد رقم جوال لهذه المحادثة. رد من جوالك'], send_off: ['Sending is off', 'الإرسال متوقف'],
   replies_off: ['Replies from the dashboard are not switched on', 'الردود من لوحة التحكم غير مفعّلة'], replies_off_2: ['The owner turns them on', 'يفعّلها المالك'], to_team: ['Team page', 'صفحة الفريق'],
   lost: ['No answer from the server. Look at the chat first. Sending the same words again does not send them twice', 'لم يصل رد من الخادم. راجع المحادثة أولًا. إعادة إرسال الكلمات نفسها لا ترسلها مرتين'],
-  signed_out: ['You are signed out. Copy your words, then sign in', 'تم تسجيل خروجك. انسخ كلماتك ثم سجّل الدخول'], sign_in: ['Sign in', 'تسجيل الدخول'],
   new_below: ['New message', 'رسالة جديدة'],
   no_home: ['No home yet', 'لا يوجد عقار بعد'], open_client: ['Client page', 'صفحة العميل'], close_side: ['Back to the chat', 'العودة إلى المحادثة'],
   stage: ['Stage', 'المرحلة'], wants: ['Wants', 'المطلوب'], budget: ['Budget', 'الميزانية'], district: ['District', 'الحي'], timeline: ['When', 'المدة'], source: ['Came from', 'المصدر'], phone: ['Phone', 'الجوال'],
   agent: ['Agent', 'المسؤول'], nobody: ['Nobody', 'لا أحد'], save: ['Save', 'حفظ'], t_agent: ['Agent saved', 'حُفظ المسؤول'],
-  next_steps: ['Next steps', 'الخطوات التالية'], visit: ['Viewing', 'معاينة'], visit_ask: ['Viewing to confirm', 'معاينة بانتظار التأكيد'], follow: ['Follow-up', 'متابعة'], person: ['Asked for a person', 'طلب التحدث مع الفريق'], no_time: ['No time yet', 'بلا موعد'],
+  next_steps: ['Next steps', 'الخطوات التالية'], visit: ['Viewing', 'معاينة'], visit_ask: ['Viewing to confirm', 'معاينة بانتظار التأكيد'], follow: ['Follow-up', 'متابعة'], no_time: ['No time yet', 'بلا موعد'],
   assistant: ['Assistant', 'المساعدة'],
   a_off: ['Dana is off for this chat', 'دانة متوقفة في هذه المحادثة'],
   a_test_stopped: ['Dana is testing on this chat, but Stop everything turned her off everywhere. She does not answer here until she is turned on again', 'دانة في وضع التجربة هنا، لكن «إيقاف كل شيء» أوقفها في كل مكان. لن ترد هنا حتى يعاد تشغيلها'],
@@ -71,6 +70,8 @@ const OK = { sent: 't_sent', handler: 't_agent', moved: 't_moved', added: 't_add
 /** wa-send's reasons for a send that failed → the words. */
 export const FAIL_TEXTS = Object.freeze({ rate_limited: 'f_rate', sending_disabled: 'f_off', disabled: 'f_server', 'evolution-not-configured': 'f_setup', network: 'f_network', bad_recipient: 'f_number' });
 const SOURCES = { whatsapp: 'WhatsApp', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', meta: 'Meta', google: 'Google', snapchat: 'Snapchat', youtube: 'YouTube', x: 'X' };
+/** The name of the place a client came from, else its own code. */
+export const sourceWord = (code) => { const k = String(code ?? '').toLowerCase(); return Object.hasOwn(SOURCES, k) ? SOURCES[k] : String(code ?? ''); };
 /** How long the line after a reply stands. */
 const SENT_MS = 10 * 60_000;
 
@@ -177,14 +178,15 @@ function assistant(c, d) {
 
 /* ---- the client's side ---- */
 
-const priceOf = (home, lang) => (home?.price ? formatPrice(home.price, lang) ?? '' : '');
+export const priceOf = (home, lang) => (home?.price ? formatPrice(home.price, lang) ?? '' : '');
 
 function steps(c) {
   const { t, now } = c;
   const open = tasksForLead(c.db, c.id).filter((x) => ['open', 'requested', 'confirmed'].includes(x.status)).sort((a, b) => (a.due_ts ?? Infinity) - (b.due_ts ?? Infinity)).slice(0, 4);
   if (!open.length) return '';
   const lines = open.map((x) => {
-    const words = x.kind === 'viewing' ? t(x.status === 'requested' ? 'visit_ask' : 'visit') : x.details?.note || t(x.kind === 'handoff' ? 'person' : 'follow');
+    const why = x.kind === 'handoff' ? handoffWords(t, x.reason) : null;
+    const words = x.kind === 'viewing' ? t(x.status === 'requested' ? 'visit_ask' : 'visit') : why?.first ? why.title : x.details?.note || (why ? why.title : t('follow'));
     return `<li>${icon(x.kind === 'viewing' ? 'calendar-days' : x.kind === 'handoff' ? 'user' : 'clock')}<span class="grow"><b dir="auto">${esc(words)}</b><span class="sub">${esc(x.due_ts ? `${dayWord(t, x.due_ts, now)} ${clock(x.due_ts)}` : t('no_time'))}</span></span></li>`;
   }).join('');
   return `<section><h2>${esc(t('next_steps'))}</h2><ul class="steps">${lines}</ul></section>`;
@@ -200,7 +202,7 @@ function side(c, d) {
   const facts = [
     ['stage', esc(stageWord(t, lead.stage))], ['wants', lead.interest && `<bdi>${esc(lead.interest)}</bdi>`], ['budget', lead.budget && `<bdi>${esc(lead.budget)}</bdi>`],
     ['district', lead.district && `<bdi>${esc(lead.district)}</bdi>`], ['timeline', lead.timeline && `<bdi>${esc(lead.timeline)}</bdi>`],
-    ['source', source && esc(Object.hasOwn(SOURCES, String(source).toLowerCase()) ? SOURCES[String(source).toLowerCase()] : source)],
+    ['source', source && esc(sourceWord(source))],
   ].filter(([, v]) => v).map(([k, v]) => `<div><dt>${esc(t(k))}</dt><dd>${v}</dd></div>`).join('');
   const options = [`<option value=""${has ? '' : ' selected'}>${esc(t('nobody'))}</option>`, ...people.map((u) => `<option value="${esc(u.user_id)}"${u.user_id === lead.handler_user_id ? ' selected' : ''}>${esc(u.name)}</option>`)].join('');
   const photo = home ? `<figure>${homePhoto(t, home, { large: true })}<figcaption><b dir="auto">${esc(homeTitle(home, t.lang))}</b><span class="hint">${esc(priceOf(home, t.lang))}</span></figcaption></figure>` : `<div class="no-home">${icon('building-2')}${esc(t('no_home'))}</div>`;
@@ -231,12 +233,20 @@ function composer(c, d) {
 ${toolsSlot(d.tools)}<div class="write"><label class="vh" for="r-text">${esc(t('from_number'))}</label><textarea id="r-text" name="text" rows="1" maxlength="${esc(MAX_TEXT_LEN)}" dir="auto" placeholder="${esc(t('write'))}" required></textarea><button class="btn primary send" type="submit">${icon('send', 'dir')}<span data-send-words>${esc(t('send'))}</span></button></div></form>`;
 }
 
+/** The words of that button, for a page that shows it. */
+export const DIAL_TEXTS = Object.freeze(Object.fromEntries(['call', 'd_off', 'd_too_many', 'd_no_number', 'd_failed'].map((k) => [k, CHAT_TEXTS[k]])));
+/** The call through Bona's own phone page; '' where this person or this number may not. */
+export function dialButton(c, lead) {
+  const { t } = c;
+  return c.mayDial(lead.phone_e164) ? `<span class="dial-s"><button type="button" class="btn dial" data-dial="lead" data-dial-id="${esc(lead.lead_id)}"${['off', 'too_many', 'no_number', 'failed'].map((k) => ` data-w-${k}="${esc(t(`d_${k}`))}"`).join('')} hidden>${icon('phone')}<span>${esc(t('call'))}</span></button><span class="hint" data-dial-msg role="status" hidden></span></span>` : '';
+}
+
 function head(c, d, show) {
   const { t } = c;
   const need = c.needs().list.find((n) => n.lead?.lead_id === c.id);
   const home = c.homeOf(d.lead.listing_id);
   const sub = need ? `<span class="late">${esc(t('waits').replace('{n}', waitText(need.ms, t.lang)))}</span>${need.soon !== null ? ` · ${icon('calendar-days', 'sm')}<bdi>${clock(need.soon)}</bdi>` : ''}` : esc(stageWord(t, d.lead.stage));
-  const dial = c.mayDial(d.lead.phone_e164) ? `<span class="dial-s"><button type="button" class="btn dial" data-dial="lead" data-dial-id="${esc(c.id)}"${['off', 'too_many', 'no_number', 'failed'].map((k) => ` data-w-${k}="${esc(t(`d_${k}`))}"`).join('')} hidden>${icon('phone')}<span>${esc(t('call'))}</span></button><span class="hint" data-dial-msg role="status" hidden></span></span>` : '';
+  const dial = dialButton(c, d.lead);
   return `<div class="chat-t"><header class="chat-h"><a class="icon-btn back" href="${esc(withShow(c.href('inbox'), show))}" aria-label="${esc(t('back'))}">${icon('chevron-left', 'dir')}</a>${avatar(d.lead.name)}<div class="grow" id="who" data-again><h1>${personName(t, d.lead.name, d.lead.phone_e164)}</h1><span class="sub">${sub}</span></div>${dial}<a class="btn to-side" href="#side">${esc(t('details'))}</a></header>${
     home ? `<a class="home-l" href="#side">${homePhoto(t, home)}<span class="grow"><b dir="auto">${esc(homeTitle(home, t.lang))}</b><span class="hint">${esc(priceOf(home, t.lang))}</span></span></a>` : ''}</div>`;
 }

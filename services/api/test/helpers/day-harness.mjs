@@ -39,6 +39,8 @@ export function partOf(html, id) {
 }
 export const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 1)]);
 
+/** `extra` for `withDay`: a server that has the key for calls through Bona's phone page (`phone_dial` is switched on too). */
+export const withCalls = ({ team }) => { team.setSetting('phone_dial', '1'); return { cfg: { publicApi: 'https://api.example.test', siteUrl: 'https://bona.example.test', dashCookieDays: 30, maxBodyBytes: 16 * 1024, dialKey: 'demo-key-'.repeat(5) } }; };
 /** `extra` for `withDay`: `wa.calls` holds every request that reached WhatsApp; `wa.reply(n)` decides its
  *  answer; a promise in `wa.hold` keeps that answer back until it is settled. */
 export function fakeWhatsApp({ replies = true } = {}) {

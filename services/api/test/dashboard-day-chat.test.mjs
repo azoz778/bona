@@ -1,7 +1,7 @@
 /** One chat in the new look (lib/dashboard/day/pages/chat.mjs), its reply through the one real sender over a counted fake WhatsApp. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { withDay, fakeWhatsApp, partOf as part, OWNER, STAFF, NOW, HOUR, HOME, HOME2, at } from './helpers/day-harness.mjs';
+import { withDay, withCalls, fakeWhatsApp, partOf as part, OWNER, STAFF, NOW, HOUR, HOME, HOME2, at } from './helpers/day-harness.mjs';
 import { addTask } from '../lib/lead-tasks.mjs';
 import { CHAT_TEXTS } from '../lib/dashboard/day/pages/chat.mjs';
 
@@ -39,6 +39,13 @@ test('the chat: every message with its writer and time, days between them, what 
   assert.match(live, /09:53/);
   assert.doesNotMatch(live, /<form|<button/, 'nothing here sends a message again');
 }));
+
+test('with Bona’s own line the owner gets Call with its words; a staff member does not', () => withDay(async (h) => {
+  chat(h);
+  const html = await page(h, await h.login(OWNER));
+  assert.match(html, /data-dial="lead" data-dial-id="L1"[^>]*data-w-off="[^"]+"/);
+  assert.doesNotMatch(await page(h, await h.login(STAFF)), /data-dial=/);
+}, { extra: withCalls }));
 
 test('a long chat says how many older messages it leaves out', () => withDay(async (h) => {
   h.client('L1', { messages: Array.from({ length: 230 }, (_, i) => ['out', 5000 - i, `m${i}`]) });

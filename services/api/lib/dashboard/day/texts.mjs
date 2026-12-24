@@ -20,6 +20,7 @@ export const TEXTS = Object.freeze({
   new_message: ['New message', 'رسالة جديدة'], open_it: ['Open it', 'افتحها'],
   part_failed: ['This part did not load', 'لم يُحمَّل هذا الجزء'], part_failed_2: ['The rest of the page is right. Open the page again in a minute', 'بقية الصفحة صحيحة. افتح الصفحة مجددًا بعد دقيقة'],
   // What day.js says when a write is refused or gets no answer.
+  signed_out: ['You are signed out. Copy your words, then sign in', 'تم تسجيل خروجك. انسخ كلماتك ثم سجّل الدخول'], sign_in: ['Sign in', 'تسجيل الدخول'],
   kept: ['This page does not open right now. Your words are still here', 'لا تُفتح هذه الصفحة الآن. ما كتبته ما زال هنا'],
   err_generic: ['Not saved. Open the page again and try once more', 'لم يُحفظ. افتح الصفحة مجددًا وحاول مرة أخرى'],
   err_network: ['No answer from the server. Look at the page before you try again', 'لم يصل رد من الخادم. راجع الصفحة قبل أن تحاول مجددًا'],
@@ -36,6 +37,28 @@ export const TEXTS = Object.freeze({
   err_number_unchecked: ['Not possible until Bona’s WhatsApp number is checked', 'غير ممكن قبل التحقق من رقم واتساب بونا'],
   err_not_a_chat: ['This client has no WhatsApp chat yet. It joins once they write', 'لا توجد محادثة واتساب لهذا العميل بعد. تظهر حين يكتب'],
 });
+/** Why the assistant handed a client over: its code (dana-wa.mjs REQUEST_KINDS and its own reasons) in our words. Who wrote "stop" must never
+    read as somebody who asked for a person. */
+export const HANDOFF_TEXTS = Object.freeze({
+  ho_any: ['Needs a person', 'يحتاج إلى الفريق'], ho_person: ['Asked for a person', 'طلب التحدث مع الفريق'],
+  ho_stop: ['Asked us not to write', 'طلب عدم مراسلته'], ho_deletion: ['Asked us to delete their data', 'طلب حذف بياناته'], ho_privacy: ['Asked about their data', 'سأل عن بياناته'], ho_declined: ['Is not interested', 'غير مهتم'],
+  ho_offer: ['Wants to talk about the price', 'يريد مناقشة السعر'], ho_complaint: ['Has a complaint', 'لديه شكوى'], ho_contract: ['Asks about a contract or a payment', 'يسأل عن عقد أو دفعة'], ho_selling: ['Wants to sell or let a home', 'يريد بيع عقار أو تأجيره'], ho_viewing: ['A viewing could not be booked', 'تعذّر حجز المعاينة'],
+  ho_missed: ['A message stayed without an answer', 'رسالة بقيت بلا رد'], ho_send_failed: ['A message to them did not go out', 'رسالة إليه لم تُرسل'], ho_booking_failed: ['A viewing could not be booked', 'تعذّر حجز المعاينة'], ho_booking_unconfirmed: ['Not sure they heard about the booking', 'غير مؤكد أنه أُبلغ بالحجز'],
+  ho_price: ['The assistant held back an answer about a price', 'أوقفت المساعدة ردًا عن السعر'], ho_cap: ['The assistant is at its limit', 'بلغت المساعدة حدها'], ho_brain: ['The assistant could not answer', 'لم تتمكن المساعدة من الرد'],
+});
+const HANDOFF_CODES = { price_guard: 'price', ...Object.fromEntries(['loop', 'empty', 'commit_failed', 'retell_error', 'bad_response', 'down', 'off', 'timeout', 'price', 'budget', 'rate', 'auth', 'bad_request'].map((code) => [code, 'brain'])) };
+/** Codes that say no more than the title does; `request_human` is the assistant's everyday hand-off. */
+const PLAIN = ['request_human', 'buyer', 'other', 'needs_human'];
+/** Who asked to be left alone, or said no: that comes before any note on the task. */
+const LEAVE_ALONE = ['stop', 'deletion', 'privacy', 'declined'];
+/** A hand-off as `{ title, more, first }`: `more` is what the title does not say (a person's own words, a code we have no words for). */
+export function handoffWords(t, reason) {
+  const words = String(reason ?? '').trim();
+  const code = /^[a-z_]+$/.test(words) ? words : '';
+  const key = `ho_${HANDOFF_CODES[code] ?? (/^(cap|brain)_/.exec(code)?.[1] || code)}`;
+  const known = code !== '' && key !== 'ho_any' && Object.hasOwn(HANDOFF_TEXTS, key);
+  return { title: t(known ? key : 'ho_any'), more: known || PLAIN.includes(code) ? '' : words, first: LEAVE_ALONE.includes(code) };
+}
 /** Server error code → the text above; anything else is err_generic. */
 export const ERROR_TEXTS = Object.freeze({
   network: 'err_network', forbidden: 'err_forbidden', owner_only: 'err_forbidden', forbidden_origin: 'err_forbidden', not_found: 'err_not_found', not_in_inbox: 'err_not_in_inbox',
@@ -50,7 +73,7 @@ export const mediaWord = (t, kind) => t(Object.hasOwn(MEDIA, kind) ? MEDIA[kind]
 
 export function translator(lang, ...more) {
   const n = lang === 'ar' ? 1 : 0;
-  const all = Object.assign(Object.create(null), TEXTS, ...more);
+  const all = Object.assign(Object.create(null), TEXTS, HANDOFF_TEXTS, ...more);
   const t = (key) => { if (!all[key]) throw new Error(`no such text: ${key}`); return all[key][n]; };
   t.lang = n ? 'ar' : 'en';
   return t;
@@ -85,6 +108,14 @@ export function stamp(t, ts, now) {
   if (days <= 0) return clock(ts);
   if (days === 1) return `${t('yesterday')} ${clock(ts)}`;
   return days < 7 ? `${WEEKDAY[t.lang].format(ts)} ${clock(ts)}` : dateShort(ts, t.lang);
+}
+const yearOf = (ts) => localInput(ts).slice(0, 4);
+/** `Wednesday, 12 November 2025 12:05`: a day to keep, with its hour, and its year when that is not this one. */
+export const fullTime = (ts, now, lang) => `${dateLong(ts, lang)}${yearOf(ts) === yearOf(now) ? '' : ` ${yearOf(ts)}`} ${clock(ts)}`;
+/** As `stamp`, but a line older than a week keeps its hour, and another year its year. */
+export function stampLine(t, ts, now) {
+  if (Math.round((dayStart(now) - dayStart(ts)) / DAY_MS) < 7) return stamp(t, ts, now);
+  return `${dateShort(ts, t.lang)}${yearOf(ts) === yearOf(now) ? '' : ` ${yearOf(ts)}`} ${clock(ts)}`;
 }
 /** The value of a `datetime-local` field, Riyadh time (what `/task` reads back). */
 export const localInput = (ts) => new Date(ts + RIYADH_MS).toISOString().slice(0, 16);

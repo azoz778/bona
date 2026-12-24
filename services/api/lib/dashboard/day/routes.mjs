@@ -44,6 +44,8 @@ export function createDayRoutes({
       leadOfCall: (call) => leadOfCall(me, call),
       /** One chat for its page: the old thread's own data, and it marks it read; null when this person may not open it. */
       openThread: (id) => desk.openThread(me, id),
+      /** One client's record as the old lead page reads it; null when this person may not see it. */
+      openClient: (id) => desk.leadRecord(me, id),
       listToken: () => desk.listToken(me),
       mayDial: (digits) => desk.mayDial(me, digits),
       // An owner's alone, as on the old Inbox: the chats to decide on, and Retell's credit.

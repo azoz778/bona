@@ -14,7 +14,7 @@ const GROUPS = ['work', 'business', 'account'];
 
 /** What day.js says: the shared words and one line per server code, as JSON in a meta tag. */
 const scriptTexts = (t, errors) => JSON.stringify({
-  undo: t('undo'), undone: t('undone'), saved: t('saved'), close: t('close'), generic: t('err_generic'), kept: t('kept'),
+  undo: t('undo'), undone: t('undone'), saved: t('saved'), close: t('close'), generic: t('err_generic'), kept: t('kept'), signedOut: t('signed_out'), signIn: t('sign_in'),
   errors: Object.fromEntries(Object.entries({ ...ERROR_TEXTS, ...errors }).map(([code, key]) => [code, t(key)])),
 });
 
