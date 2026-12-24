@@ -1,0 +1,41 @@
+---
+/* /districts/: the Jeddah districts with a page of their own (src/data/districts.json). */
+import Base from '../../layouts/Base.astro';
+import Breadcrumb from '../Breadcrumb.astro';
+import SectionHead from '../SectionHead.astro';
+import site from '../../data/site.json';
+import districts from '../../data/districts.json';
+import { localePath, t, ui, type Locale } from '../../lib/i18n';
+import { listings } from '../../lib/listings';
+import { asDistricts, districtListings, districtTitle, districtsMeta, priceLines } from '../../lib/districts';
+import { breadcrumbJsonLd, webPageJsonLd } from '../../lib/seo';
+interface Props { locale: Locale }
+const { locale } = Astro.props;
+const all = asDistricts(districts);
+const path = localePath(locale, '/districts/');
+const title = t(ui.districtsTitle, locale);
+const description = districtsMeta(all, locale);
+const crumbs = [{ name: t(ui.home, locale), path: localePath(locale, '/') }, { name: t(ui.navDistricts, locale), path }];
+const list = all.map((d) => { const items = districtListings(d, listings); return { d, items, lines: priceLines(items, locale) }; });
+---
+<Base title={title} description={description} locale={locale} path={path}
+      jsonLd={[breadcrumbJsonLd(crumbs), webPageJsonLd({ locale, path, type: 'CollectionPage', title, description, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
+  <section class="section-tight pt-8 lg:pt-10">
+    <div class="wrap">
+      <Breadcrumb locale={locale} items={crumbs.map((c) => ({ name: c.name, href: c.path }))} />
+      <SectionHead as="h1" title={title} intro={t(ui.districtsIntro, locale)} class="mt-10" />
+      <ul class="mt-14 border-t border-ink/10">
+        {list.map(({ d, items, lines }) => (
+          <li class="border-b border-ink/10 py-8 md:grid md:grid-cols-12 md:gap-8">
+            <h2 class="display-sm md:col-span-5"><a href={localePath(locale, `/districts/${d.slug}/`)} class="link">{districtTitle(d, items, locale)}</a></h2>
+            <div class="mt-3 space-y-2 text-[15px] leading-relaxed text-stone-2 md:col-span-7 md:mt-0">
+              <p>{t(d.intro, locale)}</p>
+              <p>{items.length > 0 ? lines.join(' ') : t(ui.districtEmpty, locale)}</p>
+            </div>
+          </li>
+        ))}
+      </ul>
+      <p class="mt-6 max-w-[70ch] text-xs leading-relaxed text-stone-2">{t(ui.districtPriceNote, locale)}</p>
+    </div>
+  </section>
+</Base>

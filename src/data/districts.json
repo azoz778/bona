@@ -1,0 +1,154 @@
+[
+  {
+    "slug": "al-shati",
+    "name": { "en": "Al Shati", "ar": "الشاطئ" },
+    "place": { "en": "Al Shati", "ar": "حي الشاطئ" },
+    "match": ["الشاطئ"],
+    "intro": {
+      "en": "Al Shati sits behind the Jeddah Corniche, close to King Road.",
+      "ar": "يقع حي الشاطئ خلف كورنيش جدة، قريباً من طريق الملك."
+    },
+    "notes": {
+      "BONA-046": {
+        "en": "Faces north, with a 21.25 m frontage on a 16 m street. Close to King Road and a few minutes from the Corniche. For sale directly from the owner.",
+        "ar": "واجهة شمالية بطول 21.25 متراً على شارع بعرض 16 متراً، قرب طريق الملك وعلى بعد دقائق من الكورنيش. من المالك مباشرة."
+      },
+      "BONA-047": {
+        "en": "Corner plot, 24 m wide and 26 m deep, on two 12 m streets to the north and east. Second block from King Road, north of Heraa Street.",
+        "ar": "أرض زاوية بعرض 24 متراً وعمق 26 متراً، على شارعين بعرض 12 متراً من الشمال والشرق. في المربع الثاني من طريق الملك، شمال شارع حراء."
+      },
+      "BONA-055": {
+        "en": "In the row behind the Corniche. The back of the plot faces towards the Corniche, and you enter from a 20 m street.",
+        "ar": "في الصف الواقع خلف الكورنيش. الجهة الخلفية للقطعة نحو الكورنيش، والدخول من شارع بعرض 20 متراً."
+      },
+      "BONA-057": {
+        "en": "In Al Shati 1, on a 32 m street, close to the sea.",
+        "ar": "في الشاطئ 1، على شارع بعرض 32 متراً، قريبة من البحر."
+      }
+    }
+  },
+  {
+    "slug": "al-khalidiyah",
+    "name": { "en": "Al Khalidiyah", "ar": "الخالدية" },
+    "place": { "en": "Al Khalidiyah", "ar": "حي الخالدية" },
+    "match": ["الخالدية"],
+    "intro": {
+      "en": "Al Khalidiyah is an established central neighbourhood with schools and shops, near Sari Street and Prince Sultan Road.",
+      "ar": "الخالدية حي مركزي في جدة فيه مدارس ومحال تجارية، بالقرب من شارع صاري وطريق الأمير سلطان."
+    },
+    "notes": {
+      "BONA-005": {
+        "en": "Newly built, a few steps from Sari Street and Prince Sultan Road. Five bedrooms on a 375 sqm plot, with a private pool and a glass lift to every floor.",
+        "ar": "حديثة البناء، على خطوات من شارع صاري وطريق الأمير سلطان. خمس غرف نوم على أرض مساحتها 375 م²، مع مسبح خاص ومصعد زجاجي لجميع الطوابق."
+      },
+      "BONA-W019": {
+        "en": "Four bedrooms on a 323 sqm plot, with a passenger lift, a smart-home system and a pool in the courtyard. The pictures are architectural visualisations.",
+        "ar": "أربع غرف نوم على أرض مساحتها 323 م²، مع مصعد ونظام منزل ذكي ومسبح في الفناء. الصور تصورات معمارية."
+      },
+      "BONA-059": {
+        "en": "Corner plot on two streets, 25 m on the south side and 25 m on the west.",
+        "ar": "أرض زاوية على شارعين، بطول 25 متراً من الجنوب و25 متراً من الغرب."
+      },
+      "BONA-060": {
+        "en": "Plots of 300 sqm in one subdivision, available one at a time or in groups. The price is for one plot.",
+        "ar": "قطع بمساحة 300 م² لكل منها ضمن مخطط واحد، تُباع منفردة أو مجتمعة. السعر للقطعة الواحدة."
+      }
+    }
+  },
+  {
+    "slug": "al-salamah",
+    "name": { "en": "Al Salamah", "ar": "السلامة" },
+    "place": { "en": "Al Salamah", "ar": "حي السلامة" },
+    "match": ["السلامة"],
+    "intro": {
+      "en": "Al Salamah is in north Jeddah, near Prince Sultan Road.",
+      "ar": "يقع حي السلامة في شمال جدة، بالقرب من طريق الأمير سلطان."
+    },
+    "notes": {
+      "BONA-043": {
+        "en": "Three-bedroom apartments of 160.5 sqm in a completed building, with a rooftop pool, a gym, a basketball court and a landscaped courtyard.",
+        "ar": "شقق بثلاث غرف نوم بمساحة 160.5 م² في مبنى مكتمل، مع مسبح على السطح ونادٍ رياضي وملعب كرة سلة وفناء منسق."
+      },
+      "BONA-W010": {
+        "en": "Ready apartment with an open kitchen, a maid's room, a driver's room and private parking, near the University of Jeddah and the Al Yamama walkway.",
+        "ar": "شقة جاهزة بمطبخ مفتوح وغرفة خادمة وغرفة سائق وموقف خاص، قرب جامعة جدة وممشى اليمامة."
+      }
+    }
+  },
+  {
+    "slug": "durrat-al-basateen",
+    "name": { "en": "Durrat Al Basateen", "ar": "درة البساتين" },
+    "place": { "en": "Durrat Al Basateen", "ar": "درة البساتين" },
+    "match": ["درة البساتين"],
+    "ids": ["BONA-W016"],
+    "intro": {
+      "en": "Durrat Al Basateen is a villa neighbourhood in Al Mohammadiyah, north Jeddah, close to the coast.",
+      "ar": "درة البساتين منطقة فلل في حي المحمدية شمال جدة، قريبة من الساحل."
+    },
+    "notes": {
+      "BONA-W016": {
+        "en": "Four master bedrooms on a 420 sqm plot, with a private pool, a garden and a lift. A few minutes from King Road, Prince Sultan Road and Red Sea Mall.",
+        "ar": "أربع غرف نوم ماستر على أرض مساحتها 420 م²، مع مسبح خاص وحديقة ومصعد. على بعد دقائق من طريق الملك وطريق الأمير سلطان ومول ريد سي."
+      },
+      "BONA-061": {
+        "en": "12 m wide and 37 m deep, facing south on a 16 m street.",
+        "ar": "واجهة جنوبية بعرض 12 متراً على شارع بعرض 16 متراً، والعمق 37 متراً."
+      },
+      "BONA-058": {
+        "en": "Faces north on a 30 m street.",
+        "ar": "واجهة شمالية على شارع بعرض 30 متراً."
+      },
+      "BONA-056": {
+        "en": "Faces south on a 16 m street.",
+        "ar": "واجهة جنوبية على شارع بعرض 16 متراً."
+      }
+    }
+  },
+  {
+    "slug": "al-nuzhah",
+    "name": { "en": "Al Nuzhah", "ar": "النزهة" },
+    "place": { "en": "Al Nuzhah", "ar": "حي النزهة" },
+    "match": ["النزهة"],
+    "intro": {
+      "en": "Al Nuzhah is a Jeddah district with mosques, parks, schools and everyday shops.",
+      "ar": "النزهة حي في جدة تتوفر فيه المساجد والحدائق والمدارس ومحال الاحتياجات اليومية."
+    },
+    "shared": {
+      "from": ["BONA-035", "BONA-036", "BONA-037", "BONA-038", "BONA-039", "BONA-040", "BONA-041"],
+      "text": {
+        "en": "Kian Al-Masiah completed the buildings in 2024 and the apartments are ready. Each one has its own electricity and water meters, central gas, a smart-home system and a private parking bay. The photographs show another completed building by the same developer, in Al Nahda.",
+        "ar": "أكملت كيان الماسية المباني عام 2024 والشقق جاهزة. لكل شقة عداد كهرباء وعداد مياه مستقلان وغاز مركزي ونظام منزل ذكي وموقف خاص. الصور من مبنى آخر مكتمل للمطور نفسه في حي النهضة."
+      }
+    },
+    "notes": {
+      "BONA-035": {
+        "en": "Three bedrooms at the front of Building 113, on a commercial street.",
+        "ar": "شقة أمامية بثلاث غرف نوم في مبنى 113، على شارع تجاري."
+      },
+      "BONA-036": {
+        "en": "The largest plan in Building 113, with three bedrooms, on a commercial street.",
+        "ar": "أكبر مخططات مبنى 113 بثلاث غرف نوم، على شارع تجاري."
+      },
+      "BONA-037": {
+        "en": "Three bedrooms on the corner of Building 113, with two streets in front and daylight from two sides.",
+        "ar": "ثلاث غرف نوم في زاوية مبنى 113، على شارعين وبإضاءة طبيعية من جهتين."
+      },
+      "BONA-038": {
+        "en": "Three bedrooms at the back of Building 114, away from the commercial street.",
+        "ar": "ثلاث غرف نوم في الجهة الخلفية من مبنى 114، بعيداً عن الشارع التجاري."
+      },
+      "BONA-039": {
+        "en": "Two bedrooms on the fourth floor of Building 114, facing the commercial street.",
+        "ar": "غرفتا نوم في الدور الرابع من مبنى 114، على الشارع التجاري."
+      },
+      "BONA-040": {
+        "en": "Three bedrooms at the back of Building 117, away from the commercial street.",
+        "ar": "ثلاث غرف نوم في الجهة الخلفية من مبنى 117، بعيداً عن الشارع التجاري."
+      },
+      "BONA-041": {
+        "en": "Two bedrooms in Building 117, facing the commercial street.",
+        "ar": "غرفتا نوم في مبنى 117، على الشارع التجاري."
+      }
+    }
+  }
+]

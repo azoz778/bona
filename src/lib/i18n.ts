@@ -178,6 +178,25 @@ export const ui = {
   internationalIntro: s('A small selection abroad: Dubai, the Côte d’Azur, the Costa del Sol and Oman, through partners we have worked with for years.', 'مجموعة صغيرة خارج المملكة: دبي والريفييرا الفرنسية وكوستا ديل سول وعُمان، عبر شركاء نعمل معهم منذ سنوات.'),
   internationalMetaDesc: s('A small selection of homes abroad, offered through partners Bona has worked with for years. Ask us on WhatsApp about buying a home outside Saudi Arabia.', 'مجموعة صغيرة من العقارات خارج المملكة نعرضها عبر شركاء نعمل معهم منذ سنوات. اسأل بونا عبر واتساب عن شراء منزل خارج السعودية.'),
 
+  // District pages (DistrictPage.astro, DistrictsPage.astro; titles and price lines: src/lib/districts.ts)
+  navDistricts: s('Districts', 'الأحياء'),
+  districtsTitle: s('Property for sale in Jeddah, by district', 'عقارات للبيع في جدة حسب الحي'),
+  districtsIntro: s('Each page lists the homes and plots Bona has for sale in that district, with sizes and asking prices side by side. Off-plan projects have their own page.', 'تعرض كل صفحة ما لدى بونا من منازل وقطع أراضٍ للبيع في ذلك الحي، مع المساحات والأسعار المطلوبة جنباً إلى جنب. ولمشاريع البيع على الخارطة صفحة خاصة بها.'),
+  byDistrict: s('By district', 'حسب الحي'),
+  districtCompare: s('Sizes and asking prices', 'المساحات والأسعار المطلوبة'),
+  districtProperty: s('Property', 'العقار'),
+  districtSize: s('Size', 'المساحة'),
+  districtAsking: s('Asking price', 'السعر المطلوب'),
+  districtPerSqm: s('Per sqm', 'سعر المتر'),
+  districtPriceNote: s("Each price is the seller's asking price, not a valuation. Prices and availability can change, so ask us before you plan a visit.", 'كل سعر هو السعر الذي يطلبه البائع، وليس تقييماً. قد يتغير السعر والتوفر، فاسألنا قبل ترتيب الزيارة.'),
+  districtListings: s('The properties', 'العقارات المعروضة'),
+  districtEmpty: s('There is no home or plot for sale here at the moment.', 'لا يوجد منزل أو أرض للبيع هنا حالياً.'),
+  districtBeforeYouBuy: s('Before you buy', 'قبل الشراء'),
+  districtOthers: s('Other districts', 'أحياء أخرى'),
+  districtAskTitle: s('Looking for something else in {place}?', 'تبحث عن عقار آخر في {place}؟'),
+  districtAskText: s('Tell Bona on WhatsApp the size and budget you have in mind.', 'اكتب لبونا عبر واتساب المساحة والميزانية اللتين تريدهما.'),
+  districtWaMessage: s('Hello Bona, I am looking for a property to buy in {place}, Jeddah.\n{url}', 'السلام عليكم، أبحث عن عقار للشراء في {place}، جدة.\n{url}'),
+
   // Listing detail
   reference: s('Reference', 'الرقم المرجعي'),
   bedrooms: s('Bedrooms', 'غرف النوم'),

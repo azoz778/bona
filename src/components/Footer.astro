@@ -24,6 +24,7 @@ const nav: [string, string][] = [
   ...(hasCategory('off-plan') ? [row(localePath(locale, '/properties/off-plan/'), t(ui.navOffPlan, locale))] : []),
   ...(hasCategory('international') ? [row(localePath(locale, '/properties/international/'), t(ui.navInternational, locale))] : []),
   row(localePath(locale, '/properties/'), t(ui.navAllProperties, locale)),
+  row(localePath(locale, '/districts/'), t(ui.navDistricts, locale)),
   row(localePath(locale, '/tours/'), t(ui.navTours, locale)),
   row(localePath(locale, '/about/'), t(ui.navAbout, locale)),
   row(localePath(locale, '/sell/'), t(ui.navSell, locale)),

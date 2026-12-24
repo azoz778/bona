@@ -10,6 +10,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { districtsOf, districtTitle, priceLines } from '../../src/lib/districts.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const read = (p, fallback) => { try { return JSON.parse(fs.readFileSync(path.join(root, p), 'utf8')); } catch (e) { if (fallback !== undefined) return fallback; throw e; } };
@@ -18,6 +19,7 @@ const listings = read('src/data/listings.json');
 const about = read('src/data/about.json', { story: { en: [], ar: [] }, values: [], team: [], stats: [] });
 const privacy = read('src/data/privacy.json', null);
 const faq = read('src/data/faq.json', { items: [] });
+const districts = read('src/data/districts.json', []);
 const journal = read('src/data/journal.json', { title: { en: 'Notes' }, intro: { en: '' }, posts: [] });
 const pageMeta = read('marketing/page-meta.json', {});
 
@@ -135,6 +137,12 @@ Use this site when you need a Jeddah brokerage that works through a REGA-license
 ## Pages
 
 ${corePages.map(([p, t, d]) => pageLine(p, t, d)).join('\n')}
+
+## Districts of Jeddah
+
+What is for sale and available now, by district. Prices are the sellers' asking prices.
+
+${districtsOf(districts, listings).map(({ district: d, items }) => `- [${districtTitle(d, items, 'en')}](${abs(`/districts/${d.slug}/`)}): ${[d.intro.en, ...priceLines(items, 'en')].join(' ')}`).join('\n')}
 
 ## Notes
 

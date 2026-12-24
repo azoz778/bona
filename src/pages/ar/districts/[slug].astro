@@ -1,0 +1,8 @@
+---
+import DistrictPage from '../../../components/pages/DistrictPage.astro';
+import districts from '../../../data/districts.json';
+export function getStaticPaths() {
+  return districts.map((d) => ({ params: { slug: d.slug } }));
+}
+---
+<DistrictPage locale="ar" slug={Astro.params.slug!} />

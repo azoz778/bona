@@ -8,6 +8,8 @@ import Icon from '../Icon.astro';
 import site from '../../data/site.json';
 import { localePath, t, ui, waLink, type Locale, count, countForms_ } from '../../lib/i18n';
 import { listings, ordered, categories, categoryLabel, categorySlug, typesIn, typeLabel, kindOf, kindSlug, categoriesIn, type Listing, type Kind , nonEmptyCategories } from '../../lib/listings';
+import districts from '../../data/districts.json';
+import { asDistricts, districtsOf } from '../../lib/districts';
 import { breadcrumbJsonLd , collectionPageJsonLd, metaDescription } from '../../lib/seo';
 interface Props { locale: Locale; category?: Listing['category']; kind?: Kind }
 const { locale, category, kind } = Astro.props;
@@ -36,6 +38,11 @@ if (!all) crumbs.push({ name: title, path });
 const countText = (n: number) => count(n, 'residence', locale);
 const arForms = JSON.stringify(countForms_('residence').ar);
 const chipCls = 'chip';
+// Links to the district pages, where the page is about homes or plots for sale now: a page of one kind leads only to
+// the districts that have that kind.
+const inDistricts = all || kind || category === 'buy'
+  ? districtsOf(asDistricts(districts), listings).filter((x) => !kind || x.items.some((l) => l.kind === kind)).map((x) => x.district)
+  : [];
 const landOffMarketWa = kind === 'land' ? waLink(site.whatsapp.wa, t(ui.landOffMarketMessage, locale)) : null;
 ---
 <Base title={`${seoTitle} — ${locale === 'ar' ? site.nameAr : site.name}`} description={metaDesc} locale={locale} path={path} image={items.find((x) => !x.photoNote)?.images?.[0]?.src} jsonLd={[breadcrumbJsonLd(crumbs), collectionPageJsonLd({ locale, path, title, description: intro, listings: items, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
@@ -86,6 +93,15 @@ const landOffMarketWa = kind === 'land' ? waLink(site.whatsapp.wa, t(ui.landOffM
         <p class="display-md">{t(ui.noMatches, locale)}</p>
         <button type="button" class="link-label mt-8 text-ink" data-clear>{t(ui.clearFilters, locale)}</button>
       </div>
+
+      {inDistricts.length > 0 && (
+        <nav aria-labelledby="by-district" class="mt-16 border-t border-ink/10 pt-8">
+          <h2 class="label text-stone-2" id="by-district">{t(ui.byDistrict, locale)}</h2>
+          <ul class="mt-4 flex flex-wrap gap-x-7 gap-y-3 text-[15px]">
+            {inDistricts.map((d) => <li><a href={localePath(locale, `/districts/${d.slug}/`)} class="link">{t(d.name, locale)}</a></li>)}
+          </ul>
+        </nav>
+      )}
     </div>
   </section>
 
