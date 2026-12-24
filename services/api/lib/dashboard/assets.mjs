@@ -20,6 +20,8 @@ const FILES = [
   ['/dashboard/inbox-picker.js', 'inbox-picker.js', JS],
   // The new look's own script (2026-12-24 daybook design §3): on every page under /dashboard/day, beside app.js.
   ['/dashboard/day.js', 'day.js', JS],
+  // Its chat page's script: the reply, and what counts as read.
+  ['/dashboard/day-chat.js', 'day-chat.js', JS],
   ['/dashboard/day-pipeline.js', 'day-pipeline.js', JS],
   // The manifest's `scope` is `/dashboard` with no trailing slash (a manifest cannot hold
   // this comment): the overview lives at `/dashboard` itself and every login lands there,

@@ -8,9 +8,15 @@ import fs from 'node:fs';
 import { withDay, OWNER, OTHER_OWNER, STAFF, HOME, JPEG, DAY } from './helpers/day-harness.mjs';
 import { SETTINGS_DEFAULTS, SETTINGS_ALLOWED, SWITCH_KEYS, STOP_ALL_KEYS } from '../lib/team.mjs';
 import { PAGES, hrefOf, newFor, menuFor } from '../lib/dashboard/day/pages.mjs';
-import { TEXTS, translator, dateLong, clock, localInput } from '../lib/dashboard/day/texts.mjs';
+import { TEXTS, translator, dateLong, clock, localInput, waitText } from '../lib/dashboard/day/texts.mjs';
 import { ICONS } from '../lib/dashboard/day/icons.mjs';
 import { ASSETS } from '../lib/dashboard/assets.mjs';
+
+test('how long somebody waits: a message of this very minute is "1 min", never "0 min"', () => {
+  const MIN = 60_000;
+  assert.deepEqual([0, 20_000, MIN, 47 * MIN, 128 * MIN, 120 * MIN, 73 * 60 * MIN].map((ms) => waitText(ms, 'en')), ['1 min', '1 min', '1 min', '47 min', '2 h 8 min', '2 h', '3 d']);
+  assert.equal(waitText(0, 'ar'), '1 د');
+});
 
 test('the look ships old, takes only old or new, and is not one of the 0/1 switches', () => {
   assert.equal(SETTINGS_DEFAULTS.dashboard_look, 'old');

@@ -80,7 +80,7 @@ function page({ caption: _c } = {}) {
   const pick = (name) => { fileInput.files = [{ name, size: 10 }]; fileInput.fire('change'); };
   const settle = async () => { for (let i = 0; i < 20; i += 1) await new Promise((r) => setImmediate(r)); };
   const voiceBtn = byTag('button').find((b) => /Voice note/.test(b.textContent));
-  return { sandbox, recorders, voiceBtn, byTag, tools, textarea, caption, msg, sendBtn, pick, xhrs, timers, settle, reloads: () => reloads };
+  return { sandbox, rev, recorders, voiceBtn, byTag, tools, textarea, caption, msg, sendBtn, pick, xhrs, timers, settle, reloads: () => reloads };
 }
 
 test('page: one file + caption sent cleanly: the caption is emptied, the line promises a reload, and the reload runs', async () => {
@@ -238,4 +238,36 @@ test('L2: a new recording clears the earlier preview first; when it fails, no pr
   p.recorders[1].stop();
   assert.ok(!p.tools.hasAttribute('data-bona-busy'), 'the failed recording leaves no preview: not held');
   assert.match(p.msg.textContent, /Nothing was recorded/);
+});
+
+/* ---- the new look (2026-12-24 daybook design): `bonaChat.fresh()` shows the thread in place and gives the revision on the screen ---- */
+
+test('new look: after the files went the thread is drawn again in place: no reload, an empty queue, and half-typed words stay', async () => {
+  const p = page(); let asked = 0;
+  p.sandbox.bonaChat = { fresh: async () => { asked += 1; return 9; } };
+  p.textarea.value = 'half typed';
+  p.pick('plan.pdf'); p.sendBtn.click(); await p.settle();
+  p.xhrs[0].answer(200, { ok: true, status: 'accepted', rev: 5 }); await p.settle();
+  for (const t of p.timers) t.f();
+  assert.equal(asked, 1); assert.equal(p.reloads(), 0); assert.equal(p.textarea.value, 'half typed');
+  assert.equal(p.tools.hasAttribute('data-bona-busy'), false); assert.equal(p.tools.querySelector('li'), null, 'what went stands in the thread now');
+  p.pick('b.pdf'); p.sendBtn.click(); await p.settle();
+  assert.equal(p.xhrs[1].headers['X-Bona-Seen-Rev'], '9', 'the next one is written with that thread in view');
+});
+
+test('new look: a stale answer shows the thread, takes its revision and keeps the file; a file that may have gone is said and not sent again', async () => {
+  const p = page(); p.sandbox.bonaChat = { fresh: async () => 9 };
+  p.pick('a.pdf'); p.sendBtn.click(); await p.settle();
+  p.xhrs[0].answer(409, { ok: false, error: 'stale' }); await p.settle();
+  assert.match(p.msg.textContent, /new message arrived/); assert.equal(p.xhrs.length, 1, 'never by itself');
+  p.sendBtn.click(); await p.settle();
+  assert.equal(p.xhrs[1].headers['X-Bona-Seen-Rev'], '9');
+  p.xhrs[1].answer(202, { ok: false, error: 'send_uncertain' }); await p.settle();
+  assert.match(p.msg.textContent, /Not sure it went/); assert.equal(p.xhrs.length, 2); assert.equal(p.reloads(), 0);
+});
+
+test('a text reply that moved the chat on in the meantime is known to the next file', async () => {
+  const p = page(); p.pick('a.pdf');
+  p.rev.value = '12'; p.sendBtn.click(); await p.settle();
+  assert.equal(p.xhrs[0].headers['X-Bona-Seen-Rev'], '12');
 });

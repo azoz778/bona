@@ -73,6 +73,15 @@ main:focus { outline: 0; }
 .empty b { color: var(--text); }
 .empty .i { inline-size: 24px; block-size: 24px; color: var(--muted); margin-block-end: 4px; }
 
+/* a list row's small marks, a panel that opens in place, the line under a list */
+.acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-block-start: 8px; }
+.when { min-inline-size: 0; } .when > summary { list-style: none; } .when > summary::-webkit-details-marker { display: none; }
+.when[open] { flex-basis: 100%; } .when form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block-start: 8px; }
+.when label { display: grid; gap: 4px; flex: 1 1 200px; min-inline-size: 0; color: var(--text-2); font-size: var(--fs-sm); } .when .field { inline-size: 100%; color: var(--text); }
+.tag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); font-weight: 500; }
+.rest { padding: 0 16px 14px; color: var(--text-2); font-size: var(--fs-sm); } .rest a { color: var(--accent); font-weight: 500; }
+.flash.bad { background: #fbeae6; color: #8a2614; }
+
 /* the frame */
 .shell { display: grid; grid-template-columns: 248px minmax(0, 1fr); min-block-size: 100dvh; }
 .rail { position: sticky; inset-block-start: 0; block-size: 100dvh; padding: 20px 12px 12px; display: flex; flex-direction: column; border-inline-end: 1px solid var(--line-2); background: var(--surface); overflow-y: auto; }
@@ -101,6 +110,7 @@ main:focus { outline: 0; }
 /* app.js puts its "New Bona message" note at the top of .content when a tapped alert finds the page busy */
 .flash { padding: 12px 16px; margin-block-end: 16px; border-radius: var(--r-row); background: var(--sel); color: var(--sel-t); }
 .flash a { font-weight: 500; text-decoration: underline; }
+.flash[data-pulse-note] { position: fixed; z-index: 96; inset-block-start: 8px; inset-inline: 16px; margin: 0 auto; inline-size: fit-content; box-shadow: var(--shadow-2); }
 .toast { position: fixed; z-index: 95; inset-block-end: 24px; inset-inline: 0; margin-inline: auto; inline-size: fit-content; max-inline-size: calc(100vw - 32px); display: flex; align-items: center; gap: 12px; min-block-size: 48px; padding: 6px 8px 6px 18px; border-radius: var(--r-card); background: var(--toast); color: var(--toast-t); box-shadow: var(--shadow-2); animation: rise .2s var(--ease); }
 [dir=rtl] .toast { padding: 6px 18px 6px 8px; }
 .toast > span { padding-inline-end: 10px; }
@@ -132,6 +142,7 @@ main:focus { outline: 0; }
   .btn { min-block-size: 44px; }
   .field { min-block-size: 44px; font-size: 16px; }
   .box > header a { min-block-size: 44px; }
+  .rest a { display: inline-block; padding-block: 12px; } .rest { padding-block-end: 4px; }
   .tabbar { position: fixed; z-index: 30; inset-block-end: 0; inset-inline: 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); padding: 4px 4px calc(4px + env(safe-area-inset-bottom)); background: var(--surface); border-block-start: 1px solid var(--line-2); }
   .tabbar .nav-a { position: relative; flex-direction: column; justify-content: center; gap: 2px; min-block-size: 56px; padding: 4px 2px; font-size: 12px; background: none; }
   .tabbar .nav-a[aria-current] { color: var(--accent); }

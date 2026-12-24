@@ -65,7 +65,7 @@ import { replyJidFor } from '../wa-send.mjs';
 import { OWNER_HISTORY_MS } from '../inbox/backfill.mjs';
 import { fundsOutSince, fundsAlertedAt } from '../dana-funds.mjs';
 import {
-  knownError,
+  knownError, mayDial,
   loginPage, logoutPage, overviewPage, leadsPage, leadDetailPage, listingsPage, spendPage, integrationsPage, messagePage, waitState,
   maskPhone, linkPage, linkApprovePage, linkDonePage, linkMismatchPage, linkGonePage, linkLimitedPage,
 } from './render.mjs';
@@ -2253,22 +2253,21 @@ export function createDashboardRoutes({
    * person's oldest unread one on — replies between unread messages take room on the page
    * too. The page says how many older ones it leaves out.
    */
-  function renderThread(res, { status = 200, user, lead, draft = '', ok = null, error = null }) {
+  function threadData(user, lead) {
     const span = inbox.unreadSpan(lead.lead_id, { userId: user.user_id, userCreated: user.created ?? 0 });
     const messages = inbox.messagesFor(lead.lead_id, { limit: Math.min(THREAD_MOST, Math.max(THREAD_MESSAGES, span + THREAD_CONTEXT)) });
     const seenRev = inbox.revision(lead.lead_id);
     const hidden = Math.max(0, inbox.countMessages(lead.lead_id) - messages.length);
     const seenTs = messages.reduce((max, m) => (Number(m.ts) > max ? Number(m.ts) : max), 0);
     if (seenTs) inbox.markRead(user.user_id, lead.lead_id, seenTs);
-    return sendHtml(res, status, threadPage({
-      me: withUnread(user),
+    return {
       lead,
       messages,
       hidden,
       gaps: inbox.gapsFor(lead.lead_id),
       outbox: inbox.openOutboxFor(lead.lead_id),
       // Everyone, not only the active: a reply keeps its author's name after they leave.
-      // threadPage offers only active people as handlers.
+      // The page offers only active people as handlers.
       users: team.listUsers(),
       sendId: newSendId(),
       seenTs,
@@ -2282,14 +2281,31 @@ export function createDashboardRoutes({
       tools: { attach: team.isOn('inbox_attach'), picker: team.isOn('inbox_picker') },
       // PR-2: the staff files of this chat (null while the switch is off: the page is then the same bytes as before).
       files: team.isOn('inbox_attach') ? threadFiles({ db, chatFiles }, lead.lead_id) : null,
-      draft,
-      ok: inboxOk(ok),
-      error: knownError(error),
-      now: now(),
       // The same revision the reply form's stale guard carries: what the pulse compares (P3-12).
       pulseToken: String(seenRev),
-    }), team.isOn('inbox_attach') ? { 'Content-Security-Policy': PAGE_CSP.replace("media-src 'self'", "media-src 'self' blob:") } : {});
-    // ^ PR-2: the recording's preview plays from a blob: URL; only this page, only while the switch is on, only `media-src`.
+    };
+  }
+  /** The recording's preview plays from a blob: URL; only a chat's page, only while the switch is on, only `media-src` (PR-2). */
+  const threadHeaders = () => (team.isOn('inbox_attach') ? { 'Content-Security-Policy': PAGE_CSP.replace("media-src 'self'", "media-src 'self' blob:") } : {});
+
+  function renderThread(res, { status = 200, user, lead, draft = '', ok = null, error = null }) {
+    const data = threadData(user, lead);
+    return sendHtml(res, status, threadPage({ me: withUnread(user), ...data, draft, ok: inboxOk(ok), error: knownError(error), now: now() }), threadHeaders());
+  }
+
+  /**
+   * A chat for the new look: the same tests and the same data as the old page (`inboxThread`), or null when it may not be opened.
+   * WhatsApp is asked for what is new as there, but the page waits for it at most `OPEN_WAIT_MS`: what comes later moves the chat's
+   * revision, and the open page asks for that by itself. A reply still waits for the whole read (`inboxReply`).
+   */
+  const OPEN_WAIT_MS = 400;
+  async function openThread(user, leadId) {
+    if (!inbox || !openChat(db.getLead(leadId))) return null;
+    let timer;
+    await Promise.race([refreshChat(db.getLead(leadId)), new Promise((resolve) => { timer = setTimeout(resolve, OPEN_WAIT_MS); })]);
+    clearTimeout(timer);
+    const lead = db.getLead(leadId);
+    return openChat(lead) ? threadData(user, lead) : null;
   }
 
   /**
@@ -2428,6 +2444,21 @@ export function createDashboardRoutes({
     return redirect(res, first ? `/dashboard/inbox/${encodeURIComponent(first.lead_id)}` : '/dashboard/inbox', 302);
   }
 
+  /**
+   * The owner's Unsure tab: the guesses, the chats to check, the old out leads that wrote. A tapped "chat to check" (U4) comes
+   * first: only an id of a chat the list would show anyway (Unsure, not excluded); anything else is ignored, so a focus can never
+   * change the page — no telling an excluded or unknown id apart at the 200-row cut.
+   */
+  function unsureLists(asked) {
+    const focusLead = /^[A-Za-z0-9_-]{1,64}$/.test(asked ?? '') ? db.getLead(asked) : null;
+    const focus = focusLead && inbox.isUnsureChat(focusLead.lead_id) && !excludedLead(focusLead) ? focusLead.lead_id : null;
+    return { rows: inbox.listUnsure({ first: focus }).filter((l) => !excludedLead(l)), candidates: candidatesShown(), oldOut: oldOutShown(), focus };
+  }
+  /** Counted from the rows the Unsure tab shows (T08), never the store's raw counts. For an owner only: the tab is not the team's. */
+  const unsureCount = () => inbox.listUnsure({ limit: 1000 }).filter((l) => !excludedLead(l)).length + candidatesShown().length + oldOutShown().length;
+  /** Since when Retell is out of credit, while some chat still goes to Retell (2026-12-13 spec §1.5), else null. Owners only. */
+  const fundsOutNow = () => (retellInUse() ? fundsOutSince(team) : null);
+
   function inboxList({ res, url, me }) {
     if (!inbox) return noSuchPage(res, me);
     const ok = inboxOk(url.searchParams.get('ok'));
@@ -2435,30 +2466,18 @@ export function createDashboardRoutes({
     const owner = me.role === 'owner';
     if (url.searchParams.get('tab') === 'unsure') {
       if (!owner) return sendHtml(res, 403, messagePage({ title: 'Owners only', message: 'Only an owner can see the Unsure list.', me }));
-      // A tapped "chat to check" (U4): that chat first. Only an id of a chat the list would
-      // show anyway (Unsure, not excluded); anything else is ignored, so a focus can never
-      // change the page — no telling an excluded or unknown id apart at the 200-row cut.
-      const focusRaw = url.searchParams.get('focus');
-      const focusLead = /^[A-Za-z0-9_-]{1,64}$/.test(focusRaw ?? '') ? db.getLead(focusRaw) : null;
-      const focus = focusLead && inbox.isUnsureChat(focusLead.lead_id) && !excludedLead(focusLead) ? focusLead.lead_id : null;
-      return sendHtml(res, 200, unsurePage({
-        me, rows: inbox.listUnsure({ first: focus }).filter((l) => !excludedLead(l)), candidates: candidatesShown(), oldOut: oldOutShown(),
-        ok, error, now: now(), focus,
-      }));
+      return sendHtml(res, 200, unsurePage({ me, ...unsureLists(url.searchParams.get('focus')), ok, error, now: now() }));
     }
     const rows = inboxRowsFor(me);
     return sendHtml(res, 200, inboxPage({
       me,
       rows,
-      // Counted from the rows the Unsure tab shows (the guesses, the chats to check and the
-      // old out leads that wrote, T08), never the store's raw counts. Staff get none: the tab is not theirs.
-      unsureCount: owner ? inbox.listUnsure({ limit: 1000 }).filter((l) => !excludedLead(l)).length + candidatesShown().length + oldOutShown().length : 0,
+      unsureCount: owner ? unsureCount() : 0,
       ok,
       error,
       now: now(),
       pulseToken: listToken(rows),
-      // The Retell funds box, owners only, and only while some chat still goes to Retell (2026-12-13 spec §1.5).
-      fundsOut: owner && retellInUse() ? fundsOutSince(team) : null,
+      fundsOut: owner ? fundsOutNow() : null,
     }));
   }
 
@@ -2981,6 +3000,12 @@ export function createDashboardRoutes({
     // Not the 200 rows of the Inbox page: past them somebody who waits would be missing without a word.
     withUnread, leadFor, chatsFor: (me) => inboxRows(me, 1000), leadOfCall, offerFaceId: pkOfferFor, leadList, boardFor,
     waitingFor: (me) => (ownerSees(me) ? everyRow((o) => db.waitingLeads(o)) : staffRows((o) => db.waitingLeads(o))),
+    // The Inbox pages' own reads, one rule for both looks. The chat list's token is over the old page's rows: the pulse answers that.
+    desk: {
+      openThread, threadHeaders, unsureLists, unsureCount, fundsOut: fundsOutNow, listToken: (me) => listToken(inboxRowsFor(me)),
+      pushKey: () => (alerts?.configured ? alerts.publicKey : null),
+      mayDial: (me, digits) => mayDial(me, ownerSees(me) && dialOn(), digits),
+    },
   });
 
   async function handleAdmin({ req, res, url, p, ip }) {

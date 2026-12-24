@@ -4,15 +4,25 @@
  * asks the server for the same page and puts its `#live` part (and the menu's counts) in place of the old one.
  *
  *   form[data-day]      posted as JSON with `X-Bona-Dash: 1`; `data-done` is what the toast says, `data-undo` the fields that take
- *                       it back, `data-next` + `data-next-words` a link to the step that follows.
+ *                       it back, `data-next` + `data-next-words` a link to the step that follows, `data-go` the page that opens
+ *                       when it was saved. `{lead_id}` in either address is the id the server answered.
  *   [data-again]        with an id: drawn again together with `#live`.
+ *   [data-live]         the address that says what this part was drawn from (`data-live-token`): asked every 15 s while the part is on
+ *                       the screen, and the page is read again when it changed.
  *   img[data-photo]     taken out when it does not load, so the quiet tile behind it shows.
- *   details.when        while one is open the page counts as busy (`data-bona-busy`): no redraw, and a tapped alert asks first.
+ *   details.when        while one is open its part of the page is busy (`data-bona-busy`): not drawn again, and a tapped alert asks first.
+ *
+ * For a page's own script: `window.bonaDay` = `{ post, redraw, toast, wordsFor }`, and the event `bona:drawn` on document after a redraw.
  */
 (function () {
   'use strict';
   var EVERY_MS = 60000;
+  var PULSE_MS = 15000;
+  /** No answer for this long counts as none: a post waits longer than the server's own 45 s for WhatsApp, a read does not. */
+  var POST_MS = 70000;
+  var READ_MS = 20000;
   var TOAST_MS = 7000;
+  var STAY_MS = 12000;
   var words = {};
   try { words = JSON.parse(document.querySelector('meta[name="bona-day-texts"]').content) || {}; } catch (e) { words = {}; }
   var toastEl = document.querySelector('[data-toast]');
@@ -20,13 +30,43 @@
   /** Posts not answered yet, the line they stand in, and the refusal the toast has to say at the end. */
   var waiting = 0;
   var line = Promise.resolve();
+  var queue = [];
   var trouble = '';
   /** The page shows something older than the server has. */
   var due = false;
   var drawnAt = Date.now();
   var leaving = false;
-  window.addEventListener('pagehide', function () { leaving = true; });
+  // What still stands in the line goes out now: later there is no page to send it.
+  window.addEventListener('pagehide', function () {
+    leaving = true;
+    queue.splice(0).forEach(function (job) { job.sent = true; ask(job.action, job.fields).catch(function () {}); });
+  });
   window.addEventListener('pageshow', function () { leaving = false; });
+  /** Leaves this page by `go`. The browser may ask first (typed words): who stays has a page that works on. */
+  function leave(go) { leaving = true; go(); setTimeout(function () { leaving = false; }, STAY_MS); }
+
+  /* ---------------- the server ---------------- */
+
+  /** One request with a time limit that holds until its body is read: a line that hangs must not hold the next tap. */
+  async function timed(url, init, ms, read) {
+    var ctrl = new AbortController();
+    var timer = setTimeout(function () { ctrl.abort(); }, ms);
+    try { return await read(await fetch(url, Object.assign({ credentials: 'same-origin', signal: ctrl.signal }, init))); } finally { clearTimeout(timer); }
+  }
+
+  /** One post as JSON: `{ status, ok, body }`; throws when there was no answer. `keepalive`: it is not cut off when the page is left. */
+  function ask(action, fields) {
+    return timed(action, { method: 'POST', keepalive: true, headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Bona-Dash': '1' }, body: JSON.stringify(fields) }, POST_MS, async function (res) {
+      var body = null;
+      try { body = await res.json(); } catch (e) { /* an answer without a code */ }
+      return { status: res.status, ok: res.ok, body: body };
+    });
+  }
+
+  /** The words for a refusal's code; `network` when there was no answer at all. */
+  function wordsFor(code) {
+    return (words.errors && Object.prototype.hasOwnProperty.call(words.errors, code) && words.errors[code]) || words.generic || 'Not saved';
+  }
 
   /* ---------------- toast ---------------- */
 
@@ -54,36 +94,65 @@
 
   /* ---------------- the page, drawn again by the server ---------------- */
 
-  /** Something is open or being typed in the part that would be drawn over. */
-  function held() {
-    if (leaving || document.querySelector('[data-bona-busy]')) return true;
+  /** Something is open or being typed in this part, or this part stands in one that is busy (the board, while a card is in the hand). */
+  function inUse(part) {
     var el = document.activeElement;
-    return Boolean(el && el.closest && el.closest('#live') && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName));
+    return Boolean(part.closest('[data-bona-busy]') || part.querySelector('[data-bona-busy]') || (el && part.contains(el) && /^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName)));
+  }
+  function parts() { return [document.getElementById('live')].concat(Array.prototype.slice.call(document.querySelectorAll('[data-again][id]'))).filter(Boolean); }
+  /** Nothing can be drawn now: every part is in use, or the page is being left. */
+  function held() { return leaving || parts().every(inUse); }
+
+  /** Words somebody typed here: not what the server wrote into the field, nor what is left in a panel that was closed. */
+  function typed() {
+    return Array.prototype.some.call(document.querySelectorAll('textarea, input'), function (el) {
+      var panel = el.closest('dialog');
+      return el.value !== el.defaultValue && el.value.trim() !== '' && (!panel || panel.open);
+    });
+  }
+  var told = false;
+  /** This address now shows something else: opened by the browser itself, but never over typed words. Those stay, that is said once, and
+      the next reading asks again: after a restart of the server a chat does not open for a moment. */
+  function elsewhere() {
+    if (leaving || document.querySelector('[data-bona-busy]')) return;
+    if (!typed()) { leave(function () { location.reload(); }); return; }
+    if (!told) toast(words.kept);
+    told = true;
   }
 
-  /** Reads this page again and draws it. While something is held it only remembers that it is due: see `settle`. */
+  var readings = 0;
+  /** Reads this page again and draws every part that is not in use; for the others it only remembers that they are due: see `settle`. */
   async function redraw() {
     due = true;
     if (held()) return;
+    var mine = (readings += 1);
     var next;
     try {
-      var res = await fetch(location.pathname + location.search, { credentials: 'same-origin', headers: { Accept: 'text/html' } });
-      // Signed out, or the look was changed back: the browser itself opens what the server answers now.
-      if (res.redirected || res.status === 404) { if (!held()) { leaving = true; location.reload(); } return; }
-      if (!res.ok) return;
-      next = new DOMParser().parseFromString(await res.text(), 'text/html');
+      next = await timed(location.pathname + location.search, { headers: { Accept: 'text/html' } }, READ_MS, async function (res) {
+        // Signed out, or the look was changed back: the browser itself opens what the server answers now.
+        if (res.redirected || res.status === 404) return 'gone';
+        return res.ok ? new DOMParser().parseFromString(await res.text(), 'text/html') : null;
+      });
     } catch (e) { return; }
-    // A panel may have been opened, or a form sent, while the answer was on its way: this answer is then too old to draw.
-    if (held() || waiting > 0 || !next.getElementById('live')) return;
+    if (next === 'gone') { elsewhere(); return; }
+    // A form may have been sent, or a newer reading begun, while this answer was on its way: it is then too old to draw.
+    if (!next || leaving || waiting > 0 || mine !== readings || !next.getElementById('live')) return;
+    // Another kind of page (a chat that is back in the inbox): its parts do not fit into this one. Only the server's own class counts:
+    // a browser extension may have put one on this body.
+    if (next.body.className && (' ' + document.body.className + ' ').indexOf(' ' + next.body.className + ' ') < 0) { elsewhere(); return; }
+    told = false;
     var focus = document.activeElement && document.activeElement.id;
-    [document.getElementById('live')].concat(Array.prototype.slice.call(document.querySelectorAll('[data-again][id]'))).forEach(function (el) {
-      var made = el && next.getElementById(el.id);
+    var left = false;
+    parts().forEach(function (el) {
+      if (inUse(el)) { left = true; return; }
+      var made = next.getElementById(el.id);
       if (made) el.replaceChildren.apply(el, Array.prototype.slice.call(made.childNodes));
     });
-    due = false;
+    due = left;
     drawnAt = Date.now();
     if (focus && document.getElementById(focus)) document.getElementById(focus).focus({ preventScroll: true });
     photos();
+    document.dispatchEvent(new CustomEvent('bona:drawn'));
   }
 
   /** What had to wait for an open panel or a field is drawn as soon as nothing holds the page any more. */
@@ -93,39 +162,60 @@
   document.addEventListener('visibilitychange', look);
   document.addEventListener('focusout', function () { setTimeout(settle, 0); });
 
+  var asking = false;
+  /** What app.js does for the old pages (`data-pulse`), without a reload: a part on the screen that is no longer what the server has. */
+  async function pulse() {
+    if (asking || leaving || waiting > 0 || document.visibilityState !== 'visible') return;
+    asking = true;
+    var changed = false;
+    try {
+      var on = Array.prototype.filter.call(document.querySelectorAll('[data-live]'), function (el) { return el.getClientRects().length > 0; });
+      for (var i = 0; i < on.length && !changed; i += 1) {
+        var token = await timed(on[i].dataset.live, { headers: { Accept: 'application/json' } }, READ_MS, async function (res) { return res.ok ? (await res.json()).token : null; });
+        changed = typeof token === 'string' && token !== on[i].dataset.liveToken;
+      }
+    } catch (e) { /* offline for a moment: the next one asks again */ }
+    asking = false;
+    if (changed) redraw();
+  }
+  setInterval(pulse, PULSE_MS);
+  document.addEventListener('visibilitychange', pulse);
+
   /* ---------------- forms ---------------- */
 
-  /** One post; `''` when it was saved, else the words that say why not. */
-  async function post(action, fields) {
-    var res = null;
-    var code = 'network';
-    try {
-      res = await fetch(action, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', Accept: 'application/json', 'X-Bona-Dash': '1' }, body: JSON.stringify(fields) });
-      if (res.ok) return '';
-      if (res.status === 401) { leaving = true; location.assign('/dashboard/login'); return null; }
-      code = '';
-      code = String((await res.json()).error || '');
-    } catch (e) { /* no answer, or an answer without a code */ }
-    return (words.errors && Object.prototype.hasOwnProperty.call(words.errors, code) && words.errors[code]) || words.generic || 'Not saved';
-  }
+  /** An address of ours from the page, with the id the server answered in its place. */
+  function filled(href, body) { return href.replace('{lead_id}', encodeURIComponent(String((body && body.lead_id) || ''))); }
 
   /**
    * Forms go out one after the other, never thrown away: two quick taps are two saves. The page is drawn once, after the last of
    * them, and the toast speaks then; when one of them was refused, it says that and not that another one was saved.
    */
   function send(action, fields, said, refused) {
+    var job = { action: action, fields: fields, sent: false };
+    queue.push(job);
     waiting += 1;
     line = line.then(async function () {
-      var why = leaving ? null : await post(action, fields);
+      queue = queue.filter(function (j) { return j !== job; });
+      var why = '';
+      var out = null;
+      if (!job.sent) {
+        try { out = await ask(action, fields); } catch (e) { why = wordsFor('network'); }
+        if (out && !out.ok && out.status !== 401) why = wordsFor(String((out.body && out.body.error) || ''));
+      }
       waiting -= 1;
-      if (why === null) return;
-      if (why) { trouble = why; if (refused) refused(); } else { due = true; }
+      if (job.sent) { due = true; return; }
+      if (out && out.status === 401) { leave(function () { location.assign('/dashboard/login'); }); return; }
+      if (why && refused) refused();
+      if (why) trouble = why;
+      // Without an answer it may have been saved: the page shows what is true.
+      if (!why || !out) due = true;
       if (waiting > 0) return;
       var says = trouble;
       trouble = '';
+      if (!says && said.go) { leave(function () { location.assign(filled(said.go, out.body)); }); return; }
       if (due) await redraw();
-      if (says) toast(says); else toast(said.done, said.actions);
-    });
+      if (says) toast(says); else toast(said.done, (said.actions || []).map(function (a) { return a.href ? { words: a.words, href: filled(a.href, out.body) } : a; }));
+    }).catch(function () { /* one broken step never holds the line */ });
   }
 
   // On window and on the way down, so before app.js on the document: to app.js a submit means that the page is being left, and a
@@ -150,7 +240,7 @@
     var panel = form.closest('details[data-bona-busy]');
     if (panel) panel.removeAttribute('data-bona-busy');
     if (document.activeElement && form.contains(document.activeElement)) document.activeElement.blur();
-    send(action, fields, { done: form.dataset.done || words.saved, actions: actions }, function () {
+    send(action, fields, { done: form.dataset.done || words.saved, actions: actions, go: form.dataset.go }, function () {
       buttons.forEach(function (b) { b.disabled = false; });
       if (panel && panel.open) panel.setAttribute('data-bona-busy', '');
     });
@@ -178,4 +268,6 @@
     sheet.open = false;
     sheet.querySelector('summary').focus();
   });
+
+  window.bonaDay = { post: ask, redraw: redraw, toast: toast, wordsFor: wordsFor };
 }());

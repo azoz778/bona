@@ -10,7 +10,7 @@ const tick = () => new Promise((r) => { setImmediate(r); });
 const settle = async () => { for (let i = 0; i < 12; i += 1) await tick(); };
 
 /** A page with one toast and one form. `answer(url, init)` is the server; every request is kept in `sent`. */
-function page({ answer, form = {} }) {
+function page({ answer, form = {}, pulses = [] }) {
   const on = {};
   const state = { busy: false };
   const timers = [];
@@ -19,29 +19,34 @@ function page({ answer, form = {} }) {
   const element = (tag) => ({ tagName: tag.toUpperCase(), children: [], textContent: '', listeners: {}, appendChild(c) { this.children.push(c); }, addEventListener(k, f) { this.listeners[k] = f; } });
   const toast = { ...element('div'), hidden: true };
   Object.defineProperty(toast, 'textContent', { get() { return this.children.map((c) => c.textContent).join('|'); }, set() { this.children = []; } });
-  const live = { id: 'live', childNodes: [], replaceChildren(...n) { this.childNodes = n; this.drawn = (this.drawn ?? 0) + 1; } };
+  const part = (id, name) => ({ id, childNodes: [], contains: () => false, closest: () => null, querySelector: (s) => (s === '[data-bona-busy]' && state.busy && (state.where ?? 'live') === name ? {} : null), replaceChildren(...n) { this.childNodes = n; this.drawn = (this.drawn ?? 0) + 1; } });
+  const live = part('live', 'live');
+  const side = part('side', 'side');
   const forms = [];
   const make = (over = {}) => { const button = { disabled: false }; const el = {
     dataset: { done: 'Saved it', ...form.dataset }, matches: (s) => s === 'form[data-day]', closest: () => null, contains: () => false, querySelectorAll: () => [button],
     getAttribute: () => '/v1/admin/leads/L1/task', fields: { _dash: '1', task_id: 't1', status: 'confirmed', ...over },
   }; forms.push({ el, button }); return forms.at(-1); };
   const { el, button } = make();
-  const texts = { undo: 'Undo', undone: 'Undone', saved: 'Saved', generic: 'Not saved', errors: { calendar_booked: 'Move it in Google Calendar', network: 'No answer' } };
+  const texts = { undo: 'Undo', undone: 'Undone', kept: 'Your words are still here', saved: 'Saved', generic: 'Not saved', errors: { calendar_booked: 'Move it in Google Calendar', network: 'No answer' } };
   const document = {
-    visibilityState: 'visible', activeElement: null, createElement: element, getElementById: (id) => (id === 'live' ? live : null),
-    querySelector: (s) => (s.startsWith('meta') ? { content: JSON.stringify(texts) } : s === '[data-toast]' ? toast : s === '[data-bona-busy]' && state.busy ? {} : null), querySelectorAll: () => [],
+    body: { className: '' },
+    visibilityState: 'visible', activeElement: null, createElement: element, getElementById: (id) => ({ live, side }[id] ?? null), dispatchEvent: (e) => { events.push(e.type); },
+    querySelector: (s) => (s.startsWith('meta') ? { content: JSON.stringify(texts) } : s === '[data-toast]' ? toast : s === '[data-bona-busy]' && state.busy ? {} : null), querySelectorAll: (s) => (s === '[data-again][id]' ? [side] : s === '[data-live]' ? pulses : s === 'textarea, input' ? [state.words].filter(Boolean) : []),
     addEventListener: (k, f) => { on[k] = f; },
   };
+  const events = [];
+  const limits = [];
   const context = {
-    document, window: { addEventListener: (k, f, capture) => { if (k === 'submit') { on.submit = f; on.capture = capture; } } }, setInterval: (f) => { timers.push(f); }, setTimeout() {}, clearTimeout() {}, Promise, JSON, Date, Object, Array, String, Boolean,
+    document, window: { addEventListener: (k, f, capture) => { if (k === 'submit') { on.submit = f; on.capture = capture; } else on[k] = f; } }, setInterval: (f, ms) => { timers.push(f); f.ms = ms; }, setTimeout: (f, ms) => { if (ms === 12000) state.stay = f; if (ms >= 15000) limits.push([f, ms]); return limits.length; }, clearTimeout() {}, AbortController, CustomEvent: class { constructor(type) { this.type = type; } }, encodeURIComponent, Promise, JSON, Date, Object, Array, String, Boolean,
     location: { pathname: '/dashboard/day', search: '', assign: (u) => went.push(u), reload: () => went.push('reload') },
     fetch: async (url, init = {}) => { sent.push([url, init]); return answer(url, init); },
     FormData: class { constructor(f) { this.f = f; } forEach(cb) { Object.entries(this.f.fields).forEach(([k, v]) => cb(v, k)); } },
-    DOMParser: class { parseFromString() { return { getElementById: (id) => (id === 'live' ? { childNodes: ['new'] } : null) }; } },
+    DOMParser: class { parseFromString() { return { body: { className: state.nextClass ?? '' }, getElementById: (id) => ({ childNodes: [`new ${id}`] }) }; } },
   };
   vm.runInNewContext(SRC, context, { filename: 'day.js' });
   const press = (target) => { const e = { target, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } }; on.submit(e); return e; };
-  return { sent, went, toast, live, button, state, timers, on, make, press, submit: async () => { const e = press(el); await settle(); return e; },
+  return { sent, went, toast, live, side, events, limits, body: document.body, stayed: () => state.stay(), api: context.window.bonaDay, button, state, timers, on, make, press, submit: async () => { const e = press(el); await settle(); return e; },
     close: async () => { state.busy = false; on.toggle({ target: { matches: (s) => s === 'details.when', open: false, setAttribute() {}, removeAttribute() {} } }); await settle(); } };
 }
 const html = { ok: true, status: 200, redirected: false, text: async () => '<p>' };
@@ -74,13 +79,19 @@ test('a refusal is said in words, nothing is drawn again and the button works ag
     [refused(409, { error: 'calendar_booked' }), 'Move it in Google Calendar'],
     [refused(500, {}), 'Not saved'],
     [refused(400, { error: 'constructor' }), 'Not saved'],
-    [(url) => { if (url.startsWith('/v1/')) throw new TypeError('offline'); return html; }, 'No answer'],
   ]) {
     const p = page({ answer });
     await p.submit();
     assert.equal(p.toast.textContent, says); assert.equal(p.live.drawn, undefined); assert.equal(p.button.disabled, false);
     assert.equal(p.sent.length, 1, 'never sent again by itself');
   }
+});
+
+test('no answer at all: it says so, never sends again by itself, and reads the page to show what is true', async () => {
+  const p = page({ answer: (url) => { if (url.startsWith('/v1/')) throw new TypeError('offline'); return html; } });
+  await p.submit();
+  assert.equal(p.toast.textContent, 'No answer'); assert.equal(p.button.disabled, false);
+  assert.deepEqual(p.sent.map(([u]) => u), ['/v1/admin/leads/L1/task', '/dashboard/day']); assert.equal(p.live.drawn, 1);
 });
 
 test('signed out: the login page, and no toast', async () => {
@@ -93,6 +104,34 @@ test('the page opens afresh when the server now sends this address elsewhere (si
   const p = page({ answer: (url) => (url.startsWith('/v1/') ? { ok: true, status: 200 } : { ...html, redirected: true }) });
   await p.submit();
   assert.deepEqual(p.went, ['reload']);
+});
+
+test('an address that does not open now never takes typed words with it: said once, asked again each minute, drawn when it is back', async () => {
+  let up = false; const p = page({ answer: () => (up ? html : { ...html, ok: false, status: 404 }) });
+  p.state.words = { value: 'Half a reply', defaultValue: '', closest: () => null };
+  await p.api.redraw(); await settle();
+  assert.deepEqual(p.went, []); assert.match(p.toast.textContent, /Your words are still here/);
+  p.toast.hidden = true; await p.api.redraw(); assert.equal(p.toast.hidden, true, 'once is enough'); assert.equal(p.sent.length, 2);
+  up = true; await p.api.redraw(); assert.equal(p.live.drawn, 1);
+  up = false; await p.api.redraw(); assert.equal(p.toast.hidden, false, 'a new time is said again');
+  p.state.words = { value: 'Typed', defaultValue: 'Typed', closest: () => null }; await p.api.redraw();
+  assert.deepEqual(p.went, ['reload'], 'what the server itself wrote there is nobody’s typing');
+});
+
+test('a person who stays, asked by the browser, has a page that still works', async () => {
+  let gone = true; const p = page({ answer: () => (gone ? { ...html, redirected: true } : html) });
+  await p.api.redraw(); assert.deepEqual(p.went, ['reload']);
+  gone = false; await p.api.redraw(); assert.equal(p.live.drawn, undefined, 'on its way out');
+  p.stayed(); await p.api.redraw(); assert.equal(p.live.drawn, 1);
+});
+
+test('another kind of page at this address (the chat is back in the inbox) is opened, not drawn into this one', async () => {
+  const p = page({ answer: () => html }); p.state.nextClass = 'p-chat';
+  await p.api.redraw();
+  assert.equal(p.live.drawn, undefined); assert.deepEqual(p.went, ['reload']);
+  // A class that a browser extension put on the page's body says nothing about the page.
+  const q = page({ answer: () => html }); q.state.nextClass = 'p-chat'; q.body.className = 'p-chat vsc-initialized';
+  await q.api.redraw(); assert.equal(q.live.drawn, 1); q.state.nextClass = ''; await q.api.redraw(); assert.equal(q.live.drawn, 2); assert.deepEqual(q.went, []);
 });
 
 test('a time being picked in another card is never drawn over: the page is drawn when that panel closes', async () => {
@@ -154,4 +193,66 @@ test('the phone menu lies over the bottom bar, and pressing its button does not 
   const z = (sel) => Number(new RegExp(`\\n\\s*\\${sel} \\{[^}]*z-index: (\\d+)`).exec(BASE_CSS)[1]);
   assert.ok(z('.top') > z('.tabbar'), 'the sheet stands inside .top');
   assert.doesNotMatch(BASE_CSS, /\.icon-btn:active/);
+});
+
+test('leaving the page: what still stood in the line goes out at once, and every save may outlive the page', async () => {
+  let let1; const p = page({ answer: async (url, init) => { if (url.startsWith('/v1/') && JSON.parse(init.body).task_id === 't1') await new Promise((r) => { let1 = r; }); return saved(url); } });
+  p.press(p.make().el); p.press(p.make({ task_id: 't2' }).el); p.press(p.make({ task_id: 't3' }).el); await settle();
+  assert.equal(p.sent.length, 1);
+  p.on.pagehide();
+  const ids = () => p.sent.filter(([u]) => u.startsWith('/v1/')).map(([, i]) => JSON.parse(i.body).task_id);
+  assert.deepEqual(ids(), ['t1', 't2', 't3'], 'sent while the page still lives, not after a wait');
+  assert.ok(p.sent.every(([, i]) => i.keepalive === true));
+  let1(); await settle();
+  assert.deepEqual(ids(), ['t1', 't2', 't3'], 'and none of them twice');
+});
+
+test('a save without an answer ends after its time limit: the words say so, the page is read again, the next tap goes out', async () => {
+  let hang = true;
+  const p = page({ answer: (url, init) => (url.startsWith('/v1/') && hang ? new Promise((_, no) => { init.signal.addEventListener('abort', () => no(new Error('aborted'))); }) : saved(url)) });
+  p.press(p.make().el); await settle();
+  p.press(p.make({ task_id: 't2' }).el); await settle();
+  assert.equal(p.sent.length, 1);
+  const [stop, ms] = p.limits.find(([, after]) => after === 70000); assert.equal(ms, 70000);
+  hang = false; stop(); await settle();
+  assert.deepEqual(p.sent.filter(([u]) => u.startsWith('/v1/')).map(([, i]) => JSON.parse(i.body).task_id), ['t1', 't2']);
+  assert.equal(p.toast.textContent, 'No answer'); assert.equal(p.live.drawn, 1, 'what is true now is shown');
+});
+
+test('an older reading of the page that lands late is not drawn over a newer one', async () => {
+  const waits = []; const p = page({ answer: (url) => (url.startsWith('/v1/') ? { ok: true, status: 200 } : new Promise((r) => { waits.push(() => r(html)); })) });
+  p.api.redraw(); await settle(); p.api.redraw(); await settle();
+  waits[1](); await settle(); assert.equal(p.live.drawn, 1);
+  waits[0](); await settle(); assert.equal(p.live.drawn, 1);
+});
+
+test('a part in use is left alone and the others are drawn; the rest follows when it is free', async () => {
+  const p = page({ answer: saved });
+  p.state.busy = true; p.state.where = 'side';
+  await p.api.redraw(); await settle();
+  assert.equal(p.live.drawn, 1); assert.equal(p.side.drawn, undefined);
+  assert.deepEqual(p.events, ['bona:drawn'], 'a page’s own script hears of it');
+  await p.close();
+  assert.equal(p.side.drawn, 1);
+});
+
+test('a form may open a page when it was saved, with the id the server gave; an odd id is encoded', async () => {
+  const p = page({ answer: (url) => (url.startsWith('/v1/') ? { ok: true, status: 200, json: async () => ({ ok: true, lead_id: 'a/b' }) } : html), form: { dataset: { go: '/dashboard/day/inbox/{lead_id}?ok=added' } } });
+  await p.submit();
+  assert.deepEqual(p.went, ['/dashboard/day/inbox/a%2Fb?ok=added']); assert.equal(p.toast.hidden, true);
+  const q = page({ answer: refused(400, { error: 'x' }), form: { dataset: { go: '/dashboard/day/inbox/{lead_id}' } } });
+  await q.submit();
+  assert.deepEqual(q.went, []); assert.equal(q.toast.textContent, 'Not saved');
+});
+
+test('live refresh: every 15 s it asks whether the page changed, and only then reads it again', async () => {
+  let token = '7';
+  const el = { dataset: { live: '/v1/admin/inbox/pulse?lead=L1', liveToken: '7' }, getClientRects: () => [1] };
+  const hidden = { dataset: { live: '/v1/admin/inbox/pulse', liveToken: 'x' }, getClientRects: () => [] };
+  const p = page({ pulses: [el, hidden], answer: (url) => (url.startsWith('/v1/') ? { ok: true, status: 200, json: async () => ({ token }) } : html) });
+  const pulse = p.timers.find((f) => f.ms === 15000);
+  pulse(); await settle();
+  assert.deepEqual(p.sent.map(([u]) => u), ['/v1/admin/inbox/pulse?lead=L1'], 'a list that is not on the screen is not asked for'); assert.equal(p.live.drawn, undefined);
+  token = '8'; pulse(); await settle();
+  assert.equal(p.live.drawn, 1);
 });

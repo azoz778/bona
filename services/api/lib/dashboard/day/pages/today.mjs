@@ -4,7 +4,7 @@
  * the old page's own route, which only an owner may use, so staff see the same day without the buttons.
  */
 import { box, avatar, personName, homePhoto, homeTitle, postForm, empty, esc, icon } from '../parts.mjs';
-import { clock, dateLong, dateShort, dayStart, localInput, waitText, DAY_MS } from '../texts.mjs';
+import { clock, dateLong, dateShort, dayStart, localInput, waitText, mediaWord, DAY_MS } from '../texts.mjs';
 import { collectNeeds } from '../needs.mjs';
 import { tasksBetween, looseTasks, openViewings } from '../../../lead-tasks.mjs';
 
@@ -21,7 +21,6 @@ export const TODAY_TEXTS = Object.freeze({
   k_handoff: ['Asked for a person', 'طلب التحدث مع الفريق'], k_followup: ['Follow-up', 'متابعة'], k_viewing: ['Viewing without a time', 'معاينة بلا موعد'], k_viewing_late: ['Viewing', 'معاينة'],
   late: ['Late, {day}', 'متأخرة، {day}'], outside: ['Needs a home from outside our listings', 'يحتاج إلى عقار من خارج قائمتنا'],
   visit_at: ['Visit at', 'معاينة الساعة'], missed_call: ['Missed call', 'مكالمة فائتة'], new_lead: ['New, no reply yet', 'جديد، لم يصله رد'],
-  m_image: ['Photo', 'صورة'], m_video: ['Video', 'مقطع فيديو'], m_audio: ['Voice message', 'رسالة صوتية'], m_file: ['File', 'ملف'],
   nobody: ['Nobody is waiting', 'لا أحد بانتظارك'], nobody_2: ['Every message and call has an answer', 'تم الرد على كل الرسائل والمكالمات'],
   no_day: ['Nothing is planned for today', 'لا شيء مجدول اليوم'], no_day_2: ['Viewings and follow-ups with a time show here', 'تظهر هنا المعاينات والمتابعات التي لها موعد'],
   older: ['{n} waiting longer than a week', 'منذ أكثر من أسبوع: {n}'], more: ['{n} more', 'المزيد: {n}'],
@@ -56,10 +55,6 @@ const STYLES = `
 .vis .nm { font-weight: 500; font-size: var(--fs-md); } .vis .nm:hover, .tsk a:hover b { text-decoration: underline; }
 .st { display: flex; flex-wrap: wrap; gap: 4px 14px; color: var(--text-2); font-size: var(--fs-sm); }
 .st > span { display: inline-flex; align-items: center; gap: 4px; } .st .requested { color: var(--attn); } .st .confirmed { color: var(--ok); }
-.acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; margin-block-start: 8px; }
-.when { min-inline-size: 0; } .when > summary { list-style: none; } .when > summary::-webkit-details-marker { display: none; }
-.when[open] { flex-basis: 100%; } .when form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px; margin-block-start: 8px; }
-.when label { display: grid; gap: 4px; flex: 1 1 200px; min-inline-size: 0; color: var(--text-2); font-size: var(--fs-sm); } .when .field { inline-size: 100%; color: var(--text); }
 .tsk { display: flex; align-items: center; gap: 12px; min-block-size: 40px; } .tsk b { display: block; overflow-wrap: anywhere; }
 .ck { position: relative; display: grid; place-items: center; inline-size: 20px; block-size: 20px; border: 1.5px solid var(--muted); border-radius: 6px; flex: none; color: #ffffff; }
 .ck::after { content: ''; position: absolute; inset: -12px; } .ck .i { inline-size: 14px; block-size: 14px; opacity: 0; }
@@ -67,8 +62,6 @@ const STYLES = `
 .tsk.done b { color: var(--muted); text-decoration: line-through; }
 .wait-l { padding: 0 8px 8px; } .wait-l a { display: flex; align-items: center; gap: 12px; padding: 10px 8px; border-radius: var(--r-row); } .wait-l a:hover { background: var(--raised); }
 .wait-l time { color: var(--attn); font-weight: 500; font-size: var(--fs-sm); }
-.tag { display: inline-flex; align-items: center; gap: 4px; font-size: var(--fs-sm); font-weight: 500; }
-.rest { padding: 0 16px 14px; color: var(--text-2); font-size: var(--fs-sm); } .rest a { color: var(--accent); font-weight: 500; }
 .open-l { padding: 0 16px 8px; } .open-l > li { padding-block: 10px; border-block-start: 1px solid var(--line); } .open-l > li:first-child { border: 0; padding-block-start: 0; }
 .sub.late { color: var(--attn); }
 .offer { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 16px; padding: 14px 16px; margin-block-end: 20px; border: 1px solid var(--line-2); border-radius: var(--r-card); background: var(--surface); } .offer p { flex: 1 1 280px; } .offer .sub { white-space: normal; }
@@ -80,7 +73,6 @@ const STYLES = `
   .vis { grid-template-columns: 76px minmax(0, 1fr); column-gap: 12px; } .vis > .ph { min-block-size: 76px; grid-row: 1; }
   .vis .nm { padding-block: 10px 4px; margin-block-start: -6px; }
   .vis > .acts { grid-column: 1 / -1; margin-block-start: 10px; } .vis .acts > * { flex: 1 1 0; } .vis .acts > .when[open] { flex-basis: 100%; } .vis .acts .btn { inline-size: 100%; }
-  .rest a { display: inline-block; padding-block: 12px; } .rest { padding-block-end: 4px; }
 }
 `;
 
@@ -145,8 +137,6 @@ function dayBox(c) {
   return box({ id: 'day', title: t('your_day'), body: `<ol class="day">${items.map((i) => i[1]).join('')}</ol>` });
 }
 
-const MEDIA = { image: 'm_image', sticker: 'm_image', video: 'm_video', audio: 'm_audio', ptt: 'm_audio', voice: 'm_audio' };
-
 function waitingBox(c) {
   const { t } = c;
   const { list, older } = c.needs();
@@ -154,12 +144,12 @@ function waitingBox(c) {
     const name = n.lead?.name ?? null;
     const phone = n.lead?.phone_e164 ?? n.call?.caller_e164 ?? null;
     const to = !n.lead ? c.href('call', n.call.call_id) : c.href(n.chat ? 'chat' : 'client', n.lead.lead_id);
-    const words = n.text || (n.media ? t(Object.hasOwn(MEDIA, n.media) ? MEDIA[n.media] : 'm_file') : '') || (n.missed ? '' : t('new_lead'));
+    const words = n.text || (n.media ? mediaWord(t, n.media) : '') || (n.missed ? '' : t('new_lead'));
     return `<li><a href="${esc(to)}">${avatar(name)}<span class="grow"><span class="row1"><b>${personName(t, name, phone)}</b><time>${esc(waitText(n.ms, t.lang))}</time></span>${
       n.soon !== null ? `<span class="tag">${icon('calendar-days', 'sm')}${esc(t('visit_at'))} <bdi>${clock(n.soon)}</bdi></span>` : ''}${
       n.missed ? `<span class="tag">${icon('phone-missed', 'sm')}${esc(t('missed_call'))}</span>` : ''}${words ? `<span class="sub" dir="auto">${esc(words)}</span>` : ''}</span></a></li>`;
   }).join('');
-  const rest = [list.length > WAIT_LINES ? `<a href="${esc(c.href('inbox'))}">${esc(t('more').replace('{n}', list.length - WAIT_LINES))}</a>` : '',
+  const rest = [list.length > WAIT_LINES ? `<a href="${esc(c.href('inbox'))}?show=waiting">${esc(t('more').replace('{n}', list.length - WAIT_LINES))}</a>` : '',
     older ? `<a href="${esc(c.href('pipeline'))}">${esc(t('older').replace('{n}', older))}</a>` : ''].filter(Boolean);
   const body = (lines ? `<ul class="wait-l">${lines}</ul>` : empty('check-check', t('nobody'), older ? '' : t('nobody_2')))
     + (rest.length ? `<p class="rest">${rest.join(' · ')}</p>` : '');

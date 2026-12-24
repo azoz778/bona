@@ -14,9 +14,9 @@ import { openDb } from '../lib/db.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { createQrLogins, QR_TTL_MS } from '../lib/dashboard/qr-login.mjs';
 
-const PATHS = ['/dashboard/sw.js', '/dashboard/app.js', '/dashboard/login.js', '/dashboard/inbox-tools.js', '/dashboard/inbox-picker.js', '/dashboard/day.js', '/dashboard/day-pipeline.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/apple-touch-icon.png'];
+const PATHS = ['/dashboard/sw.js', '/dashboard/app.js', '/dashboard/login.js', '/dashboard/inbox-tools.js', '/dashboard/inbox-picker.js', '/dashboard/day.js', '/dashboard/day-chat.js', '/dashboard/day-pipeline.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/apple-touch-icon.png'];
 
-test('the asset map is exactly the eleven files, each with its type', () => {
+test('the asset map is exactly the twelve files, each with its type', () => {
   assert.deepEqual([...ASSETS.keys()].sort(), [...PATHS].sort());
   assert.equal(ASSETS.get('/dashboard/sw.js').type, 'text/javascript; charset=utf-8');
   assert.equal(ASSETS.get('/dashboard/app.js').type, 'text/javascript; charset=utf-8');
@@ -1107,4 +1107,14 @@ test('app.js: Face ID added from My devices goes back to My devices (data-pk-bac
     await r.click();
     assert.deepEqual(r.calls.assign, [want], String(back));
   }
+});
+
+test('app.js: the note and the alerts panel speak the page’s own words when it brings them (the new look, Arabic)', async () => {
+  const page = signedInPage({ draft: 'half a reply' });
+  page.noteLink.dataset = { open: 'افتحها' };
+  page.panel.getAttribute = (k) => ({ 'data-w-on': 'التنبيهات مفعّلة', 'data-w-off': 'يصلك إشعار' })[k] ?? null;
+  await page.settle();
+  assert.match(page.text.textContent, /التنبيهات مفعّلة|يصلك إشعار/);
+  page.listeners.sw.message({ data: { type: 'bona:open', url: '/dashboard/push/open' }, ports: [{ postMessage() {}, onmessage: null }] });
+  assert.equal(page.noteLink.textContent, 'افتحها');
 });

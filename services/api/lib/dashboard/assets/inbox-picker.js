@@ -303,7 +303,12 @@
     ui.q.focus();
   }
   function closeWin() {
-    if (!win || sending) return;
+    if (!shut() || !root.bonaChat) return;
+    if (blocked) showThread(); else root.bonaChat.look();
+  }
+  /** Takes the window away; false when there is none, or a send is on its way. */
+  function shut() {
+    if (!win || sending) return false;
     win = null;
     clearTimeout(timer);
     clearTimeout(warmTimer);
@@ -312,8 +317,23 @@
     if (ui.back.parentNode) ui.back.parentNode.removeChild(ui.back);
     ui.back.removeAttribute('data-bona-busy');
     if (opener && opener.focus) { try { opener.focus(); } catch (e) { /* gone */ } }
+    return true;
   }
   openBtn.addEventListener('click', openWin);
+
+  /** The chat as it is now: the page again, or in the new look (day-chat.js) its thread in place, under a window that is closed. What it
+      was drawn at is then the page's own revision, so a block that waited for a reload is over. */
+  function again() {
+    if (!root.bonaChat) { location.reload(); return; }
+    sel = null;
+    shut();
+    showThread();
+  }
+  function showThread() {
+    blocked = '';
+    reloadMode = false;
+    root.bonaChat.fresh().then(function (rev) { ctx.rev = Math.max(ctx.rev, Number(rev) || 0); });
+  }
 
   function setLang(l) {
     // While a send's outcome is not known its language and caption stay as they were sent.
@@ -482,7 +502,7 @@
     if (blocked || sel.done || reloadMode || noPdf) ui.go.disabled = true;
     ui.cancel.addEventListener('click', function () {
       if (sending) return;
-      if (reloadMode) { location.reload(); return; }
+      if (reloadMode) { again(); return; }
       // A send whose outcome is not known is never dropped from here (a new pick would be a second send): the window just closes.
       if (sel && sel.locked) { closeWin(); return; }
       sel = null; showConfirm(false); drawList();
@@ -525,6 +545,7 @@
     if (sending || !sel || sel.done || reloadMode) return;
     if (sel.mode === 'pdf' && !pdfState(sel.row, sel.lang).ok) return; // no PDF in the chosen language: Send is off
     if (blocked) { setStatus(blocked, 'bad'); reloadOnly(); return; }
+    ctx.rev = Math.max(ctx.rev, Number(revField.value) || 0); // the new look moves the form's number on by itself
     sending = true;
     // From the first try until a definite answer the language and the caption are locked: what goes is what was shown.
     lockUi(true);
@@ -536,6 +557,7 @@
     ui.close.disabled = false;
     if (r.state === 'sent') {
       sel.done = true;
+      if (root.bonaChat) { again(); return; }
       setStatus('Sent. Reloading the chat.');
       setTimeout(function () { location.reload(); }, 700);
       return;

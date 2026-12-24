@@ -226,7 +226,7 @@ function page({ responses, speed = 1 }) {
   };
   vm.runInNewContext(SRC, sandbox, { filename: 'inbox-picker.js' });
   const byText = (root, t, tag = 'button') => root.all((n) => n.tagName === tag && n.textContent === t);
-  return { tools, body, calls, reloads, byText, tick: (ms = 5) => new Promise((r) => setTimeout(r, ms)) };
+  return { sandbox, rev, tools, body, calls, reloads, byText, tick: (ms = 5) => new Promise((r) => setTimeout(r, ms)) };
 }
 const ITEMS = {
   status: 200, body: {
@@ -858,4 +858,44 @@ test('R2 page: a list that says "warming" does not cancel a search still waiting
   assert.deepEqual(p.calls.map((c) => c.url.includes('&q=villa')), [false, true, true], 'one extra ask, for the search; none left over from the first list');
   await p.tick(core.WARM_AGAIN_MS + 100);
   assert.equal(p.calls.length, 3);
+});
+
+/* ---- the new look (2026-12-24 daybook design): the thread is drawn again in place ---- */
+
+const sendFirst = async (p) => {
+  p.tools.children[0].fire('click'); await p.tick();
+  const back = p.body.children[0];
+  p.byText(back, 'Send link')[0].fire('click'); p.byText(back, 'Send')[0].fire('click'); await p.tick(20);
+  return back;
+};
+
+test('new look: a home that went closes the window and shows the thread; the page is not loaded again', async () => {
+  const p = page({ responses: [ITEMS, { status: 200, body: { ok: true, status: 'accepted', rev: 44 } }] }); let asked = 0;
+  p.sandbox.bonaChat = { look() {}, fresh: async () => { asked += 1; return 50; } }; p.rev.value = '43';
+  await sendFirst(p); await p.tick(20);
+  assert.equal(p.calls[1].body.seen_rev, 43, 'a text reply since the page was opened is known');
+  assert.equal(p.body.children.length, 0); assert.equal(asked, 1); assert.equal(p.reloads.length, 0);
+});
+
+test('new look: after "a new message arrived" the button shows the thread; only then the next send goes, with that thread’s revision', async () => {
+  const p = page({ responses: [ITEMS, { status: 409, body: { ok: false, error: 'stale', message: 'x' } }, ITEMS, { status: 200, body: { ok: true, status: 'accepted', rev: 51 } }] });
+  p.sandbox.bonaChat = { look() {}, fresh: async () => 50 };
+  const back = await sendFirst(p);
+  assert.match(back.textContent, /new message arrived/); assert.equal(p.calls.filter((c) => c.method === 'POST').length, 1);
+  p.byText(back, 'Reload the chat')[0].fire('click'); await p.tick();
+  assert.equal(p.body.children.length, 0, 'the window no longer lies over the message'); assert.equal(p.reloads.length, 0);
+  await sendFirst(p);
+  assert.equal(p.calls.filter((c) => c.method === 'POST')[1].body.seen_rev, 50);
+});
+
+test('new look: closed with Close instead, it shows the thread too, and a home can go again; a window closed without that only has the chat looked at', async () => {
+  const p = page({ responses: [ITEMS, { status: 409, body: { ok: false, error: 'stale', message: 'x' } }, ITEMS, { status: 200, body: { ok: true, status: 'accepted', rev: 51 } }, ITEMS] });
+  let shown = 0; let looked = 0; p.sandbox.bonaChat = { look() { looked += 1; }, fresh: async () => { shown += 1; return 50; } };
+  const back = await sendFirst(p);
+  p.byText(back, 'Close')[0].fire('click'); await p.tick();
+  assert.equal(p.body.children.length, 0); assert.deepEqual([shown, looked, p.reloads.length], [1, 0, 0]);
+  await sendFirst(p); await p.tick(20);
+  assert.equal(p.calls.filter((c) => c.method === 'POST')[1].body.seen_rev, 50); assert.equal(shown, 2);
+  p.tools.children[0].fire('click'); await p.tick(); p.byText(p.body.children[0], 'Close')[0].fire('click'); await p.tick();
+  assert.deepEqual([shown, looked], [2, 1]);
 });

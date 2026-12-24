@@ -69,7 +69,7 @@ test('call page: "Call back" next to the caller of a phone call, for the owner w
  * app.js on a page with Call buttons. `answers`: what each fetch resolves to (`{ ok, status, body }`, an Error to throw,
  * or `{ badJson: true }`). The 5 s lock's timer is held, not run, until `fire()`.
  */
-function runDialApp({ buttons = [['lead', 'LEAD-20261218-dial0001']], answers = [] } = {}) {
+function runDialApp({ buttons = [['lead', 'LEAD-20261218-dial0001']], answers = [], words = {} } = {}) {
   const calls = { fetch: [], assign: [], timers: [] };
   const queue = [...answers];
   const made = buttons.map(([kind, id]) => {
@@ -78,7 +78,7 @@ function runDialApp({ buttons = [['lead', 'LEAD-20261218-dial0001']], answers = 
     const btn = {
       hidden: true, disabled: false, listeners: {}, parentNode: parent,
       addEventListener(t, fn) { this.listeners[t] = fn; },
-      getAttribute: (k) => ({ 'data-dial': kind, 'data-dial-id': id })[k] ?? null,
+      getAttribute: (k) => ({ 'data-dial': kind, 'data-dial-id': id, ...words })[k] ?? null,
     };
     return { btn, msg };
   });
@@ -249,4 +249,11 @@ test('Call page: an outbound call nobody answered says "Not answered", not its r
 test('lead page: a landline stored in the domestic form gets the Call button too (review r1, Codex C3)', () => {
   assert.deepEqual(buttonsOf(lead({ phone_e164: '0110000001' })), [['lead', LEAD.lead_id, 'Call']]);
   assert.deepEqual(buttonsOf(lead({ phone_e164: '0180000001' })), [], 'not a landline area');
+});
+
+test('app.js: a page may bring its own words for a refusal (the new look, Arabic)', async () => {
+  const p = runDialApp({ answers: [{ ok: false, status: 429, body: { error: 'too_many' } }], words: { 'data-w-too_many': 'مكالمات كثيرة', 'data-w-failed': 'تعذّر بدء المكالمة' } });
+  await p.click(); assert.equal(p.made[0].msg.textContent, 'مكالمات كثيرة');
+  const q = runDialApp({ answers: [new Error('offline')], words: { 'data-w-failed': 'تعذّر بدء المكالمة' } });
+  await q.click(); assert.equal(q.made[0].msg.textContent, 'تعذّر بدء المكالمة');
 });

@@ -42,10 +42,11 @@ export const empty = (iconName, title, line = '') => `<div class="empty">${icon(
 /**
  * The attributes and hidden fields of a form day.js posts in place (`data-day`); without the script it is the same plain post.
  * `done` is what the toast says after it was saved. `undo`: the fields to post again, over the form's own, to take it back.
- * `next`: `[href, words]`, a link in the toast to the step that follows.
+ * `next`: `[href, words]`, a link in the toast to the step that follows. `go`: the page that opens once it was saved, for a form
+ * whose own page is then gone. `{lead_id}` in either address is the id the server answered.
  */
-export function postForm({ action, fields = {}, done, undo = null, next = null, className = '', body }) {
-  const data = ` data-done="${esc(done)}"${undo ? ` data-undo="${esc(JSON.stringify(undo))}"` : ''}${next ? ` data-next="${esc(next[0])}" data-next-words="${esc(next[1])}"` : ''}`;
+export function postForm({ action, fields = {}, done, undo = null, next = null, go = null, className = '', body }) {
+  const data = ` data-done="${esc(done)}"${undo ? ` data-undo="${esc(JSON.stringify(undo))}"` : ''}${next ? ` data-next="${esc(next[0])}" data-next-words="${esc(next[1])}"` : ''}${go ? ` data-go="${esc(go)}"` : ''}`;
   const hidden = Object.entries({ _dash: '1', ...fields }).map(([k, v]) => `<input type="hidden" name="${esc(k)}" value="${esc(v)}">`).join('');
   return `<form method="post" action="${esc(action)}" data-day${className ? ` class="${esc(className)}"` : ''}${data}>${hidden}${body}</form>`;
 }

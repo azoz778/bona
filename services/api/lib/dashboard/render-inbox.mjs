@@ -151,7 +151,7 @@ export function inboxPage({ me, rows, unsureCount = 0, ok = null, error = null, 
 /* Unsure (owner only)                                                 */
 /* ------------------------------------------------------------------ */
 
-const WHY_UNSURE = {
+export const WHY_UNSURE = {
   keyword: 'wrote the word “bona”',
   time_window: 'wrote within 15 minutes of a tap on the site',
 };
@@ -273,7 +273,7 @@ ${guesses}${toCheck}${wroteAgain}`;
 /* ------------------------------------------------------------------ */
 
 /** Why the assistant holds off in a chat (leads.dana_hold_reason, db v8), in words. Own-property lookup. */
-const HOLD_REASON = {
+export const HOLD_REASON = {
   cap_chat: 'it reached its message limit for this chat',
   loop: 'the conversation was going in circles',
   send_failed: 'a message to the client failed to send',
@@ -302,7 +302,7 @@ function holdLine(lead, now) {
 }
 
 /** Why a send failed, in words. Own-property lookup: an error code is data, not a key into anything. */
-const FAIL_REASON = {
+export const FAIL_REASON = {
   rate_limited: 'too many messages this minute, try again shortly',
   sending_disabled: 'sending is off',
   disabled: 'WhatsApp sending is switched off on the server',

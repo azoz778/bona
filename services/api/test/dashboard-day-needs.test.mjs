@@ -77,3 +77,18 @@ test('Next is the first in the order who is not the client just answered, and ha
   assert.equal(nextNeed(r.list, 'x').lead.lead_id, 'a');
   assert.equal(nextNeed(r.list.slice(0, 1), 'a'), null);
 });
+
+test('a missed call steps back after a day: it no longer stands before a client who wrote today, and it is still listed', () => {
+  const m = (id, hours) => ({ call_id: id, caller_e164: id, started: NOW - hours * H, missed: 1, seconds: 0 });
+  const r = collectNeeds({ ...base, chats: [chat('today', 20), chat('older', 30 * 60)], firstUnanswered: (id) => (id === 'today' ? NOW - 20 * MIN : NOW - 30 * H),
+    missed: [m('old1', 50), m('old2', 26), m('fresh', 5)] });
+  assert.deepEqual(ids(r), ['older', 'fresh', 'today', 'old1', 'old2']);
+  assert.equal(r.older, 0);
+});
+
+test('an old missed call of a client who also wrote, or who has a visit soon, does not step back', () => {
+  const m = (id) => ({ call_id: id, caller_e164: id, started: NOW - 40 * H, missed: 1, seconds: 0 });
+  const r = collectNeeds({ ...base, chats: [chat('wrote', 5), chat('b', 60)], firstUnanswered: (id) => (id === 'wrote' ? NOW - 5 * MIN : NOW - H),
+    missed: [m('wrote'), m('visit')], leadOfCall: (c) => lead(c.caller_e164), viewings: [{ lead_id: 'visit', due_ts: NOW + H }] });
+  assert.deepEqual(ids(r), ['visit', 'wrote', 'b']);
+});

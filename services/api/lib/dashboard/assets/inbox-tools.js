@@ -422,6 +422,8 @@
      the revision of THAT page. The next tap on Send is theirs; nothing is adopted from the refused answer. */
   async function refreshThread() {
     try {
+      // The new look (day-chat.js) draws its thread in place and says which revision is on the screen.
+      if (root.bonaChat) { ctx.rev = Math.max(ctx.rev, Number(await root.bonaChat.fresh()) || 0); return; }
       var back = threadUrl(action);
       if (!back) return;
       var res = await fetch(back, { credentials: 'same-origin', headers: { Accept: 'text/html' } });
@@ -449,6 +451,8 @@
     var carrier = todo.filter(function (i) { return i.kind !== 'voice'; })[0];
     if (text && !carrier) { say(TEXT.voice_caption, true); return; }
     todo.forEach(function (i) { i.caption = i === carrier ? text : ''; });
+    // The reply form's number moves on by itself in the new look (a text reply, a message that was read).
+    ctx.rev = Math.max(ctx.rev, Number(revField.value) || 0);
     sending = true;
     say('');
     draw();
@@ -463,13 +467,20 @@
       if (r.state === 'stale') { stopped = r.message; stale = true; break; }
     }
     sending = false;
-    if (stale) await refreshThread();
+    if (stale || root.bonaChat) await refreshThread();
     var left = queue.filter(function (i) { return i.state !== 'sent' && i.state !== 'uncertain'; });
     if (stopped) say(stopped, true);
     draw();
     if (!left.length) {
       var calm = function () { return mayReload({ items: queue, recording: recording, preview: preview, caption: caption.value, reply: textarea ? textarea.value : '' }); };
       var fin = finishLine(queue, calm());
+      if (root.bonaChat) {
+        // In place, without a reload: what went stands in the thread now, what was added meanwhile stays here.
+        queue = queue.filter(function (i) { return i.state !== 'sent' && i.state !== 'uncertain'; });
+        say(fin.bad ? fin.text : '', fin.bad);
+        draw();
+        return;
+      }
       say(fin.text, fin.bad);
       tools.removeAttribute('data-bona-busy');
       var holdLink = function () {

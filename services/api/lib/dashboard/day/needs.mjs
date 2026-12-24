@@ -4,10 +4,12 @@
  *   - a lead without a chat that never had a first reply;
  *   - a missed call, until somebody spoke to the caller (a call that was answered, or a person's message in the chat).
  * A client with a visit within two hours is first; then the longest wait. Older than a week is only counted: an old lead must
- * not stand before a client of today. One client is one line.
+ * not stand before a client of today. A missed call and nothing else steps back after a day, behind everybody who wrote or rang
+ * since: nobody can put it away, so a few of them would push the clients of today off the list. One client is one line.
  */
 export const SOON_MS = 2 * 3_600_000;
 export const OLD_MS = 7 * 86_400_000;
+export const CALL_FRONT_MS = 86_400_000;
 
 /**
  * @param {object} o
@@ -18,7 +20,7 @@ export const OLD_MS = 7 * 86_400_000;
  * @param {object[]} o.later  phone calls of the same time (only the answered ones count)
  * @param {(call: object) => object|null} o.leadOfCall
  * @param {object[]} o.viewings  open viewings: `{ lead_id, due_ts }`
- * @returns {{ list: object[], older: number, late: object[] }} `late`: the ones only counted in `older`, the latest first; each `{ lead, call, since, ms, soon, missed, chat, text, media }`; `chat`: there is a chat to open
+ * @returns {{ list: object[], older: number, late: object[] }} `late`: the ones only counted in `older`, the latest first; each `{ lead, call, since, ms, soon, missed, callOnly, chat, text, media }`; `chat`: there is a chat to open
  */
 export function collectNeeds({ now, chats, firstUnanswered, waiting, missed, later, leadOfCall, viewings }) {
   const soon = new Map();
@@ -31,7 +33,7 @@ export function collectNeeds({ now, chats, firstUnanswered, waiting, missed, lat
     const had = needs.get(key);
     needs.set(key, had ? { ...need, ...had, since: Math.min(had.since, need.since), missed: had.missed || need.missed, chat: had.chat || need.chat, call: had.call ?? need.call } : need);
   };
-  const row = (lead, since, over = {}) => ({ lead, call: null, since, missed: false, chat: false, text: null, media: null, ...over });
+  const row = (lead, since, over = {}) => ({ lead, call: null, since, missed: false, callOnly: false, chat: false, text: null, media: null, ...over });
 
   const spoken = new Set();
   for (const c of chats) {
@@ -49,13 +51,13 @@ export function collectNeeds({ now, chats, firstUnanswered, waiting, missed, lat
     if (now - c.started > OLD_MS || (c.caller_e164 && answered(c.caller_e164, c.started))) continue;
     const lead = leadOfCall(c);
     if (lead && Number(lead.last_human_out_ts) > c.started) continue;
-    add(lead?.lead_id ?? `call:${c.caller_e164 ?? c.call_id}`, row(lead, c.started, { missed: true, call: c }));
+    add(lead?.lead_id ?? `call:${c.caller_e164 ?? c.call_id}`, row(lead, c.started, { missed: true, callOnly: true, call: c }));
   }
 
   const all = [...needs.values()].map((n) => ({ ...n, ms: Math.max(0, now - n.since), soon: soon.get(n.lead?.lead_id) ?? null }));
-  const list = all.filter((n) => n.soon !== null || n.ms <= OLD_MS)
-    .sort((a, b) => (b.soon !== null) - (a.soon !== null) || a.since - b.since);
-  const late = all.filter((n) => !list.includes(n)).sort((a, b) => b.since - a.since);
+  const rank = (n) => (n.soon !== null ? 0 : n.callOnly && n.ms > CALL_FRONT_MS ? 2 : 1);
+  const list = all.filter((n) => n.soon !== null || n.ms <= OLD_MS).sort((a, b) => rank(a) - rank(b) || a.since - b.since);
+  const late = all.filter((n) => !list.includes(n)).sort((x, y) => y.since - x.since);
   return { list, older: late.length, late };
 }
 

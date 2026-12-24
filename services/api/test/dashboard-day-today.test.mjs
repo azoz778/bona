@@ -115,7 +115,7 @@ test('waiting for you: the order, the wait, the words, and a link into the chat'
   assert.match(text, /2 h 8 min/);
   assert.match(text, /Hello\?/);
   assert.doesNotMatch(text, /Client L3/);
-  assert.match(w, /href="\/dashboard\/inbox\/L1"/);
+  assert.match(w, /href="\/dashboard\/day\/inbox\/L1"/);
 }));
 
 test('a missed call waits too; without a lead it shows the last digits and opens the call', () => withDay(async (h) => {

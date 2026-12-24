@@ -97,7 +97,7 @@
     var note = document.querySelector('[data-pulse-note]');
     if (note) {
       var link = note.querySelector ? note.querySelector('a') : null;
-      if (link) { link.href = href; link.textContent = 'open it'; }
+      if (link) { link.href = href; link.textContent = (link.dataset && link.dataset.open) || 'open it'; }
       note.hidden = false;
       return;
     }
@@ -208,7 +208,8 @@
   function show(state) {
     if (!panel) return;
     panel.hidden = false;
-    if (text) text.textContent = WORDS[state] || '';
+    // A page of the new look brings its own words (`data-w-…`), in its language.
+    if (text) text.textContent = (panel.getAttribute && panel.getAttribute('data-w-' + state.toLowerCase())) || WORDS[state] || '';
     if (onBtn) onBtn.hidden = !(state === 'off' || state === 'error');
     if (offBtn) offBtn.hidden = !(state === 'on' || state === 'offFailed');
   }
@@ -411,7 +412,8 @@
       say('');
       var id = String(btn.getAttribute('data-dial-id') || '');
       var body = dialKind(btn) === 'lead' ? { lead_id: id } : { call_id: id };
-      var words = DIAL_FAILED;
+      // The page's own words (`data-w-…`, the new look) before ours.
+      var words = btn.getAttribute('data-w-failed') || DIAL_FAILED;
       try {
         var res = await post('/v1/admin/dial', body);
         var j = null;
@@ -420,7 +422,7 @@
           location.assign(j.url);
           return;
         }
-        if (j && typeof j.error === 'string' && Object.prototype.hasOwnProperty.call(DIAL_WORDS, j.error)) words = DIAL_WORDS[j.error];
+        if (j && typeof j.error === 'string' && Object.prototype.hasOwnProperty.call(DIAL_WORDS, j.error)) words = btn.getAttribute('data-w-' + j.error) || DIAL_WORDS[j.error];
       } catch (err) {
         // Offline or refused: the same words.
       }

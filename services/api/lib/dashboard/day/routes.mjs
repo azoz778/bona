@@ -15,7 +15,7 @@ const isDay = (p) => p === DAY || p.startsWith(`${DAY}/`);
 export function createDayRoutes({
   look, db, inbox, calls, inventory, siteUrl, photoProxy, photoHeaders, now, log,
   sendHtml, sendJson, redirect, addSetCookie, cookiesOf, notFound,
-  withUnread, leadFor, chatsFor, waitingFor, leadOfCall, offerFaceId, leadList, boardFor,
+  withUnread, leadFor, chatsFor, waitingFor, leadOfCall, offerFaceId, leadList, boardFor, desk,
 }) {
   const photo = createDayPhoto({ inventory, siteUrl, now, proxy: photoProxy, headers: photoHeaders, sendJson });
 
@@ -28,6 +28,7 @@ export function createDayRoutes({
 
   function context({ req, url, me, lang }) {
     const t = now();
+    let chats = null;
     const c = {
       db, inbox, calls, inventory, me, url, now: t, lang, href: hrefOf,
       /** Only an owner may write a task (the old route refuses everyone else), so only an owner gets the buttons. */
@@ -37,9 +38,18 @@ export function createDayRoutes({
       lead: (id) => (id ? leadFor(me, id) : null),
       leadList: () => leadList({ url, me }),
       board: (limit) => boardFor(me, limit),
-      chats: () => chatsFor(me),
+      chats: () => (chats ??= chatsFor(me)),
+      pushKey: desk.pushKey(),
       waitingLeads: () => waitingFor(me),
       leadOfCall: (call) => leadOfCall(me, call),
+      /** One chat for its page: the old thread's own data, and it marks it read; null when this person may not open it. */
+      openThread: (id) => desk.openThread(me, id),
+      listToken: () => desk.listToken(me),
+      mayDial: (digits) => desk.mayDial(me, digits),
+      // An owner's alone, as on the old Inbox: the chats to decide on, and Retell's credit.
+      unsure: () => (me.role === 'owner' ? desk.unsureLists(url.searchParams.get('focus')) : null),
+      unsureCount: () => (me.role === 'owner' ? desk.unsureCount() : 0),
+      fundsOut: () => (me.role === 'owner' ? desk.fundsOut() : null),
       offerFaceId: () => c.section('day.face_id', () => offerFaceId(req, me), false),
       homeOf: (id) => (id ? inventory?.exact?.(id) ?? null : null),
       /** One part of a page: when it fails, it is logged by name and the rest of the page still opens. */
@@ -82,8 +92,9 @@ export function createDayRoutes({
     other.set('lang', lang === 'ar' ? 'en' : 'ar');
     return sendHtml(res, view.status ?? 200, frame({
       me: withUnread(me), t, menu: menuFor(me), href: hrefOf, active: entry.under ?? entry.key, title: view.title, langHref: `?${other}`,
-      top: view.top ?? '', body: view.body, styles: entry.page.styles ?? '', script: entry.page.script ?? null,
-    }));
+      top: view.top ?? '', body: view.body, after: view.after ?? '', pageClass: view.pageClass ?? '',
+      styles: `${entry.page.styles ?? ''}${view.styles ?? ''}`, script: entry.page.script ?? null, errors: entry.page.errors ?? {},
+    }), entry.key === 'chat' ? desk.threadHeaders() : {});
   }
 
   return { owns: isDay, handle, movedTo };

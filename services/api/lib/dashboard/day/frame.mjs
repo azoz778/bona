@@ -13,9 +13,9 @@ const TABS = ['today', 'inbox', 'pipeline', 'viewings', 'listings', 'calls'];
 const GROUPS = ['work', 'business', 'account'];
 
 /** What day.js says: the shared words and one line per server code, as JSON in a meta tag. */
-const scriptTexts = (t) => JSON.stringify({
-  undo: t('undo'), undone: t('undone'), saved: t('saved'), close: t('close'), generic: t('err_generic'),
-  errors: Object.fromEntries(Object.entries(ERROR_TEXTS).map(([code, key]) => [code, t(key)])),
+const scriptTexts = (t, errors) => JSON.stringify({
+  undo: t('undo'), undone: t('undone'), saved: t('saved'), close: t('close'), generic: t('err_generic'), kept: t('kept'),
+  errors: Object.fromEntries(Object.entries({ ...ERROR_TEXTS, ...errors }).map(([code, key]) => [code, t(key)])),
 });
 
 /**
@@ -25,9 +25,11 @@ const scriptTexts = (t) => JSON.stringify({
  * @param {object[]} o.menu  menuFor(me); `href(key)` gives each address
  * @param {string} o.active  the menu entry this page belongs to
  * @param {string} o.langHref  this page's address with the other language
- * @param {string} [o.top]  drawn once, above the part that is drawn again
+ * @param {string} [o.top]  drawn once, above the part that is drawn again; `after`: the same, below it
+ * @param {string} [o.pageClass]  a class on <body>, for a page that is not one column that scrolls
+ * @param {object} [o.errors]  the page's own server codes and their text keys, over the shared ones
  */
-export function frame({ me, t, menu, href, active, title, langHref, body, top = '', styles = '', script = null }) {
+export function frame({ me, t, menu, href, active, title, langHref, body, top = '', after = '', pageClass = '', styles = '', script = null, errors = {} }) {
   const unread = Number(me?.unread) > 0 ? Number(me.unread) : 0;
   const link = (p) => {
     const n = p.key === 'inbox' && unread ? `<span class="count">${esc(unread)}<span class="vh"> ${esc(t('unread'))}</span></span>` : '';
@@ -60,7 +62,7 @@ ${[
     '<meta name="mobile-web-app-capable" content="yes">',
     '<meta name="apple-mobile-web-app-title" content="Bona">',
     `<meta name="bona-push-key" content="${esc(me?.pushKey ?? '')}">`,
-    `<meta name="bona-day-texts" content="${esc(scriptTexts(t))}">`,
+    `<meta name="bona-day-texts" content="${esc(scriptTexts(t, errors))}">`,
     '<script src="/dashboard/app.js" defer></script>',
     '<script src="/dashboard/day.js" defer></script>',
     ...(script ? [`<script src="${esc(script)}" defer></script>`] : []),
@@ -68,16 +70,17 @@ ${[
 <title>${esc(title)} · Bona</title>
 <style>${BASE_CSS}${styles}</style>
 </head>
-<body>
+<body${pageClass ? ` class="${esc(pageClass)}"` : ''}>
 <a class="skip" href="#main">${esc(t('skip'))}</a>
 <div class="shell">
 <aside class="rail">${logo}<div id="rail-menu" data-again>${groups}</div><div class="rail-end">${foot}${person}</div></aside>
 <div class="col-main">
 <header class="top">${logo}${search}<a class="icon-btn find" href="${esc(href('search'))}" aria-label="${esc(t('search'))}">${icon('search')}</a><details class="sheet-d"><summary class="icon-btn" aria-label="${esc(t('menu'))}">${icon('menu')}</summary><div class="sheet">${person}${groups}<hr>${foot}</div></details></header>
-<main id="main" class="page content" tabindex="-1">${top}<div id="live">${body}</div></main>
+<main id="main" class="page content" tabindex="-1">${top}<div id="live">${body}</div>${after}</main>
 </div>
 </div>
 <nav class="tabbar" id="tabbar" data-again aria-label="${esc(t('menu'))}">${tabs.map(link).join('')}</nav>
+<p class="flash" data-pulse-note hidden>${esc(t('new_message'))} <a href="${esc(href('inbox'))}" data-open="${esc(t('open_it'))}">${esc(t('open_it'))}</a></p>
 <div class="toast" role="status" aria-live="polite" data-toast hidden></div>
 </body>
 </html>`;

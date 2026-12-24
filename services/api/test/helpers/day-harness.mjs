@@ -2,6 +2,7 @@
  * The real dashboard routes on a local port for the new look's tests (docs/superpowers/specs/2026-12-24-dashboard-daybook-design.md):
  * an in-memory store with the inbox and the calls, the owner's own account, a second owner account and one staff member, a clock
  * that stands at 24 Dec 2026, 10:40 in Riyadh, and a photo proxy whose fetch is a spy. Invented people only; nothing is sent.
+ * `fakeWhatsApp` is the one real sender over a WhatsApp that counts what reaches it.
  */
 import http from 'node:http';
 import fs from 'node:fs';
@@ -15,6 +16,7 @@ import { createCalls } from '../../lib/calls.mjs';
 import { createInboxStore } from '../../lib/inbox/store.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../../lib/inventory.mjs';
 import { createThumbProxy } from '../../lib/thumb-proxy.mjs';
+import { createSender } from '../../lib/wa-send.mjs';
 import { createDashboardRoutes } from '../../lib/dashboard/routes.mjs';
 
 export const OWNER = '966500000900';
@@ -24,20 +26,52 @@ export const NOW = Date.parse('2026-12-24T10:40:00+03:00');
 export const at = (hhmm, day = '2026-12-24') => Date.parse(`${day}T${hhmm}:00+03:00`);
 export const HOUR = 3_600_000;
 export const DAY = 24 * HOUR;
+/** The HTML inside the element with this id ('' when it is not on the page). */
+export function partOf(html, id) {
+  const start = html.lastIndexOf('<', html.indexOf(`id="${id}"`));
+  if (!html.includes(`id="${id}"`)) return '';
+  const tag = /^<([a-z0-9]+)/.exec(html.slice(start))[1];
+  const from = html.indexOf('>', start) + 1;
+  const marks = new RegExp(`<(/?)${tag}(?=[\\s>])`, 'g');
+  marks.lastIndex = from;
+  for (let depth = 1, m = marks.exec(html); m; m = marks.exec(html)) { depth += m[1] ? -1 : 1; if (depth === 0) return html.slice(from, m.index); }
+  return html.slice(from);
+}
 export const JPEG = Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(40, 1)]);
+
+/** `extra` for `withDay`: `wa.calls` holds every request that reached WhatsApp; `wa.reply(n)` decides its
+ *  answer; a promise in `wa.hold` keeps that answer back until it is settled. */
+export function fakeWhatsApp({ replies = true } = {}) {
+  const wa = { calls: [], hold: null, reply: (n) => ({ status: 201, body: { key: { id: `KEY-${n}` } } }) };
+  wa.extra = ({ db, team, inbox, now }) => {
+    if (replies) team.setSetting('inbox_replies', '1');
+    const fetchImpl = async (url, init) => {
+      wa.calls.push(JSON.parse(init.body));
+      const n = wa.calls.length;
+      if (wa.hold) await wa.hold;
+      const r = wa.reply(n);
+      if (r === 'timeout') throw Object.assign(new Error('aborted'), { name: 'AbortError' });
+      return { ok: r.status < 300, status: r.status, text: async () => JSON.stringify(r.body ?? {}) };
+    };
+    return { sender: createSender({ env: { EVOLUTION_API_URL: 'http://wa.test/', EVOLUTION_API_KEY: 'k', BONA_WA_INSTANCE: 'demo' }, team, inbox, db, fetchImpl, now, log: () => {} }) };
+  };
+  return wa;
+}
 
 const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: 'https://bona.example.test' });
 /** Two listings that are really in the file, so the tests never name a home that was taken off. */
 export const [HOME, HOME2] = inventory.all().filter((l) => l.images?.[0]?.src);
 
-export async function withDay(fn, { ownerTest = { ownerDigits: () => OWNER }, photo = null } = {}) {
-  let clock = NOW;
+export async function withDay(fn, { ownerTest = { ownerDigits: () => OWNER }, photo = null, extra = () => ({}) } = {}) {
+  // The team is a month old: what came in before a person joined is not unread for them.
+  let clock = NOW - 30 * DAY;
   const now = () => clock;
   const db = openDb(':memory:');
   const team = createTeam(db, { now });
   const owner = team.ensureOwner({ phone: OWNER, name: 'Demo Owner' });
   const other = team.addUser({ name: 'Second Owner', phone: OTHER_OWNER, role: 'owner' });
   const staff = team.addUser({ name: 'Demo Agent', phone: STAFF, role: 'staff' });
+  clock = NOW;
   const audit = createAudit(db, { now });
   const inbox = createInboxStore(db, { now });
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-day-'));
@@ -55,6 +89,8 @@ export async function withDay(fn, { ownerTest = { ownerDigits: () => OWNER }, ph
     cfg: { publicApi: 'https://api.example.test', siteUrl: 'https://bona.example.test', dashCookieDays: 30, maxBodyBytes: 16 * 1024 },
     sendCode: async ({ text }) => { sent.push(text); return { ok: true }; },
     log: (o) => logs.push(o),
+    // `extra`: what only some pages need (a sender over a fake WhatsApp, a history reader, the files store).
+    ...extra({ db, team, inbox, now, dir }),
   });
   const server = http.createServer((req, res) => {
     const url = new URL(req.url, `http://${req.headers.host}`);
