@@ -6,6 +6,7 @@ import { defineConfig } from 'astro/config';
 import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { pruneUnpublishedAssets } from './scripts/curate/published-assets.mjs';
+import { listingPictures } from './scripts/media/pictures-integration.mjs';
 import { sitemapLastmod, withLastmod } from './src/lib/sitemap-lastmod.mjs';
 
 /**
@@ -98,6 +99,7 @@ export default defineConfig({
     }),
     sitemapAlias,
     publishedAssetsOnly,
+    listingPictures(),
   ],
   vite: {
     plugins: [tailwindcss()],

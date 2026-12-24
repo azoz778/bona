@@ -5,6 +5,7 @@
 import Icon from './Icon.astro';
 import { t, ui, fill, type Locale, count } from '../lib/i18n';
 import { focusStyle, imageAlt, type Listing } from '../lib/listings';
+import { photoAttrs } from '../lib/listing-pictures';
 interface Props { listing: Listing; locale: Locale }
 const { listing: l, locale } = Astro.props;
 const images = l.images ?? [];
@@ -19,8 +20,8 @@ const rtl = locale === 'ar';
               transition, but it needs the same srcset/sizes as its siblings: without them a phone downloads
               the full-size 1920px JPEG (~400 KB) where a 15 KB WebP would do. */}
           {i === 0
-            ? <img src={img.src} srcset={img.thumb ? `${img.thumb} 400w, ${img.src} 1920w` : undefined} sizes="(min-width: 1024px) 60vw, 88vw" alt={imageAlt(img, l, locale)} fetchpriority="high" decoding="async" transition:name={`listing-${l.slug}`} style={focusStyle(img)} class="h-full w-full object-cover" />
-            : <img src={img.thumb ?? img.src} srcset={img.thumb ? `${img.thumb} 400w, ${img.src} 1920w` : undefined} sizes="(min-width: 1024px) 60vw, 88vw" alt={imageAlt(img, l, locale)} loading="lazy" decoding="async" style={focusStyle(img)} class="h-full w-full object-cover" />}
+            ? <img src={img.src} {...photoAttrs(img, 'strip')} alt={imageAlt(img, l, locale)} fetchpriority="high" decoding="async" transition:name={`listing-${l.slug}`} style={focusStyle(img)} class="h-full w-full object-cover" />
+            : <img src={img.thumb ?? img.src} {...photoAttrs(img, 'strip')} alt={imageAlt(img, l, locale)} loading="lazy" decoding="async" style={focusStyle(img)} class="h-full w-full object-cover" />}
         </button>
       ))}
     </div>

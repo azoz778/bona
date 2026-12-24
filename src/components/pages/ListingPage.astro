@@ -18,6 +18,7 @@ import Icon from '../Icon.astro';
 import site from '../../data/site.json';
 import { localePath, formatPrice, formatSubsidisedPrice, formatNumber, t, ui, fill, waLink, type Locale } from '../../lib/i18n';
 import { localeTitle, categoryLabel, categorySlug, typeLabel, similar, kindOf, kindLabel, kindLabelPlural, kindSlug, matterportId, type Listing } from '../../lib/listings';
+import { photoPoster } from '../../lib/listing-pictures';
 import { listingJsonLd, breadcrumbJsonLd, listingFaqJsonLd, metaDescription } from '../../lib/seo';
 interface Props { locale: Locale; listing: Listing }
 const { locale, listing: sourceListing } = Astro.props;
@@ -187,7 +188,7 @@ const kindText = t(kindLabel[kind], locale);
               <p class="mt-3 max-w-[52ch] text-[15px] leading-relaxed text-stone-2">{t(ui.videoIntro, locale)}</p>
               <div class="mt-6 grid gap-6">
                 {l.videos!.map((v, i) => (
-                  <video controls playsinline preload="metadata" poster={v.poster ?? (i === 0 ? l.images?.[0]?.src : undefined)} class="aspect-video w-full bg-ink" aria-label={fill(t(ui.videoLabel, locale), { n: String(i + 1), title })}>
+                  <video controls playsinline preload="metadata" poster={v.poster ?? (i === 0 && l.images?.[0] ? photoPoster(l.images[0]) : undefined)} class="aspect-video w-full bg-ink" aria-label={fill(t(ui.videoLabel, locale), { n: String(i + 1), title })}>
                     <source src={v.src} type="video/mp4" />
                   </video>
                 ))}

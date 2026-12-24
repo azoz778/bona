@@ -41,6 +41,7 @@ const { locale, hero = false, waMessage, listingId, ...head } = Astro.props;
     <Concierge locale={locale} waMessage={waMessage} />
     <Consent locale={locale} />
     <script>
+      import { carryPhoto } from '../scripts/card-photo.js';
       /* Site-wide motion: reveals (with stagger), count-up stats, cursor "View" pill on listing cards. Idempotent. */
       const reduce = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -106,6 +107,7 @@ const { locale, hero = false, waMessage, listingId, ...head } = Astro.props;
 
       const init = () => { reveal(); counters(); viewPill(); };
       document.addEventListener('astro:page-load', init);
+      document.addEventListener('astro:before-swap', e => carryPhoto(document, e.newDocument, e.from, e.to));
       // Restore the JS flag before the swapped-in page paints (html attributes are replaced on navigation).
       document.addEventListener('astro:after-swap', () => document.documentElement.classList.add('js'));
     </script>
