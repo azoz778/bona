@@ -306,9 +306,9 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-22): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
 
-## Listings (57 live)
+## Listings (58 live)
 
-Grouped by kind: Houses 18 · Apartments 30 · Land 9.
+Grouped by kind: Houses 18 · Apartments 31 · Land 9.
 
 ## Houses (18) — https://bona-real-estate.com/properties/houses/
 
@@ -825,7 +825,7 @@ Construction follows the Saudi Building Code, with porcelain flooring, washable 
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Malfa%20Jeddah%2C%20Saah%20Villa%2C%20Al-Wareef%20(BONA-W004).
 
-## Apartments (30) — https://bona-real-estate.com/properties/apartments/
+## Apartments (31) — https://bona-real-estate.com/properties/apartments/
 
 ### NOBAL 5, Al Rawdah — نوبال 5، الروضة
 - ID: BONA-014 (ref APT-030)
@@ -1487,6 +1487,37 @@ Shared facilities include separate gyms for men and women, a residents' lounge, 
 تشمل المرافق المشتركة صالتين رياضيتين منفصلتين للرجال والنساء، ولونج لسكان المبنى، ومواقف سيارات سفلية وخارجية ببوابات إلكترونية، ومساحات خارجية مُشجّرة. ويأتي المشروع مع تأسيس اتحاد للملاك وتأمين ضد العيوب الخفية، إلى جانب ضمانات ممتدة تغطي الأعمال الإنشائية والعزل المائي والتوصيلات الكهربائية والمصاعد.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Katheeb%20Residences%2C%20Laban%20District%20(BONA-W017).
+
+### Mirage Garden Apartments, Al Hamra, Jeddah — شقق ميراج جاردن، حي الحمراء، جدة
+- ID: BONA-W030 (ref WA-20261224-3EB06F)
+- URL: https://bona-real-estate.com/properties/mirage-garden-apartments-al-hamra-jeddah/ · Arabic: https://bona-real-estate.com/ar/properties/mirage-garden-apartments-al-hamra-jeddah/
+- Kind: Apartment · Type: Apartment · Category: Off-plan · Status: available
+- Location: Al Hamra, Jeddah, Saudi Arabia (الحمراء، جدة)
+- Asking price: From SAR 680,000
+- Project: Mirage Garden (ميراج جاردن) · Developer: Mirage Real Estate Development
+- Highlights: Four unit models, 68–168 m²; Two and three bedrooms; Roof units with terraces; Near Al Hamra Corniche; Two floors of parking; Smart access to units
+- المميزات: أربعة نماذج من 68 إلى 168 م²؛ غرفتا نوم أو ثلاث غرف؛ وحدات روف مع تراس؛ بالقرب من كورنيش الحمراء؛ طابقان لمواقف السيارات؛ دخول ذكي للوحدات
+- Brochure: https://bona-real-estate.com/listings/mirage-garden-apartments-al-hamra-jeddah/brochure.pdf
+- Listed: 2026-12-24
+- Images: /listings/mirage-garden-apartments-al-hamra-jeddah/01.jpg , /listings/mirage-garden-apartments-al-hamra-jeddah/02.jpg , /listings/mirage-garden-apartments-al-hamra-jeddah/03.jpg , /listings/mirage-garden-apartments-al-hamra-jeddah/04.jpg , /listings/mirage-garden-apartments-al-hamra-jeddah/05.jpg , /listings/mirage-garden-apartments-al-hamra-jeddah/06.jpg
+
+Mirage Garden is a residential project in the Al Hamra district of Jeddah, close to Al Hamra Corniche and the Jeddah Central project. Hospitals and shopping centres are nearby, and the main roads are easy to reach.
+
+The project has a parking and services level at its base, four typical floors and a roof level, with a stated total area of 1,800 m². The façade is composed of tall vertical panels and dark-framed windows, with planting along the roof edge.
+
+Four unit models are offered. Model A is 89 m² with two bedrooms, two bathrooms, a living room and two kitchens; Model B is 68 m² with two bedrooms, two bathrooms, a living room and a kitchen. On the roof, Model C-1 is 166 m² with three bedrooms and Model C-2 is 168 m² with two bedrooms, each with a terrace.
+
+Shared services include a gym, a private lounge, a central self-service laundry, landscaping, electric vehicle charging and two floors of parking. Units have smart access and ducted split air conditioning. The project is offered under off-plan sales licence no. 894, and the images shown are visualisations.
+
+ميراج جاردن مشروع سكني في حي الحمراء بمدينة جدة، على مقربة من كورنيش الحمراء ومشروع وسط جدة. تتوفر في محيطه مستشفيات ومراكز تسوق، ويسهل الوصول منه إلى الطرق الرئيسية.
+
+يتكون المشروع من طابق سفلي للمواقف والخدمات، وأربعة طوابق متكررة، وطابق الروف، بمساحة إجمالية معلنة تبلغ 1800 م². وتتألف واجهته من ألواح رأسية طويلة ونوافذ بإطارات داكنة، مع أحواض مزروعة على امتداد حافة السطح.
+
+يضم المشروع أربعة نماذج من الوحدات. تبلغ مساحة النموذج A نحو 89 م² وفيه غرفتا نوم ودورتا مياه وغرفة معيشة ومطبخان، أما النموذج B فمساحته 68 م² وفيه غرفتا نوم ودورتا مياه وغرفة معيشة ومطبخ. وفي الروف نموذجان لكل منهما تراس: C-1 بمساحة 166 م² وثلاث غرف نوم، وC-2 بمساحة 168 م² وغرفتي نوم.
+
+تشمل الخدمات المشتركة ناديًا رياضيًا ولاونجًا خاصًا وغرفة غسيل مركزية ذاتية الخدمة ومساحات منسقة وشحنًا للسيارات الكهربائية وطابقين للمواقف. والوحدات مزودة بدخول ذكي وتكييف سبليت دكت. يُعرض المشروع بموجب رخصة البيع على الخارطة رقم 894، والصور المعروضة تصورية.
+
+Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Mirage%20Garden%20Apartments%2C%20Al%20Hamra%2C%20Jeddah%20(BONA-W030).
 
 ### Nuzul Khayala Residences, North Jeddah — نزل خيالا، شمال جدة
 - ID: BONA-W002 (ref WA-20260906-AC20EE)
