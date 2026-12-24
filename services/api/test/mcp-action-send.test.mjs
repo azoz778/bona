@@ -16,6 +16,7 @@ import { createLimiter } from '../lib/ratelimit.mjs';
 import { createLedger } from '../lib/property-ledger.mjs';
 import { createMcpAction, MCP_ACTION_PATH, SEND_CAP_PER_DAY, SEND_ACTIONS, ACTIONS, checkFileUrl } from '../lib/mcp-action.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
+import { createFactsheetCheck } from '../lib/property-catalog.mjs';
 
 const SITE = 'https://bona-real-estate.com';
 const inventory = createInventory({ file: WORKTREE_LISTINGS, siteUrl: SITE });
@@ -43,7 +44,7 @@ const siteOk = (type, size, body = null) => (url, init) => {
 };
 
 async function withMcp(opts = {}, fn) {
-  const { reply = () => ({ status: 201, body: { key: { id: 'WA-KEY-1' } } }), site = siteOk('application/pdf', 3 * MB), senderWrap = null, withLedger = true, inv = inventory, inboxWrap = null, ledgerWrap = null, mcpSite = SITE } = opts;
+  const { reply = () => ({ status: 201, body: { key: { id: 'WA-KEY-1' } } }), site = siteOk('application/pdf', 3 * MB), senderWrap = null, withLedger = true, inv = inventory, inboxWrap = null, ledgerWrap = null, mcpSite = SITE, withCheck = false, onRefresh = async () => {} } = opts;
   const s = openDb(':memory:');
   let clock = NOW;
   const now = () => clock;
@@ -65,9 +66,10 @@ async function withMcp(opts = {}, fn) {
   const fetchImpl = async (url, init) => { siteCalls.push([init?.method, url, init?.redirect]); return site(url, init); };
   const logs = [];
   const mcp = createMcpAction({
-    db: s, team, inbox: inboxWrap ? inboxWrap(inbox) : inbox, sender, backfill: { refresh: async () => {} }, audit, fanout: null, inventory: inv, ownerTest: null, ownerPhone: OWNER_PHONE, keySha256: KEY_SHA,
+    db: s, team, inbox: inboxWrap ? inboxWrap(inbox) : inbox, sender, backfill: { refresh: onRefresh }, audit, fanout: null, inventory: inv, ownerTest: null, ownerPhone: OWNER_PHONE, keySha256: KEY_SHA,
     limiter: createLimiter({ capacity: 600, perMs: 60_000, now }), authLimiter: createLimiter({ capacity: 10, perMs: 60_000, now }),
     now, log: (o) => logs.push(o), ...(withLedger ? { propertyLedger: ledgerWrap ? ledgerWrap(ledger) : ledger } : {}), siteUrl: mcpSite, fetchImpl,
+    ...(withCheck ? { factsheetCheck: createFactsheetCheck({ siteUrl: SITE, fetchImpl, now }) } : {}),
   });
   const server = http.createServer((req, res) => {
     const p = new URL(req.url, 'http://x').pathname;
@@ -794,4 +796,65 @@ test('R2 S7: the raw text must be "https://" + the host as written + "/": three 
     assert.ok(checkFileUrl(u, SITE).problem, JSON.stringify(u));
   }
   assert.ok(checkFileUrl(`https://${host}/docs/a.pdf`, SITE).url);
+});
+
+/* ---------------- R7: the fact sheet of a listing without a brochure, on the word of the picker's own check ---------------- */
+
+const sheetOf = (lang) => `${SITE}/listings/${NO_PDF.slug}/factsheet-${lang}.pdf`;
+
+test('R7: property.send of a listing with no brochure sends its fact sheet once ONE HEAD confirmed it, as the picker does; the ledger says factsheet; a brochure asks no HEAD', async () => {
+  await withMcp({ withCheck: true }, async ({ act, all, seedChat, calls, siteCalls, ledger }) => {
+    seedChat();
+    all();
+    const r = await act('property.send', PROP({ property_id: NO_PDF.id, lang: 'en' }));
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+    assert.deepEqual(siteCalls.map((c) => c.slice(0, 2)), [['HEAD', sheetOf('en')]], 'asked once, the second look uses that answer');
+    const m = mediaCalls(calls);
+    assert.deepEqual(m.map((c) => [c.body.media, c.body.fileName]), [[sheetOf('en'), `${NO_PDF.id}-fact-sheet-en.pdf`]]);
+    assert.deepEqual(ledger.listForLead('L-1').map((x) => [x.listing_id, x.mode, x.source, x.status]), [[NO_PDF.id, 'pdf', 'factsheet', 'accepted']]);
+    const again = await act('property.send', PROP({ property_id: NO_PDF.id, lang: 'ar' }));
+    assert.equal(again.body.error, 'not_allowed', 'one PDF of a home per chat, whatever language');
+    const brochure = await act('property.send', PROP());
+    assert.equal(brochure.status, 200);
+    assert.equal(siteCalls.filter((c) => c[1] === W3.brochureUrl).length, 0);
+    assert.equal(mediaCalls(calls).length, 2);
+  });
+});
+
+test('R7: a sheet the site does not have, a held-back brochure, a link and the picker switch OFF send no sheet and (but for the first) ask nothing', async () => {
+  await withMcp({ withCheck: true, site: () => new Response(null, { status: 404 }) }, async ({ act, all, seedChat, calls, siteCalls, ledger }) => {
+    seedChat();
+    all();
+    const none = await act('property.send', PROP({ property_id: NO_PDF.id, lang: 'en' }));
+    assert.deepEqual([none.status, none.body.error], [400, 'bad_args']);
+    assert.match(none.body.message, /no PDF/);
+    assert.equal(siteCalls.length, 1);
+    assert.equal(calls.length, 0);
+    assert.deepEqual(ledger.listForLead('L-1'), []);
+    assert.equal((await act('property.send', PROP({ property_id: HELD.id }))).body.error, 'not_allowed');
+    assert.equal((await act('property.send', PROP({ property_id: NO_PDF.id, mode: 'link' }))).status, 200);
+    assert.equal(siteCalls.length, 1, 'no HEAD for a held-back listing or a link');
+  });
+  await withMcp({ withCheck: true }, async ({ act, on, seedChat, calls, siteCalls }) => {
+    seedChat();
+    on('mcp_writes', 'mcp_sends');
+    const off = await act('property.send', PROP({ property_id: NO_PDF.id, lang: 'en' }));
+    assert.deepEqual([off.status, off.body.error], [400, 'bad_args']);
+    assert.deepEqual([siteCalls.length, calls.length], [0, 0], 'the picker switch OFF: as before, no request to the site');
+  });
+});
+
+test('R7: only the sheet the first look confirmed can go: when the client\'s language changes during the refresh, the other sheet is not sent unasked', async () => {
+  const seen = {};
+  const onRefresh = async () => { seen.inbox.upsertMessage({ key_id: 'IN-late', lead_id: 'L-1', jid: CLIENT_JID, direction: 'in', sender_kind: 'client', text: 'هل الفيلا متاحة؟', ts: NOW - 1000 }); };
+  await withMcp({ withCheck: true, onRefresh }, async ({ act, all, seedChat, calls, siteCalls, ledger, inbox }) => {
+    seen.inbox = inbox;
+    seedChat();
+    all();
+    const r = await act('property.send', PROP({ property_id: NO_PDF.id }));
+    assert.deepEqual(siteCalls.map((c) => c[1]), [sheetOf('en')]);
+    assert.deepEqual([r.status, r.body.error], [400, 'bad_args'], 'the Arabic sheet was never confirmed');
+    assert.equal(calls.length, 0);
+    assert.deepEqual(ledger.listForLead('L-1'), []);
+  });
 });

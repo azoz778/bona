@@ -294,8 +294,9 @@ export function createPickerHandlers(deps = {}) {
     let pdf = null;
     if (mode === 'pdf') {
       if (item.held) return fail(422, 'pdf_held');
-      // A fact sheet goes only when the check confirms it now (its kept answer, else a HEAD this send waits for, 5 s at most): a sheet
-      // the site does not have (a 404, not a PDF, a failed HEAD) is "No PDF", the link only. A brochure asks no HEAD.
+      // A fact sheet goes only when the check confirms it now (its kept answer, else a HEAD this send waits for: about 10 s at most, 5 s
+      // for a slot when all 4 are out and 5 s for its own): a sheet the site does not have (a 404, not a PDF, a failed HEAD) is "No PDF",
+      // the link only. A brochure asks no HEAD.
       pdf = fsCheck ? await pdfForChecked(listing, lang, { siteUrl, check: fsCheck }) : pdfFor(listing, lang, catalog);
       if (!pdf.source) {
         if (fsCheck && pdfFor(listing, lang, { siteUrl, factsheetExists: () => true }).source === 'factsheet') {

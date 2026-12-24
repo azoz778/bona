@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import vm from 'node:vm';
 import path from 'node:path';
+import { createHash, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { createApp } from '../index.mjs';
 import { openDb } from '../lib/db.mjs';
@@ -41,7 +42,7 @@ const sid = () => `pick${String(++sidCounter).padStart(8, '0')}abcdefghijkl`;
  * asks the real site; `fsMax()` is the most HEADs it ever had out at once. `appCheck: true` lets createApp build its own check instead,
  * through `appFetch` (handed in as the app's `fetchImpl`). `inv` replaces the inventory (a test that changes it).
  */
-async function withApp(fn, { wrap = null, picker = true, attach = false, pickerFetch = null, onRefresh = null, factsheets = () => null, appCheck = false, appFetch = null, inv = inventory } = {}) {
+async function withApp(fn, { wrap = null, picker = true, attach = false, pickerFetch = null, onRefresh = null, factsheets = () => null, appCheck = false, appFetch = null, inv = inventory, cfg = {} } = {}) {
   const db = openDb(':memory:');
   let clock = NOW;
   const now = () => clock;
@@ -99,7 +100,7 @@ async function withApp(fn, { wrap = null, picker = true, attach = false, pickerF
       retellApiKey: 'test', retellMock: true, chatAgentId: 'agent_chat', voiceAgentId: 'agent_voice',
       maxBodyBytes: 16 * 1024, chatRatePerMin: 30, tokenRatePerMin: 6, env: ENV, ids: {}, version: '1.0.0',
       toolRatePerMin: 600, toolAuthFailRatePerMin: 10, allowQueryToken: false, trustedProxies: [],
-      maxChatsPerDay: 300, maxCallsPerDay: 60, maxTurnsPerSession: 40, dashCookieDays: 30,
+      maxChatsPerDay: 300, maxCallsPerDay: 60, maxTurnsPerSession: 40, dashCookieDays: 30, ...cfg,
       pickerLookup: async () => [{ address: '93.184.216.34', family: 4 }],
       pickerFetch: pickerFetch ?? (async (u, init) => { thumbCalls.push({ url: u, init }); return { status: 200, headers: new Headers(), arrayBuffer: async () => WEBP.buffer.slice(WEBP.byteOffset, WEBP.byteOffset + WEBP.length) }; }),
     },
@@ -1376,4 +1377,44 @@ test('fact sheet, the list: a sheet that is not there stays "No PDF"; the backgr
     assert.equal(h.fsCalls.length, 132, 'every "no" asked again');
     assert.equal(again.json.warming, 0, 'the brochure row shown has no sheet to warm');
   }, { inv });
+});
+
+test('fact sheet: createApp\'s check reads the picker\'s switch: turned OFF, the background warm that still waits is dropped', async () => {
+  const held = [];
+  const asked = [];
+  const appFetch = (url) => { asked.push(String(url)); return new Promise((r) => { held.push(() => r(new Response(null, { status: 200, headers: { 'content-type': 'application/pdf' } }))); }); };
+  await withApp(async (h) => {
+    seedScene(h);
+    const staff = await h.staff();
+    assert.equal((await h.list({ cookie: staff })).status, 200);
+    await h.settle();
+    assert.equal(asked.length, 4);
+    h.team.setSetting('inbox_picker', '0');
+    while (held.length) { held.shift()(); await h.settle(); }
+    assert.equal(asked.length, 4, 'switch OFF: only what was out already');
+  }, { appCheck: true, appFetch });
+});
+
+test('fact sheet: the Claude app\'s property.send uses the same check of the process: one HEAD for both', async () => {
+  const key = 'k'.repeat(48);
+  const heads = [];
+  const appFetch = async (url, init = {}) => {
+    heads.push([init.method, String(url)]);
+    return new Response(null, { status: 200, headers: { 'content-type': 'application/pdf' } });
+  };
+  await withApp(async (h) => {
+    seedScene(h);
+    for (const k of ['mcp_writes', 'mcp_sends']) h.team.setSetting(k, '1');
+    const act = async (args) => {
+      const res = await h.go('/v1/mcp/action', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` }, body: JSON.stringify({ action: 'property.send', args, actor: 'owner', request_id: randomUUID() }) });
+      return { status: res.status, json: await res.json() };
+    };
+    const r = await act({ lead_id: 'LEAD-A', property_id: NO_PDF, lang: 'en' });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(heads, [['HEAD', sheetOf('en')]]);
+    const staff = await h.staff();
+    assert.equal((await h.send({ cookie: staff, lead: 'LEAD-E', listing: NO_PDF, mode: 'pdf', lang: 'en' })).status, 200);
+    assert.equal(heads.length, 1, 'the picker already knows it');
+    assert.deepEqual(sentCalls(h).map((c) => c.body.media), [sheetOf('en'), sheetOf('en')]);
+  }, { appCheck: true, appFetch, cfg: { mcpActionKeySha256: createHash('sha256').update(key).digest('hex') } });
 });

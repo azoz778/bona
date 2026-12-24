@@ -108,9 +108,12 @@ function factsheetOnSite(url, siteUrl) {
  *                                     when all have their answer; never rejects
  *   warmAll(listings) -> number|null  warm() of the whole catalogue, not awaited: the number of its sheet addresses, or null (nothing
  *                                     done) when the same addresses were warmed less than FACTSHEET_FAIL_CACHE_MS (10 min) ago
+ * `active()` (index.mjs: the switch inbox_picker) is read before a waiting row or warm goes out: when it does not say true, that ask is
+ * dropped with no request and no answer kept, and the next warmAll() starts again. A send that waits for its answer is always asked.
  */
 export function createFactsheetCheck({
   siteUrl = null, fetchImpl = globalThis.fetch, now = Date.now, log = () => {}, headMs = FACTSHEET_HEAD_MS, maxInFlight = FACTSHEET_MAX_IN_FLIGHT,
+  active = () => true,
 } = {}) {
   const cache = new Map();
   /** address -> the promise of its answer, from the moment it is asked until its answer is kept (waiting or out). */
@@ -119,6 +122,9 @@ export function createFactsheetCheck({
   const waiting = new Map();
   let inFlight = 0;
   let seq = 0;
+  /** The last whole-catalogue warm: when, and which addresses (a listing that came, went or got a brochure changes them). */
+  let lastAll = { at: 0, sig: null };
+  const isActive = () => { try { return active() === true; } catch { return false; } };
   const fresh = (url) => {
     const hit = cache.get(url);
     return hit && now() - hit.at < hit.ttl ? hit : null;
@@ -148,8 +154,14 @@ export function createFactsheetCheck({
       let pick = null;
       for (const [u, w] of waiting) if (!pick || w.prio < pick.w.prio || (w.prio === pick.w.prio && w.seq < pick.w.seq)) pick = { u, w };
       waiting.delete(pick.u);
+      if (pick.w.prio > PRIO_SEND && !isActive()) {
+        pending.delete(pick.u); // at once, so a send that asks for this address next gets its own HEAD
+        lastAll = { at: 0, sig: null };
+        pick.w.go(false);
+        continue;
+      }
       inFlight += 1;
-      pick.w.go();
+      pick.w.go(true);
     }
   }
   /** The answer of a checked fact-sheet address. Asked already: the same promise, moved ahead when `prio` comes first. */
@@ -161,13 +173,13 @@ export function createFactsheetCheck({
     const slot = new Promise((resolve) => { go = resolve; });
     seq += 1;
     waiting.set(u, { prio, seq, go });
-    const p = slot.then(() => head(u)).then((ok) => {
+    const p = slot.then((out) => (out ? head(u).then((ok) => {
       const t = now();
       for (const [k, v] of cache) if (t - v.at >= v.ttl) cache.delete(k);
       if (cache.size >= FACTSHEET_CACHE_MAX) cache.delete(cache.keys().next().value);
       cache.set(u, { at: t, ok, ttl: ok ? FACTSHEET_CACHE_MS : FACTSHEET_FAIL_CACHE_MS });
       return ok;
-    }).finally(() => { inFlight -= 1; pending.delete(u); pump(); });
+    }).finally(() => { inFlight -= 1; pending.delete(u); pump(); }) : false)); // dropped: nobody waits for a row or a warm
     pending.set(u, p);
     pump();
     return p;
@@ -209,8 +221,6 @@ export function createFactsheetCheck({
     return Promise.all(asked).then(() => asked.length, () => asked.length);
   }
   const warm = (listings) => warmUrls(factsheetUrls(listings, siteUrl));
-  /** The last whole-catalogue warm: when, and which addresses (a listing that came, went or got a brochure changes them). */
-  let lastAll = { at: 0, sig: null };
   function warmAll(listings) {
     const urls = factsheetUrls(listings, siteUrl);
     const sig = urls.join(' ');

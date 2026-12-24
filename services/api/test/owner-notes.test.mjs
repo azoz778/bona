@@ -122,6 +122,25 @@ async function settled(p, label, ms = 5_000) {
   try { return await Promise.race([p, late]); } finally { clearTimeout(guard); }
 }
 /**
+ * A transport whose first send stays out until `answer(reply)`; the later ones are taken at once. A test awaits `out` (the
+ * send is out), never one turn of the event loop: timers run first in a turn, so on a machine that stood still the form wait
+ * ran out before the test's next step (30 ms, bona PR 261). Nothing but promises lies between the enquiry and its send, so
+ * no timer can run before a test that awaited `out` goes on.
+ */
+function openSend() {
+  const calls = [];
+  let answer = null;
+  let isOut = null;
+  const out = new Promise((resolve) => { isOut = resolve; });
+  const sendNote = (text) => {
+    calls.push(text);
+    if (calls.length > 1) return { ok: true };
+    isOut();
+    return new Promise((resolve) => { answer = resolve; });
+  };
+  return { calls, sendNote, out, answer: (reply) => answer(reply) };
+}
+/**
  * The assistant's real answer taken by WhatsApp, as lib/dana-wa.mjs `send(…, { answer: true })` leaves it: the lead's
  * `first_reply_ts`, stamped once, ever (a hand-over line or a person's reply never comes through here).
  */
@@ -1907,22 +1926,16 @@ test('a purge while the send is out: whatever WhatsApp answers (ok, unsure, held
   ];
   for (const [reply, status] of cases) {
     const label = JSON.stringify(reply);
-    let release = null;
-    const calls = [];
-    const h = harness({
-      sendNote: (text) => {
-        calls.push(text);
-        return calls.length === 1 ? new Promise((resolve) => { release = resolve; }) : { ok: true };
-      },
-    });
+    const { calls, sendNote, out: sendOut, answer } = openSend();
+    const h = harness({ sendNote });
     const lead = addLead(h, { name: 'Sara Example', channel: 'form', match_method: 'form' });
     receiptFor(h, 'ev-inflight-00001', lead.lead_id);
     const request = h.notes.leadEvent(lead, { why: 'form', created: true, eventId: 'ev-inflight-00001' });
-    await new Promise((resolve) => setImmediate(resolve));
-    assert.equal(calls.length, 1, `${label}: the send is out`);
+    await settled(sendOut, `${label}: the send is out`);
+    assert.equal(calls.length, 1, `${label}: one send`);
     const [out] = h.rows();
     h.notes.onPurge(lead.lead_id);
-    release(reply);
+    answer(reply);
     await settled(request, label);
     const rows = h.rows();
     assert.deepEqual(rows.map((r) => [r.note_id, r.lead_id, r.dedupe_key, r.meta, r.status]),
@@ -1950,18 +1963,18 @@ test('a purge while the send is out: whatever WhatsApp answers (ok, unsure, held
 
 test('a purge while the form request still waits: the request does not mark the purged note\'s receipt either', async (t) => {
   t.plan(6);
-  let release = null;
-  const h = harness({ sendNote: () => new Promise((resolve) => { release = resolve; }), extra: { formWaitMs: 30 } });
+  const { calls, sendNote, out, answer } = openSend();
+  const h = harness({ sendNote, extra: { formWaitMs: 30 } });
   const lead = addLead(h, { channel: 'form', match_method: 'form' });
   receiptFor(h, 'ev-waiting-00001', lead.lead_id);
   const request = h.notes.leadEvent(lead, { why: 'form', created: true, eventId: 'ev-waiting-00001' });
-  await new Promise((resolve) => setImmediate(resolve));
-  t.assert.strictEqual(typeof release, 'function', 'the send is out');
+  await settled(out, 'the send is out');
+  t.assert.strictEqual(calls.length, 1, 'one send');
   h.notes.onPurge(lead.lead_id);
   await settled(request, 'the form request');
   t.assert.strictEqual(h.receipt('ev-waiting-00001'), 'pending');
   t.assert.strictEqual(h.logs.some((e) => e.evt === 'lead.wa_error'), false);
-  release({ ok: true });
+  answer({ ok: true });
   await settled(h.notes.tick(), 'the send');
   await new Promise((resolve) => setImmediate(resolve));
   t.assert.strictEqual(h.receipt('ev-waiting-00001'), 'pending');
@@ -2090,20 +2103,29 @@ test('form notes: sent → sent; a definite failure → uncertain (retried once 
 });
 
 test('the form request waits for the first attempt for at most the limit; a send that answers later still updates the receipt', async (t) => {
-  t.plan(4);
+  t.plan(5);
+  t.mock.timers.enable({ apis: ['setTimeout'] }); // the limit is counted by the test, not by the clock of a busy machine
+  const turn = () => new Promise((resolve) => setImmediate(resolve));
   let release;
   const slow = new Promise((resolve) => { release = resolve; });
   const h = harness({ sendNote: () => slow, extra: { formWaitMs: 30 } });
   const lead = addLead(h, { channel: 'form', match_method: 'form' });
   receiptFor(h, 'ev-slow-0000001', lead.lead_id);
-  const started = Date.now();
-  await settled(h.notes.leadEvent(lead, { why: 'form', created: true, eventId: 'ev-slow-0000001' }), 'the form request');
-  t.assert.ok(Date.now() - started < 2000);
+  let goesOn = false;
+  void h.notes.leadEvent(lead, { why: 'form', created: true, eventId: 'ev-slow-0000001' }).then(() => { goesOn = true; });
+  await turn();
+  t.mock.timers.tick(29);
+  await turn();
+  t.assert.strictEqual(goesOn, false, 'still waiting 1 ms before the limit');
+  t.mock.timers.tick(1);
+  await turn();
+  t.assert.strictEqual(goesOn, true, 'goes on at the limit');
+  t.mock.timers.reset();
   t.assert.strictEqual(h.receipt('ev-slow-0000001'), 'uncertain');
   t.assert.deepStrictEqual(h.logs.find((e) => e.evt === 'lead.wa_error'), { evt: 'lead.wa_error', id: lead.lead_id, error: 'owner notification unconfirmed' });
   release({ ok: true });
   await settled(h.notes.tick(), 'the send');
-  await new Promise((resolve) => setImmediate(resolve));
+  await turn();
   t.assert.strictEqual(h.receipt('ev-slow-0000001'), 'sent');
 });
 

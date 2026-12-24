@@ -306,3 +306,47 @@ test('createFactsheetCheck: warmAll() warms the whole catalogue once; again only
   await tick();
   assert.equal(h.calls.length, 12, 'every "no" asked again');
 });
+
+test('R5: with the picker\'s switch OFF (active() says no) the background asks that wait are dropped, not kept as an answer; a send still gets its answer; ON again warms again', async () => {
+  let on = true;
+  const started = [];
+  const open = [];
+  const fetchImpl = (url) => {
+    started.push(url);
+    return new Promise((r) => { open.push(() => r(new Response(null, { status: 200, headers: { 'content-type': 'application/pdf' } }))); });
+  };
+  const tick = () => new Promise((r) => setImmediate(r));
+  const c = createFactsheetCheck({ siteUrl: SITE, fetchImpl, now: clock(), active: () => { if (on === 'throws') throw new Error('settings unreadable'); return on; } });
+  const homes = Array.from({ length: 10 }, (_, i) => L({ id: `BONA-W${100 + i}`, slug: `home-${i}` }));
+  const urls = factsheetUrls(homes, SITE);
+  assert.equal(c.warmAll(homes), 20);
+  await tick();
+  assert.equal(started.length, 4, '4 out, 16 wait');
+  const row = urls[18];
+  assert.equal(c.start(row), true, 'a row a list shows waits too');
+  on = false;
+  const sent = c.check(urls[19]);
+  open.shift()();
+  await tick();
+  assert.deepEqual(started.slice(4), [urls[19]], 'only the send goes on while the switch is OFF');
+  while (open.length) { open.shift()(); await tick(); }
+  assert.equal(await sent, true, 'the send has its answer');
+  assert.equal(started.length, 5, 'nothing else was asked');
+  assert.equal(c.peek(row), null, 'a dropped ask is no answer: not "no PDF" for 10 minutes');
+  assert.equal(c.peek(urls[10]), null);
+  const later = c.check(urls[10]);
+  await tick();
+  assert.equal(started.length, 6, 'a dropped address can be asked again');
+  open.shift()();
+  assert.equal(await later, true);
+  on = 'throws';
+  assert.equal(c.warmAll(homes), 20, 'the dropped warm does not count as done');
+  await tick();
+  assert.equal(started.length, 6, 'a switch that cannot be read is OFF');
+  on = true;
+  assert.equal(c.warmAll(homes), 20, 'ON again: warmed again, though 10 min have not passed');
+  await tick();
+  while (open.length) { open.shift()(); await tick(); }
+  assert.deepEqual([started.length, new Set(started).size], [20, 20], 'every sheet once');
+  assert.equal(c.warmAll(homes), null, 'a warm that ran to its end counts');
+});

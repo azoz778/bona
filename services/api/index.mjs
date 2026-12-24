@@ -594,8 +594,11 @@ export function createApp(options = {}) {
   const chatFiles = options.chatFiles ?? createChatFiles({ db, dataDir: cfg.dataDir ?? null, now: clock, log });
   const propertyLedger = options.propertyLedger ?? createLedger({ db, now: clock });
   // The fact sheets the site build makes for the listings without a brochure (PR-5, design-bona.md §2.7): ONE cached HEAD check for
-  // the process, used only by the property picker. Making it asks nothing; only a picker request (switch inbox_picker ON) asks the site.
-  const factsheetCheck = options.factsheetCheck ?? createFactsheetCheck({ siteUrl: cfg.siteUrl, fetchImpl, now: clock, log });
+  // the process, used by the property picker and the Claude app's property.send. Making it asks nothing; only one of those two, with the
+  // switch inbox_picker ON, asks the site, and what still waits in its background queue is dropped when the switch goes OFF.
+  const factsheetCheck = options.factsheetCheck ?? createFactsheetCheck({
+    siteUrl: cfg.siteUrl, fetchImpl, now: clock, log, active: () => team.isOn('inbox_picker'),
+  });
   purgeSubscribers.push((leadId) => chatFiles.purgeRows(leadId));
   // Bona Reach (2026-12-11, PR 1: the daily list of old TK leads, planned and shown to the owner; NOTHING is sent).
   // TK's view is read with its own file, ~/.secrets/bona-reach.env (no unit change; without it the planner alerts once
@@ -805,6 +808,7 @@ export function createApp(options = {}) {
     db, team, inbox: inboxStore, sender, backfill, audit, fanout, inventory, ownerTest, ownerPhone: bareJid(wa.ownerJid),
     keySha256: cfg.mcpActionKeySha256, limiter: createLimiter({ capacity: 60, perMs: perMin }),
     authLimiter: createLimiter({ capacity: 10, perMs: perMin }), now: clock, log, propertyLedger, siteUrl: cfg.siteUrl, fetchImpl,
+    factsheetCheck,
   });
 
   // The website voice call (12 Dec 2026, lib/webcall.mjs): off unless BONA_WEB_CALL=1. The key is the brain's own file

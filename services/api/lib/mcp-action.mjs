@@ -180,12 +180,13 @@ function cleanText(v, max) {
  * @param {string|null} [o.keySha256]   BONA_MCP_ACTION_KEY_SHA256: 64 hex, else the route is dark
  * @param {ReturnType<import('./property-ledger.mjs').createLedger>|null} [o.propertyLedger]  which property PDF or link went to which chat
  * @param {string|null} [o.siteUrl]   the configured site (its https host is allowed for file.send, besides bona-real-estate.com)
+ * @param {ReturnType<import('./property-catalog.mjs').createFactsheetCheck>|null} [o.factsheetCheck]  the picker's fact-sheet check (property.send)
  * @param {typeof globalThis.fetch} [o.fetchImpl]  file.send's HEAD and GET of the file (never followed through a redirect)
  */
 export function createMcpAction({
   db, team, inbox = null, sender = null, backfill = null, audit = null, fanout = null, inventory = null, ownerTest = null,
   ownerPhone = null, keySha256 = null, limiter = null, authLimiter = null, now = () => Date.now(), log = () => {},
-  propertyLedger = null, siteUrl = null, fetchImpl = (...a) => globalThis.fetch(...a),
+  propertyLedger = null, siteUrl = null, factsheetCheck = null, fetchImpl = (...a) => globalThis.fetch(...a),
 }) {
   if (!db || !team) throw new TypeError('createMcpAction needs the store and the team');
   const on = typeof keySha256 === 'string' && KEY_HEX_RE.test(keySha256);
@@ -568,7 +569,11 @@ export function createMcpAction({
 
   const riyadhDate = (t) => new Date(t + RIYADH_OFFSET_MS).toISOString().slice(0, 10);
 
-  /** The listing, its PDF (mode pdf) and the language, or a refusal. Reads only: nothing is sent or written. */
+  /**
+   * The listing, its PDF (mode pdf) and the language, or a refusal. Reads only: nothing is sent, written or asked of the site. A listing
+   * with no brochure has its fact sheet when the picker's check (switch inbox_picker ON) already knows the file is there; a refusal for a
+   * sheet it does not know yet carries the address to ask it about (`ask`).
+   */
   function propertyPlan(v, lead) {
     const found = typeof inventory?.exact === 'function' ? getPickerItem(inventory, v.property, { siteUrl: siteUrl ?? inventory.siteUrl ?? null }) : null;
     if (!found) return { refused: refusal('not_found', 'No listing on offer has that id.') };
@@ -579,8 +584,16 @@ export function createMcpAction({
     let pdf = null;
     if (v.mode === 'pdf') {
       if (BLOCKED_BROCHURES.includes(listing.id)) return { refused: refusal('not_allowed', 'This brochure is held back; send the link instead.') };
-      pdf = pdfFor(listing, lang, { siteUrl: siteUrl ?? inventory.siteUrl ?? null });
-      if (!pdf.source) return { refused: refusal('bad_args', 'This listing has no PDF to send; send the link instead.') };
+      const sp = siteUrl ?? inventory.siteUrl ?? null;
+      const check = factsheetCheck && team.isOn('inbox_picker') ? factsheetCheck : null;
+      pdf = pdfFor(listing, lang, { siteUrl: sp, factsheetExists: (u) => check?.peek(u) === true });
+      if (!pdf.source) {
+        const sheet = check ? pdfFor(listing, lang, { siteUrl: sp, factsheetExists: () => true }).url ?? null : null;
+        return {
+          refused: refusal('bad_args', 'This listing has no PDF to send; send the link instead.'),
+          ask: sheet && check.peek(sheet) === null ? sheet : null,
+        };
+      }
     }
     return { listing, item, lang, pdf };
   }
@@ -641,7 +654,11 @@ export function createMcpAction({
       return out;
     };
     const lead0 = db.getLead(v.leadId);
-    const plan0 = propertyPlan(v, lead0);
+    let plan0 = propertyPlan(v, lead0);
+    if (plan0.ask) {
+      await factsheetCheck.check(plan0.ask); // its HEAD, about 10 s at most; the answer is kept, so the last look below needs no await
+      plan0 = propertyPlan(v, lead0);
+    }
     if (plan0.refused) return finish(plan0.refused);
     const early = sentBefore(v.leadId, plan0.listing.id, v.mode);
     if (early) return finish(early);

@@ -209,7 +209,8 @@
   var sel = null;
   var sending = false;
   var asked = 0;
-  var timer = null;
+  var timer = null; // a typed search waits for a pause
+  var warmTimer = null; // the one extra ask after a list that said `warming`
   var opener = null;
   var langChosen = false;
   var reloadMode = false;
@@ -305,6 +306,7 @@
     if (!win || sending) return;
     win = null;
     clearTimeout(timer);
+    clearTimeout(warmTimer);
     asked += 1;
     if (!(sel && sel.locked)) sel = null;
     if (ui.back.parentNode) ui.back.parentNode.removeChild(ui.back);
@@ -341,6 +343,7 @@
   /* `again`: this is the one extra ask after a list that said `warming`; it never asks once more itself. */
   function load(again) {
     var mine = (asked += 1);
+    clearTimeout(warmTimer); // this list is the newer one: no extra ask is left over from an older one
     var q = ui.q.value.trim();
     api(listUrl + (q ? '&q=' + encodeURIComponent(q) : '')).then(function (r) {
       if (mine !== asked || !win) return;
@@ -352,9 +355,10 @@
       if (!sel && !langChosen) { langChosen = true; setLang(b.lang); }
       if (blocked) say(blocked, 'bad'); else say(ledgerOk ? '' : 'Could not check what was sent before.', ledgerOk ? '' : 'warn');
       drawList();
+      refreshSel();
       // Fact sheets of these rows are still being looked up (the server asks the site a few at a time): ask once more in a moment so
-      // the ones found show. A search typed meanwhile, or closing the window, cancels it (the same timer).
-      if (again !== true && Number(b.warming) > 0) { clearTimeout(timer); timer = setTimeout(function () { load(true); }, WARM_AGAIN_MS); }
+      // the ones found show. The next list (a search) or closing the window cancels it; it never cancels a search that waits.
+      if (again !== true && Number(b.warming) > 0) warmTimer = setTimeout(function () { load(true); }, WARM_AGAIN_MS);
     }, function () { if (mine === asked && win) { say(TEXT.network, 'bad'); } });
   }
 
@@ -413,7 +417,26 @@
     drawList();
     drawConfirm();
   }
-  function drawConfirm() {
+  /* A newer list has the row that is picked: the confirm step takes it (a fact sheet found meanwhile opens Send, one that is gone closes
+     it). Never once the send is out, not known or ended: what was sent is what stays on screen. A row that shows the same is not drawn
+     again, and what the member typed, the cursor and the focus stay where they are. */
+  function refreshSel() {
+    if (!sel || sel.locked || sel.done || sending || reloadMode || blocked) return;
+    var row = null;
+    items.forEach(function (r) { if (r.id === sel.row.id) row = r; });
+    if (!row || JSON.stringify(row) === JSON.stringify(sel.row)) return;
+    sel.row = row;
+    var at = document.activeElement;
+    var cap = at && at === ui.cap ? { from: at.selectionStart, to: at.selectionEnd } : null;
+    var onGo = at && at === ui.go;
+    var inside = false;
+    for (var n = at; n && !inside; n = n.parentNode) inside = n === ui.side;
+    drawConfirm(true);
+    // The same control again; from anything else in here to Cancel, never to Send: an Enter already on its way must not send.
+    if (cap) { ui.cap.focus(); ui.cap.selectionStart = cap.from; ui.cap.selectionEnd = cap.to; } else if (inside) (onGo && !ui.go.disabled ? ui.go : ui.cancel).focus();
+  }
+  /* `keepFocus`: drawn again by a newer list, not by the member: the focus is not taken. */
+  function drawConfirm(keepFocus) {
     if (!sel) { showConfirm(false); return; }
     var row = sel.row;
     clear(ui.side);
@@ -465,7 +488,7 @@
       sel = null; showConfirm(false); drawList();
     });
     ui.side.appendChild(el('div', { 'class': 'pkr-more' }, [ui.go, ui.cancel]));
-    ui.go.focus();
+    if (keepFocus !== true) ui.go.focus();
   }
 
   /** The confirm step's status line; kept on the send itself (`sel.note`) so a redraw shows it again. */

@@ -193,7 +193,8 @@ class FakeNode {
 }
 class FakeText extends FakeNode { constructor(t) { super('#text'); this._text = t; } }
 
-function page({ responses }) {
+/** `speed`: the page's own timers run that many times faster. */
+function page({ responses, speed = 1 }) {
   const form = new FakeNode('form');
   form.attrs.action = '/v1/admin/inbox/LEAD-A/reply';
   const rev = new FakeNode('input'); rev.value = '41';
@@ -213,12 +214,13 @@ function page({ responses }) {
   const queue = [...responses];
   const reloads = [];
   const sandbox = {
-    document, window: undefined, crypto: globalThis.crypto, Uint8Array, JSON, Promise, Date, isNaN, encodeURIComponent, setTimeout, clearTimeout,
+    document, window: undefined, crypto: globalThis.crypto, Uint8Array, JSON, Promise, Date, isNaN, encodeURIComponent, setTimeout: (f, ms) => setTimeout(f, ms / speed), clearTimeout,
     AbortController, location: { reload: () => reloads.push(1) },
     fetch: async (url, init = {}) => {
       calls.push({ url, method: init.method ?? 'GET', headers: init.headers, body: init.body ? JSON.parse(init.body) : null });
       const r = queue.shift();
       if (r === 'net') throw new Error('network');
+      if (r.gate) await r.gate;
       return { status: r.status, json: async () => r.body };
     },
   };
@@ -721,4 +723,139 @@ test('page: a list whose fact sheets are still being looked up (warming) is aske
   r.tools.children[0].fire('click');
   await r.tick(core.WARM_AGAIN_MS + 100);
   assert.equal(r.calls.length, 1, 'no warming: one list');
+});
+
+test('R1 page: a fact sheet found while the confirm step is open opens Send there too; the words typed and the cursor stay', async () => {
+  const p = page({ responses: [sheetList({ en: 'factsheet', ar: null }, { warming: 1 }), sheetList({ en: 'factsheet', ar: 'factsheet' }), { status: 200, body: { ok: true, status: 'accepted', rev: 42 } }] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  p.byText(back, 'Send PDF')[0].fire('click');
+  p.byText(back, 'AR')[0].fire('click');
+  assert.match(back.textContent, /No PDF in Arabic/);
+  const cap = back.all((n) => n.tagName === 'textarea')[0];
+  cap.value = 'تفضل';
+  cap.fire('input');
+  cap.focus();
+  cap.selectionStart = 2; cap.selectionEnd = 3;
+  await p.tick(core.WARM_AGAIN_MS + 100);
+  assert.equal(p.calls.length, 2, 'the one extra ask');
+  assert.match(back.textContent, /PDF file: BONA-005-fact-sheet-ar\.pdf/, 'the confirm step has the new answer');
+  const now_ = back.all((n) => n.tagName === 'textarea')[0];
+  assert.equal(now_.value, 'تفضل', 'the words typed stay');
+  assert.equal(FakeNode.active, now_, 'the cursor stays in the caption');
+  assert.deepEqual([now_.selectionStart, now_.selectionEnd], [2, 3]);
+  const go = p.byText(back, 'Send')[0];
+  assert.equal(go.disabled, false);
+  go.fire('click');
+  await p.tick(20);
+  const post = p.calls.filter((c) => c.method === 'POST')[0];
+  assert.deepEqual([post.body.lang, post.body.caption], ['ar', 'تفضل']);
+});
+
+test('R1 page: a newer list does not take the focus from the search box, and changes nothing in a confirm step that shows the same', async () => {
+  const p = page({ responses: [sheetList({ en: 'factsheet', ar: null }, { warming: 1 }), sheetList({ en: 'factsheet', ar: 'factsheet' }), sheetList({ en: 'factsheet', ar: 'factsheet' }), { status: 200, body: { ok: true, client: 'Alya Client', lang: 'en', ledger: true, items: [] } }] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  p.byText(back, 'Send PDF')[0].fire('click');
+  const q = back.all((n) => n.tagName === 'input')[0];
+  q.focus();
+  await p.tick(core.WARM_AGAIN_MS + 100);
+  assert.equal(p.calls.length, 2);
+  assert.equal(FakeNode.active, q, 'the member is typing a search: the focus stays there');
+  const cap = back.all((n) => n.tagName === 'textarea')[0];
+  q.value = 'villa';
+  q.fire('keydown', { key: 'Enter' });
+  await p.tick();
+  assert.equal(p.calls.length, 3);
+  assert.equal(back.all((n) => n.tagName === 'textarea')[0], cap, 'the same row: the confirm step is not drawn again');
+  q.value = 'nothing like it';
+  q.fire('keydown', { key: 'Enter' });
+  await p.tick();
+  assert.match(back.textContent, /PDF file: BONA-005-fact-sheet-en\.pdf/, 'a search that hides the row leaves the pick alone');
+  assert.equal(p.byText(back, 'Send')[0].disabled, false);
+});
+
+test('R1 page: a list that answers while the send is out leaves the confirm step as it was sent', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const p = page({ responses: [sheetList({ en: 'factsheet', ar: null }, { warming: 1 }), { gate, status: 200, body: { ok: true, status: 'accepted', rev: 42 } }, sheetList({ en: null, ar: null })] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  p.byText(back, 'Send PDF')[0].fire('click');
+  const cap = back.all((n) => n.tagName === 'textarea')[0];
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(core.WARM_AGAIN_MS + 100);
+  assert.equal(p.calls.length, 3, 'the list answered while the send was out');
+  assert.equal(back.all((n) => n.tagName === 'textarea')[0], cap, 'not drawn again');
+  assert.match(back.textContent, /PDF file: BONA-005-fact-sheet-en\.pdf/);
+  release();
+  await p.tick(20);
+  assert.match(back.textContent, /Sent\. Reloading the chat\./);
+});
+
+test('R1 page: after a lost answer a newer list changes nothing either: Send again repeats the same body', async () => {
+  const p = page({ speed: 50, responses: [sheetList({ en: 'factsheet', ar: null }), 'net', 'net', 'net', 'net', sheetList({ en: null, ar: null }), { status: 200, body: { ok: true, status: 'accepted', rev: 42 } }] });
+  p.tools.children[0].fire('click');
+  await p.tick();
+  const back = p.body.children[0];
+  p.byText(back, 'Send PDF')[0].fire('click');
+  p.byText(back, 'Send')[0].fire('click');
+  for (let i = 0; i < 100 && p.calls.length < 5; i += 1) await p.tick(10);
+  await p.tick(20);
+  assert.equal(p.calls.length, 5, 'one send, asked again 3 times');
+  const cap = back.all((n) => n.tagName === 'textarea')[0];
+  const q = back.all((n) => n.tagName === 'input')[0];
+  q.value = 'BONA';
+  q.fire('keydown', { key: 'Enter' });
+  await p.tick(20);
+  assert.equal(p.calls.length, 6, 'the newer list answered: this row has no sheet now');
+  assert.equal(back.all((n) => n.tagName === 'textarea')[0], cap, 'not drawn again');
+  assert.match(back.textContent, /PDF file: BONA-005-fact-sheet-en\.pdf/);
+  p.byText(back, 'Send')[0].fire('click');
+  await p.tick(20);
+  const posts = p.calls.filter((c) => c.method === 'POST').map((c) => c.body);
+  assert.equal(posts.length, 5);
+  posts.forEach((b) => assert.deepEqual(b, posts[0]));
+});
+
+test('R1 page: drawn again by a newer list, the focus stays on the same control; it never moves to Send', async () => {
+  const at = {
+    Cancel: (p, back) => p.byText(back, 'Cancel')[0],
+    Send: (p, back) => p.byText(back, 'Send')[0],
+    Preview: (p, back) => p.byText(back, 'Preview', 'a')[0],
+  };
+  for (const [from, to] of [['Cancel', 'Cancel'], ['Send', 'Send'], ['Preview', 'Cancel']]) {
+    const p = page({ speed: 50, responses: [sheetList({ en: 'factsheet', ar: null }, { warming: 1 }), sheetList({ en: 'factsheet', ar: 'factsheet' })] });
+    p.tools.children[0].fire('click');
+    await p.tick();
+    const back = p.body.children[0];
+    p.byText(back, 'Send PDF')[0].fire('click');
+    const before = at[from](p, back);
+    before.focus();
+    await p.tick(core.WARM_AGAIN_MS / 50 + 60);
+    assert.equal(p.calls.length, 2);
+    assert.notEqual(at[from](p, back), before, 'drawn again');
+    assert.equal(FakeNode.active, at[to](p, back), `the focus was on ${from}: now on ${to}`);
+  }
+});
+
+test('R2 page: a list that says "warming" does not cancel a search still waiting for its pause; the search has its own one extra ask', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const p = page({ responses: [{ ...sheetList({ en: null, ar: null }, { warming: 2 }), gate }, sheetList({ en: null, ar: null }, { warming: 1 }), sheetList({ en: 'factsheet', ar: null }, { warming: 1 })] });
+  p.tools.children[0].fire('click');
+  const back = p.body.children[0];
+  const q = back.all((n) => n.tagName === 'input')[0];
+  q.value = 'villa';
+  q.fire('input');
+  release();
+  await p.tick(400);
+  assert.deepEqual(p.calls.map((c) => c.url.includes('&q=villa')), [false, true], 'the search went after its own 250 ms');
+  await p.tick(core.WARM_AGAIN_MS + 100);
+  assert.deepEqual(p.calls.map((c) => c.url.includes('&q=villa')), [false, true, true], 'one extra ask, for the search; none left over from the first list');
+  await p.tick(core.WARM_AGAIN_MS + 100);
+  assert.equal(p.calls.length, 3);
 });
