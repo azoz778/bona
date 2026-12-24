@@ -430,7 +430,7 @@ test('the call context fills as tools fire, and is empty for an unknown call', a
 
 test('tool routes require the token, in a header', async () => {
   await withServer({}, async ({ call }) => {
-    const body = JSON.stringify({ call: { call_id: 'c1' }, args: { district: 'Al Nuzhah' } });
+    const body = JSON.stringify({ call: { call_id: 'c1' }, args: { district: 'Al Khalidiyah' } });
     assert.equal((await call('/v1/tools/search_properties', { method: 'POST', body })).status, 401);
     assert.equal((await call('/v1/tools/search_properties', { method: 'POST', body, headers: { 'X-Bona-Token': 'wrong' } })).status, 401);
     assert.equal((await call('/v1/tools/search_properties', { method: 'POST', body, headers: { 'X-Bona-Token': TOKEN } })).status, 200);
@@ -447,7 +447,7 @@ test('the Retell webhook keeps ?token=, because Retell sends no headers there', 
 });
 
 test('?token= is refused by default and accepted only when BONA_ALLOW_QUERY_TOKEN is on', async () => {
-  const body = JSON.stringify({ call: { call_id: 'c1' }, args: { district: 'Al Nuzhah' } });
+  const body = JSON.stringify({ call: { call_id: 'c1' }, args: { district: 'Al Khalidiyah' } });
   await withServer({}, async ({ call }) => {
     assert.equal((await call(`/v1/tools/search_properties?token=${TOKEN}`, { method: 'POST', body })).status, 401);
   });
@@ -493,7 +493,7 @@ test('the generous tool bucket still has a ceiling', async (t) => {
 
 test('a tool result is a JSON string, exactly what Retell expects', async () => {
   await withServer({}, async ({ tool }) => {
-    const res = await tool('/v1/tools/search_properties', { call: { call_id: 'c1' }, name: 'search_properties', args: { district: 'Al Nuzhah' } });
+    const res = await tool('/v1/tools/search_properties', { call: { call_id: 'c1' }, name: 'search_properties', args: { district: 'Al Khalidiyah' } });
     assert.equal(res.status, 200);
     const outer = await res.json();
     assert.equal(typeof outer, 'string', 'Retell reads the body as the tool result value');

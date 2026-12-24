@@ -117,9 +117,11 @@ test('search: words that name no home (what, homes, properties, real estate, ب�
 });
 
 test('search: Arabic free text finds the right district', () => {
-  const hits = search(all, { query: 'شقة في النزهة' });
-  assert.ok(hits.length > 0);
-  assert.ok(hits.every((l) => l.location.district.ar === 'النزهة'));
+  // Homes and plots of the district come first, and the kind asked for before the others.
+  const hits = search(all, { query: 'أرض في الخالدية' });
+  const plots = all.filter((l) => l.kind === 'land' && l.location.district.ar === 'الخالدية' && l.status === 'available');
+  assert.ok(plots.length > 0);
+  assert.deepEqual(hits.slice(0, plots.length).map((l) => l.id).sort(), plots.map((l) => l.id).sort());
 });
 
 test('search: structured filters compose', () => {
@@ -145,9 +147,12 @@ test('search: "buy" finds every home for sale, off-plan and abroad included, rea
   assert.deepEqual(search(list, { category: 'rent' }).map((l) => l.id), ['X-RENT']);
   // A featured home that is not ready never passes a ready one, and "ready" in the query ranks nothing by itself.
   assert.deepEqual(search([{ ...list[0], featured: true }, list[2]], { category: 'buy' }).map((l) => l.id), ['X-READY', 'X-OFF']);
+  // As many ready ones as the site has (four on 25 Dec 2026), then the others.
+  const ready = Math.min(5, all.filter((l) => l.kind === 'apartment' && l.category === 'buy' && l.status === 'available').length);
+  assert.ok(ready > 0);
   for (const query of ['ready apartment', 'شقة جاهزة']) {
     const hits = search(all, { kind: 'apartment', category: 'buy', query });
-    assert.ok(hits.length === 5 && hits.every((l) => l.category === 'buy'), query);
+    assert.ok(hits.length === 5 && hits.slice(0, ready).every((l) => l.category === 'buy'), query);
   }
   for (const query of ['ready villas in Jeddah', 'villas in Jeddah', 'فلل جاهزة في جدة']) {
     const top = search(all, { kind: 'house', category: 'buy', district: 'Jeddah', query }).slice(0, 3);

@@ -95,7 +95,7 @@ test('args come from `args`, or from the root when args_at_root is used', () => 
 
 test('search_properties returns at most five real listings as a JSON string', async () => {
   const h = harness();
-  const raw = await h.tools.run('search_properties', { call: { call_id: 'c1' }, name: 'search_properties', args: { district: 'Al Nuzhah' } });
+  const raw = await h.tools.run('search_properties', { call: { call_id: 'c1' }, name: 'search_properties', args: { district: 'Al Khalidiyah' } });
   assert.equal(typeof raw, 'string');
   const payload = JSON.parse(raw);
   assert.ok(payload.count > 0 && payload.count <= 5);
@@ -115,7 +115,7 @@ test('an empty search tells the model not to invent anything', async () => {
 
 test('search results land in the call context for the live "mentioned properties" list', async () => {
   const h = harness();
-  await h.tools.run('search_properties', { call: { call_id: 'call_1' }, args: { district: 'Al Nuzhah' } });
+  await h.tools.run('search_properties', { call: { call_id: 'call_1' }, args: { district: 'Al Khalidiyah' } });
   const ctx = h.store.getCall('call_1');
   assert.ok(ctx.cards.length > 0 && ctx.cards.length <= 3);
   assert.ok(ctx.cards[0].title.ar);

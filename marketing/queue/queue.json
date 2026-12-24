@@ -22,26 +22,26 @@
     "times": "Asia/Riyadh. Sun-Thu working week. Evening peak 21:00-24:00, secondary 13:00-15:00, Snapchat morning 07:30-08:30, LinkedIn working hours only. Maghrib/Isha (18:15-20:10) and Friday Jumuʿah (11:15-13:45) are avoided. Heuristics — replace with the account's own Insights after 30 days."
   },
   "counts": {
-    "entries": 147,
+    "entries": 138,
     "publishableNow": 87,
-    "blockedOnAdLicence": 60,
+    "blockedOnAdLicence": 51,
     "byLicenceBasis": {
       "developer-authorisation": 20,
       "rega-ad-licence": 0,
-      "rega-pending": 60
+      "rega-pending": 51
     },
-    "assetsReady": 147,
+    "assetsReady": 138,
     "byPlatform": {
       "snapchat": 19,
-      "instagram": 64,
-      "x": 11,
+      "instagram": 61,
+      "x": 10,
       "facebook": 11,
-      "tiktok": 23,
+      "tiktok": 18,
       "youtube": 11,
       "linkedin": 8
     },
     "byPillar": {
-      "listings": 80,
+      "listings": 71,
       "brand": 29,
       "education": 17,
       "market": 12,
@@ -49,21 +49,27 @@
     },
     "byFormat": {
       "image": 74,
-      "carousel": 25,
+      "carousel": 16,
       "video": 48
     },
-    "distinctPieces": 41,
-    "listingsCovered": 19
+    "distinctPieces": 36,
+    "listingsCovered": 14
   },
   "warnings": [
     "tiktok feed: 2026-09-10 video then 2026-09-13 video — same format back to back",
-    "tiktok feed: 2026-10-05 carousel then 2026-10-07 carousel — same format back to back",
-    "instagram feed: 2026-09-13 video then 2026-09-15 video — same format back to back"
+    "tiktok feed: 2026-09-20 video then 2026-09-22 video — same format back to back",
+    "tiktok feed: 2026-09-22 video then 2026-09-24 video — same format back to back",
+    "tiktok feed: 2026-09-27 video then 2026-09-29 video — same format back to back",
+    "tiktok feed: 2026-10-04 video then 2026-10-08 video — same format back to back",
+    "instagram feed: 2026-09-13 video then 2026-09-15 video — same format back to back",
+    "instagram feed: 2026-09-27 video then 2026-09-29 video — same format back to back",
+    "instagram feed: 2026-09-29 video then 2026-10-01 video — same format back to back"
   ],
   "notes": [
     "youtube: single-format, single-pillar channel (video / listings) — format mixing does not apply.",
     "snapchat: single-format, single-pillar channel (video / listings) — format mixing does not apply.",
-    "2026-12-07: the 18 BONA-001 entries were removed after the listing sold (owner); the queue was not re-planned, so the warnings above are the adjacencies that removal left."
+    "2026-12-07: the 18 BONA-001 entries were removed after the listing sold (owner); the queue was not re-planned, so the warnings above are the adjacencies that removal left.",
+    "2026-12-25: the 9 entries of BONA-033 to 036 and BONA-040 were removed after those listings left the site; the queue was not re-planned."
   ],
   "entries": [
     {
@@ -2975,72 +2981,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-063",
-      "date": "2026-09-21",
-      "time": "15:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Mon",
-      "platform": "tiktok",
-      "platformName": "TikTok",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-033",
-      "listingRef": "BONA-033",
-      "listingUrl": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/",
-      "district": "Al Nahda",
-      "assets": [
-        "marketing/queue/carousels/BONA-033/01.png",
-        "marketing/queue/carousels/BONA-033/02.png",
-        "marketing/queue/carousels/BONA-033/03.png",
-        "marketing/queue/carousels/BONA-033/04.png",
-        "marketing/queue/carousels/BONA-033/05.png",
-        "marketing/queue/carousels/BONA-033/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-033/01.jpg",
-        "marketing/queue/carousels/BONA-033/02.jpg",
-        "marketing/queue/carousels/BONA-033/03.jpg",
-        "marketing/queue/carousels/BONA-033/04.jpg",
-        "marketing/queue/carousels/BONA-033/05.jpg",
-        "marketing/queue/carousels/BONA-033/06.jpg"
-      ],
-      "caption": {
-        "ar": "كيان ريزيدنس، شقة 136 م²، النهضة\nالنهضة، جدة\n2 غرف نوم · 3 دورات مياه · 136 م²\n\nشقة من أربع غرف بمساحة 136 متراً مربعاً في كيان ريزيدنس بحي النهضة، على مسافة قصيرة من الواجهة البحرية لجدة. يضم المخطط غرفتي نوم وثلاث دورات مياه وصالة واسعة ومطبخاً حديثاً، ويخدم كل شقة مصعد خاص بها.\n136 متراً مربعاً، غرفتا نوم وثلاث دورات مياه · مصعد خاص للشقة · اكتمل البناء عام 2024 · مبنى بأسلوب فندقي مع مقهى ونادٍ رياضي\n\n990,000 ر.س\nالمرجع BONA-033 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Kayan Residence, 136 sqm Apartment, Al Nahda\nAl Nahda, Jeddah\n2 bed · 3 bath · 136 m²\n\nA four-room apartment of 136 square metres in Kayan Residence, Al Nahda, a short distance from the Jeddah waterfront. The plan holds two bedrooms, three bathrooms, a large living room and a modern kitchen, and each apartment is served by its own private elevator.\n136 sqm, two bedrooms and three bathrooms · Private elevator to the apartment · Completed 2024 · Hotel-style building with coffee shop and gym\n\nSAR 990,000\nRef. BONA-033 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#بونا",
-        "#عقارات_جدة",
-        "#شقق_جدة",
-        "#شقق_فاخرة_جدة",
-        "#شقق_للبيع",
-        "#luxuryapartment",
-        "#jeddahapartments",
-        "#apartmentforsale",
-        "#النهضة",
-        "#alnahdah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kayan-residence-al-nahda-unit-128a/\n\n#luxuryrealestate #jeddah #saudirealestate #bona #بونا #عقارات_جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah",
-        "en": "Details: https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/\n\n#luxuryrealestate #jeddah #saudirealestate #bona #بونا #عقارات_جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah"
-      },
-      "link": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-033. Record it in the WhatsApp group (licence BONA-033 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-064",
       "date": "2026-09-21",
       "time": "20:15",
@@ -3672,72 +3612,6 @@
       "adLicenceRequired": true,
       "blocked": true,
       "blockedReason": "REGA per-ad advertising licence not recorded for BONA-005. Record it in the WhatsApp group (licence BONA-005 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-075",
-      "date": "2026-09-23",
-      "time": "15:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Wed",
-      "platform": "tiktok",
-      "platformName": "TikTok",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-034",
-      "listingRef": "BONA-034",
-      "listingUrl": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-127a/",
-      "district": "Al Nahda",
-      "assets": [
-        "marketing/queue/carousels/BONA-034/01.png",
-        "marketing/queue/carousels/BONA-034/02.png",
-        "marketing/queue/carousels/BONA-034/03.png",
-        "marketing/queue/carousels/BONA-034/04.png",
-        "marketing/queue/carousels/BONA-034/05.png",
-        "marketing/queue/carousels/BONA-034/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-034/01.jpg",
-        "marketing/queue/carousels/BONA-034/02.jpg",
-        "marketing/queue/carousels/BONA-034/03.jpg",
-        "marketing/queue/carousels/BONA-034/04.jpg",
-        "marketing/queue/carousels/BONA-034/05.jpg",
-        "marketing/queue/carousels/BONA-034/06.jpg"
-      ],
-      "caption": {
-        "ar": "كيان ريزيدنس، شقة 120 م²، النهضة\nالنهضة، جدة\n2 غرف نوم · 3 دورات مياه · 120 م²\n\nمخطط الغرف الثلاث في كيان ريزيدنس بحي النهضة: 120 متراً مربعاً بغرفتي نوم وثلاث دورات مياه وصالة ومطبخ مجهز، ويخدمه مصعد خاص. اكتمل بناء المبنى عام 2024 على يد كيان الماسية.\n120 متراً مربعاً، غرفتا نوم وثلاث دورات مياه · مصعد خاص للشقة · اكتمل البناء عام 2024 · مقهى ونادٍ رياضي ومنطقة للأطفال\n\n940,000 ر.س\nالمرجع BONA-034 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Kayan Residence, 120 sqm Apartment, Al Nahda\nAl Nahda, Jeddah\n2 bed · 3 bath · 120 m²\n\nThe three-room plan at Kayan Residence, Al Nahda: 120 square metres with two bedrooms, three bathrooms, a living room and a fitted kitchen, served by a private elevator. The building was completed in 2024 by Kian Al-Masiah.\n120 sqm, two bedrooms and three bathrooms · Private elevator to the apartment · Completed 2024 · Coffee shop, gym and children's area\n\nSAR 940,000\nRef. BONA-034 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#بونا",
-        "#عقارات_جدة",
-        "#جدة",
-        "#شقق_جدة",
-        "#شقق_فاخرة_جدة",
-        "#شقق_للبيع",
-        "#luxuryapartment",
-        "#jeddahapartments",
-        "#apartmentforsale",
-        "#النهضة",
-        "#alnahdah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kayan-residence-al-nahda-unit-127a/\n\n#jeddah #saudirealestate #bona #بونا #عقارات_جدة #جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah",
-        "en": "Details: https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-127a/\n\n#jeddah #saudirealestate #bona #بونا #عقارات_جدة #جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah"
-      },
-      "link": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-127a/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-034. Record it in the WhatsApp group (licence BONA-034 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -5190,72 +5064,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-102",
-      "date": "2026-09-28",
-      "time": "15:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Mon",
-      "platform": "tiktok",
-      "platformName": "TikTok",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-040",
-      "listingRef": "BONA-040",
-      "listingUrl": "https://bona-real-estate.com/properties/kian-building-117-unit-b-al-nuzhah/",
-      "district": "Al Nuzhah",
-      "assets": [
-        "marketing/queue/carousels/BONA-040/01.png",
-        "marketing/queue/carousels/BONA-040/02.png",
-        "marketing/queue/carousels/BONA-040/03.png",
-        "marketing/queue/carousels/BONA-040/04.png",
-        "marketing/queue/carousels/BONA-040/05.png",
-        "marketing/queue/carousels/BONA-040/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-040/01.jpg",
-        "marketing/queue/carousels/BONA-040/02.jpg",
-        "marketing/queue/carousels/BONA-040/03.jpg",
-        "marketing/queue/carousels/BONA-040/04.jpg",
-        "marketing/queue/carousels/BONA-040/05.jpg",
-        "marketing/queue/carousels/BONA-040/06.jpg"
-      ],
-      "caption": {
-        "ar": "شقة خلفية بثلاث غرف نوم، مبنى 117، النزهة\nالنزهة، جدة\n3 غرف نوم · 3 دورات مياه · 169 م²\n\nشقة من خمس غرف بمساحة 169 متراً مربعاً في الجهة الخلفية من مبنى 117 بحي النزهة، بعيداً عن الشارع التجاري الذي يقوم عليه المبنى. ثلاث غرف نوم وثلاث دورات مياه، واكتمل البناء عام 2024 على يد كيان الماسية.\n169 متراً مربعاً، ثلاث غرف نوم · وحدة خلفية بعيداً عن الشارع · ثلاث دورات مياه · اكتمل البناء عام 2024\n\n660,000 ر.س\nالمرجع BONA-040 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Rear Three-Bedroom Apartment, Building 117, Al Nuzhah\nAl Nuzhah, Jeddah\n3 bed · 3 bath · 169 m²\n\nA five-room apartment of 169 square metres at the rear of Building 117, Al Nuzhah, away from the commercial street on which the building stands. Three bedrooms and three bathrooms, completed in 2024 by Kian Al-Masiah.\n169 sqm, three bedrooms · Rear unit away from the street · Three bathrooms · Completed 2024\n\nSAR 660,000\nRef. BONA-040 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#بونا",
-        "#عقارات_جدة",
-        "#جدة",
-        "#شقق_جدة",
-        "#شقق_فاخرة_جدة",
-        "#شقق_للبيع",
-        "#luxuryapartment",
-        "#jeddahapartments",
-        "#apartmentforsale",
-        "#النزهة",
-        "#alnuzhah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kian-building-117-unit-b-al-nuzhah/\n\n#jeddah #saudirealestate #bona #بونا #عقارات_جدة #جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النزهة #alnuzhah",
-        "en": "Details: https://bona-real-estate.com/properties/kian-building-117-unit-b-al-nuzhah/\n\n#jeddah #saudirealestate #bona #بونا #عقارات_جدة #جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النزهة #alnuzhah"
-      },
-      "link": "https://bona-real-estate.com/properties/kian-building-117-unit-b-al-nuzhah/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-040. Record it in the WhatsApp group (licence BONA-040 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-103",
       "date": "2026-09-28",
       "time": "20:15",
@@ -5307,72 +5115,6 @@
       "adLicenceRequired": true,
       "blocked": true,
       "blockedReason": "REGA per-ad advertising licence not recorded for BONA-043. Record it in the WhatsApp group (licence BONA-043 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-100",
-      "date": "2026-09-28",
-      "time": "20:45",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Mon",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-033",
-      "listingRef": "BONA-033",
-      "listingUrl": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/",
-      "district": "Al Nahda",
-      "assets": [
-        "marketing/queue/carousels/BONA-033/01.png",
-        "marketing/queue/carousels/BONA-033/02.png",
-        "marketing/queue/carousels/BONA-033/03.png",
-        "marketing/queue/carousels/BONA-033/04.png",
-        "marketing/queue/carousels/BONA-033/05.png",
-        "marketing/queue/carousels/BONA-033/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-033/01.jpg",
-        "marketing/queue/carousels/BONA-033/02.jpg",
-        "marketing/queue/carousels/BONA-033/03.jpg",
-        "marketing/queue/carousels/BONA-033/04.jpg",
-        "marketing/queue/carousels/BONA-033/05.jpg",
-        "marketing/queue/carousels/BONA-033/06.jpg"
-      ],
-      "caption": {
-        "ar": "كيان ريزيدنس، شقة 136 م²، النهضة\nالنهضة، جدة\n2 غرف نوم · 3 دورات مياه · 136 م²\n\nشقة من أربع غرف بمساحة 136 متراً مربعاً في كيان ريزيدنس بحي النهضة، على مسافة قصيرة من الواجهة البحرية لجدة. يضم المخطط غرفتي نوم وثلاث دورات مياه وصالة واسعة ومطبخاً حديثاً، ويخدم كل شقة مصعد خاص بها.\n136 متراً مربعاً، غرفتا نوم وثلاث دورات مياه · مصعد خاص للشقة · اكتمل البناء عام 2024 · مبنى بأسلوب فندقي مع مقهى ونادٍ رياضي\n\n990,000 ر.س\nالمرجع BONA-033 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Kayan Residence, 136 sqm Apartment, Al Nahda\nAl Nahda, Jeddah\n2 bed · 3 bath · 136 m²\n\nA four-room apartment of 136 square metres in Kayan Residence, Al Nahda, a short distance from the Jeddah waterfront. The plan holds two bedrooms, three bathrooms, a large living room and a modern kitchen, and each apartment is served by its own private elevator.\n136 sqm, two bedrooms and three bathrooms · Private elevator to the apartment · Completed 2024 · Hotel-style building with coffee shop and gym\n\nSAR 990,000\nRef. BONA-033 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#بونا",
-        "#عقارات_جدة",
-        "#شقق_جدة",
-        "#شقق_فاخرة_جدة",
-        "#شقق_للبيع",
-        "#luxuryapartment",
-        "#jeddahapartments",
-        "#apartmentforsale",
-        "#النهضة",
-        "#alnahdah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kayan-residence-al-nahda-unit-128a/\n\n#luxuryrealestate #jeddah #saudirealestate #bona #بونا #عقارات_جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah",
-        "en": "Details: https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/\n\n#luxuryrealestate #jeddah #saudirealestate #bona #بونا #عقارات_جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah"
-      },
-      "link": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-033. Record it in the WhatsApp group (licence BONA-033 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -6057,72 +5799,6 @@
       "adLicenceRequired": true,
       "blocked": true,
       "blockedReason": "REGA per-ad advertising licence not recorded for BONA-015. Record it in the WhatsApp group (licence BONA-015 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-112",
-      "date": "2026-09-30",
-      "time": "20:45",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Wed",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-034",
-      "listingRef": "BONA-034",
-      "listingUrl": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-127a/",
-      "district": "Al Nahda",
-      "assets": [
-        "marketing/queue/carousels/BONA-034/01.png",
-        "marketing/queue/carousels/BONA-034/02.png",
-        "marketing/queue/carousels/BONA-034/03.png",
-        "marketing/queue/carousels/BONA-034/04.png",
-        "marketing/queue/carousels/BONA-034/05.png",
-        "marketing/queue/carousels/BONA-034/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-034/01.jpg",
-        "marketing/queue/carousels/BONA-034/02.jpg",
-        "marketing/queue/carousels/BONA-034/03.jpg",
-        "marketing/queue/carousels/BONA-034/04.jpg",
-        "marketing/queue/carousels/BONA-034/05.jpg",
-        "marketing/queue/carousels/BONA-034/06.jpg"
-      ],
-      "caption": {
-        "ar": "كيان ريزيدنس، شقة 120 م²، النهضة\nالنهضة، جدة\n2 غرف نوم · 3 دورات مياه · 120 م²\n\nمخطط الغرف الثلاث في كيان ريزيدنس بحي النهضة: 120 متراً مربعاً بغرفتي نوم وثلاث دورات مياه وصالة ومطبخ مجهز، ويخدمه مصعد خاص. اكتمل بناء المبنى عام 2024 على يد كيان الماسية.\n120 متراً مربعاً، غرفتا نوم وثلاث دورات مياه · مصعد خاص للشقة · اكتمل البناء عام 2024 · مقهى ونادٍ رياضي ومنطقة للأطفال\n\n940,000 ر.س\nالمرجع BONA-034 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Kayan Residence, 120 sqm Apartment, Al Nahda\nAl Nahda, Jeddah\n2 bed · 3 bath · 120 m²\n\nThe three-room plan at Kayan Residence, Al Nahda: 120 square metres with two bedrooms, three bathrooms, a living room and a fitted kitchen, served by a private elevator. The building was completed in 2024 by Kian Al-Masiah.\n120 sqm, two bedrooms and three bathrooms · Private elevator to the apartment · Completed 2024 · Coffee shop, gym and children's area\n\nSAR 940,000\nRef. BONA-034 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#بونا",
-        "#عقارات_جدة",
-        "#جدة",
-        "#شقق_جدة",
-        "#شقق_فاخرة_جدة",
-        "#شقق_للبيع",
-        "#luxuryapartment",
-        "#jeddahapartments",
-        "#apartmentforsale",
-        "#النهضة",
-        "#alnahdah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kayan-residence-al-nahda-unit-127a/\n\n#jeddah #saudirealestate #bona #بونا #عقارات_جدة #جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah",
-        "en": "Details: https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-127a/\n\n#jeddah #saudirealestate #bona #بونا #عقارات_جدة #جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah"
-      },
-      "link": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-127a/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-034. Record it in the WhatsApp group (licence BONA-034 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -7285,72 +6961,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-141",
-      "date": "2026-10-05",
-      "time": "15:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Mon",
-      "platform": "tiktok",
-      "platformName": "TikTok",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-035",
-      "listingRef": "BONA-035",
-      "listingUrl": "https://bona-real-estate.com/properties/kian-building-113-unit-a-al-nuzhah/",
-      "district": "Al Nuzhah",
-      "assets": [
-        "marketing/queue/carousels/BONA-035/01.png",
-        "marketing/queue/carousels/BONA-035/02.png",
-        "marketing/queue/carousels/BONA-035/03.png",
-        "marketing/queue/carousels/BONA-035/04.png",
-        "marketing/queue/carousels/BONA-035/05.png",
-        "marketing/queue/carousels/BONA-035/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-035/01.jpg",
-        "marketing/queue/carousels/BONA-035/02.jpg",
-        "marketing/queue/carousels/BONA-035/03.jpg",
-        "marketing/queue/carousels/BONA-035/04.jpg",
-        "marketing/queue/carousels/BONA-035/05.jpg",
-        "marketing/queue/carousels/BONA-035/06.jpg"
-      ],
-      "caption": {
-        "ar": "شقة بثلاث غرف نوم، مبنى 113، النزهة\nالنزهة، جدة\n3 غرف نوم · 3 دورات مياه · 174 م²\n\nشقة من خمس غرف بمساحة 174 متراً مربعاً في مبنى 113 بحي النزهة، على شارع تجاري تتوفر فيه المحال والخدمات على مقربة. ثلاث غرف نوم وثلاث دورات مياه، واكتمل البناء عام 2024 على يد كيان الماسية.\n174 متراً مربعاً، ثلاث غرف نوم · ثلاث دورات مياه · اكتمل البناء عام 2024 · على شارع تجاري\n\n750,000 ر.س\nالمرجع BONA-035 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Three-Bedroom Apartment, Building 113, Al Nuzhah\nAl Nuzhah, Jeddah\n3 bed · 3 bath · 174 m²\n\nA five-room apartment of 174 square metres in Building 113, Al Nuzhah, on a commercial street with shops and services on the doorstep. Three bedrooms and three bathrooms, completed in 2024 by Kian Al-Masiah.\n174 sqm, three bedrooms · Three bathrooms · Completed 2024 · Commercial street frontage\n\nSAR 750,000\nRef. BONA-035 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#saudirealestate",
-        "#bona",
-        "#بونا",
-        "#عقارات_جدة",
-        "#جدة",
-        "#عقارات_السعودية",
-        "#شقق_جدة",
-        "#شقق_فاخرة_جدة",
-        "#شقق_للبيع",
-        "#luxuryapartment",
-        "#jeddahapartments",
-        "#apartmentforsale",
-        "#النزهة",
-        "#alnuzhah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kian-building-113-unit-a-al-nuzhah/\n\n#saudirealestate #bona #بونا #عقارات_جدة #جدة #عقارات_السعودية #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النزهة #alnuzhah",
-        "en": "Details: https://bona-real-estate.com/properties/kian-building-113-unit-a-al-nuzhah/\n\n#saudirealestate #bona #بونا #عقارات_جدة #جدة #عقارات_السعودية #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النزهة #alnuzhah"
-      },
-      "link": "https://bona-real-estate.com/properties/kian-building-113-unit-a-al-nuzhah/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-035. Record it in the WhatsApp group (licence BONA-035 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-142",
       "date": "2026-10-05",
       "time": "20:15",
@@ -7977,72 +7587,6 @@
       "assetsReady": true
     },
     {
-      "id": "q-153",
-      "date": "2026-10-07",
-      "time": "15:30",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Wed",
-      "platform": "tiktok",
-      "platformName": "TikTok",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-036",
-      "listingRef": "BONA-036",
-      "listingUrl": "https://bona-real-estate.com/properties/kian-building-113-unit-b-al-nuzhah/",
-      "district": "Al Nuzhah",
-      "assets": [
-        "marketing/queue/carousels/BONA-036/01.png",
-        "marketing/queue/carousels/BONA-036/02.png",
-        "marketing/queue/carousels/BONA-036/03.png",
-        "marketing/queue/carousels/BONA-036/04.png",
-        "marketing/queue/carousels/BONA-036/05.png",
-        "marketing/queue/carousels/BONA-036/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-036/01.jpg",
-        "marketing/queue/carousels/BONA-036/02.jpg",
-        "marketing/queue/carousels/BONA-036/03.jpg",
-        "marketing/queue/carousels/BONA-036/04.jpg",
-        "marketing/queue/carousels/BONA-036/05.jpg",
-        "marketing/queue/carousels/BONA-036/06.jpg"
-      ],
-      "caption": {
-        "ar": "شقة بثلاث غرف نوم بمساحة 182 م²، مبنى 113، النزهة\nالنزهة، جدة\n3 غرف نوم · 3 دورات مياه · 182 م²\n\nأكبر مخططات مبنى 113 بحي النزهة: 182 متراً مربعاً موزعة على خمس غرف، منها ثلاث غرف نوم وثلاث دورات مياه، على شارع تجاري قريب من المحال والخدمات اليومية. اكتمل البناء عام 2024 على يد كيان الماسية.\n182 متراً مربعاً، أكبر مخططات المبنى · ثلاث غرف نوم وثلاث دورات مياه · اكتمل البناء عام 2024 · على شارع تجاري\n\n790,000 ر.س\nالمرجع BONA-036 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Three-Bedroom Apartment of 182 sqm, Building 113, Al Nuzhah\nAl Nuzhah, Jeddah\n3 bed · 3 bath · 182 m²\n\nThe largest plan in Building 113, Al Nuzhah: 182 square metres over five rooms, with three bedrooms and three bathrooms, on a commercial street close to everyday shops and services. Completed in 2024 by Kian Al-Masiah.\n182 sqm, the largest plan in the building · Three bedrooms, three bathrooms · Completed 2024 · Commercial street frontage\n\nSAR 790,000\nRef. BONA-036 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#bona",
-        "#بونا",
-        "#عقارات_جدة",
-        "#جدة",
-        "#عقارات_السعودية",
-        "#jeddahrealestate",
-        "#شقق_جدة",
-        "#شقق_فاخرة_جدة",
-        "#شقق_للبيع",
-        "#luxuryapartment",
-        "#jeddahapartments",
-        "#apartmentforsale",
-        "#النزهة",
-        "#alnuzhah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kian-building-113-unit-b-al-nuzhah/\n\n#bona #بونا #عقارات_جدة #جدة #عقارات_السعودية #jeddahrealestate #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النزهة #alnuzhah",
-        "en": "Details: https://bona-real-estate.com/properties/kian-building-113-unit-b-al-nuzhah/\n\n#bona #بونا #عقارات_جدة #جدة #عقارات_السعودية #jeddahrealestate #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النزهة #alnuzhah"
-      },
-      "link": "https://bona-real-estate.com/properties/kian-building-113-unit-b-al-nuzhah/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-036. Record it in the WhatsApp group (licence BONA-036 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
       "id": "q-154",
       "date": "2026-10-07",
       "time": "20:15",
@@ -8094,72 +7638,6 @@
       "adLicenceRequired": true,
       "blocked": true,
       "blockedReason": "REGA per-ad advertising licence not recorded for BONA-014. Record it in the WhatsApp group (licence BONA-014 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
-      "assetsReady": true
-    },
-    {
-      "id": "q-151",
-      "date": "2026-10-07",
-      "time": "20:45",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Wed",
-      "platform": "instagram",
-      "platformName": "Instagram",
-      "account": "@bonarealestatesa",
-      "accountStatus": "live",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-040",
-      "listingRef": "BONA-040",
-      "listingUrl": "https://bona-real-estate.com/properties/kian-building-117-unit-b-al-nuzhah/",
-      "district": "Al Nuzhah",
-      "assets": [
-        "marketing/queue/carousels/BONA-040/01.png",
-        "marketing/queue/carousels/BONA-040/02.png",
-        "marketing/queue/carousels/BONA-040/03.png",
-        "marketing/queue/carousels/BONA-040/04.png",
-        "marketing/queue/carousels/BONA-040/05.png",
-        "marketing/queue/carousels/BONA-040/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-040/01.jpg",
-        "marketing/queue/carousels/BONA-040/02.jpg",
-        "marketing/queue/carousels/BONA-040/03.jpg",
-        "marketing/queue/carousels/BONA-040/04.jpg",
-        "marketing/queue/carousels/BONA-040/05.jpg",
-        "marketing/queue/carousels/BONA-040/06.jpg"
-      ],
-      "caption": {
-        "ar": "شقة خلفية بثلاث غرف نوم، مبنى 117، النزهة\nالنزهة، جدة\n3 غرف نوم · 3 دورات مياه · 169 م²\n\nشقة من خمس غرف بمساحة 169 متراً مربعاً في الجهة الخلفية من مبنى 117 بحي النزهة، بعيداً عن الشارع التجاري الذي يقوم عليه المبنى. ثلاث غرف نوم وثلاث دورات مياه، واكتمل البناء عام 2024 على يد كيان الماسية.\n169 متراً مربعاً، ثلاث غرف نوم · وحدة خلفية بعيداً عن الشارع · ثلاث دورات مياه · اكتمل البناء عام 2024\n\n660,000 ر.س\nالمرجع BONA-040 — واتساب +966 59 329 6933 أو الرابط في البايو.\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nترخيص فال 1100313556",
-        "en": "Rear Three-Bedroom Apartment, Building 117, Al Nuzhah\nAl Nuzhah, Jeddah\n3 bed · 3 bath · 169 m²\n\nA five-room apartment of 169 square metres at the rear of Building 117, Al Nuzhah, away from the commercial street on which the building stands. Three bedrooms and three bathrooms, completed in 2024 by Kian Al-Masiah.\n169 sqm, three bedrooms · Rear unit away from the street · Three bathrooms · Completed 2024\n\nSAR 660,000\nRef. BONA-040 — WhatsApp +966 59 329 6933 or the link in bio.\nREGA advertising licence: {{AD_LICENCE}}\nFAL licence 1100313556"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#jeddah",
-        "#saudirealestate",
-        "#bona",
-        "#بونا",
-        "#عقارات_جدة",
-        "#جدة",
-        "#شقق_جدة",
-        "#شقق_فاخرة_جدة",
-        "#شقق_للبيع",
-        "#luxuryapartment",
-        "#jeddahapartments",
-        "#apartmentforsale",
-        "#النزهة",
-        "#alnuzhah"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kian-building-117-unit-b-al-nuzhah/\n\n#jeddah #saudirealestate #bona #بونا #عقارات_جدة #جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النزهة #alnuzhah",
-        "en": "Details: https://bona-real-estate.com/properties/kian-building-117-unit-b-al-nuzhah/\n\n#jeddah #saudirealestate #bona #بونا #عقارات_جدة #جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النزهة #alnuzhah"
-      },
-      "link": "https://bona-real-estate.com/properties/kian-building-117-unit-b-al-nuzhah/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-040. Record it in the WhatsApp group (licence BONA-040 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {
@@ -8328,62 +7806,6 @@
       "adLicenceRequired": false,
       "blocked": false,
       "blockedReason": null,
-      "assetsReady": true
-    },
-    {
-      "id": "q-162",
-      "date": "2026-10-08",
-      "time": "14:00",
-      "timezone": "Asia/Riyadh",
-      "weekday": "Thu",
-      "platform": "x",
-      "platformName": "X",
-      "account": null,
-      "accountStatus": "to-claim",
-      "surface": "carousel",
-      "format": "carousel",
-      "pillar": "listings",
-      "pieceKey": "carousel-BONA-033",
-      "listingRef": "BONA-033",
-      "listingUrl": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/",
-      "district": "Al Nahda",
-      "assets": [
-        "marketing/queue/carousels/BONA-033/01.png",
-        "marketing/queue/carousels/BONA-033/02.png",
-        "marketing/queue/carousels/BONA-033/03.png",
-        "marketing/queue/carousels/BONA-033/04.png",
-        "marketing/queue/carousels/BONA-033/05.png",
-        "marketing/queue/carousels/BONA-033/06.png"
-      ],
-      "assetsJpg": [
-        "marketing/queue/carousels/BONA-033/01.jpg",
-        "marketing/queue/carousels/BONA-033/02.jpg",
-        "marketing/queue/carousels/BONA-033/03.jpg",
-        "marketing/queue/carousels/BONA-033/04.jpg",
-        "marketing/queue/carousels/BONA-033/05.jpg",
-        "marketing/queue/carousels/BONA-033/06.jpg"
-      ],
-      "caption": {
-        "ar": "كيان ريزيدنس، شقة 136 م²، النهضة\nالنهضة، جدة\n2 غرف نوم · 3 دورات مياه · 136 م²\n990,000 ر.س\nرقم ترخيص الإعلان العقاري: {{AD_LICENCE}}\nhttps://bona-real-estate.com/ar/properties/kayan-residence-al-nahda-unit-128a/",
-        "en": "Kayan Residence, 136 sqm Apartment, Al Nahda\nAl Nahda, Jeddah\n2 bed · 3 bath · 136 m²\nSAR 990,000\nREGA advertising licence: {{AD_LICENCE}}\nhttps://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/"
-      },
-      "captionPrimary": "ar",
-      "hashtags": [
-        "#luxuryrealestate",
-        "#jeddah",
-        "#saudirealestate",
-        "#bona"
-      ],
-      "firstComment": {
-        "ar": "التفاصيل: https://bona-real-estate.com/ar/properties/kayan-residence-al-nahda-unit-128a/\n\n#luxuryrealestate #jeddah #saudirealestate #bona #بونا #عقارات_جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah",
-        "en": "Details: https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/\n\n#luxuryrealestate #jeddah #saudirealestate #bona #بونا #عقارات_جدة #شقق_جدة #شقق_فاخرة_جدة #شقق_للبيع #luxuryapartment #jeddahapartments #apartmentforsale #النهضة #alnahdah"
-      },
-      "link": "https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/",
-      "audio": null,
-      "licenceBasis": "rega-pending",
-      "adLicenceRequired": true,
-      "blocked": true,
-      "blockedReason": "REGA per-ad advertising licence not recorded for BONA-033. Record it in the WhatsApp group (licence BONA-033 <number> <YYYY-MM-DD>), rebuild listings.json, then re-run queue.mjs --render so the caption AND the CTA card carry the number instead of {{AD_LICENCE}}.",
       "assetsReady": true
     },
     {

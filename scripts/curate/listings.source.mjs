@@ -842,10 +842,12 @@ export const LISTINGS = [
   // ───────────────────────────── ROUND 2 (2026-09-05) ─────────────────────────────
   // Append only — ids are positional (BONA-033 onwards). Facts come from the TK public API rows
   // (sourceRef = API id; scripts/sync-listings.mjs keeps status/price/tour fresh).
+  // BONA-033 to BONA-042 are `withdrawn` (25 Dec 2026): the developer renumbered its stock and took these unit numbers off
+  // its list, so TK unlisted them. Their old addresses open the list of apartments: src/data/moved-listings.json.
   // Kian Al-Masiah units. Photographs: gallery folder kian-residence = the developer's completed
   // Kayan Residence building in Al Nahda; units in Buildings 113/114/115/117 say so in their copy.
   {
-    slug: 'kayan-residence-al-nahda-unit-128a', sourceRef: 'KIA-128A', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kayan-residence-al-nahda-unit-128a', sourceRef: 'KIA-128A', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Kayan Residence, 136 sqm Apartment, Al Nahda', ar: 'كيان ريزيدنس، شقة 136 م²، النهضة' },
     location: loc(AL_NAHDA),
     price: { amount: 990000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -873,7 +875,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kayan-residence-al-nahda-unit-127a', sourceRef: 'KIA-127A', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kayan-residence-al-nahda-unit-127a', sourceRef: 'KIA-127A', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Kayan Residence, 120 sqm Apartment, Al Nahda', ar: 'كيان ريزيدنس، شقة 120 م²، النهضة' },
     location: loc(AL_NAHDA),
     price: { amount: 940000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -901,7 +903,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kian-building-113-unit-a-al-nuzhah', sourceRef: 'KIA-113A', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kian-building-113-unit-a-al-nuzhah', sourceRef: 'KIA-113A', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Three-Bedroom Apartment, Building 113, Al Nuzhah', ar: 'شقة بثلاث غرف نوم، مبنى 113، النزهة' },
     location: loc(AL_NUZHAH),
     price: { amount: 750000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -929,7 +931,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kian-building-113-unit-b-al-nuzhah', sourceRef: 'KIA-113B', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kian-building-113-unit-b-al-nuzhah', sourceRef: 'KIA-113B', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Three-Bedroom Apartment of 182 sqm, Building 113, Al Nuzhah', ar: 'شقة بثلاث غرف نوم بمساحة 182 م²، مبنى 113، النزهة' },
     location: loc(AL_NUZHAH),
     price: { amount: 790000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -957,7 +959,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kian-building-113-unit-c-al-nuzhah', sourceRef: 'KIA-113C', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kian-building-113-unit-c-al-nuzhah', sourceRef: 'KIA-113C', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Corner Three-Bedroom Apartment, Building 113, Al Nuzhah', ar: 'شقة زاوية بثلاث غرف نوم، مبنى 113، النزهة' },
     location: loc(AL_NUZHAH),
     price: { amount: 760000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -985,7 +987,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kian-building-114-unit-b-al-nuzhah', sourceRef: 'KIA-114B', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kian-building-114-unit-b-al-nuzhah', sourceRef: 'KIA-114B', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Rear Three-Bedroom Apartment, Building 114, Al Nuzhah', ar: 'شقة خلفية بثلاث غرف نوم، مبنى 114، النزهة' },
     location: loc(AL_NUZHAH),
     price: { amount: 660000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -1013,7 +1015,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kian-building-114-unit-c-al-nuzhah', sourceRef: 'KIA-114C', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kian-building-114-unit-c-al-nuzhah', sourceRef: 'KIA-114C', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Fourth-Floor Two-Bedroom Apartment, Building 114, Al Nuzhah', ar: 'شقة بغرفتي نوم في الدور الرابع، مبنى 114، النزهة' },
     location: loc(AL_NUZHAH),
     price: { amount: 595000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -1041,7 +1043,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kian-building-117-unit-b-al-nuzhah', sourceRef: 'KIA-117B', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kian-building-117-unit-b-al-nuzhah', sourceRef: 'KIA-117B', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Rear Three-Bedroom Apartment, Building 117, Al Nuzhah', ar: 'شقة خلفية بثلاث غرف نوم، مبنى 117، النزهة' },
     location: loc(AL_NUZHAH),
     price: { amount: 660000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -1069,7 +1071,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kian-building-117-unit-c-al-nuzhah', sourceRef: 'KIA-117C', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kian-building-117-unit-c-al-nuzhah', sourceRef: 'KIA-117C', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Two-Bedroom Apartment, Building 117, Al Nuzhah', ar: 'شقة بغرفتي نوم، مبنى 117، النزهة' },
     location: loc(AL_NUZHAH),
     price: { amount: 595000, currency: 'SAR', from: false, period: null, onRequest: false },
@@ -1097,7 +1099,7 @@ export const LISTINGS = [
     listedAt: '2026-09-01',
   },
   {
-    slug: 'kian-building-115-unit-a-al-rayyan', sourceRef: 'KIA-115A', status: 'available', category: 'buy', type: 'apartment', featured: false,
+    slug: 'kian-building-115-unit-a-al-rayyan', sourceRef: 'KIA-115A', status: 'withdrawn', category: 'buy', type: 'apartment', featured: false,
     title: { en: 'Front-Facing Two-Bedroom Apartment, Building 115, Al Rayyan', ar: 'شقة أمامية بغرفتي نوم، مبنى 115، الريان' },
     location: loc(AL_RAYYAN),
     price: { amount: 550000, currency: 'SAR', from: false, period: null, onRequest: false },

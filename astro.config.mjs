@@ -7,6 +7,7 @@ import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { pruneUnpublishedAssets } from './scripts/curate/published-assets.mjs';
 import { listingPictures } from './scripts/media/pictures-integration.mjs';
+import { movedRedirects } from './src/lib/moved-listings.mjs';
 import { sitemapLastmod, withLastmod } from './src/lib/sitemap-lastmod.mjs';
 
 /**
@@ -72,6 +73,9 @@ function lastmodByPath() {
   return lastmodCache;
 }
 
+/** A data file of the site, next to this config. */
+const data = (/** @type {string} */ f) => JSON.parse(readFileSync(new URL(`./src/data/${f}`, import.meta.url), 'utf8'));
+
 export default defineConfig({
   site: 'https://bona-real-estate.com',
   output: 'static',
@@ -82,6 +86,7 @@ export default defineConfig({
     locales: ['en', 'ar'],
     routing: { prefixDefaultLocale: false },
   },
+  redirects: movedRedirects(data('moved-listings.json'), data('listings.json')),
   image: {
     domains: ['tk-storage.azoz.uk', 'le-de.cdn-website.com', 'files.tk-estates.com'],
   },

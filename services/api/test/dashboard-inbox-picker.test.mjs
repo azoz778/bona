@@ -302,7 +302,8 @@ test('the list: every offered listing with both languages, the client\'s name an
     assert.equal(r.json.client, 'Alya Client');
     assert.equal(r.json.lang, 'ar', 'the lead\'s own language');
     assert.equal(r.res.headers.get('cache-control'), 'no-store');
-    assert.ok(r.json.items.length >= 50, `${r.json.items.length} items`);
+    assert.equal(r.json.items.length, listPickerItems({ inventory }).length);
+    assert.ok(r.json.items.length >= 24, `${r.json.items.length} items`); // validate.mjs MIN_LISTINGS
     assert.equal(r.json.ledger, true);
     const w = r.json.items.find((i) => i.id === WITH_PDF);
     assert.equal(w.thumb, `/dashboard/picker-thumb/${WITH_PDF}`);
@@ -1251,7 +1252,8 @@ test('fact sheet: a brochure send is unchanged (no HEAD); a held-back brochure i
   }, { factsheets: allSheets });
 });
 
-/* The catalogue's sheets as the picker sees them: the offered listings, the pdfFor rule (64 today: 32 listings, 2 languages). */
+/* The catalogue's sheets as the picker sees them: the offered listings, the pdfFor rule (two for each listing without a
+   brochure: 44 on 25 Dec 2026, when ten apartments left the site). */
 const SHEETS = factsheetUrls(listPickerItems({ inventory }).map((i) => inventory.exact(i.id)), SITE);
 const LATE_SLUG = /\/listings\/([a-z0-9-]+)\//.exec(SHEETS.at(-1))[1];
 const warmLines = (h) => h.logs.filter((e) => e.evt === 'dash.picker.factsheet_warm');
@@ -1260,19 +1262,19 @@ test('fact sheet, the list: a cold cache answers at once with "No PDF"; ONE back
   await withApp(async (h) => {
     seedScene(h);
     const staff = await h.staff();
-    assert.equal(SHEETS.length, 64);
+    assert.ok(SHEETS.length > 16 && SHEETS.length % 2 === 0, `${SHEETS.length} sheets`);
     const cold = await h.list({ cookie: staff });
     assert.equal(cold.status, 200);
     const row = (r, id = NO_PDF) => r.json.items.find((i) => i.id === id);
     assert.deepEqual([row(cold).pdf.en, row(cold).pdf.ar, row(cold).pdf_name.ar], [null, null, null], 'cold: No PDF');
-    assert.equal(cold.json.warming, 64, '32 listings without a brochure, 2 languages, none known yet');
+    assert.equal(cold.json.warming, SHEETS.length, 'every listing without a brochure, 2 languages, none known yet');
     await h.settle();
     assert.equal(h.fsCalls.length, 4, 'the cap: 4 out, the rest wait');
-    assert.deepEqual(warmLines(h), [{ evt: 'dash.picker.factsheet_warm', sheets: 64 }]);
+    assert.deepEqual(warmLines(h), [{ evt: 'dash.picker.factsheet_warm', sheets: SHEETS.length }]);
     await h.drain();
     assert.equal(h.fsMax(), 4, 'never more than 4 HEADs out at once');
     const order = h.fsCalls.map((c) => c.url);
-    assert.equal(order.length, 64);
+    assert.equal(order.length, SHEETS.length);
     assert.deepEqual([...order].sort(), [...SHEETS].sort(), 'every sheet asked once');
     assert.ok(h.fsCalls.every((c) => c.method === 'HEAD'));
     assert.equal(LIST_FACTSHEET_HEADS, 8);
@@ -1282,12 +1284,12 @@ test('fact sheet, the list: a cold cache answers at once with "No PDF"; ONE back
     assert.equal(warm.json.warming, 0);
     assert.deepEqual([row(warm).pdf.ar, row(warm).pdf_name.ar, row(warm).pdf_url.ar], ['factsheet', `${NO_PDF}-fact-sheet-ar.pdf`, sheetOf('ar')]);
     assert.deepEqual([row(warm).pdf.en, row(warm).pdf_name.en, row(warm).pdf_url.en], ['factsheet', `${NO_PDF}-fact-sheet-en.pdf`, sheetOf('en')]);
-    assert.equal(warm.json.items.filter((i) => i.pdf.en === 'factsheet' && i.pdf.ar === 'factsheet').length, 32);
+    assert.equal(warm.json.items.filter((i) => i.pdf.en === 'factsheet' && i.pdf.ar === 'factsheet').length, SHEETS.length / 2);
     assert.equal(row(warm, WITH_PDF).pdf.en, 'brochure', 'a brochure row is unchanged');
     assert.deepEqual([row(warm, HELD).pdf.en, row(warm, HELD).held], [null, true], 'a held row is unchanged');
     await h.list({ cookie: staff });
     await h.settle();
-    assert.equal(h.fsCalls.length, 64, 'all known: no HEAD');
+    assert.equal(h.fsCalls.length, SHEETS.length, 'all known: no HEAD');
     assert.equal(warmLines(h).length, 1, 'a list within 10 min starts no other warm');
   }, { factsheets: () => 'hold' });
 });
@@ -1308,14 +1310,14 @@ test('fact sheet, the list: a search\'s rows go ahead of the background warm tha
     await h.settle();
     const lateSheets = [SHEETS.at(-2), SHEETS.at(-1)];
     assert.match(lateSheets[0], /-en\.pdf$/);
-    assert.deepEqual(h.fsCalls.slice(4, 6).map((c) => c.url), lateSheets, 'the searched row next, English first (the client\'s), before 58 older background asks');
+    assert.deepEqual(h.fsCalls.slice(4, 6).map((c) => c.url), lateSheets, 'the searched row next, English first (the client\'s), before the older background asks');
     assert.equal(h.fsCalls.length, 8);
     await h.list({ cookie: staff, lead: 'LEAD-E', q: LATE_SLUG });
     for (const id of [NO_PDF, WITH_PDF, 'BONA-014']) assert.equal((await h.get(`/dashboard/picker-thumb/${id}`, { cookie: staff })).status, 200);
     await h.settle();
     assert.equal(h.fsCalls.length, 8, 'out already: not asked again; a thumbnail asks for no sheet');
     await h.drain();
-    assert.deepEqual([h.fsCalls.length, new Set(h.fsCalls.map((c) => c.url)).size, h.fsMax()], [64, 64, 4]);
+    assert.deepEqual([h.fsCalls.length, new Set(h.fsCalls.map((c) => c.url)).size, h.fsMax()], [SHEETS.length, SHEETS.length, 4]);
   }, { factsheets: () => 'hold' });
 });
 
@@ -1357,26 +1359,26 @@ test('fact sheet, the list: a sheet that is not there stays "No PDF"; the backgr
     const q = WITH_PDF; // a brochure row: only the background warm asks
     await h.list({ cookie: staff, q });
     await h.settle();
-    assert.equal(h.fsCalls.length, 64);
+    assert.equal(h.fsCalls.length, SHEETS.length);
     const all = await h.list({ cookie: staff });
     assert.equal(all.json.warming, 0);
     assert.ok(all.json.items.filter((i) => i.pdf.en || i.pdf.ar).every((i) => i.pdf.en === 'brochure'), 'no fact sheet offered');
     await h.list({ cookie: staff, q });
     await h.settle();
-    assert.deepEqual([h.fsCalls.length, warmLines(h).length], [64, 1], 'a "no" is kept, and no second warm within 10 min');
+    assert.deepEqual([h.fsCalls.length, warmLines(h).length], [SHEETS.length, 1], 'a "no" is kept, and no second warm within 10 min');
     extra.on = true;
     await h.list({ cookie: staff, q });
     await h.settle();
     assert.equal(warmLines(h).length, 2, 'the inventory changed: a new warm');
-    assert.deepEqual(h.fsCalls.slice(64).map((c) => c.url), [sheetOf('en', 'test-new-villa'), sheetOf('ar', 'test-new-villa')], 'only the new sheets: the others are known');
+    assert.deepEqual(h.fsCalls.slice(SHEETS.length).map((c) => c.url), [sheetOf('en', 'test-new-villa'), sheetOf('ar', 'test-new-villa')], 'only the new sheets: the others are known');
     await h.list({ cookie: staff, q });
     await h.settle();
-    assert.deepEqual([h.fsCalls.length, warmLines(h).length], [66, 2]);
+    assert.deepEqual([h.fsCalls.length, warmLines(h).length], [SHEETS.length + 2, 2]);
     h.clockTick(10 * 60_000 + 1);
     const again = await h.list({ cookie: staff, q });
     await h.settle();
     assert.equal(warmLines(h).length, 3, 'after 10 min: warmed again');
-    assert.equal(h.fsCalls.length, 132, 'every "no" asked again');
+    assert.equal(h.fsCalls.length, 2 * (SHEETS.length + 2), 'every "no" asked again');
     assert.equal(again.json.warming, 0, 'the brochure row shown has no sheet to warm');
   }, { inv });
 });
