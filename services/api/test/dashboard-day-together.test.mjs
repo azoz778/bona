@@ -4,62 +4,10 @@
  */
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import vm from 'node:vm';
-import { ASSETS } from '../lib/dashboard/assets.mjs';
 import { STAGES } from '../lib/db.mjs';
 import { withDay, OWNER, HOUR, NOW } from './helpers/day-harness.mjs';
-import { addTask, updateTask } from '../lib/lead-tasks.mjs';
-import { parse, El } from './helpers/mini-dom.mjs';
-
-const script = (name) => ASSETS.get(`/dashboard/${name}`).body.toString('utf8');
-const wait = (ms) => new Promise((r) => { setTimeout(r, ms); });
-/** Until `fn` holds, at most two seconds. */
-const until = async (fn, what) => { for (let i = 0; i < 200; i += 1) { if (fn()) return; await wait(10); } assert.fail(`never came: ${what}`); };
-
-/** What the small page does not know and these scripts ask for: a name, a typed value beside the server's own, a class name. */
-Object.defineProperties(El.prototype, {
-  name: { get() { return this.attrs.get('name') ?? ''; } }, className: { get() { return this.attrs.get('class') ?? ''; }, set(v) { this.attrs.set('class', String(v)); } }, getClientRects: { value() { return [1]; } },
-  defaultValue: { get() { return this.attrs.get('value') ?? ''; } },
-  value: { get() { return this.typed ?? this.attrs.get('value') ?? ''; }, set(v) { if (this.tag === 'textarea' || (this.tag === 'input' && this.attrs.get('type') !== 'hidden')) this.typed = String(v); else this.attrs.set('value', String(v)); } },
-  href: { get() { return this.attrs.get('href'); }, set(v) { this.attrs.set('href', String(v)); } },
-  open: { get() { return this.attrs.has('open'); }, set(v) { if (v) this.attrs.set('open', ''); else this.attrs.delete('open'); } },
-});
-
-async function open(h, cookie, path, scripts) {
-  const res = await h.get(path, cookie); const base = new URL(res.url).origin;
-  const root = parse(await res.text()); const one = (id) => root.querySelector(`#${id}`);
-  const heard = {}; const hear = (k, f) => { (heard[k] ??= []).push(f); };
-  const went = []; const posts = []; const state = { signedOut: false, hold: null, readings: 0 };
-  const fire = (k, target, over = {}) => {
-    const e = { target, button: 0, buttons: 1, pointerType: 'mouse', pointerId: 1, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; }, ...over };
-    for (const f of heard[k] ?? []) if (!e.stopped) f(e);
-    return e;
-  };
-  const click = (target) => { const e = fire('click', target); const b = target.closest('button'); if (!e.defaultPrevented && !e.stopped && b?.getAttribute('type') === 'submit') fire('submit', b.closest('form'), { submitter: b }); };
-  El.prototype.click = function press() { click(this); };
-  const context = {
-    document: { activeElement: null, visibilityState: 'visible', body: root.querySelector('body'), addEventListener: hear, dispatchEvent: (e) => fire(e.type, root), createElement: (t) => new El(t), getElementById: one,
-      querySelector: (s) => (s.startsWith('meta') ? { content: root.querySelector(s).getAttribute('content') } : root.querySelector(s)), querySelectorAll: (s) => root.querySelectorAll(s),
-      elementsFromPoint: (x) => { const c = root.querySelectorAll('.col')[Math.floor(x / 200)]; return c ? [c.querySelector('ul')] : []; } },
-    location: { pathname: path, search: '', reload: () => went.push('reload'), assign: (u) => went.push(u) }, history: { replaceState() {} },
-    addEventListener: hear, matchMedia: () => ({ matches: true }), getSelection: () => null, Event: class { constructor(t) { this.type = t; } }, CustomEvent: class { constructor(t) { this.type = t; } },
-    setTimeout: (f, ms = 0) => (ms > 5000 ? 0 : setTimeout(f, ms)), clearTimeout, setInterval: () => 0, clearInterval() {}, AbortController, encodeURIComponent, Promise, JSON, Date, Object, Array, String, Boolean, Math, WeakMap,
-    FormData: class { constructor(f) { this.f = f; } forEach(cb) { for (const i of this.f.querySelectorAll('input, textarea, select')) cb(i.value, i.name); } },
-    MutationObserver: class { observe() {} disconnect() {} },
-    DOMParser: class { parseFromString(s) { const r = parse(s); return { body: r.querySelector('body'), getElementById: (id) => r.querySelector(`#${id}`) }; } },
-    fetch: async (u, init = {}) => {
-      if (state.signedOut) return init.method === 'POST' ? { status: 401, ok: false, json: async () => ({ error: 'unauthorized' }) } : { redirected: true, status: 200, ok: true, text: async () => '' };
-      if (init.method === 'POST') { posts.push(JSON.parse(init.body)); return h.json(u, posts.at(-1), cookie); }
-      state.readings += 1;
-      await state.hold;
-      return fetch(base + u, { headers: { ...init.headers, Cookie: cookie } });
-    },
-  };
-  context.window = context;
-  vm.createContext(context);
-  for (const s of scripts) vm.runInContext(script(s), context, { filename: s });
-  return { root, one, went, posts, state, click, fire, heard, api: context.bonaDay, toast: () => root.querySelector('[data-toast]').textContent };
-}
+import { addTask, tasksForLead, updateTask } from '../lib/lead-tasks.mjs';
+import { open, until, wait } from './helpers/day-page.mjs';
 
 async function board(h, cookie) {
   const p = await open(h, cookie, '/dashboard/day/pipeline', ['day.js', 'day-pipeline.js']);
@@ -99,9 +47,9 @@ test('the value that Move itself filled in is nobody’s typing: once the panel 
 
 /* ---------------- one client ---------------- */
 
-const client = (fn) => withDay(async (h) => {
+const client = (fn, more = () => {}) => withDay(async (h) => {
   h.team.setSetting('dashboard_look', 'new'); h.client('L1', { name: 'Tariq', stage: 'viewing', stage_ts: NOW - HOUR, first_reply_ts: NOW - HOUR });
-  const over = addTask(h.db, { leadId: 'L1', kind: 'followup', details: { note: 'Send the plan' }, now: NOW - HOUR }); updateTask(h.db, { leadId: 'L1', taskId: over.task_id, status: 'done', actor: 'x', now: NOW });
+  const over = addTask(h.db, { leadId: 'L1', kind: 'followup', details: { note: 'Send the plan' }, now: NOW - HOUR }); updateTask(h.db, { leadId: 'L1', taskId: over.task_id, status: 'done', actor: 'x', now: NOW }); more(h);
   const p = await open(h, await h.login(OWNER), '/dashboard/day/clients/L1', ['day.js']);
   const form = (what) => p.root.querySelectorAll('form').find((f) => f.getAttribute('action').endsWith(what));
   const type = (words) => { const box = form('/note').querySelector('textarea'); box.value = words; p.fire('input', box); return box; };
@@ -164,3 +112,23 @@ test('a note saved after the sign-in ended is not lost: the page says so and sta
   assert.equal(box.value, 'A long note'); assert.equal(p.form('/note').querySelector('button').disabled, false); assert.deepEqual(p.went, []);
   assert.equal(p.root.querySelector('[data-toast]').querySelector('a').href, '/dashboard/login');
 }));
+
+test('the sign-in ended, and a note is saved right after another button: the note stays on the page, no login opens over it', () => client(async (p) => {
+  p.type('Half a page of words'); p.state.signedOut = true; const other = p.root.querySelectorAll('form').find((f) => f.hasAttribute('data-day') && !f.getAttribute('action').endsWith('/note'));
+  p.fire('submit', other); p.save('/note'); await until(() => /signed out/.test(p.toast()), 'the word'); await wait(50); assert.deepEqual(p.went, []); assert.equal(p.form('/note').querySelector('textarea').value, 'Half a page of words');
+}));
+
+/** Two saves in one line: the first is answered, then the sign-in ends, so the note behind it is not saved; then the person is signed in again. */
+async function lapsed(p, first) {
+  p.type('A note'); p.fire('submit', first); p.save('/note'); for (let i = 0; i < 1000 && !p.posts.length; i += 1) await Promise.resolve();
+  assert.equal(p.posts.length, 1); p.state.signedOut = true; await until(() => /signed out/.test(p.toast()), 'the word'); p.state.signedOut = false;
+}
+test('a refusal before the sign-in ended is not said again at a later save', () => client(async (p) => {
+  const bad = p.root.querySelectorAll('form').find((f) => f.hasAttribute('data-day') && f.getAttribute('action').endsWith('/task') && f.querySelector('input[name=due_at]')); bad.querySelector('input[name=due_at]').value = '2026-02-30T10:00';
+  await lapsed(p, bad); p.save('/note'); await until(() => !/signed out/.test(p.toast()), 'its word'); await wait(50); assert.doesNotMatch(p.toast(), /Not saved/);
+}));
+
+test('nor is what an earlier save had to add', () => client(async (p) => {
+  await lapsed(p, p.root.querySelectorAll('form').find((f) => f.hasAttribute('data-day') && f.querySelector('input[name=status]')?.value === 'confirmed'));
+  assert.equal(tasksForLead(p.h.db, 'L1').find((x) => x.kind === 'viewing').status, 'confirmed'); p.save('/note'); await until(() => !/signed out/.test(p.toast()), 'its word'); await wait(50); assert.doesNotMatch(p.toast(), /same hour/);
+}, (h) => { h.client('L9', { name: 'Rana' }); for (const leadId of ['L1', 'L9']) addTask(h.db, { leadId, kind: 'viewing', dueTs: NOW + 3 * HOUR, now: NOW }); }));

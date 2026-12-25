@@ -77,7 +77,7 @@ const STYLES = `
 `;
 
 /** What a task is about: the note somebody wrote, else its reason, else its kind. */
-const wordsOf = (t, task) => {
+export const wordsOf = (t, task) => {
   if (task.kind === 'handoff') {
     // The assistant gives a code as its reason (`send_failed`): the page says it in words.
     const why = handoffWords(t, task.reason); const own = /^[a-z_]+$/.test(why.more) ? '' : why.more;
@@ -135,10 +135,11 @@ function dayBox(c) {
     const mark = [task.due_ts < now ? 'past' : '', task.kind === 'viewing' && task.status === 'requested' ? 'ask' : ''].filter(Boolean).join(' ');
     return [task.due_ts, `<li${mark ? ` class="${mark}"` : ''}><time class="t">${clock(task.due_ts)}</time><span class="ln"></span><div class="what">${task.kind === 'viewing' ? viewingLine(c, task) : followLine(c, task)}</div></li>`];
   });
-  if (!items.length) return box({ id: 'day', title: t('your_day'), body: empty('calendar-check', t('no_day'), t('no_day_2')) });
+  const link = [c.href('viewings'), t('viewings')];
+  if (!items.length) return box({ id: 'day', title: t('your_day'), link, body: empty('calendar-check', t('no_day'), t('no_day_2')) });
   items.push([now, `<li class="nowli"><time class="t">${clock(now)}</time><span class="ln"></span><span class="rule"><span class="vh">${esc(t('now'))}</span></span></li>`]);
   items.sort((a, b) => a[0] - b[0]);
-  return box({ id: 'day', title: t('your_day'), body: `<ol class="day">${items.map((i) => i[1]).join('')}</ol>` });
+  return box({ id: 'day', title: t('your_day'), link, body: `<ol class="day">${items.map((i) => i[1]).join('')}</ol>` });
 }
 
 function waitingBox(c) {

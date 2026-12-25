@@ -25,6 +25,7 @@ const FILES = [
   ['/dashboard/day-pipeline.js', 'day-pipeline.js', JS],
   ['/dashboard/day-homes.js', 'day-homes.js', JS],
   ['/dashboard/day-search.js', 'day-search.js', JS],
+  ['/dashboard/day-viewings.js', 'day-viewings.js', JS],
   // The manifest's `scope` is `/dashboard` with no trailing slash (a manifest cannot hold
   // this comment): the overview lives at `/dashboard` itself and every login lands there,
   // and a `/dashboard/` scope would open it out of scope — on an iPhone that is a second

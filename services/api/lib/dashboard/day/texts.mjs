@@ -32,6 +32,9 @@ export const TEXTS = Object.freeze({
   err_moved_since: ['Not moved: somebody else moved this client. Open the page again to see where', 'لم يُنقل: نقل شخص آخر هذا العميل. افتح الصفحة مجددًا لترى مرحلته'],
   err_undo_late: ['Too late for Undo. Move the client back yourself', 'فات وقت التراجع. انقل العميل إلى مرحلته السابقة بنفسك'],
   err_calendar_booked: ['Booked on the calendar. Move it in Google Calendar', 'الموعد محجوز في التقويم. غيّره في تقويم Google'],
+  err_task_changed: ['Not saved: somebody changed this after you opened the page. It now shows how it stands', 'لم يُحفظ: غيّره شخص آخر بعد أن فتحت الصفحة. تظهر الآن حالته الحالية'],
+  // What it adds to the word on a save that went well (`notice`).
+  same_time: ['Another viewing stands at the same hour', 'توجد معاينة أخرى في الساعة نفسها'],
   err_not_in_inbox: ['This chat is not in the inbox', 'هذه المحادثة ليست ضمن المحادثات'],
   err_excluded: ['This number is on the team or on the never-a-client list', 'هذا الرقم للفريق أو ضمن قائمة غير العملاء'],
   err_number_unchecked: ['Not possible until Bona’s WhatsApp number is checked', 'غير ممكن قبل التحقق من رقم واتساب بونا'],
@@ -62,7 +65,7 @@ export function handoffWords(t, reason) {
 /** Server error code → the text above; anything else is err_generic. */
 export const ERROR_TEXTS = Object.freeze({
   network: 'err_network', forbidden: 'err_forbidden', owner_only: 'err_forbidden', forbidden_origin: 'err_forbidden', not_found: 'err_not_found', not_in_inbox: 'err_not_in_inbox',
-  rate_limited: 'err_rate', bad_task: 'err_bad_task', bad_value: 'err_bad_value', moved_since: 'err_moved_since', undo_late: 'err_undo_late', calendar_booked: 'err_calendar_booked',
+  rate_limited: 'err_rate', bad_task: 'err_bad_task', bad_value: 'err_bad_value', moved_since: 'err_moved_since', undo_late: 'err_undo_late', calendar_booked: 'err_calendar_booked', task_changed: 'err_task_changed', same_time: 'same_time',
   excluded: 'err_excluded', number_unchecked: 'err_number_unchecked', not_a_chat: 'err_not_a_chat',
 });
 /** The word for a stage, or the code itself when it is a new one. */
@@ -102,6 +105,8 @@ export function dayWord(t, ts, now) {
   const days = Math.round((dayStart(now) - dayStart(ts)) / DAY_MS);
   return days === 0 ? t('today') : days === 1 ? t('yesterday') : dateLong(ts, t.lang);
 }
+/** `Thu` / `الخميس`. */
+export const weekday = (ts, lang) => WEEKDAY[lang].format(ts);
 /** When something was, short: `09:53` today, `Yesterday 19:15`, `Tue 17:20` this week, else `24 December`. */
 export function stamp(t, ts, now) {
   const days = Math.round((dayStart(now) - dayStart(ts)) / DAY_MS);

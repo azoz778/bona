@@ -14,13 +14,14 @@ import { clientPage } from './pages/client.mjs';
 import { listingsPage, listingPage } from './pages/listings.mjs';
 import { searchPage } from './pages/search.mjs';
 import { alertsPage } from './pages/alerts.mjs';
+import { viewingsPage } from './pages/viewings.mjs';
 
 export const DAY = '/dashboard/day';
 export const PAGES = Object.freeze([
   { key: 'today', path: DAY, old: '/dashboard', icon: 'house', group: 'work', page: todayPage, stays: ['days', 'tasks_page'] },
   { key: 'inbox', path: `${DAY}/inbox`, old: '/dashboard/inbox', icon: 'message-circle', group: 'work', page: inboxPage },
   { key: 'pipeline', path: `${DAY}/pipeline`, old: '/dashboard/leads', icon: 'columns-3', group: 'work', page: pipelinePage },
-  { key: 'viewings', path: `${DAY}/viewings`, old: null, icon: 'calendar-days', group: 'work', page: null },
+  { key: 'viewings', path: `${DAY}/viewings`, old: null, icon: 'calendar-days', group: 'work', page: viewingsPage },
   { key: 'listings', path: `${DAY}/listings`, old: '/dashboard/listings', icon: 'building-2', group: 'work', page: listingsPage },
   { key: 'calls', path: `${DAY}/calls`, old: '/dashboard/calls', icon: 'phone', group: 'work', page: null },
   { key: 'spend', path: `${DAY}/spend`, old: '/dashboard/spend', icon: 'megaphone', group: 'business', page: null },

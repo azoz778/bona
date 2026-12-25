@@ -14,7 +14,7 @@ import { openDb } from '../lib/db.mjs';
 import { createTeam } from '../lib/team.mjs';
 import { createQrLogins, QR_TTL_MS } from '../lib/dashboard/qr-login.mjs';
 
-const PATHS = ['/dashboard/sw.js', '/dashboard/app.js', '/dashboard/login.js', '/dashboard/inbox-tools.js', '/dashboard/inbox-picker.js', '/dashboard/day.js', '/dashboard/day-chat.js', '/dashboard/day-pipeline.js', '/dashboard/day-homes.js', '/dashboard/day-search.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/apple-touch-icon.png'];
+const PATHS = ['/dashboard/sw.js', '/dashboard/app.js', '/dashboard/login.js', '/dashboard/inbox-tools.js', '/dashboard/inbox-picker.js', '/dashboard/day.js', '/dashboard/day-chat.js', '/dashboard/day-pipeline.js', '/dashboard/day-homes.js', '/dashboard/day-search.js', '/dashboard/day-viewings.js', '/dashboard/manifest.webmanifest', '/dashboard/icon-192.png', '/dashboard/icon-512.png', '/dashboard/apple-touch-icon.png'];
 
 test('the asset map is exactly the fourteen files, each with its type', () => {
   assert.deepEqual([...ASSETS.keys()].sort(), [...PATHS].sort());

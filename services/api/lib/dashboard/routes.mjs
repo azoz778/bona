@@ -35,7 +35,7 @@ import { isIP } from 'node:net';
 import { getSystemErrorMap } from 'node:util';
 import { enquiryNotifications } from '../enquiry-receipt.mjs';
 import { normaliseHost } from '../legacy.mjs';
-import { tasksForLead, openTasks, countOpenTasks, addTask, updateTask, CALENDAR_BOOKED } from '../lead-tasks.mjs';
+import { tasksForLead, openTasks, countOpenTasks, addTask, updateTask, hourTaken, taskRow, CALENDAR_BOOKED } from '../lead-tasks.mjs';
 import { STAGES, tokenHash } from '../db.mjs';
 import { createLimiter } from '../ratelimit.mjs';
 import { enqueueStage, STAGE_HOLD_MS } from '../fanout.mjs';
@@ -1720,9 +1720,15 @@ export function createDashboardRoutes({
     });
   }
 
+  /**
+   * `seen` (the new look sends it): when the task was last changed, as the person saw it. Somebody changed it since: they are told, nothing
+   * is written over, and `stale` has day.js draw the page again. A viewing saved within the hour of another one is saved, and `notice` says so.
+   */
   function saveTask({res,fields,form,me},leadId) {
     const back=`/dashboard/leads/${encodeURIComponent(leadId)}`;
     if(me.role!=='owner'||!leadFor(me,leadId))return answer(res,{form,back,status:403,payload:{error:'forbidden'}});
+    const before=fields.task_id&&fields.seen?taskRow(db,fields.task_id):null;
+    if(before?.lead_id===leadId&&String(before.updated)!==String(fields.seen))return answer(res,{form,back:back+'?error=task_changed',status:409,payload:{error:'task_changed',stale:true}});
     const raw=String(fields.due_at??'').trim();
     const dueTs=raw ? (/^\d{4}-\d{2}-\d{2}T(?:[01]\d|2[0-3]):[0-5]\d$/.test(raw)&&isDay(raw.slice(0,10))?Date.parse(raw+':00+03:00'):NaN) : undefined;
     try {
@@ -1738,7 +1744,7 @@ export function createDashboardRoutes({
       // cancels its calendar event there (DESIGN §8.4, T10). Its failure never fails the save,
       // not even when looking the hook up throws (callMethod reads it inside the guard).
       if(fields.task_id)callMethod(hooks,'onTaskChange',task.task_id,[task,{status:String(fields.status),dueTs}]);
-      return answer(res,{form,back:back+'?ok=task',status:200,payload:{ok:true,task}});
+      return answer(res,{form,back:back+'?ok=task',status:200,payload:{ok:true,task,...(hourTaken(db,task)?{notice:'same_time'}:{})}});
     }catch(err){
       // A viewing the assistant booked on the calendar moves in Google Calendar only; the
       // daily reconcile brings its new time back (DESIGN §3.3, §8.4; lead-tasks updateTask).

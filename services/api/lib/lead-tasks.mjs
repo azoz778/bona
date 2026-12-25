@@ -1,4 +1,5 @@
 import { newId } from './db.mjs';
+import { VIEWING_MS } from './slots.mjs';
 export const AUTO_REMINDERS = false;
 export const TASK_KINDS = ['handoff', 'followup', 'viewing'];
 const text = v => typeof v === 'string' && v.trim() ? v.trim().slice(0, 500) : null;
@@ -36,6 +37,28 @@ export function looseTasks(db, before) {
 /** Every open viewing with a time from `from` on: `{ lead_id, due_ts }`. */
 export function openViewings(db, from) {
   return db.db.prepare("SELECT lead_id, due_ts FROM lead_tasks WHERE kind = 'viewing' AND status IN ('requested','confirmed') AND due_ts >= ? ORDER BY due_ts").all(from);
+}
+/** Every open viewing as a page lists it: those with a time in order, then those without one, the newest first. */
+export function openViewingRows(db) {
+  return db.db.prepare(`${TASK_ROW} WHERE t.kind = 'viewing' AND t.status IN ('requested','confirmed') ORDER BY t.due_ts IS NULL, t.due_ts, t.created DESC, t.task_id`).all().map(decode);
+}
+/** One task as a page lists it, or null. */
+export function taskRow(db, taskId) { return decode(db.db.prepare(`${TASK_ROW} WHERE t.task_id = ?`).get(String(taskId ?? ''))); }
+/** Two viewings that would keep one person busy at the same time: each lasts as long as one booked on the calendar. */
+export const sameHour = (a, b) => a.due_ts !== null && b.due_ts !== null && Math.abs(a.due_ts - b.due_ts) < VIEWING_MS;
+/** Whether another open viewing stands within the hour of this open one. A follow-up takes nobody's hour. */
+export function hourTaken(db, task) {
+  if (task.kind !== 'viewing' || !['requested','confirmed'].includes(task.status) || !task.due_ts) return false;
+  return Boolean(db.db.prepare("SELECT 1 FROM lead_tasks WHERE kind = 'viewing' AND status IN ('requested','confirmed') AND task_id <> ? AND due_ts > ? AND due_ts < ? LIMIT 1").get(task.task_id, task.due_ts - VIEWING_MS, task.due_ts + VIEWING_MS));
+}
+/** What stands in the bookings for these viewings: booking_id → `booked`, `cancel_pending`, `cancelled`, or `done` (over: its event is read no longer). */
+export function bookingStates(db, ids) {
+  return new Map(db.db.prepare('SELECT booking_id, status FROM viewing_bookings WHERE booking_id IN (SELECT value FROM json_each(?))').all(JSON.stringify(ids)).map((r) => [r.booking_id, r.status]));
+}
+/** Viewings cancelled here whose event is still in Google Calendar: the worker (viewing.mjs) tries until Google says yes. */
+export function leavingCalendar(db) {
+  return db.db.prepare(`SELECT t.task_id, t.lead_id, t.due_ts, t.updated, l.name AS lead_name, l.phone_e164 AS lead_phone FROM viewing_bookings b JOIN lead_tasks t ON t.task_id = b.task_id
+    LEFT JOIN leads l ON l.lead_id = t.lead_id WHERE b.status = 'cancel_pending' AND t.status = 'cancelled' ORDER BY t.due_ts, t.task_id`).all();
 }
 export function taskCounts(db, now=Date.now()) {
   const rows=db.db.prepare("SELECT kind,COUNT(*) count FROM lead_tasks WHERE status IN ('open','requested','confirmed') GROUP BY kind").all();

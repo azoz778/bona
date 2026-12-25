@@ -28,7 +28,7 @@ function page({ answer, form = {}, pulses = [] }) {
     getAttribute: () => '/v1/admin/leads/L1/task', fields: { _dash: '1', task_id: 't1', status: 'confirmed', ...over },
   }; forms.push({ el, button }); return forms.at(-1); };
   const { el, button } = make();
-  const texts = { undo: 'Undo', undone: 'Undone', kept: 'Your words are still here', saved: 'Saved', generic: 'Not saved', errors: { calendar_booked: 'Move it in Google Calendar', network: 'No answer' } };
+  const texts = { undo: 'Undo', undone: 'Undone', kept: 'Your words are still here', saved: 'Saved', generic: 'Not saved', errors: { calendar_booked: 'Move it in Google Calendar', task_changed: 'Somebody changed it', same_time: 'Another one at this hour', network: 'No answer' } };
   const document = {
     body: { className: '' },
     visibilityState: 'visible', activeElement: null, createElement: element, getElementById: (id) => ({ live, side }[id] ?? null), dispatchEvent: (e) => { events.push(e.type); },
@@ -100,6 +100,23 @@ test('a refusal is said in words, nothing is drawn again and the button works ag
     assert.equal(p.toast.textContent, says); assert.equal(p.live.drawn, undefined); assert.equal(p.button.disabled, false);
     assert.equal(p.sent.length, 1, 'never sent again by itself');
   }
+});
+
+test('a refusal because the page is older than the server: said in words, and the page is drawn again so that it shows what is true', async () => {
+  const p = page({ answer: refused(409, { error: 'task_changed', stale: true }) });
+  await p.submit();
+  assert.equal(p.toast.textContent, 'Somebody changed it'); assert.equal(p.live.drawn, 1); assert.equal(p.button.disabled, false);
+  assert.deepEqual(p.sent.map(([u]) => u), ['/v1/admin/leads/L1/task', '/dashboard/day'], 'the change itself is not sent again');
+});
+
+test('a save that went well may add a word of its own; of two saves in a row none is lost, and an unknown one says nothing', async () => {
+  const said = (notice) => (url) => (url.startsWith('/v1/') ? { ok: true, status: 200, json: async () => ({ ok: true, ...(notice ? { notice } : {}) }) } : html);
+  const p = page({ answer: said('same_time') }); await p.submit(); assert.equal(p.toast.textContent, 'Saved it. Another one at this hour');
+  let n = 0; const two = page({ answer: (url) => { if (url.startsWith('/v1/')) n += 1; return said(n === 1 ? 'same_time' : null)(url); } });
+  two.press(two.make().el); two.press(two.make({ task_id: 't2' }).el); await settle(); assert.equal(two.toast.textContent, 'Saved it. Another one at this hour');
+  two.press(two.make().el); await settle(); assert.equal(two.toast.textContent, 'Saved it', 'said once');
+  const back = page({ answer: said('same_time'), form: { dataset: { undo: '{"status":"requested"}' } } }); await back.submit(); back.toast.children[1].listeners.click(); await settle(); assert.equal(back.toast.textContent, 'Undone', 'Undo brings back what stood there: no news');
+  for (const code of ['constructor', 'nothing_like_it', 7]) { const q = page({ answer: said(code) }); await q.submit(); assert.equal(q.toast.textContent, 'Saved it'); }
 });
 
 test('no answer at all: it says so, never sends again by itself, and reads the page to show what is true', async () => {

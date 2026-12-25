@@ -14,7 +14,7 @@
  *   form[data-keep]      while words stand in it its part of the page is busy too, and leaving the page asks first.
  *   details[id]          a fold to read: open again after its part was drawn.
  *
- * For a page's own script: `window.bonaDay` = `{ post, redraw, toast, wordsFor }`, and the event `bona:drawn` on document after a redraw.
+ * For a page's own script: `window.bonaDay` = `{ post, redraw, toast, wordsFor, noticeOf }`, and the event `bona:drawn` on document after a redraw.
  */
 (function () {
   'use strict';
@@ -34,6 +34,20 @@
   var line = Promise.resolve();
   var queue = [];
   var trouble = '';
+  /** What a save that went well has to add (`notice` in the answer): said with the last of the line. */
+  var aside = '';
+  /** What this page's own saves made of a task: `task_id seen` → its state after the save. The second of two quick changes by one person starts
+      from there; somebody else's change in between is still found by the server. */
+  var own = {};
+  function seenNow(fields) {
+    var seen = fields.seen;
+    while (Object.prototype.hasOwnProperty.call(own, fields.task_id + ' ' + seen)) seen = own[fields.task_id + ' ' + seen];
+    return seen === fields.seen ? fields : Object.assign({}, fields, { seen: seen });
+  }
+  function learn(fields, body) {
+    var now = body && body.task ? String(body.task.updated) : '';
+    if (fields.seen && now && Number(now) > Number(fields.seen)) own[fields.task_id + ' ' + fields.seen] = now;
+  }
   /** The page shows something older than the server has. */
   var due = false;
   var drawnAt = Date.now();
@@ -41,7 +55,7 @@
   // What still stands in the line goes out now: later there is no page to send it.
   window.addEventListener('pagehide', function () {
     leaving = true;
-    queue.splice(0).forEach(function (job) { job.sent = true; ask(job.action, job.fields).catch(function () {}); });
+    queue.splice(0).forEach(function (job) { job.sent = true; ask(job.action, seenNow(job.fields)).catch(function () {}); });
   });
   window.addEventListener('pageshow', function () { leaving = false; });
   /** Leaves this page by `go`. The browser may ask first (typed words): who stays has a page that works on. */
@@ -69,6 +83,9 @@
   function wordsFor(code) {
     return (words.errors && Object.prototype.hasOwnProperty.call(words.errors, code) && words.errors[code]) || words.generic || 'Not saved';
   }
+
+  /** The words for an answer's `notice`, '' for a code without words of its own. */
+  function noticeOf(body) { var code = String((body && body.notice) || ''); return words.errors && Object.prototype.hasOwnProperty.call(words.errors, code) ? words.errors[code] : ''; }
 
   /* ---------------- toast ---------------- */
 
@@ -204,7 +221,7 @@
    * them, and the toast speaks then; when one of them was refused, it says that and not that another one was saved.
    */
   function send(action, fields, said, refused) {
-    var job = { action: action, fields: fields, sent: false };
+    var job = { action: action, fields: fields, sent: false, keeps: Boolean(said.keeps) };
     queue.push(job);
     waiting += 1;
     line = line.then(async function () {
@@ -212,25 +229,30 @@
       var why = '';
       var out = null;
       if (!job.sent) {
-        try { out = await ask(action, fields); } catch (e) { why = wordsFor('network'); }
+        var now = seenNow(fields);
+        try { out = await ask(action, now); } catch (e) { why = wordsFor('network'); }
+        if (out && out.ok) learn(now, out.body);
         if (out && !out.ok && out.status !== 401) why = wordsFor(String((out.body && out.body.error) || ''));
       }
       waiting -= 1;
       if (job.sent) { due = true; return; }
       // Signed out while words stand in a box that keeps them, or were just sent from it: they stay, to be copied. Else the login opens.
-      if (out && out.status === 401 && (said.keeps || document.querySelector('form[data-keep][data-bona-busy]'))) { if (refused) refused(); toast(words.signedOut, [{ words: words.signIn, href: '/dashboard/login' }]); return; }
+      if (out && out.status === 401 && (said.keeps || queue.some(function (j) { return j.keeps; }) || document.querySelector('form[data-keep][data-bona-busy]'))) { trouble = aside = ''; if (refused) refused(); toast(words.signedOut, [{ words: words.signIn, href: '/dashboard/login' }]); return; }
       if (out && out.status === 401) { leave(function () { location.assign('/dashboard/login'); }); return; }
-      if (why && refused) refused();
+      var stale = Boolean(out && out.body && out.body.stale === true);
+      if (why && refused) refused(stale);
       if (!why && said.keeps) said.keeps();
       if (why) trouble = why;
-      // Without an answer it may have been saved: the page shows what is true.
-      if (!why || !out) due = true;
+      if (!why && !said.back) aside = noticeOf(out.body) || aside;
+      // Without an answer it may have been saved, and `stale` says that this page is older than the server: it shows what is true.
+      if (!why || !out || stale) due = true;
       if (waiting > 0) return;
       var says = trouble;
-      trouble = '';
+      var more = aside ? '. ' + aside : '';
+      trouble = aside = '';
       if (!says && said.go) { leave(function () { location.assign(filled(said.go, out.body)); }); return; }
       if (due) await redraw();
-      if (says) toast(says); else toast(said.done, (said.actions || []).map(function (a) { return a.href ? { words: a.words, href: filled(a.href, out.body) } : a; }));
+      if (says) toast(says); else toast(said.done + more, (said.actions || []).map(function (a) { return a.href ? { words: a.words, href: filled(a.href, out.body) } : { words: a.words, run: function () { a.run(out.body); } }; }));
     }).catch(function () { /* one broken step never holds the line */ });
   }
 
@@ -248,7 +270,8 @@
     var actions = [];
     var undo = null;
     try { undo = form.dataset.undo ? JSON.parse(form.dataset.undo) : null; } catch (err) { undo = null; }
-    if (undo) actions.push({ words: words.undo, run: function () { send(action, Object.assign({}, fields, undo), { done: words.undone }); } });
+    // `seen` is what the server answered to this very save: Undo never writes over what somebody else did since.
+    if (undo) actions.push({ words: words.undo, run: function (body) { send(action, Object.assign({}, fields, undo, fields.seen && body && body.task ? { seen: String(body.task.updated) } : {}), { done: words.undone, back: true }); } });
     if (form.dataset.next) actions.push({ words: form.dataset.nextWords, href: form.dataset.next });
     var buttons = Array.prototype.slice.call(form.querySelectorAll('button'));
     buttons.forEach(function (b) { b.disabled = true; });
@@ -266,9 +289,10 @@
       buttons.forEach(function (b) { b.disabled = false; });
       if (!left) form.removeAttribute('data-bona-busy');
     }
-    send(action, fields, { done: form.dataset.done || words.saved, actions: actions, go: form.dataset.go, keeps: form.matches('form[data-keep]') ? saved : null }, function () {
+    send(action, fields, { done: form.dataset.done || words.saved, actions: actions, go: form.dataset.go, keeps: form.matches('form[data-keep]') ? saved : null }, function (stale) {
       buttons.forEach(function (b) { b.disabled = false; });
-      if (panel && (panel === form || panel.open)) panel.setAttribute('data-bona-busy', '');
+      // Older than the server: the open panel is drawn again too, with what is true now.
+      if (panel && !stale && (panel === form || panel.open)) panel.setAttribute('data-bona-busy', '');
     });
   }, true);
 
@@ -307,5 +331,5 @@
     sheet.querySelector('summary').focus();
   });
 
-  window.bonaDay = { post: ask, redraw: redraw, toast: toast, wordsFor: wordsFor };
+  window.bonaDay = { post: ask, redraw: redraw, toast: toast, wordsFor: wordsFor, noticeOf: noticeOf };
 }());
