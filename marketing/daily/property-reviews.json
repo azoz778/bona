@@ -77,9 +77,9 @@
   },
   "BONA-014": {
     "status": "approved",
-    "reviewedAt": "2026-10-20T23:49:58.495Z",
-    "reviewer": "Owner 2026-10-21 approved 4:5 padding for mixed-aspect listings. Claude visual review: frames 4 (living room, cover), 3 (lift lobby, black marble), 5 (staircase and entrance hall), 6 (living room toward the windows), 7 (bathroom with tub), 8 (bathroom, double basin) are clean photographs of the apartment, all padded whole; portrait sources 3 and 5 (0.56) are fine padded since nothing is cropped (size floor still met). Frame 1 dropped (dusk render; ready stock needs photographs), frame 2 dropped (TKEstate.sa watermark).",
-    "factsSha256": "e2d4cd1998ab3d4658c9d9bf95cd705a4235783cc39e100a34908aedf7582cb7",
+    "reviewedAt": "2026-12-25T10:56:39.605Z",
+    "reviewer": "Claude looked at the six frames and read the caption in both languages, 25 Dec 2026; owner 21 Oct 2026 approved the photos, only the text changed (elevator in the building, not a private one). Same photos in the same order, padded files unchanged.",
+    "factsSha256": "f722695e6016b5738c9ff6565e4fcf717e2502a70be2fce2e8cec1bf11a11727",
     "advertiserSha256": "71e69cc4a08cddcf97b23033fe2411d3f0545265ba5939fabc05b1236190be8b",
     "captionSha256": "95c65edb155429e006600e7d325126514a061b538d0a71103fda16edf872859a",
     "licenceEvidence": null,
@@ -1726,11 +1726,11 @@
   },
   "BONA-W010": {
     "status": "approved",
-    "reviewedAt": "2026-10-20T23:51:06.101Z",
-    "reviewer": "Owner 2026-10-21 approved re-cropping W010's photos to 4:5. Claude visual review of the re-cropped files (commit 1f02ef1): frames 6 (great hall, cover), 3 (living room), 4 (master suite with cove lighting), 2 (walnut entrance door), 5 (bedroom), 8 (bathroom, glass shower) are clean photographs of the apartment at 1355x1693 (0.80), no people, watermarks or text; frame 1 (exterior, landscape 1.33 after the page margin was trimmed) and 7 (second bedroom, near-duplicate of 5) left out. Reviewed from the repository's public/ before deploy: eligible on the publisher once the site serves these bytes.",
-    "factsSha256": "48d6be622bbb34861fe58c01750c04a7cc81de84089ec15a5af679ed41c2b496",
+    "reviewedAt": "2026-12-25T10:56:44.899Z",
+    "reviewer": "Claude looked at the six frames and read the caption in both languages, 25 Dec 2026; owner 21 Oct 2026 approved the photos, only the text changed (3 bedrooms and a majlis, before 4 bedrooms). Same photos in the same order.",
+    "factsSha256": "aa2bea5825178a09eaa93a2a1cf25f15709f8b2ab33d4da5abd61c50dadb0208",
     "advertiserSha256": "71e69cc4a08cddcf97b23033fe2411d3f0545265ba5939fabc05b1236190be8b",
-    "captionSha256": "f9bcde387b1be87461829c992234300af6cb4f68375c893dee6c6125189e65c9",
+    "captionSha256": "4dbbf52a2db12d924354da34e85237b823c4f5ba880a48d173c65733b0e688a1",
     "licenceEvidence": null,
     "legalDisclosuresVerified": true,
     "legalDisclosures": {
@@ -1866,30 +1866,18 @@
   },
   "BONA-W012": {
     "status": "approved",
-    "reviewedAt": "2026-10-19T02:33:35.441Z",
-    "reviewer": "Owner approval 2026-10-19 in chat ('approve everything') after Claude visual review of the contact sheet: frames 1 (exterior), 3 (living), 4 (dining), 5 (reception), 9 (indoor pool) are developer renders with only a thin dark brochure border and no text; frames 2, 7, 8 excluded for their Arabic brochure headline banners. Off-plan, renders disclosed in the caption.",
-    "factsSha256": "74d8f8c217935810ec3be8ac798e88ede5ddd01ec3e048b88680cebb609e4a9a",
+    "reviewedAt": "2026-12-25T11:40:38.550Z",
+    "reviewer": "Claude looked at the frames and read the caption in both languages, 25 Dec 2026; owner 19 Oct 2026 approved the photos, since then the price changed (SAR 5,000,000 since 28 Nov 2026, before on request). Four of the five developer renders in the same order: frame 1 (exterior) left out, smudged lettering on the garden wall; frames 2, 7, 8 left out, text banners. Renders disclosed in the caption.",
+    "factsSha256": "662afb6ef70f609349a4ea48f4a90115f483d35e0362cd0289b5f0182562fcce",
     "advertiserSha256": "71e69cc4a08cddcf97b23033fe2411d3f0545265ba5939fabc05b1236190be8b",
-    "captionSha256": "aed17a9625871872709ae0d23bc47f850f75b40baf607a8740225afa3b592f86",
+    "captionSha256": "9473d22c74bdf731c8c46fe522aa4f4f2f9ef78a2a30d07f9e309a18a3b662c5",
     "licenceEvidence": null,
     "legalDisclosuresVerified": true,
     "legalDisclosures": {
-      "ar": "مواعيد التسليم والمواصفات حسب المطوّر.",
-      "en": "Delivery dates and specifications are per the developer."
+      "ar": "الأسعار المعروضة هي الأسعار المطلوبة وقابلة للتغيير. مواعيد التسليم والمواصفات حسب المطوّر.",
+      "en": "Prices shown are asking prices and may change. Delivery dates and specifications are per the developer."
     },
     "photos": [
-      {
-        "url": "https://bona-real-estate.com/listings/modern-villa-in-al-shati-jeddah/01.jpg",
-        "sha256": "ea60a530fb760168ca9fd6f188e22ac38c5d39f39067f2a92eead16412dc9821",
-        "width": 1600,
-        "height": 1521,
-        "kind": "render",
-        "visuallyApproved": true,
-        "alt": {
-          "en": "Exterior — Modern Villa in Al Shati, Jeddah",
-          "ar": "الواجهة الخارجية — فيلا عصرية في حي الشاطئ، جدة"
-        }
-      },
       {
         "url": "https://bona-real-estate.com/listings/modern-villa-in-al-shati-jeddah/03.jpg",
         "sha256": "3ba71d8ae3fb82788f5c6eed9fd39b4ce54fe5eb2f965ba16e040c13505e1c4a",

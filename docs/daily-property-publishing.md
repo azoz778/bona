@@ -61,7 +61,9 @@ run it; there is no other timer. The timers still fire every day and the policy 
   listing's own qualification: «ابتداءً من» / "From", a rental period (year or month; any other
   period is refused), "per plot" when a highlight prices the plot; none when the price is on request.
   A set is all cards or none (`mixed_cards_and_photos`).
-  **`satellite`** (default `true`): `false` drops the satellite imagery. Every card set with a still
+  **`satellite`** (default `true`; the repository has `false` since 2026-12-25: no new post shows
+  satellite imagery, and the plot sets of BONA-046, 047 and 055 to 060 wait for cards made from our own
+  drawn maps): `false` drops the satellite imagery. Every card set with a still
   is then refused (`satellite_imagery_off`) until re-approved with `--cards BONA-ID` (no stills),
   which makes a two-card set: the facts card and a text-only location card, captioned «البطاقات
   معدّة من بيانات الإعلان.» / "The cards are made from the listing details." Two cards are allowed

@@ -224,7 +224,16 @@ test('fix 8: policy satellite (default true); with false, satellite cards are re
   assert.equal(RULES.satellite, true);
   assert.throws(() => policyRules({ ...POLICY, satellite: 'no' }, now), /satellite rule/);
   const repo = JSON.parse(fs.readFileSync(new URL('../../marketing/daily/property-policy.json', import.meta.url), 'utf8'));
-  assert.equal(policyRules(repo, now).satellite, true, 'the repository keeps the satellite cards for now');
+  // 25 Dec 2026: no new post shows satellite imagery, so the committed policy keeps every set made from a still off all channels.
+  const committed = policyRules(repo, now);
+  assert.equal(committed.satellite, false, 'no post with satellite imagery');
+  const read = f => JSON.parse(fs.readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8'));
+  const listings = read('src/data/listings.json'), register = read('marketing/daily/property-reviews.json');
+  const usesStill = r => (r.photos ?? []).some(x => x.kind === 'card' && x.source != null);
+  for (const [id, r] of Object.entries(register)) {
+    const listing = listings.find(l => l.id === id);
+    if (listing && r.status === 'approved') assert.equal(eligibility(listing, r, advertiser, now, committed).includes('satellite_imagery_off'), usesStill(r), id);
+  }
   const OFF = policyRules({ ...POLICY, satellite: false }, now);
   const p = plot(), still = await jpeg(1024, 768, '#556644');
   const st = i => ({ bytes: still, url: SITE + p.images[i].src, sha256: sha256(still), width: 1024, height: 768 });
