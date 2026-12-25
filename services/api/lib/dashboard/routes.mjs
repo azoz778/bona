@@ -3012,10 +3012,19 @@ export function createDashboardRoutes({
     // Not the 200 rows of the Inbox page: past them somebody who waits would be missing without a word.
     withUnread, leadFor, chatsFor: (me) => inboxRows(me, 1000), leadOfCall, offerFaceId: pkOfferFor, leadList, boardFor,
     waitingFor: (me) => (ownerSees(me) ? everyRow((o) => db.waitingLeads(o)) : staffRows((o) => db.waitingLeads(o))),
+    leadsWith: (me, filter) => (ownerSees(me) ? everyRow : staffRows)((o) => db.listLeads({ ...filter, ...o })),
+    homeNumbers: listingRows,
+    // The clients a search finds, by the rule of the Leads list: an owner every lead, staff the inbox's, counted after the exclusion test.
+    findClients(me, q, limit) {
+      if (ownerSees(me)) return { total: db.countLeads({ q }), rows: db.listLeads({ q, limit, active: true }) };
+      const all = staffRows((o) => db.listLeads({ ...o, q, active: true }));
+      return { total: all.length, rows: all.slice(0, limit) };
+    },
     // The Inbox pages' own reads, one rule for both looks. The chat list's token is over the old page's rows: the pulse answers that.
     desk: {
       leadRecord, openThread, threadHeaders, unsureLists, unsureCount, fundsOut: fundsOutNow, listToken: (me) => listToken(inboxRowsFor(me)),
       pushKey: () => (alerts?.configured ? alerts.publicKey : null),
+      alertDevices: (me) => alerts?.countFor?.(me.user_id) ?? 0,
       mayDial: (me, digits) => mayDial(me, ownerSees(me) && dialOn(), digits),
     },
   });

@@ -195,9 +195,8 @@ test('Arabic: right to left, every text in both languages', () => withDay(async 
   for (const [k, v] of Object.entries(PIPELINE_TEXTS)) { assert.equal(v.length, 2, k); assert.ok(v[0].trim(), k); assert.match(v[1], /[؀-ۿ]/, k); }
 }));
 
-test('the old Leads address and the search field lead here; the old page stays one tap away', () => withDay(async (h) => {
+test('the old Leads address leads here; the old page stays one tap away', () => withDay(async (h) => {
   assert.equal(newFor('/dashboard/leads', new URLSearchParams()), URL_); assert.equal(hrefOf('pipeline'), URL_);
-  assert.equal(hrefOf('search'), URL_, 'until the search page is built');
   h.client('L1');
   const staff = await h.login(STAFF);
   assert.equal((await h.get(URL_, staff)).status, 404, 'closed while the look is old');

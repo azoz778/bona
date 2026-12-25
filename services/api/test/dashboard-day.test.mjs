@@ -69,7 +69,7 @@ test('new: every member opens it, and an old address goes to its new page with t
   assert.equal((await h.get('/dashboard?days=30', staff)).status, 200);
   assert.equal((await h.get('/dashboard?tasks_page=1', staff)).status, 200);
   // A page that is not ready stays the old one.
-  assert.equal((await h.get('/dashboard/listings', staff)).status, 200);
+  assert.equal((await h.get('/dashboard/spend', staff)).status, 200);
   h.team.setSetting('dashboard_look', 'old');
   assert.equal((await h.get('/dashboard', staff)).status, 200);
   assert.equal((await h.get('/dashboard/day', staff)).status, 404);
@@ -133,7 +133,8 @@ test('a home’s photo comes from our own address, by listing id only, and may s
   const abs = (u) => new URL(u, 'https://bona.example.test').href;
   assert.equal(h.fetched[0], abs(HOME.images[0].thumb ?? HOME.images[0].src));
   assert.equal((await h.get(`/dashboard/day/photo/${HOME.id}/large`, owner)).status, 200);
-  assert.equal(h.fetched[1], abs(HOME.images[0].src));
+  // The site's own 1200 px copy; by number and for every other photo: dashboard-day-listings.test.mjs.
+  assert.match(h.fetched[1], /-1200\.webp$/);
   const before = h.fetched.length;
   for (const id of ['BONA-99999', 'https%3A%2F%2Fevil.example%2Fx.jpg', '..%2F..%2Fetc', `${HOME.id}/huge`]) {
     assert.equal((await h.get(`/dashboard/day/photo/${id}`, owner)).status, 404, id);

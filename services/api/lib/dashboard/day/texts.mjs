@@ -8,7 +8,7 @@ export const TEXTS = Object.freeze({
   listings: ['Listings', 'العقارات'], calls: ['Calls', 'المكالمات'], spend: ['Ad spend', 'الإنفاق الإعلاني'], numbers: ['Numbers', 'الأرقام'],
   team: ['Team', 'الفريق'], setup: ['Setup', 'الإعدادات'], devices: ['My devices', 'أجهزتي'],
   work: ['Work', 'العمل'], business: ['Business', 'الإدارة'], account: ['Account', 'الحساب'],
-  menu: ['Menu', 'القائمة'], close: ['Close', 'إغلاق'], skip: ['Go to the page', 'الانتقال إلى الصفحة'], search: ['Search clients', 'ابحث عن عميل'],
+  menu: ['Menu', 'القائمة'], close: ['Close', 'إغلاق'], skip: ['Go to the page', 'الانتقال إلى الصفحة'], search: ['Search clients, chats, homes', 'ابحث عن عميل أو محادثة أو عقار'], alerts: ['Phone alerts', 'تنبيهات الجوال'],
   other_lang: ['العربية', 'English (الإنجليزية)'], old_look: ['Old look', 'الشكل القديم'], log_out: ['Log out', 'تسجيل الخروج'],
   role_owner: ['Owner', 'المالك'], role_staff: ['Team', 'عضو الفريق'],
   unread: ['unread', 'غير مقروءة'], no_name: ['No name', 'بلا اسم'], no_photo: ['No photo', 'لا توجد صورة'],

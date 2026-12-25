@@ -21,14 +21,14 @@ export const homeTitle = (listing, lang) => listing?.title?.[lang] ?? listing?.t
 
 /**
  * The photo of a home, from our own address (photo.mjs). Without a listing or a photo: a quiet tile. `large` is for the one big
- * photo on a client's page. A photo that does not load is taken out by day.js, and the tile behind it shows.
+ * photo on a client's page; `n` is the number of the photo, from 1. A photo that does not load is taken out by day.js, and the tile behind it shows.
  */
-export function homePhoto(t, listing, { large = false, className = '' } = {}) {
-  const has = Boolean(listing?.id && listing.images?.[0]?.src);
+export function homePhoto(t, listing, { large = false, className = '', n = null, alt = null, lazy = true, id = '' } = {}) {
+  const has = Boolean(listing?.id && listing.images?.[(n ?? 1) - 1]?.src);
   const img = has
-    ? `<img src="/dashboard/day/photo/${encodeURIComponent(listing.id)}${large ? '/large' : ''}" alt="${esc(homeTitle(listing, t.lang))}" loading="lazy" decoding="async" data-photo>`
+    ? `<img src="/dashboard/day/photo/${encodeURIComponent(listing.id)}${n ? `/${n}` : ''}${large ? '/large' : ''}" alt="${esc(alt ?? homeTitle(listing, t.lang))}"${lazy ? ' loading="lazy"' : ''} decoding="async" data-photo>`
     : `<span class="vh">${esc(t('no_photo'))}</span>`;
-  return `<span class="${cls('ph', className)}">${icon('building-2')}${img}</span>`;
+  return `<span class="${cls('ph', className)}"${id ? ` id="${esc(id)}"` : ''}>${icon('building-2')}${img}</span>`;
 }
 
 /** A titled box. `id` marks it for the script and the tests; `link` is `[href, words]`. */

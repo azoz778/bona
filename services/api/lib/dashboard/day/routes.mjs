@@ -15,7 +15,7 @@ const isDay = (p) => p === DAY || p.startsWith(`${DAY}/`);
 export function createDayRoutes({
   look, db, inbox, calls, inventory, siteUrl, photoProxy, photoHeaders, now, log,
   sendHtml, sendJson, redirect, addSetCookie, cookiesOf, notFound,
-  withUnread, leadFor, chatsFor, waitingFor, leadOfCall, offerFaceId, leadList, boardFor, desk,
+  withUnread, leadFor, chatsFor, waitingFor, leadOfCall, offerFaceId, leadList, boardFor, desk, leadsWith, homeNumbers, findClients,
 }) {
   const photo = createDayPhoto({ inventory, siteUrl, now, proxy: photoProxy, headers: photoHeaders, sendJson });
 
@@ -30,7 +30,7 @@ export function createDayRoutes({
     const t = now();
     let chats = null;
     const c = {
-      db, inbox, calls, inventory, me, url, now: t, lang, href: hrefOf,
+      db, inbox, calls, inventory, siteUrl, me, url, now: t, lang, href: hrefOf,
       /** Only an owner may write a task (the old route refuses everyone else), so only an owner gets the buttons. */
       canWrite: me.role === 'owner',
       mayRead: (task) => me.role === 'owner' || Boolean(leadFor(me, task.lead_id)),
@@ -41,6 +41,14 @@ export function createDayRoutes({
       chats: () => (chats ??= chatsFor(me)),
       pushKey: desk.pushKey(),
       waitingLeads: () => waitingFor(me),
+      /** The clients this person may see that ask about one home (`listingId`) or about any (`withHome`). */
+      leadsWith: (filter) => leadsWith(me, filter),
+      /** The clients this person may see that a search finds: `{ total, rows }`, who moved or wrote last first. */
+      findClients: (q, limit) => findClients(me, q, limit),
+      /** On how many of this person's devices phone alerts are on. */
+      alertDevices: () => desk.alertDevices(me),
+      /** What the website counted per home, and what is wrong with its ad licence: the rows of the old Listings table. */
+      homeNumbers: () => homeNumbers(),
       leadOfCall: (call) => leadOfCall(me, call),
       /** One chat for its page: the old thread's own data, and it marks it read; null when this person may not open it. */
       openThread: (id) => desk.openThread(me, id),

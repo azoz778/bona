@@ -11,6 +11,9 @@ import { inboxPage } from './pages/inbox.mjs';
 import { chatPage } from './pages/chat.mjs';
 import { pipelinePage } from './pages/pipeline.mjs';
 import { clientPage } from './pages/client.mjs';
+import { listingsPage, listingPage } from './pages/listings.mjs';
+import { searchPage } from './pages/search.mjs';
+import { alertsPage } from './pages/alerts.mjs';
 
 export const DAY = '/dashboard/day';
 export const PAGES = Object.freeze([
@@ -18,19 +21,20 @@ export const PAGES = Object.freeze([
   { key: 'inbox', path: `${DAY}/inbox`, old: '/dashboard/inbox', icon: 'message-circle', group: 'work', page: inboxPage },
   { key: 'pipeline', path: `${DAY}/pipeline`, old: '/dashboard/leads', icon: 'columns-3', group: 'work', page: pipelinePage },
   { key: 'viewings', path: `${DAY}/viewings`, old: null, icon: 'calendar-days', group: 'work', page: null },
-  { key: 'listings', path: `${DAY}/listings`, old: '/dashboard/listings', icon: 'building-2', group: 'work', page: null },
+  { key: 'listings', path: `${DAY}/listings`, old: '/dashboard/listings', icon: 'building-2', group: 'work', page: listingsPage },
   { key: 'calls', path: `${DAY}/calls`, old: '/dashboard/calls', icon: 'phone', group: 'work', page: null },
   { key: 'spend', path: `${DAY}/spend`, old: '/dashboard/spend', icon: 'megaphone', group: 'business', page: null },
   { key: 'numbers', path: `${DAY}/numbers`, old: '/dashboard?look=old', icon: 'chart-no-axes-column', group: 'business', page: null, moves: false },
   { key: 'team', path: `${DAY}/team`, old: '/dashboard/team', icon: 'users', group: 'business', ownerOnly: true, page: null },
   { key: 'setup', path: `${DAY}/setup`, old: '/dashboard/integrations', icon: 'settings', group: 'account', page: null },
   { key: 'devices', path: `${DAY}/devices`, old: '/dashboard/account', icon: 'key-round', group: 'account', page: null },
+  { key: 'alerts', path: `${DAY}/alerts`, old: null, icon: 'bell', group: 'account', page: alertsPage },
   // Opened from other pages: no place in the menu.
   { key: 'chat', path: `${DAY}/inbox/:id`, old: '/dashboard/inbox/:id', page: chatPage, under: 'inbox' },
   { key: 'client', path: `${DAY}/clients/:id`, old: '/dashboard/leads/:id', page: clientPage, under: 'pipeline' },
+  { key: 'listing', path: `${DAY}/listings/:id`, old: null, page: listingPage, under: 'listings' },
   { key: 'call', path: `${DAY}/calls/:id`, old: '/dashboard/calls/:id', page: null, under: 'calls' },
-  // Until lane 4 builds it, the search of the top bar is the Pipeline's list.
-  { key: 'search', path: `${DAY}/search`, old: `${DAY}/pipeline`, page: null, moves: false },
+  { key: 'search', path: `${DAY}/search`, old: null, page: searchPage },
 ]);
 const byKey = new Map(PAGES.map((p) => [p.key, p]));
 

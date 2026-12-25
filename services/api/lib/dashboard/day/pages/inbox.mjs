@@ -116,7 +116,7 @@ export function flashOf(c, oks, errors) {
 
 const ALERT_STATES = ['on', 'off', 'denied', 'ios', 'iosold', 'unsupported', 'error', 'offfailed'];
 /** The panel app.js fills once it knows what this device can do; its words ride on it, in this page's language. */
-const alertsPanel = (t) => `<section class="alerts" data-alerts${ALERT_STATES.map((s) => ` data-w-${s}="${esc(t(`w_${s}`))}"`).join('')} hidden><h2>${icon('bell')}${esc(t('alerts'))}</h2><p data-alerts-text></p><div class="acts"><button class="btn" type="button" data-alerts-on hidden>${esc(t('alerts_on'))}</button><button class="btn" type="button" data-alerts-off hidden>${esc(t('alerts_off'))}</button></div></section>`;
+export const alertsPanel = (t) => `<section class="alerts" data-alerts${ALERT_STATES.map((s) => ` data-w-${s}="${esc(t(`w_${s}`))}"`).join('')} hidden><h2>${icon('bell')}${esc(t('alerts'))}</h2><p data-alerts-text></p><div class="acts"><button class="btn" type="button" data-alerts-on hidden>${esc(t('alerts_on'))}</button><button class="btn" type="button" data-alerts-off hidden>${esc(t('alerts_off'))}</button></div></section>`;
 
 const addForm = (c) => `<details class="when add"><summary class="icon-btn" aria-label="${esc(c.t('add'))}">${icon('user-plus')}</summary>${postForm({
   action: '/v1/admin/inbox/add', done: c.t('t_added'), go: `${c.href('inbox')}/{lead_id}?ok=added`,
@@ -159,6 +159,8 @@ function unsurePage(c) {
 }
 const SHARED = { excluded: 'err_excluded', number_unchecked: 'err_number_unchecked', not_a_chat: 'err_not_a_chat', owner_only: 'err_forbidden' };
 
+/** The panel's own rules: it also stands on the page Phone alerts. */
+export const ALERT_STYLES = `.alerts { padding: 12px; margin-block-end: 12px; border: 1px solid var(--line-2); border-radius: var(--r-row); background: var(--surface); font-size: var(--fs-sm); } .alerts h2 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-base); margin-block-end: 4px; }`;
 export const LIST_STYLES = `
 .chats { padding: 4px 8px 16px; }
 .chat-row { display: flex; gap: 12px; padding: 12px; border-radius: var(--r-row); } .chat-row:hover { background: var(--raised); }
@@ -184,7 +186,7 @@ const STYLES = `${LIST_STYLES}
 .add > summary { cursor: pointer; } .when.add[open] { flex-basis: auto; }
 .add form { position: absolute; z-index: 5; inset-block-start: 60px; inset-inline: 16px; padding: 16px; border: 1px solid var(--line-2); border-radius: var(--r-card); background: var(--surface); box-shadow: var(--shadow-2); }
 .hint { color: var(--text-2); font-size: var(--fs-sm); } .hint.pad { padding: 0 16px 8px; }
-.alerts { padding: 12px; margin-block-end: 12px; border: 1px solid var(--line-2); border-radius: var(--r-row); background: var(--surface); font-size: var(--fs-sm); } .alerts h2 { display: flex; align-items: center; gap: 8px; font-size: var(--fs-base); margin-block-end: 4px; }
+${ALERT_STYLES}
 .p-check .page { max-inline-size: 880px; margin-inline: 0; } .p-check #live { display: grid; gap: 24px; }
 .check { padding: 0 16px 8px; } .check > li { display: flex; gap: 12px; padding-block: 14px; border-block-start: 1px solid var(--line); } .check > li:first-child { border: 0; }
 .check .focus { margin-inline: -8px; padding-inline: 8px; border-radius: var(--r-row); background: var(--sel); } .check .tag.late { color: var(--attn); margin-inline-end: 8px; } .check .nm:hover { text-decoration: underline; } .check time { color: var(--muted); font-size: var(--fs-sm); }

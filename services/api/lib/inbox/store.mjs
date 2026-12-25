@@ -15,6 +15,7 @@
  * `note` row stores NULL text too, so a note about a client is never stored text.
  */
 import { newId } from '../db.mjs';
+import { fold } from '../fold.mjs';
 import { INBOX_STATES, MAX_PROPERTY_WORDS } from './eligibility.mjs';
 
 /** Transcripts are kept for 5 years after the chat's last message (D11). */
@@ -467,6 +468,31 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
                  ORDER BY (unread > 0) DESC, COALESCE(l.last_msg_ts, l.inbox_since, l.created) DESC, l.rowid DESC
                  LIMIT ?`)
       .all(str(userId), num(userCreated), clampLimit(limit, 200)).map(leadRow);
+  }
+
+  /**
+   * The chats among `leadIds` where one message holds every one of `words` (folded, lib/fold.mjs), in the order given: `{ rows, more,
+   * cut, read }`, a row being the newest such message. The caller hands in the chats the person may open: nothing is looked for in any
+   * other. It reads chat by chat over the index (lead_id, ts), newest first, and stops at the first chat over `limit` (`more`) or after `budget`
+   * messages (`cut`): SQLite answers on the server's one thread, so a search may never read a whole year of chats.
+   */
+  function searchMessages({ leadIds = [], words = [], limit = 20, budget = 6000 } = {}) {
+    const out = { rows: [], more: false, cut: false, read: 0 };
+    if (!words.length) return out;
+    const newest = prep('SELECT lead_id, direction, sender_kind, text, ts FROM wa_messages WHERE lead_id = ? AND text IS NOT NULL ORDER BY ts DESC, rowid DESC LIMIT ?');
+    for (const id of leadIds) {
+      const room = budget - out.read;
+      if (room <= 0) { out.cut = true; break; }
+      const list = newest.all(String(id), room + 1);
+      const older = list.length > room;
+      if (older) list.pop();
+      out.read += list.length;
+      const hit = list.find((m) => { const text = fold(m.text); return words.every((w) => text.includes(w)); });
+      if (hit && out.rows.length >= limit) { out.more = true; break; }
+      if (hit) out.rows.push(hit);
+      else if (older) { out.cut = true; break; }
+    }
+    return out;
   }
 
   /** The nav badge: the same unread rule as `listInbox`, summed over every chat (not just a page of them). */
@@ -1035,7 +1061,7 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
     upsertMessage, messagesFor, newestTs, revision, hasMessages, countMessages, unreadSpan, messageByKey,
     insertOutbox, getOutbox, outboxByKey, updateOutbox, resolveUncertain, resolveUncertainDocument, reachOpenerFor, openOutboxFor, countSentSince,
     markStalePending, pruneCodeRows,
-    markRead, listInbox, unreadTotal, listUnsure, countUnsure, isUnsureChat, inChatsWithoutMessages, listedLeads,
+    markRead, listInbox, searchMessages, unreadTotal, listUnsure, countUnsure, isUnsureChat, inChatsWithoutMessages, listedLeads,
     addGap, gapsFor, clearGap, clearJoinGaps,
     setInboxState, setHandler, setNeedsHuman, noteHumanOutbound, clearHumanHold, recheckHumanHold, reopenOwnerTest,
     countDanaSends, countDanaTurns, countDanaTests, humanOutboundAfter, unansweredClientMessages,

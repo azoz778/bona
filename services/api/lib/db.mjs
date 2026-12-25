@@ -35,6 +35,7 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import { randomId } from './store.mjs';
+import { matchesPerson } from './fold.mjs';
 
 export const SCHEMA_VERSION = 18;
 
@@ -944,6 +945,8 @@ export function openDb(file = ':memory:') {
   db.exec('PRAGMA journal_mode=WAL');
   db.exec('PRAGMA foreign_keys=ON');
   db.exec('PRAGMA busy_timeout=3000');
+  // The search of a client: a number in any form, an Arabic letter in either spelling. LIKE can do neither (leadFilter).
+  db.function('bona_match', { deterministic: true }, (q, name, phone, notes, district, interest, listing, lead) => (matchesPerson(q, [name, notes, district, interest], phone, [listing, lead]) ? 1 : 0));
   // A failed migration is rolled back inside migrate(); the handle must not outlive it.
   try { migrate(db); } catch (err) { try { db.close(); } catch { /* already unusable */ } throw err; }
 
@@ -1073,22 +1076,23 @@ export function openDb(file = ':memory:') {
    * staff member's behalf: staff see only the Bona inbox's leads).
    */
   /** The WHERE parts of listLeads' filter, shared with the counts so a count matches its list. */
-  function leadFilter({ stage = null, q = null, inboxState = null } = {}) {
+  function leadFilter({ stage = null, q = null, inboxState = null, listingId = null, withHome = false } = {}) {
     const where = [];
     const vals = [];
+    if (listingId) { where.push('listing_id = ?'); vals.push(String(listingId)); }
+    if (withHome) where.push('listing_id IS NOT NULL');
     if (stage) { where.push('stage = ?'); vals.push(String(stage)); }
     if (inboxState) { where.push('inbox_state = ?'); vals.push(String(inboxState)); }
     if (q && String(q).trim()) {
-      const like = `%${String(q).trim().toLowerCase()}%`;
-      where.push('(lower(name) LIKE ? OR phone_e164 LIKE ? OR lower(notes) LIKE ? OR lower(district) LIKE ? OR lower(interest) LIKE ? OR listing_id LIKE ? OR lead_id LIKE ?)');
-      vals.push(like, like, like, like, like, like.toUpperCase(), like.toUpperCase());
+      where.push('bona_match(?, name, phone_e164, notes, district, interest, listing_id, lead_id) = 1');
+      vals.push(String(q));
     }
     return { where, vals };
   }
 
-  /** Newest first; `active`: who moved or wrote last first (the new look's board). */
-  function listLeads({ stage = null, q = null, limit = 100, offset = 0, inboxState = null, active = false } = {}) {
-    const { where, vals } = leadFilter({ stage, q, inboxState });
+  /** Newest first; `active`: who moved or wrote last first (the new look's board). `listingId`: who asks about that home; `withHome`: about any. */
+  function listLeads({ stage = null, q = null, limit = 100, offset = 0, inboxState = null, active = false, listingId = null, withHome = false } = {}) {
+    const { where, vals } = leadFilter({ stage, q, inboxState, listingId, withHome });
     vals.push(Math.max(1, Math.min(1000, Number(limit) || 100)), Math.max(0, Number(offset) || 0));
     const order = active ? 'MAX(COALESCE(stage_ts, 0), COALESCE(last_msg_ts, 0), COALESCE(created, 0))' : 'created';
     const sql = `SELECT * FROM leads ${where.length ? `WHERE ${where.join(' AND ')}` : ''} ORDER BY ${order} DESC, rowid DESC LIMIT ? OFFSET ?`;
