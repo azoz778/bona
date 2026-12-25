@@ -88,7 +88,7 @@ What is for sale and available now, by district. Prices are the sellers' asking 
 - [Katheeb Residences, Laban District](https://bona-real-estate.com/properties/katheeb-residences-laban-district/): Apartment, Laban District, Riyadh — Off-plan, Price on request, in Katheeb, 3 bed
 - [Mirage Garden Apartments, Al Hamra, Jeddah](https://bona-real-estate.com/properties/mirage-garden-apartments-al-hamra-jeddah/): Apartment, Al Hamra, Jeddah — Off-plan, From SAR 680,000, in Mirage Garden
 - [Nuzul Khayala Residences, North Jeddah](https://bona-real-estate.com/properties/nuzul-khayala-residences-north-jeddah/): Apartment, Khayala Suburb, Jeddah — Off-plan, Price on request, in Nuzul Khayala
-- [One-Bedroom Apartment, Trump Tower Jeddah](https://bona-real-estate.com/properties/one-bedroom-apartment-trump-tower-jeddah/): Apartment, Al Shati, Corniche, Jeddah — Off-plan, SAR 2,650,000, in Trump Tower Jeddah, floor 34, unit TJ-34-3413, 1 bed, 1 bath, 102.1 m² built
+- [One-Bedroom Apartment, Trump Tower Jeddah](https://bona-real-estate.com/properties/one-bedroom-apartment-trump-tower-jeddah/): Apartment, Al Shati, Corniche, Jeddah — Off-plan, SAR 2,650,000, in Trump Tower Jeddah, floor 34, unit TJ-34-3410, 1 bed, 1 bath, 102.1 m² built
 - [Perla Apartments, Al Yaqoot, North Jeddah](https://bona-real-estate.com/properties/perla-apartments-al-yaqoot-north-jeddah/): Apartment, Al Yaqoot, Jeddah — Off-plan, From SAR 295,000, in Perla
 - [Raz Invest 3, Al Rawdah, Jeddah](https://bona-real-estate.com/properties/raz-invest-3-al-rawdah-jeddah/): Apartment, Al Rawdah, Jeddah — Off-plan, From SAR 499,000, in Raz Invest 3, 2 bed, 2 bath, 76 m² built
 - [Sea-Facing Apartment, Trump Tower Jeddah](https://bona-real-estate.com/properties/sea-facing-apartment-trump-tower-jeddah/): Apartment, Al Shati, Corniche, Jeddah — Off-plan, SAR 4,000,000, in Trump Tower Jeddah, floor 10, unit TJ-10-1003, 2 bed, 2 bath, 98.75 m² built
@@ -118,4 +118,4 @@ What is for sale and available now, by district. Prices are the sellers' asking 
 - [Arabic site](https://bona-real-estate.com/ar/)
 - [WhatsApp](https://wa.me/966576267694)
 
-Last generated: 2026-12-24
+Last generated: 2026-12-25

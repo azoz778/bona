@@ -1434,11 +1434,11 @@ export const LISTINGS = [
     images: [{ local: '/land/LND-015.jpg', room: 'satellite' }, { local: '/land/LND-015-z15.jpg', room: 'satellite_wide' }],
     description: {
       en: [
-        'A residential plot of 1,200 square metres in Al Shati, in the row behind the Corniche. The rear of the plot faces toward the Corniche, and access is from a 20-metre street.',
+        'A residential plot of 1,200 square metres in Al Shati, in the row behind the Corniche. The rear of the plot faces toward the Corniche, and access is from a 20-metre street. There is an old building on the plot that has to be demolished.',
         'The asking price is SAR 10,200,000, at SAR 8,500 per square metre. The satellite frames show the plot and its distance from the shore.',
       ],
       ar: [
-        'قطعة أرض سكنية بمساحة 1,200 متر مربع في حي الشاطئ، في الصف الواقع خلف الكورنيش. تتجه الجهة الخلفية للقطعة نحو الكورنيش، والوصول إليها من شارع بعرض 20 متراً.',
+        'قطعة أرض سكنية بمساحة 1,200 متر مربع في حي الشاطئ، في الصف الواقع خلف الكورنيش. تتجه الجهة الخلفية للقطعة نحو الكورنيش، والوصول إليها من شارع بعرض 20 متراً. يوجد على القطعة مبنى قديم يلزم هدمه.',
         'السعر المطلوب 10,200,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة ومسافتها من الشاطئ.',
       ],
     },
