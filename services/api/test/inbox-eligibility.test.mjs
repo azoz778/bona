@@ -53,6 +53,9 @@ test('a client message is certain on a Ref code, ad context or a listing id', ()
     ['bona-w012 price?', false],
     ['السلام عليكم، أبغى تفاصيل BONA-005', false],
     ['https://bona-real-estate.com/properties/bona-w003/', false],
+    // The number typed on the Arabic or the Persian keys (bona.u05.ar.1).
+    ['السلام عليكم BONA-W٠٠٣', false],
+    ['BONA-۰۰۵ متوفر؟', false],
   ]) {
     assert.equal(inboundSignal({ text, hasAdMeta }), 'certain', `${JSON.stringify(text)} ad=${hasAdMeta}`);
   }
@@ -99,7 +102,7 @@ test('ad context counts only when it is exactly true', () => {
 });
 
 test('the word bona on its own is only a guess', () => {
-  for (const text of ['I saw Bona on Instagram', 'BONA', 'bona?', 'بونا', 'شفت إعلان بونا', 'BONA-W0031', 'BONA-W003٤', 'BONA-W003۴', 'بونا.', '(بونا)', 'بونا2', 'bona2', 'Bona_Villa']) {
+  for (const text of ['I saw Bona on Instagram', 'BONA', 'bona?', 'بونا', 'شفت إعلان بونا', 'BONA-W0031', 'BONA-W003٤', 'BONA-W003۴', 'BONA-W٠٠٣٤', 'بونا.', '(بونا)', 'بونا2', 'bona2', 'Bona_Villa']) {
     assert.equal(inboundSignal({ text }), 'unsure', text);
   }
 });

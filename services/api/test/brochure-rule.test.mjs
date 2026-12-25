@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { createToolHandlers } from '../lib/tools.mjs';
 import { createDanaCommit } from '../lib/dana-commit.mjs';
-import { createLedger } from '../lib/property-ledger.mjs';
+import { botPdfInOutbox, brochureCaption, createLedger } from '../lib/property-ledger.mjs';
 import { askedInBatch, createBrochureRule } from '../lib/brochure-ask.mjs';
 import { brainReply } from '../lib/brain/fake.mjs';
 import { createInventory, WORKTREE_LISTINGS } from '../lib/inventory.mjs';
@@ -197,6 +197,11 @@ test('R1 B6: the AI\'s own document rows in the outbox are a second source; a te
     outbox(a, { id: 'SND-OLD-1', text: 'BONA-W003 brochure', kind: 'dana', media: 'document' });
     const out = await a.brochure('BONA-W003');
     assert.deepEqual([out.will_send, out.reason], ['link', 'already_sent']);
+    // The same for the caption of an Arabic chat, and only for that listing.
+    assert.equal(botPdfInOutbox(a.db, LEAD_ID, 'BONA-W005'), false);
+    outbox(a, { id: 'SND-AR-1', text: brochureCaption('BONA-W005', 'ar'), kind: 'dana', media: 'document' });
+    outbox(a, { id: 'SND-AR-2', text: brochureCaption('BONA-W0061', 'ar'), kind: 'dana', media: 'document' });
+    assert.deepEqual(['BONA-W005', 'BONA-W006', 'BONA-W0061'].map((id) => botPdfInOutbox(a.db, LEAD_ID, id)), [true, false, true]);
     outbox(a, { id: 'SND-OLD-2', text: 'BONA-W004 brochure', kind: 'dana', media: 'document', status: 'failed' });
     assert.notEqual((await a.brochure(W4.id)).reason, 'already_sent', 'a failed row is no send');
   } finally { a.cleanup(); }

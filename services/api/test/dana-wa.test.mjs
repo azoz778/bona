@@ -318,6 +318,55 @@ test('a long Latin name is no English sentence; an English sentence next to an A
   assert.equal(lang(['متوفر؟', 'I can come on Sunday morning'], [AR]), 'ar', 'a word of his own in Arabic: Arabic, as before');
 });
 
+test('"!", an emoji or a quote mark between an Arabic greeting and a pasted listing title, in one message: still Arabic', () => {
+  const lang = (texts, earlier = []) => languageOf({ texts, earlier });
+  const TITLES = ['Modern Villa in Al Shati, Jeddah', 'Plot of 980 sqm, Durrat Al Basateen', 'The River Residences, Al Salamah, Jeddah', 'Plot of 1,200 sqm behind the Corniche, Al Shati'];
+  for (const m of TITLES) {
+    for (const t of [`السلام عليكم! ${m}`, `شكراً!! ${m}`, `السلام عليكم 👋 ${m}`, `السلام عليكم 👋🏽${m}`, `شكراً 😊 ${m} 🙏`, `السلام عليكم. "${m}"`, `السلام عليكم - ${m}`, `السلام عليكم\n👨‍👩‍👧 ${m}`, `السلام عليكم «${m}»`]) {
+      assert.equal(lang([t]), 'ar', t);
+      assert.equal(lang([t], ['Hello, do you have villas in Al Shati?']), 'en', `${t}: an English chat stays English`);
+    }
+  }
+  // A sentence of his own is one, whatever stands around it; a comma after the greeting makes no title of it.
+  for (const m of ['Interested in Trump Tower', 'I can come on Sunday morning', 'Is the villa in Al Shati still available', 'The Villa In Al Shati Still Available']) {
+    for (const t of [`شكراً! ${m}`, `شكراً 😊 ${m}`, `شكراً, ${m}`, `السلام عليكم 👋 ${m} 🙏`]) assert.equal(lang([t]), 'en', t);
+  }
+  for (const n of [2000, 20_000]) assert.equal(lang([`شكراً ${'! '.repeat(n)}Modern Villa in Al Shati, Jeddah`]), 'ar', `${n} marks`);
+});
+
+test('a message that is only a link or a listing number says no language: the site\'s text of the chat, then the stored language, then English as before', () => {
+  const lang = (texts, language, earlier = []) => languageOf({ texts, earlier, lead: language === undefined ? null : { language } });
+  for (const t of ['https://bona-real-estate.com/properties/some-villa/', 'bona-real-estate.com/properties/some-villa', 'BONA-W012', 'bona-005 🙏', 'BONA-W012 https://bona-real-estate.com/properties/some-villa/']) {
+    assert.equal(lang([t], 'ar'), 'ar', t);
+    assert.equal(lang([t], 'en'), 'en', t);
+    for (const l of [null, 'fr', undefined]) assert.equal(lang([t], l), 'en', `${t}: nothing stored`);
+    // What he wrote himself is stronger than what is stored.
+    assert.equal(lang([t], 'ar', ['Hello, do you have villas in Al Shati?']), 'en', t);
+    assert.equal(lang([t], 'en', ['السلام عليكم، عندكم فلل في حي الشاطئ؟']), 'ar', t);
+    // The site's text he sent first is in the language of the page.
+    assert.equal(lang([t], undefined, [PREFILLED.ar]), 'ar', t);
+    assert.equal(lang([t], undefined, [PREFILLED.en]), 'en', t);
+    assert.equal(lang([t, '[voice note]'], 'ar'), 'ar', `${t}, and a voice note`);
+  }
+  // A word he typed in Latin letters is his own: the stored language, often only the page's, does not outvote it.
+  for (const t of ['Hello', 'Ok', 'How much?', 'BONA-W012 price', 'Khalid Alharbi']) assert.equal(lang([t], 'ar'), 'en', t);
+  assert.equal(lang(['https://bona-real-estate.com/properties/some-villa/'], 'ar', ['Hello']), 'en');
+});
+
+test('a link next to an Arabic courtesy lends no English word to a line that has none (withoutLinks in `sentence`)', () => {
+  for (const t of ['Khalid Alharbi Sunday 10 am https://example.com/the-villa-is-available', 'villa jeddah corniche obhur example.com/the/price']) {
+    assert.equal(languageOf({ texts: ['شكراً', t] }), 'ar', t);
+    assert.equal(languageOf({ texts: [`شكراً ${t}`] }), 'ar', `${t}: in one message`);
+  }
+});
+
+test('the site\'s English text, then one Arabic courtesy, then "Ok" (R3-2, decided 25 Dec 2026): Arabic, the only thing he typed himself; one English word of his own is English', () => {
+  const lang = (texts, earlier) => languageOf({ texts, earlier });
+  assert.equal(lang(['Ok'], ['شكراً', PREFILLED.en]), 'ar');
+  assert.equal(lang(['Is it available?'], ['شكراً', PREFILLED.en]), 'en');
+  assert.equal(lang(['Ok'], ['How much?', 'شكراً', PREFILLED.en]), 'en');
+});
+
 test('lead facts: only what is set, one line each, never the phone number', () => {
   const facts = leadFacts({ name: '  Khalid\n Al  Saud ', phone_e164: CLIENT, wa_jid: CLIENT_JID, interest: 'villa', budget: null, district: '', listing_id: 'BONA-005', stage: 'new', timeline: 'x'.repeat(500) });
   assert.deepEqual(facts.split('\n'), ['Name: Khalid Al Saud', 'Interest: villa', 'Listing: BONA-005', 'Stage: new', `Timeline: ${'x'.repeat(120)}`]);
@@ -1534,7 +1583,7 @@ test('T12 request_human: stop / privacy / deletion → the closing line, dana_of
 /* ---------- 7b. the code stop-word check ---------- */
 
 test('T12 stop words: a stop or data request is answered in code with NO model call (auto: closing line + stopped note; legacy: today\'s hand-over)', async () => {
-  const hits = ['إيقاف', 'stop', 'احذف بياناتي', 'delete my data', 'سياسة الخصوصية', 'لا ترد عليّ'];
+  const hits = ['إيقاف', 'stop', 'احذف بياناتي', 'delete my data', 'سياسة الخصوصية', 'لا ترد عليّ', 'لا تراسلني', 'لا تراسلوني مرة ثانية', 'لا ترسل لي'];
   for (const text of hits) {
     const a = bh({ turns: [brainReply('never')] });
     await ask(a, text);
@@ -1553,7 +1602,7 @@ test('T12 stop words: a stop or data request is answered in code with NO model c
     assert.equal(l.pushed.length, 1, "today's push");
     assert.equal(l.notes.of('stopped').length, 0, 'no stopped note outside auto mode');
   }
-  for (const text of ['does the bus stop near the villa?', 'هل يوجد موقف سيارات خاص بالفيلا؟', 'is it privately owned?', 'أبي فيلا فيها خصوصية', 'هذه بياناتي: محمد، ميزانيتي 3 مليون', 'this is my number, call me']) {
+  for (const text of ['Can we stop by?', 'ليش وقف الرد؟', 'لماذا لا ترد على رسائلي', 'لا ترسل صور', 'Can I send you my data?', 'does the bus stop near the villa?', 'هل يوجد موقف سيارات خاص بالفيلا؟', 'is it privately owned?', 'أبي فيلا فيها خصوصية', 'هذه بياناتي: محمد، ميزانيتي 3 مليون', 'this is my number, call me']) {
     const a = bh({ turns: [brainReply('Sure.')] });
     await ask(a, text);
     assert.equal(a.brain.calls.length, 1, `${text}: the model IS called`);
@@ -3020,7 +3069,7 @@ const timeoutErr = () => Object.assign(new Error('aborted'), { name: 'AbortError
 
 test('T12 r5 N6 P-a: "Let the AI answer again" after a stop-word false positive answers the new message; the stop never fires again', async () => {
   const h = bh({ turns: [brainReply('Yes, there is a bus stop two minutes from the villa.')] });
-  await ask(h, 'next stop?');
+  await ask(h, 'do not contact the neighbours yet');
   assert.ok(h.sent()[0].endsWith(CLOSING.en));
   h.tick(60_000);
   assert.deepEqual(await ask(h, 'no, I meant is there a bus stop near the villa'), { skipped: 'chat_off' });
@@ -3034,7 +3083,7 @@ test('T12 r5 N6 P-a: "Let the AI answer again" after a stop-word false positive 
   // r16 G2 (Claude N10): what was sent before the button is the person's judged past, history only, never the batch.
   assert.deepEqual(h.brain.calls[0].batchParts, ['so?']);
   // The r16 follow-up: nor as history (a client row before the button; staff and assistant rows would stay).
-  assert.ok(!h.brain.calls[0].history.some((x) => /bus stop near the villa|next stop/.test(x.content)), 'no pre-button client row');
+  assert.ok(!h.brain.calls[0].history.some((x) => /bus stop near the villa|neighbours/.test(x.content)), 'no pre-button client row');
 });
 
 test('T12 r5 N6 P-b: after an auto hand-over the handed-over request is not shown again as unanswered', async () => {
@@ -3640,9 +3689,9 @@ test('T12 r13 3: an unsure send keeps its mark and its reason in one write', asy
   assert.equal(o.dana.health().breaker, false);
 });
 
-test('LEGACY GUARD (r13): the legacy stop scan is the legacy batch (the newest ten): an old "bus stop?" outside it does nothing', async () => {
+test('LEGACY GUARD (r13): the legacy stop scan is the legacy batch (the newest ten): an old "stop?" outside it does nothing', async () => {
   const h = bh({ auto: false, at: NOW });
-  h.client('bus stop?', { ts: NOW - 20 * 60_000 });
+  h.client('stop?', { ts: NOW - 20 * 60_000 });
   for (let i = 1; i <= 10; i += 1) h.client(`question ${i}`, { ts: NOW - 20 * 60_000 + i * 1000 });
   await h.dana.answer(LEAD, { ts: NOW - 20 * 60_000 + 10_000 });
   assert.equal(h.lead().dana_off, 0);
@@ -3772,7 +3821,7 @@ test('T12 r15 3: a team member replies before the batch fires (found by the refr
 
 test('T12 r15 3: "Let the AI answer again" still undoes a stop recorded without a line', async () => {
   const h = bh({ enabled: false, turns: [brainReply('Yes, there is a bus stop nearby.')] });
-  await ask(h, 'next stop?');
+  await ask(h, 'do not contact the neighbours yet');
   assert.equal(h.lead().dana_off, 1);
   h.team.setSetting('dana_enabled', '1');
   h.tick(60_000);
@@ -4886,8 +4935,9 @@ test('Reach (PR 134 r3): privacy in a reach chat is a hand-over as in any chat (
   assert.equal(reachRow(w), 'opted_out');
 });
 
-test('Reach (PR 134 r3): in a reach chat the code stop check is the reach matcher only: "Stop by the villa" and «لا ترسل أراضي» go to the model; any other chat keeps the global list', async () => {
-  for (const text of ['Stop by the villa', 'لا ترسل أراضي', 'لا ترسل صور', 'wrong number of rooms?']) {
+test('Reach (PR 134 r3): in a reach chat the code stop check is the reach matcher only: "stop messaging me about land" and «لا ترسل أراضي» go to the model; any other chat has the global list', async () => {
+  const LAND = 'stop messaging me about land, I want a villa';
+  for (const text of [LAND, 'Stop by the villa', 'لا ترسل أراضي', 'لا ترسل صور', 'wrong number of rooms?']) {
     const q = bh({ lead: REACH_LEAD, turns: [brainReply('Sure.')] });
     reachChat(q);
     await ask(q, text);
@@ -4895,8 +4945,8 @@ test('Reach (PR 134 r3): in a reach chat the code stop check is the reach matche
     assert.deepEqual([q.lead().dana_off, reachRow(q)], [0, 'sent'], text);
   }
   const other = bh({ turns: [brainReply('never')] });
-  await ask(other, 'Stop by the villa');
-  assert.equal(other.brain.calls.length, 0, 'not a reach chat: the global list as before');
+  await ask(other, LAND);
+  assert.equal(other.brain.calls.length, 0, 'not a reach chat: the global list');
   assert.equal(other.lead().dana_off, 1);
 });
 

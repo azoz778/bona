@@ -37,10 +37,11 @@
 import { parseRef } from '../attribution.mjs';
 
 /**
- * A whole listing id: `BONA-W003`, `bona-005` — not `BONA-W0031`, not `XBONA-W003`, and not
- * `BONA-W003٤` (`\b` knows only ASCII digits, so the Arabic-Indic and Persian ones are named).
+ * A whole listing id: `BONA-W003`, `bona-005`, `BONA-W٠٠٣` — not `BONA-W0031`, not `XBONA-W003`, and not
+ * `BONA-W003٤` (`\b` and `\d` know only ASCII digits, so the Arabic-Indic and Persian ones are named: a client who
+ * writes Arabic types the number on those keys). Read the id itself through `westernDigits` (lib/phone.mjs).
  */
-export const LISTING_ID_RE = /\bBONA-W?\d{3}(?![\w٠-٩۰-۹])/i;
+export const LISTING_ID_RE = /\bBONA-W?[\d٠-٩۰-۹]{3}(?![\w٠-٩۰-۹])/i;
 /**
  * Our name as a word, in either script. A guess on its own: TK and private chats say it too.
  * Both scripts are bounded by anything that is not a letter or a mark, so `_`, digits and

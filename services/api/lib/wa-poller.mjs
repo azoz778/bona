@@ -120,7 +120,7 @@ import {
   nextInboxState, ownerOutboundJoins, propertyWordsIn,
 } from './inbox/eligibility.mjs';
 import { createOrMergeLead, leadNote } from './leads.mjs';
-import { normalisePhone } from './phone.mjs';
+import { normalisePhone, westernDigits } from './phone.mjs';
 import { isTeamLid, learnTeamLid } from './team.mjs';
 import { waConfig } from './wa.mjs';
 
@@ -388,10 +388,10 @@ export function adSourceOf(meta = {}) {
   };
 }
 
-/** `BONA-W003` mentioned anywhere in the text as a whole id (`LISTING_ID_RE`), uppercased. */
+/** `BONA-W003` mentioned anywhere in the text as a whole id (`LISTING_ID_RE`), uppercased, its digits as 0-9. */
 export function listingIdIn(text) {
   const m = LISTING_ID_RE.exec(String(text ?? ''));
-  return m ? m[0].toUpperCase() : null;
+  return m ? westernDigits(m[0]).toUpperCase() : null;
 }
 
 /* ------------------------------------------------------------------ */

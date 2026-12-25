@@ -70,7 +70,7 @@ import { replyJidFor, splitMark } from './wa-send.mjs';
 import { HANDOVER_TOOL } from './tools.mjs';
 import { randomId } from './store.mjs';
 import { REF_RE } from './attribution.mjs';
-import { SITE_REF_RE } from './inbox/eligibility.mjs';
+import { LISTING_ID_RE, SITE_REF_RE } from './inbox/eligibility.mjs';
 import { inboxTurn } from './brain.mjs';
 import { checkReply } from './reply-guard.mjs';
 import { matchStopWords, normalise } from './stop-words.mjs';
@@ -190,7 +190,7 @@ const TITLE_RE = /^(?:(?:(?:of|in|the|behind|sqm)[,.;:]?|[-–—|&·]|[\p{Lu}\p
 /** How many of a chat's stored client messages languageOf may look back over. */
 const LANGUAGE_ROWS = 60;
 const PLACEHOLDER_RE = /^\[[^\]\n]{1,40}\]$/;
-const LISTING_ID_RE = /\bBONA-W?\d{3}\b/i;
+const LISTING_IDS_RE = new RegExp(LISTING_ID_RE.source, 'gi');
 const LINK_RE = /https?:\/\/[^\s<>"'`]+/giu;
 /**
  * The link matcher below is a SAFETY NET behind the model's own rules (prompt and the reply guard), not the gate: it
@@ -247,6 +247,8 @@ function linkSpans(text) {
 }
 /** The text with a space in the place of every link (sureLanguage). */
 const withoutLinks = (text) => linkSpans(text).reduceRight((s, l) => `${s.slice(0, l.index)} ${s.slice(l.index + l.raw.length)}`, text);
+/** What he typed: a link and a listing number are the site's words, in no language (languageOf). */
+const typed = (text) => withoutLinks(text).replace(LISTING_IDS_RE, ' ');
 /** Every link a brain chat's text carries (r17-r19), as written (a trailing stop included). */
 export const linksIn = (text) => linkSpans(text).map((l) => l.raw);
 const hasLink = (text) => linksIn(text).length > 0;
@@ -324,8 +326,8 @@ function sureLanguage(texts) {
   const asksEnglish = (t) => /\benglish\b/i.test(withoutLinks(t));
   const long = (t) => wordsIn(t, LATIN_RE) > FEW_LATIN_WORDS;
   const sentence = (t) => long(t) && ENGLISH_WORD_RE.test(withoutLinks(t));
-  // Without its Arabic: «شكراً Modern Villa in Al Shati, Jeddah» in one message is a title too.
-  const latin = (t) => withoutLinks(t).replace(/[\u0600-\u06FF]+/g, ' ').trim();
+  // Without its Arabic, and without the marks and emoji before a word: «شكراً! 😊 Modern Villa in Al Shati, Jeddah» in one message is a title too.
+  const latin = (t) => withoutLinks(t).replace(/[\u0600-\u06FF]+/g, ' ').replace(/(?<!\S)[^\p{L}\p{N}\s(]+/gu, ' ').trim();
   // The comma before a capital tells it from 'Interested in Trump Tower'.
   const title = (t) => TITLE_RE.test(latin(t)) && /,\s+\p{Lu}/u.test(latin(t)) && !ENGLISH_WORD_RE.test(latin(t).replace(TITLE_WORDS_RE, ' '));
   if (texts.some((t) => ARABIC_RE.test(t))) {
@@ -339,7 +341,7 @@ function sureLanguage(texts) {
  * The language of a chat's messages (`said`: lists of texts, the newest first; `batch`: all the messages to answer, the
  * site's text too). The newest list that says it decides. When none does: Arabic when the batch holds any Arabic, or a
  * message has an Arabic word that is no acknowledgement (a name, a link or an id never turns an Arabic batch English);
- * then a Latin word that is no acknowledgement, in a list with no Arabic; then any Arabic. Else null.
+ * then a Latin word that is no acknowledgement, no link and no listing number, in a list with no Arabic; then any Arabic. Else null.
  */
 function languageIn(said, batch) {
   for (const texts of said) {
@@ -348,14 +350,15 @@ function languageIn(said, batch) {
   }
   const arabic = (texts) => texts.some((t) => ARABIC_RE.test(t));
   if (arabic(batch) || said.flat().some((t) => wordsIn(t, ARABIC_WORD_RE) > 0)) return 'ar';
-  if (said.some((texts) => !arabic(texts) && texts.some((t) => wordsIn(withoutLinks(t), LATIN_RE) > 0))) return 'en';
+  if (said.some((texts) => !arabic(texts) && texts.some((t) => wordsIn(typed(t), LATIN_RE) > 0))) return 'en';
   return said.some(arabic) ? 'ar' : null;
 }
 /**
  * The client's language (P4-9), from the messages to answer (`texts`). When these are too short to say it, his `earlier`
  * messages do (newest first; languageIn). A message with the site's Ref line is the site's prefilled text, in the
  * language of the page: it decides only when nothing he typed himself does (Arabic in it still keeps its own batch
- * Arabic). Texts with no letters at all: the lead's language, else Arabic.
+ * Arabic). Texts with no letters at all: the lead's language, else Arabic. Nothing but links and listing numbers: the
+ * lead's language, else English.
  */
 export function languageOf({ lead = null, texts = [], earlier = [] } = {}) {
   // A media placeholder ('[voice note]', '[image]') is not the client's writing: no language.
@@ -364,7 +367,8 @@ export function languageOf({ lead = null, texts = [], earlier = [] } = {}) {
   if (!own.some((t) => ARABIC_RE.test(t) || LATIN_RE.test(t))) return lead?.language === 'en' ? 'en' : 'ar';
   const said = [own, ...written(earlier).map((t) => [t])];
   const from = (site) => said.map((list) => list.filter((t) => SITE_REF_RE.test(t) === site));
-  return languageIn(from(false), own) ?? languageIn(from(true), own) ?? 'en';
+  const stored = lead?.language === 'ar' && !said.flat().some((t) => LATIN_RE.test(typed(t))) ? 'ar' : 'en';
+  return languageIn(from(false), own) ?? languageIn(from(true), own) ?? stored;
 }
 
 /** What Bona knows about the client, for the legacy prompt — never the phone number (P4-8). */

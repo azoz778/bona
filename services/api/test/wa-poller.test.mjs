@@ -246,6 +246,16 @@ test('a listing id alone is enough, and it becomes the lead\'s property', async 
   h.cleanup();
 });
 
+test('the listing number typed on the Arabic or the Persian keys is the same listing (bona.u05.ar.1)', async () => {
+  for (const [text, id] of [['السلام عليكم BONA-W٠١٢', 'BONA-W012'], ['bona-w۰۱۲ السعر؟', 'BONA-W012'], ['BONA-٠٠٥', 'BONA-005'], ['BONA-W٠١٢٣ السعر؟', null]]) {
+    const h = harness({ windows: [[msg({ text })]] });
+    await h.poller.tick();
+    const [lead] = h.leads();
+    assert.deepEqual([lead.match_method, lead.listing_id], ['keyword', id], text);
+    h.cleanup();
+  }
+});
+
 /* ---------------- (e) click-to-WhatsApp ---------------- */
 
 test('(e) an ad-originated chat keeps the ad context and is attributed to the platform, not to "whatsapp"', async () => {

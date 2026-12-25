@@ -130,6 +130,9 @@ test('a brochure the tool said to send as a PDF → a document bubble after the 
     const r = await c.afterPreSend({ lead: LEAD, turn: brainReply('Here.', { tools: [t] }), text: 'Here.', language: 'en' });
     assert.deepEqual(r.bubbles, [{ kind: 'text', text: 'Here.' }], JSON.stringify(t));
   }
+  // The caption is in the language of the chat (bona.u04.ar.4); the file name stays.
+  const ar = await c.afterPreSend({ lead: LEAD, turn: brainReply('أرسله لك الآن.', { tools: [pdf] }), text: 'أرسله لك الآن.', language: 'ar' });
+  assert.deepEqual([ar.bubbles[1].caption, ar.bubbles[1].fileName], ['بروشور BONA-W003', 'BONA-W003-brochure.pdf']);
   // With a booking, the brochure follows the confirmation (DESIGN §8.3 step 8).
   const both = await commitWith({ viewing: fakeViewing() }).afterPreSend({ lead: LEAD, turn: brainReply('Done.', { tools: [book(), pdf] }), text: 'Done.', language: 'en' });
   assert.deepEqual(both.bubbles.map((b) => b.kind), ['text', 'document']);

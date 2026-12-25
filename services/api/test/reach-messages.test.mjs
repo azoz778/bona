@@ -173,8 +173,8 @@ test('reachOptOut / reachStopKind (PR 134 r3): a reach chat\'s explicit opt-out 
   }
   assert.ok(Array.isArray(OPT_OUT_PHRASES) && OPT_OUT_PHRASES.length >= 10);
   assert.ok(!OPT_OUT_PHRASES.some((p) => p.includes('تتصل')), 'calls are not messages: no «لا تتصل»');
-  // The live assistant's own list is as it was: "wrong number" and «رقم غلط» are not on it, "Stop by the villa" is.
+  // The live assistant's own list is another one: "wrong number" and «رقم غلط» are not on it, and it stops where a phrase stands anywhere in a message.
   for (const t of ['wrong number', 'رقم غلط', 'take me off your list']) assert.equal(matchStopWords(t), null, t);
-  assert.deepEqual(matchStopWords('Stop by the villa'), { list: 'stop', kind: 'stop' });
+  assert.deepEqual(matchStopWords('stop messaging me about land, I want a villa'), { list: 'stop', kind: 'stop' });
   assert.equal(matchStopWords("What's your privacy policy?")?.kind, 'privacy');
 });

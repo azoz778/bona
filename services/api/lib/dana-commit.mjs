@@ -58,6 +58,7 @@
 import { claimsBooking, foldArabic, foldedRe } from './reply-guard.mjs';
 import { exactListing, pinOf, toAsciiDigits } from './inventory.mjs';
 import { BLOCKED_BROCHURES, brochureUrlOn } from './tools.mjs';
+import { brochureCaption } from './property-ledger.mjs';
 // Not lib/dana-wa.mjs: dana-wa imports BOOKING_FAILED_LINE from here, so the link cap comes in through deps.
 
 /** Instead of a model text, when a booking could not be made or was claimed without one (DESIGN §4.3, §8.3 step 5). */
@@ -392,7 +393,7 @@ export function createDanaCommit(deps = {}) {
    * The brochure documents the turn's send_brochure calls asked for as PDFs, by the inventory's URL: at most
    * MAX_DOCUMENTS (one PDF per chat per day); every other one comes back in `extra`, to go as its link (Codex r11).
    */
-  function brochures(calls, lead = null, coversTs = null, batch = null) {
+  function brochures(calls, lang, lead = null, coversTs = null, batch = null) {
     const docs = [];
     const extra = [];
     if (asked && calls.some((c) => c.name === 'send_brochure' && c.ok && c.result?.will_send === 'pdf')) {
@@ -415,7 +416,7 @@ export function createDanaCommit(deps = {}) {
         if (went) { say({ evt: 'dana.commit_brochure_already_sent', leadId: lead?.lead_id ?? null }); continue; }
       }
       if (docs.length < MAX_DOCUMENTS) {
-        docs.push({ kind: 'document', url, caption: `${listing.id} brochure`, fileName: `${listing.id}-brochure.pdf`, mediaKind: 'document', listingId: listing.id });
+        docs.push({ kind: 'document', url, caption: brochureCaption(listing.id, lang), fileName: `${listing.id}-brochure.pdf`, mediaKind: 'document', listingId: listing.id });
       } else {
         extra.push({ listingId: listing.id, url });
       }
@@ -432,7 +433,7 @@ export function createDanaCommit(deps = {}) {
         say({ level: 'warn', evt: 'dana.commit_brochure_link_cap', leadId, listingId: e.listingId });
         continue;
       }
-      s = `${s.trimEnd()}\n\n${lang === 'en' ? `${e.listingId} brochure` : `بروشور ${e.listingId}`}: ${e.url}`;
+      s = `${s.trimEnd()}\n\n${brochureCaption(e.listingId, lang)}: ${e.url}`;
     }
     return extra.length ? s : body;
   }
@@ -493,7 +494,7 @@ export function createDanaCommit(deps = {}) {
       say({ evt: 'dana.commit', leadId, booking: 'claim' });
     }
     if (!booking && !handover) body = withLocation(body, calls, lang);
-    const { docs, extra } = brochures(calls, lead, coversTs, batch);
+    const { docs, extra } = brochures(calls, lang, lead, coversTs, batch);
     body = withBrochureLinks(body, extra, lang, leadId);
     const first = booking ? { kind: 'text', text: body, bookingId: booking.bookingId } : { kind: 'text', text: body };
     return {

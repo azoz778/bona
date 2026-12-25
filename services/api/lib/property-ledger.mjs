@@ -60,15 +60,18 @@ export function createLedger({ db, now = () => Date.now() } = {}) {
   return { alreadySent, record, settle, countToday, listForLead };
 }
 
+/** What the AI calls a listing's brochure, in the language of the chat: the caption of the PDF, and the words before its link (lib/dana-commit.mjs). */
+export const brochureCaption = (listingId, lang) => (lang === 'en' ? `${listingId} brochure` : `بروشور ${listingId}`);
+
 /**
- * Second source for "this brochure already went to this chat" (R1 B6): the outbox. The AI's own document rows carry the caption
- * `<listing id> brochure` (lib/dana-commit.mjs), so a PDF sent before the ledger existed, or whose ledger write failed, is still known.
+ * Second source for "this brochure already went to this chat" (R1 B6): the outbox. The AI's own document rows carry
+ * `brochureCaption` (in either language), so a PDF sent before the ledger existed, or whose ledger write failed, is still known.
  * (A team member's or the Claude app's file rows keep no listing, so they only count in `staffDocumentSince`.) Throws when unreadable.
  */
 export function botPdfInOutbox(db, leadId, listingId) {
   if (!db?.db || !leadId || !/^BONA-W?\d{3,4}$/.test(String(listingId))) return false;
-  return Boolean(db.db.prepare("SELECT 1 FROM wa_outbox WHERE lead_id = ? AND media_kind = 'document' AND status IN ('accepted','pending','uncertain') AND text LIKE ? LIMIT 1")
-    .get(String(leadId), `%${listingId} brochure%`));
+  return Boolean(db.db.prepare("SELECT 1 FROM wa_outbox WHERE lead_id = ? AND media_kind = 'document' AND status IN ('accepted','pending','uncertain') AND (text LIKE ? OR text LIKE ?) LIMIT 1")
+    .get(String(leadId), `%${brochureCaption(listingId, 'en')}%`, `%${brochureCaption(listingId, 'ar')}`));
 }
 
 /** A document a team member or the Claude app sent (or may have sent) to this chat since `sinceMs`: it counts for the AI's one-PDF-a-day gate. */
