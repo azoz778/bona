@@ -8,7 +8,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import {
-  ALLOWED_PATHS, assertCleanTree, gitCommitPush, gitPull, gitStatus, pushLeftover, resetTree, run,
+  ALLOWED_PATHS, assertCleanTree, deletedSince, gitCommitPush, gitPull, gitStatus, pushLeftover, resetTree, run,
 } from '../lib/publish.mjs';
 
 const git = (cwd, ...args) => execFileSync('git', args, {
@@ -268,6 +268,38 @@ describe('pushLeftover — a process killed in `git push` leaves its commit in t
     git(clone, 'commit', ...BY_INTAKE, '-am', 'intake: readme');
     assert.deepEqual(await pushLeftover(clone, at), { pushed: 0, held: 1 });
     assert.equal(git(origin, 'rev-parse', 'main'), before);
+  });
+});
+
+describe('deletedSince — was a cut `remove` done, and then undone by hand? (CL6)', () => {
+  const T = 1766600000;
+  /** git with the commit made at T + s. */
+  const at = (s, ...args) => {
+    process.env.GIT_COMMITTER_DATE = `${T + s} +0000`;
+    try { return git(clone, ...args); } finally { delete process.env.GIT_COMMITTER_DATE; }
+  };
+
+  it('finds the removal under a revert that came in by a merge, and not one from before', async () => {
+    const file = write(clone, 'scripts/curate/inbox/a.json', '{"id":"BONA-W990"}\n');
+    git(clone, 'add', '-A');
+    at(0, 'commit', '-m', 'intake: A (BONA-W990)');
+    assert.equal(await deletedSince(clone, file, (T - 100) * 1000), false, 'never removed');
+    git(clone, 'rm', '-q', file);
+    at(100, 'commit', '-m', 'intake: remove A (BONA-W990)');
+    git(clone, 'checkout', '-q', '-b', 'by-hand');
+    at(200, 'revert', '--no-edit', 'HEAD');
+    git(clone, 'checkout', '-q', 'main');
+    write(clone, 'other.txt', 'x');
+    git(clone, 'add', '-A');
+    at(250, 'commit', '-m', 'something else');
+    at(300, 'merge', '--no-edit', 'by-hand');
+    assert.ok(fs.existsSync(file), 'it is back');
+    assert.equal(await deletedSince(clone, file, (T + 100) * 1000 + 700), true, 'a commit has whole seconds only');
+    assert.equal(await deletedSince(clone, file, (T + 101) * 1000), false, 'an older removal is not the cut one');
+  });
+
+  it('a git that does not answer is an error, not "no"', async () => {
+    await assert.rejects(() => deletedSince(root, path.join(root, 'a.json'), 0), /git log failed/);
   });
 });
 

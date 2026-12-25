@@ -46,7 +46,7 @@ export async function loadDaemon({ cfg, evo, fakes = {} } = {}) {
     './lib/publish.mjs': {
       assertCleanTree: notFaked('assertCleanTree'), gitPull: notFaked('gitPull'), pushLeftover: async () => ({ pushed: 0, held: 0 }), gitCommitPush: notFaked('gitCommitPush'),
       rebuild: notFaked('rebuild'), resetTree: notFaked('resetTree'), waitForLive: notFaked('waitForLive'),
-      waitForCatalogue: notFaked('waitForCatalogue'),
+      waitForCatalogue: notFaked('waitForCatalogue'), deletedSince: notFaked('deletedSince'),
     },
     './lib/video.mjs': { prepareVideo: notFaked('prepareVideo') },
     './lib/video-match.mjs': { matchVideoToListing: notFaked('matchVideoToListing') },
@@ -79,8 +79,8 @@ export async function loadDaemon({ cfg, evo, fakes = {} } = {}) {
     ...daemon,
     events,
     /** main()'s loop body for one group (the retry replay left out): poll, requeue, kick the queue. */
-    async tick(group, { since = null } = {}) {
-      await daemon.pollGroup(group, { since });
+    async tick(group) {
+      await daemon.pollGroup(group);
       daemon.requeueWaitingVideos();
       if (daemon.queue.length) daemon.drain();
     },

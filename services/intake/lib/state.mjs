@@ -24,13 +24,13 @@ const EMPTY = () => ({
                 //   because the clip usually parks afterwards and only asks about itself much later)
   lastError: null,
   lastPublishedAt: null,
-  pause: null,  // while the dashboard pauses intake: { since: epoch seconds (paged back to on resume), notified: [group jids told once] }
+  pause: null,  // while the dashboard pauses intake: { since: epoch seconds (a little before it was noticed), notified: [group jids told once] }
 });
 
 /**
  * Seen ids kept per group. A busy group must never push out the ids of a quiet one: each poll reads the newest 30
- * messages of EACH group again, and an id that is gone is a new message (bona.u21.race.1). Above the 600 messages a
- * catch-up after a pause can read (lib/pause.mjs: 20 pages of 30), so a restart in the middle of one replays nothing.
+ * messages of EACH group again, and back to the first seen one (lib/pause.mjs fetchUnseen), and an id that is gone is a
+ * new message (bona.u21.race.1).
  */
 const MAX_SEEN_PER_GROUP = 1000;
 /** Ids whose group is not known: the flat list of an older state file. Nothing is added to it, so nothing drops out. */

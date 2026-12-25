@@ -6,7 +6,7 @@ import path from 'node:path';
 import { afterEach, beforeEach, describe, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createState } from '../lib/state.mjs';
-import { createPauseGate, fetchSince, hasActionable, intakeSwitchOn, PAUSE_SLACK_SEC } from '../lib/pause.mjs';
+import { createPauseGate, fetchSince, fetchUnseen, hasActionable, intakeSwitchOn, PAUSE_SLACK_SEC } from '../lib/pause.mjs';
 import * as msg from '../lib/messages.mjs';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -149,8 +149,51 @@ describe('index.mjs is wired to the gate', () => {
   it('the poll loop does not poll, requeue or replay retries while paused, and kicks the queue when running', () => {
     const loop = src.slice(src.indexOf('while (!stopping) {'));
     assert.match(loop, /gate\.paused\(\)/);
-    assert.match(loop, /pollGroup\(g, \{ since \}\)/);
-    assert.match(loop, /gate\.leave\(\)/);
+    assert.match(loop, /for \(const g of groups\) await pollGroup\(g\);\n\s*if \(gate\.since\(\) !== null && groups\.length\) \{ gate\.leave\(\)/);
     assert.match(loop, /if \(queue\.length && !working\) drain\(\)/);
+  });
+});
+
+describe('fetchUnseen — back to the first message the bot knows (C4b)', () => {
+  const chat = (n) => Array.from({ length: n }, (_, i) => ({ key: { id: `M${n - i}` }, messageTimestamp: n - i })); // newest first
+  const evoOf = (records, { stuck = false, pages } = {}) => {
+    const calls = [];
+    return { calls, findMessages: async (_jid, { pageSize, page }) => {
+      calls.push(page);
+      const at = stuck ? 0 : (page - 1) * pageSize;
+      return { records: records.slice(at, at + pageSize), pages: pages ?? Math.ceil(records.length / pageSize) };
+    } };
+  };
+  const seenTo = (n) => (id) => Number(id.slice(1)) <= n;
+
+  it('one read while the newest page holds a message it knows', async () => {
+    const evo = evoOf(chat(100));
+    assert.equal((await fetchUnseen(evo, 'g', seenTo(71), { pageSize: 30 })).length, 30);
+    assert.deepEqual(evo.calls, [1]);
+  });
+
+  it('reads on while a page holds only new messages, however many they are, and stops at the end of the chat', async () => {
+    const evo = evoOf(chat(1000));
+    assert.equal((await fetchUnseen(evo, 'g', seenTo(70), { pageSize: 30 })).length, 960);
+    const all = evoOf(chat(95));
+    assert.equal((await fetchUnseen(all, 'g', () => false, { pageSize: 30 })).length, 95);
+    assert.deepEqual(all.calls, [1, 2, 3, 4]);
+    assert.deepEqual(await fetchUnseen(evoOf([]), 'g', () => false), []);
+  });
+
+  it('a server that gives the same page again does not hold it for ever', async () => {
+    const evo = evoOf(chat(1000), { stuck: true, pages: 1000 });
+    assert.equal((await fetchUnseen(evo, 'g', () => false, { pageSize: 30 })).length, 30);
+    assert.deepEqual(evo.calls, [1, 2]);
+  });
+
+  it('gives each message once, also when a new one moves the pages', async () => {
+    const records = chat(60);
+    const evo = evoOf(records);
+    const read = evo.findMessages;
+    evo.findMessages = async (jid, q) => { const r = await read(jid, q); if (q.page === 1) records.unshift({ key: { id: 'M61' }, messageTimestamp: 61 }); return r; };
+    const ids = (await fetchUnseen(evo, 'g', () => false, { pageSize: 30 })).map((r) => r.key.id);
+    assert.equal(ids.length, new Set(ids).size);
+    assert.ok(ids.includes('M1'));
   });
 });

@@ -191,6 +191,15 @@ export async function pushLeftover(repo, { remote = 'origin', branch = 'main' } 
 }
 
 /**
+ * Was this file taken out of the branch by a commit made at `since` (ms) or later? It tells a `remove` that never got
+ * to its commit from one that was done, and then undone by hand (CL6). `--full-history`: also under a merge.
+ */
+export async function deletedSince(repo, file, since) {
+  const r = await must('git log', await run('git', ['log', '--full-history', '--no-renames', '--diff-filter=D', '--format=%ct', '--', path.relative(repo, file)], { cwd: repo }));
+  return r.out.split('\n').some((t) => t && Number(t) >= Math.floor(since / 1000));
+}
+
+/**
  * Stage ONLY an explicit allowlist — never `git add -A` on the whole tree, which would sweep
  * up whatever else happens to be in the clone.
  * @param {string[]} [opts.paths] repo-relative paths (default ALLOWED_PATHS)

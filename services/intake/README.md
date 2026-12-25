@@ -422,8 +422,18 @@ encode.
 A command is a job too, and the next start runs what is left. One whose push had started is not pushed again: the group
 is asked to look at the listing. A `remove` whose commit was never made does run again, but only when no newer command
 (or clip) for that listing was sent since, also while the daemon was down; else the listing stays and the group is asked
-the same question. While that cannot be known or said (WhatsApp away, or git after a push had started), it waits and is
-tried again every 5 minutes.
+the same question. The same when its push had landed and somebody has put the listing back by hand since. While that
+cannot be known or said (WhatsApp away, or git after a push had started), it waits and is tried again every 5 minutes;
+the group is told once that it waits.
+
+**After a downtime** the poll reads back to the last message it knows, however many pages that is, and does everything in
+the order it was sent. A `remove` read more than 2 minutes after it was sent (the bot was off, or paused) follows the same
+rule: with a newer command or clip for that listing behind it (not the same `remove` again) the listing stays, and the
+group is told. So an old copy of `intake-state.json` put back by hand makes the bot do again what came after it: compare
+its seen messages with the chat first.
+
+**The same `hero` sent twice.** `hero` names a photo by its place, so a second run would move another photo. One that was
+sent before the first was answered is no second change; it gets the answer of the first.
 
 **Host storage failures.** The unit retries every 75 s, below its five-starts-per-300-s
 budget, so an extended disk-full/startup failure does not permanently disable intake.
@@ -657,6 +667,8 @@ which `validate.mjs --head` stat-checks too).
 | bot silent on a PDF | the message was not authored by the owner, or was already seen | check `journalctl` for `msg.ignored_not_owner` |
 | `Already published: <url>` | the same PDF bytes were sent twice | use `remove <id>` first if you meant to replace it |
 | listing published but the page 404s for a while | GitHub Pages deploy takes 2–3 min | the reply says so; the URL is already correct |
+| `⏳ … has to wait: I cannot check the listing yet` | a restart cut a command and git or WhatsApp cannot be reached, or a `remove` came late and WhatsApp cannot be reached | wait: it is tried again every 5 minutes and answers in the group. `command.warning_kept` in the journal says what is away |
+| `⚠️ I was off when you sent `remove …`` | a late `remove` with something newer for the same listing behind it | the listing stays; send `remove` again if you still want it off |
 | PC off / WSL asleep | the service is not running | WhatsApp keeps the messages; everything queued is processed when it comes back, and a PDF that was already downloaded when the power went is replayed from `intake-state.json` |
 
 The daemon processes **one PDF at a time**. A second PDF sent while the first is being read
@@ -705,6 +717,6 @@ services/deploy/bona-intake.service
 
 The Team page switch `intake_enabled` (mirrored to `~/bona-data/switches/intake_enabled`, see `docs/switch-mirror.md`)
 pauses intake. While paused nothing new starts: no poll, no queue drain, no start-up replay. Queued work is kept, a job
-already running finishes. What the owner sends is not marked seen; on resume each group is paged back to the pause cursor
-(`pause.since` in the state file, a few minutes before the pause was noticed) and handled in order. When the owner sends a file, a clip
+already running finishes. What the owner sends is not marked seen; on resume each group is read back to the last message the
+bot knows and handled in order, as after a downtime (`pause.since` in the state file only says that a pause is on). When the owner sends a file, a clip
 or a command during the pause, the group gets one reply per pause: "Intake is paused on the dashboard".

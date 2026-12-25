@@ -3,15 +3,15 @@
 //
 // While paused: nothing new starts (no poll, no queue drain, no start-up replay job); queued work
 // is kept; a job already running finishes (the gate is looked at between jobs only). What the owner
-// sends meanwhile is NOT marked seen, so nothing is lost: on resume the groups are paged back to
-// the pause cursor (a little before the pause was noticed) and handled in order. One reply per
-// group and pause says that intake is paused.
+// sends meanwhile is NOT marked seen, so nothing is lost: on resume the groups are read back to the
+// last message that was seen (fetchUnseen) and handled in order. One reply per group and pause says
+// that intake is paused.
 import path from 'node:path';
 import { isOn } from '../../../scripts/lib/pc-switch.mjs';
 import { documentOf, isFromOwner, messageTs, textOf, videoOf } from './evolution.mjs';
 import { parseCommand } from './commands.mjs';
 
-/** The cursor starts this long before the pause was noticed (the poll runs every 20 s). */
+/** The pause record starts this long before the pause was noticed (the poll runs every 20 s). */
 export const PAUSE_SLACK_SEC = 300;
 export const MAX_CATCHUP_PAGES = 20;
 
@@ -24,9 +24,9 @@ export function createPauseGate({ state, switchOn, nowSec = () => Math.floor(Dat
   return {
     /** Reads the switch file; writes nothing. */
     paused: () => !switchOn(),
-    /** Open the pause record (once). The cursor is a little earlier than now. */
+    /** Open the pause record (once), a little earlier than now. */
     enter() { state.startPause(nowSec() - PAUSE_SLACK_SEC); },
-    /** The cursor while a pause record is open (also after the switch came back, until the catch-up is done), else null. */
+    /** Its start while a pause record is open (also after the switch came back, until the catch-up is done), else null. */
     since: () => state.raw.pause?.since ?? null,
     /** The catch-up is done. */
     leave() { state.endPause(); },
@@ -51,6 +51,22 @@ export async function fetchSince(evo, jid, since, { pageSize = 30, maxPages = MA
     if (!records.length || !anyNew || page >= (pages ?? 1)) break;
   }
   return out;
+}
+
+/**
+ * What the poll reads, also after a pause: the newest page, and the pages behind it for as long as a page holds no
+ * message that was seen. After a downtime more than one page can be new, and what is not read here is never done, and
+ * nobody is told (C4b). Messages are marked seen oldest first, so behind a seen one there is nothing new. No limit: a limit would
+ * skip the oldest ones in silence. Each message once: a new one that comes in between two reads moves the others down.
+ */
+export async function fetchUnseen(evo, jid, hasSeen, { pageSize = 30 } = {}) {
+  const out = new Map();
+  for (let page = 1; ; page += 1) {
+    const { records, pages } = await evo.findMessages(jid, { pageSize, page });
+    const before = out.size;
+    for (const r of records) if (r?.key?.id) out.set(r.key.id, r);
+    if (out.size === before || records.some((r) => r?.key?.id && hasSeen(r.key.id)) || page >= (pages ?? 1)) return [...out.values()];
+  }
 }
 
 /** Has the owner sent something this pause is holding back (a file, a clip, a command) that is not yet seen? */

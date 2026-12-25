@@ -141,6 +141,21 @@ export const unsupportedDocument = (fileName, mimetype = null) => {
  */
 export const failed = () => '⚠️ Something went wrong — nothing was published and the repo was left clean. The details are in the journal (`journalctl --user -u bona-intake -e`).';
 
+/**
+ * A command that a restart cut cannot be checked yet (git or WhatsApp is away), or the chat cannot be read for a `remove`
+ * that comes late. Sent once: in silence the owner sends it again. Also the answer to the same `hero` sent again meanwhile.
+ */
+export const commandWaits = (text) => [
+  `⏳ \`${text}\` has to wait: I cannot check the listing yet. It is not lost: I will answer here. Please do not send it again.`,
+  `⏳ الأمر \`${text}\` ينتظر: لا أستطيع التحقق من العقار بعد. لم يُفقد الأمر: سأرد هنا. من فضلك لا ترسله مرة أخرى.`,
+].join('\n');
+
+/** A `remove` read long after it was sent (the bot was off, or paused), with something newer for the listing behind it. */
+export const lateRemove = (text) => [
+  `⚠️ I was off when you sent \`${text}\`, and you sent something newer for this listing after it. So I did not remove it. Send the command again if you still want that.`,
+  `⚠️ كنت متوقفًا عندما أرسلت \`${text}\`، ثم أرسلت شيئًا أحدث لهذا العقار، لذلك لم أحذفه. أرسل الأمر مرة أخرى إذا كنت لا تزال تريد حذفه.`,
+].join('\n');
+
 /** Follow-up, sent ONLY when the page is still missing long after the push. */
 export const notLive = (url, minutes) => `⚠️ The page is still not answering ${minutes} minutes after the push: ${url}\nThe listing is committed — check the GitHub Pages deploy.`;
 export const alreadyLive = (info) => `Already published: ${info.url}\n(${info.id})`;

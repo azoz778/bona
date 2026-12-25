@@ -539,7 +539,7 @@ describe('index.mjs on fakes — a clip sent seconds before its brochure goes to
       w.sendPdf('P2', t + 3);
       w.publishAs.P2 = NEW;
       const d = await w.boot();
-      await d.tick(GROUP, { since: t - 300 });
+      await d.tick(GROUP);
       await d.idle();
       assert.equal(d.state.getJob('V2').status, 'pending', 'not closed with "Which listing is this video for?"');
       assert.equal(d.state.getJob('V2').waitingFor, 'P2');

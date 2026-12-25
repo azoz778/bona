@@ -26,11 +26,11 @@ import { log } from './lib/log.mjs';
 import * as msg from './lib/messages.mjs';
 import { processPdf, RejectError, sha256File } from './lib/pipeline.mjs';
 import { withdrawnAdvertising, withdrawnNotice } from '../../scripts/curate/rules.mjs';
-import { assertCleanTree, catalogueShows, gitCommitPush, gitPull, pushLeftover, rebuild, resetTree, waitForCatalogue, waitForLive } from './lib/publish.mjs';
+import { assertCleanTree, catalogueShows, deletedSince, gitCommitPush, gitPull, pushLeftover, rebuild, resetTree, waitForCatalogue, waitForLive } from './lib/publish.mjs';
 import { STOP_GRACE_MS, waitForIdle } from './lib/shutdown.mjs';
 import { createState } from './lib/state.mjs';
 import { seedGroups, pollableGroups, scanDue, waitingConfigured, NO_GROUP_RESCAN_MS } from './lib/groups.mjs';
-import { createPauseGate, fetchSince, hasActionable, intakeSwitchOn } from './lib/pause.mjs';
+import { createPauseGate, fetchSince, fetchUnseen, hasActionable, intakeSwitchOn } from './lib/pause.mjs';
 
 const cfg = loadConfig();
 const state = createState(cfg.statePath);
@@ -125,13 +125,11 @@ function isPdf(doc) {
   return doc.mimetype === 'application/pdf' || /\.pdf$/i.test(doc.fileName || '') || /\.pdf$/i.test(doc.title || '');
 }
 
-async function pollGroup(group, { since = null } = {}) {
+async function pollGroup(group) {
   const startedAt = Date.now();
-  // After a pause: page back to the pause cursor, so a brochure sent while paused is not lost
-  // even when more than one page of messages came in meanwhile.
-  const records = since === null
-    ? (await evo.findMessages(group.id, { pageSize: 30 })).records
-    : await fetchSince(evo, group.id, since);
+  // Back to the first message that was seen: one page in normal times, more after a downtime or a pause (in which
+  // nothing is marked seen), so that nothing is lost and all of it runs in the order it was sent.
+  const records = await fetchUnseen(evo, group.id, state.hasSeen);
   polledAt.set(group.id, startedAt);
   // Oldest first, so a brochure's job exists before the clip sent seconds after it is
   // handled. A record with no usable timestamp keeps the API's own order, reversed —
@@ -891,21 +889,43 @@ async function handleUnsupported({ group, record, doc }) {
 
 /** How long the warning about a command cut in its push waits when WhatsApp did not take it. */
 const WARNING_RETRY_MS = 5 * 60 * 1000;
+/** A `remove` read this long after it was sent is a late one: the daemon was off or paused (a poll runs every 20 s). */
+const LATE_REMOVE_SEC = 120;
+
+/** When a job's message was sent (epoch seconds), else when the daemon read it. */
+const sentAt = (j) => j.ts ?? Math.floor(Date.parse(j.at) / 1000);
 
 /**
  * Has the owner sent a command (or a clip) for this listing since `job`, done or not? Asked before a `remove` that a
- * restart held up runs late: what he wrote after it stands. The chat is read as well as the jobs: what he sent while
- * the daemon was down is no job yet, because the replay starts before the first poll. A chat that cannot be read throws.
+ * restart held up, or that was read late, runs: what he wrote after it stands. A newer `remove` of the same listing is
+ * no other wish. The chat is read as well as the jobs: what he sent while the daemon was down is no job yet, because the
+ * replay starts before the first poll. A chat that cannot be read throws.
  */
 async function commandedSince(job, id) {
-  const sentAt = (j) => j.ts ?? Math.floor(Date.parse(j.at) / 1000);
   const chat = (await fetchSince(evo, job.jid, sentAt(job))).filter((r) => r?.key?.id && isFromOwner(r, cfg.ownerJid)).map((r) => {
     const text = textOf(r);
     // No send time: it may be newer, so it counts as that.
     return { id: r.key.id, ts: messageTs(r) ?? Infinity, text, kind: videoOf(r) ? 'video' : (parseCommand(text).cmd ? 'command' : null) };
   });
   return [...Object.values(state.raw.jobs), ...chat].some((j) => j.id !== job.id && (j.kind === 'command' || j.kind === 'video')
-    && sentAt(j) >= sentAt(job) && findListingId(j.text ?? j.caption) === id);
+    && sentAt(j) >= sentAt(job) && findListingId(j.text ?? j.caption) === id
+    && !(j.kind === 'command' && parseCommand(j.text).cmd === 'remove'));
+}
+
+/**
+ * The same `hero` sent before this one, when that one is still open or was answered only after this one was sent: one
+ * wish, not two (bona.u20.race.3, CL7). `hero` names a photo by its place and the first run moves the photos, so a second
+ * run would put another photo on the cover. Only a `hero` that got as far as its push counts, and only the last one.
+ */
+function sameHeroBefore(job, command) {
+  if (!job) return null;
+  const last = Object.values(state.raw.jobs)
+    .filter((j) => j.id !== job.id && j.kind === 'command' && j.pushStartedAt && j.status !== 'failed' && sentAt(j) <= sentAt(job))
+    .map((j) => ({ j, c: parseCommand(j.text) }))
+    .filter(({ c }) => c.cmd === 'hero' && c.id === command.id)
+    .sort((a, b) => a.j.pushStartedAt.localeCompare(b.j.pushStartedAt)).at(-1);
+  if (!last || last.c.index !== command.index) return null;
+  return last.j.status === 'pending' || Date.parse(last.j.doneAt) >= sentAt(job) * 1000 ? last.j : null;
 }
 
 async function handleCommand({ group, record, command, replay = false }) {
@@ -914,10 +934,12 @@ async function handleCommand({ group, record, command, replay = false }) {
   // Cut: the process died while this command was being pushed, so the change may be on the remote. It is not pushed a
   // second time (`hero` moves a photo by its place: twice is another cover): the owner looks, and decides.
   // `remove` can run again: the pulled clone says whether the listing is still there. But a `remove` that comes back
-  // after a restart (cut or not) runs only when nothing newer was sent for that listing; else it is asked about too.
+  // after a restart (cut or not), or that was read late, runs only when nothing newer was sent for that listing; else it
+  // is asked about too. So is one that was done, when somebody has put the listing back since.
   const job = state.getJob(messageId);
   const cut = Boolean(job?.pushStartedAt);
-  if (cut || (job && replay && command.cmd === 'remove')) {
+  const late = Boolean(job) && !cut && Date.parse(job.at) / 1000 - sentAt(job) > LATE_REMOVE_SEC;
+  if (cut || (job && command.cmd === 'remove' && (replay || late))) {
     if (cut) log.warn('command.interrupted', { id: messageId, cmd: command.cmd, listing: command.id ?? null });
     try {
       // `tell`: what the group is owed once the clone is settled. Saved before it is sent, so a later try only sends it:
@@ -926,20 +948,21 @@ async function handleCommand({ group, record, command, replay = false }) {
       if (!tell) {
         // A commit whose push was cut goes out first. If "nothing changed" on the site after this, nothing is waiting
         // here either, and sending the command again makes the change once.
-        const stillThere = await withLock(cfg.lockPath, async () => {
+        const { stillThere, putBack = false } = await withLock(cfg.lockPath, async () => {
           // Killed before its push: the clone may still hold its half-done edit (a `remove` leaves the record deleted),
           // and the newer command would be told "no such listing" about one that is on the site.
-          if (!cut) { await resetTree(cfg.repo); return true; }
+          if (!cut) { await resetTree(cfg.repo); return { stillThere: true }; }
           const { held } = await prepareRepo();
           if (held) throw new Error(`the publishing clone holds ${held} commit(s) that are not only the intake's, so the cut push is not finished`);
-          return Boolean(edits.locate(cfg.repo, command.id));
+          const found = edits.locate(cfg.repo, command.id);
+          return { stillThere: Boolean(found), putBack: Boolean(found) && command.cmd === 'remove' && await deletedSince(cfg.repo, found.file, Date.parse(job.pushStartedAt)) };
         }, { timeoutMs: cfg.lockWaitMs, label: `command ${command.id}` });
         if (command.cmd === 'remove' && !stillThere) {
           state.forgetPublished((info) => info.id === command.id); // gone from the remote too: its brochure can be sent again
           tell = `🗑️ I restarted while I was removing ${command.id}: it is removed. It comes off the site with the next deploy.`;
-        } else if (command.cmd !== 'remove' || await commandedSince(job, command.id)) {
-          if (command.cmd === 'remove') log.warn('command.remove_overtaken', { id: messageId, listing: command.id });
-          tell = `⚠️ I restarted while I was publishing \`${job.text}\`, so it may already be done. Please check the listing in a few minutes, and send the command again only if nothing changed.`;
+        } else if (command.cmd !== 'remove' || putBack || await commandedSince(job, command.id)) {
+          if (command.cmd === 'remove') log.warn('command.remove_overtaken', { id: messageId, listing: command.id, putBack, late });
+          tell = late ? msg.lateRemove(job.text) : `⚠️ I restarted while I was publishing \`${job.text}\`, so it may already be done. Please check the listing in a few minutes, and send the command again only if nothing changed.`;
         }
         if (tell) state.updateJob(messageId, { tell });
       }
@@ -950,6 +973,12 @@ async function handleCommand({ group, record, command, replay = false }) {
       // tried again later.
       log.error('command.warning_kept', { id: messageId, error: err.message, retryInMs: WARNING_RETRY_MS });
       state.updateJob(messageId, { retryAt: new Date(Date.now() + WARNING_RETRY_MS).toISOString() });
+      // Told once that it waits, or he sends it again. Not when its answer is ready: then only WhatsApp is away.
+      const { tell, waitTold } = state.getJob(messageId);
+      if (!tell && !waitTold) {
+        try { await sendReply(jid, msg.commandWaits(job.text)); state.updateJob(messageId, { waitTold: true }); }
+        catch (e) { log.warn('wa.reply_failed', { to: jid, error: e.message }); }
+      }
       return undefined;
     }
   }
@@ -1000,11 +1029,18 @@ async function handleCommand({ group, record, command, replay = false }) {
     case 'hero': {
       const found = edits.locate(cfg.repo, command.id);
       if (!found) return reply(jid, msg.notFound(command.id));
+      const what = `Cover is now photo ${command.index}`;
+      const before = sameHeroBefore(job, command);
+      if (before) {
+        // Not a second change; the answer is the one of the first: it may be done (`tell`), it waits, or it is done.
+        log.info('command.repeated', { id: messageId, of: before.id, listing: command.id });
+        return reply(jid, before.tell ?? (before.status === 'pending' ? msg.commandWaits(before.text) : msg.updated(command.id, what, found.listing)));
+      }
       const res = await publishEdit(
         jid, command.id,
         () => edits.setHero(cfg.repo, command.id, command.index),
         () => `intake: cover photo ${command.index} (${command.id})`,
-        (r) => msg.updated(command.id, `Cover is now photo ${command.index}`, r.listing),
+        (r) => msg.updated(command.id, what, r.listing),
       );
       if (res?.error) return reply(jid, `✋ ${res.error}`);
       return undefined;
@@ -1149,9 +1185,8 @@ async function main() {
         gate.enter();
         await peekWhilePaused();
       } else {
-        const since = gate.since();
-        for (const g of groups) await pollGroup(g, { since });
-        if (since !== null && groups.length) { gate.leave(); log.info('intake.resumed', { queued: queue.length }); }
+        for (const g of groups) await pollGroup(g);
+        if (gate.since() !== null && groups.length) { gate.leave(); log.info('intake.resumed', { queued: queue.length }); }
         requeueWaitingVideos();
         replayPendingJobs(state.pendingJobs({
           retriesOnly: true, activeIds: [currentJobId, ...queue.map((q) => q.record?.key?.id)],
