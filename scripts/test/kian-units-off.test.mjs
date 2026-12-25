@@ -46,3 +46,12 @@ test('a listing that is on the site again keeps its own page', () => {
   assert.equal(redirects[`/ar/properties/${slug}`], undefined);
   assert.equal(Object.keys(redirects).length, 2 * (Object.keys(MOVED).length - 1));
 });
+
+// 25 Dec 2026: no paper of the developer gives an apartment its own lift, and its floor plan draws four lifts in the shared
+// core for the twelve apartments of a floor. These entries are off the site; the claim must not come back with them.
+test('no Kayan Residence text promises a private lift', () => {
+  const src = read('scripts/curate/listings.source.mjs');
+  const entries = src.split(/\n  \{\n/).filter((e) => /slug: 'kayan-residence-al-nahda/.test(e));
+  assert.ok(entries.length >= 3, 'the project and its units');
+  for (const e of entries) assert.ok(!/private (?:elevator|lift)|مصعد خاص/i.test(e), /slug: '([^']+)'/.exec(e)[1]);
+});

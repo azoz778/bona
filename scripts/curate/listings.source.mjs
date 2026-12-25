@@ -642,17 +642,17 @@ export const LISTINGS = [
     images: [[17, 'exterior'], [13, 'facade_night'], [16, 'lobby'], [0, 'living'], [2, 'kitchen'], [3, 'living'], [10, 'cafe'], [14, 'gym'], [11, 'roof_terrace']],
     description: {
       en: [
-        'Kayan Residence brings hotel-style living to Al Nahda, minutes from Jeddah\'s principal destinations. Apartments of about 136 square metres offer two to three bedrooms, three bathrooms, a large living room and a modern kitchen, each served by its own private elevator; individual units are listed separately with their exact layout and price.',
+        'Kayan Residence brings hotel-style living to Al Nahda, minutes from Jeddah\'s principal destinations. Apartments of about 136 square metres offer two to three bedrooms, three bathrooms, a large living room and a modern kitchen; individual units are listed separately with their exact layout and price.',
         'The building offers a coffee-shop area, a children\'s play area, smart access and private parking, with a smart-home system, central air conditioning and quality finishes in every residence. Priced at SAR 980,000.',
       ],
       ar: [
-        'يقدم كيان ريزيدنس أسلوب سكن فندقياً في حي النهضة، على دقائق من أبرز وجهات جدة. تضم الشقق، بمساحة نحو 136 متراً مربعاً، غرفتي نوم إلى ثلاث غرف وثلاث دورات مياه وصالة واسعة ومطبخاً حديثاً، ويخدم كل شقة مصعد خاص؛ وتُعرض الوحدات منفردةً بمخططها وسعرها الدقيقين.',
+        'يقدم كيان ريزيدنس أسلوب سكن فندقياً في حي النهضة، على دقائق من أبرز وجهات جدة. تضم الشقق، بمساحة نحو 136 متراً مربعاً، غرفتي نوم إلى ثلاث غرف وثلاث دورات مياه وصالة واسعة ومطبخاً حديثاً؛ وتُعرض الوحدات منفردةً بمخططها وسعرها الدقيقين.',
         'يوفر المبنى منطقة مقهى ومنطقة ألعاب للأطفال ودخولاً ذكياً ومواقف خاصة، مع نظام منزل ذكي وتكييف مركزي وتشطيبات عالية الجودة في كل مسكن. السعر 980,000 ريال سعودي.',
       ],
     },
     highlights: {
-      en: ['Private elevator for each apartment', 'Hotel-style residence', 'Coffee-shop and children\'s areas', 'Smart access and smart-home system', 'About 136 sqm, two to three bedrooms', 'From SAR 940,000'],
-      ar: ['مصعد خاص لكل شقة', 'سكن بأسلوب فندقي', 'مقهى ومنطقة للأطفال', 'دخول ذكي ونظام منزل ذكي', 'نحو 136 متراً مربعاً، غرفتا نوم إلى ثلاث', 'ابتداءً من 940,000 ريال سعودي'],
+      en: ['Hotel-style residence', 'Coffee-shop and children\'s areas', 'Smart access and smart-home system', 'About 136 sqm, two to three bedrooms', 'From SAR 940,000'],
+      ar: ['سكن بأسلوب فندقي', 'مقهى ومنطقة للأطفال', 'دخول ذكي ونظام منزل ذكي', 'نحو 136 متراً مربعاً، غرفتا نوم إلى ثلاث', 'ابتداءً من 940,000 ريال سعودي'],
     },
     listedAt: '2026-09-05',
   },
@@ -858,19 +858,19 @@ export const LISTINGS = [
     images: [[18, 'exterior'], [13, 'facade_night'], [16, 'lobby'], [0, 'living'], [2, 'kitchen'], [5, 'bedroom'], [10, 'cafe'], [1, 'bathroom']],
     description: {
       en: [
-        'A four-room apartment of 136 square metres in Kayan Residence, Al Nahda, a short distance from the Jeddah waterfront. The plan holds two bedrooms, three bathrooms, a large living room and a modern kitchen, and each apartment is served by its own private elevator.',
+        'A four-room apartment of 136 square metres in Kayan Residence, Al Nahda, a short distance from the Jeddah waterfront. The plan holds two bedrooms, three bathrooms, a large living room and a modern kitchen.',
         'The building was completed in 2024 by Kian Al-Masiah and is run on a hotel model: a coffee-shop area, a children\'s play area, a gym, smart access and covered parking, with a smart-home system and central air conditioning in every residence.',
         'Units of this plan are offered on the first, second and third floors at SAR 990,000.',
       ],
       ar: [
-        'شقة من أربع غرف بمساحة 136 متراً مربعاً في كيان ريزيدنس بحي النهضة، على مسافة قصيرة من الواجهة البحرية لجدة. يضم المخطط غرفتي نوم وثلاث دورات مياه وصالة واسعة ومطبخاً حديثاً، ويخدم كل شقة مصعد خاص بها.',
+        'شقة من أربع غرف بمساحة 136 متراً مربعاً في كيان ريزيدنس بحي النهضة، على مسافة قصيرة من الواجهة البحرية لجدة. يضم المخطط غرفتي نوم وثلاث دورات مياه وصالة واسعة ومطبخاً حديثاً.',
         'اكتمل بناء المبنى عام 2024 على يد كيان الماسية، ويُدار بأسلوب فندقي: منطقة مقهى ومنطقة ألعاب للأطفال ونادٍ رياضي ودخول ذكي ومواقف مغطاة، مع نظام منزل ذكي وتكييف مركزي في كل مسكن.',
         'تُعرض وحدات هذا المخطط في الأدوار الأول والثاني والثالث بسعر 990,000 ريال سعودي.',
       ],
     },
     highlights: {
-      en: ['136 sqm, two bedrooms and three bathrooms', 'Private elevator to the apartment', 'Completed 2024', 'Hotel-style building with coffee shop and gym', 'First, second or third floor', 'SAR 990,000'],
-      ar: ['136 متراً مربعاً، غرفتا نوم وثلاث دورات مياه', 'مصعد خاص للشقة', 'اكتمل البناء عام 2024', 'مبنى بأسلوب فندقي مع مقهى ونادٍ رياضي', 'الدور الأول أو الثاني أو الثالث', '990,000 ريال سعودي'],
+      en: ['136 sqm, two bedrooms and three bathrooms', 'Completed 2024', 'Hotel-style building with coffee shop and gym', 'First, second or third floor', 'SAR 990,000'],
+      ar: ['136 متراً مربعاً، غرفتا نوم وثلاث دورات مياه', 'اكتمل البناء عام 2024', 'مبنى بأسلوب فندقي مع مقهى ونادٍ رياضي', 'الدور الأول أو الثاني أو الثالث', '990,000 ريال سعودي'],
     },
     listedAt: '2026-09-01',
   },
@@ -886,19 +886,19 @@ export const LISTINGS = [
     images: [[13, 'facade_night'], [17, 'exterior'], [16, 'lobby'], [3, 'living'], [4, 'kitchen'], [6, 'bedroom'], [12, 'cafe'], [1, 'bathroom']],
     description: {
       en: [
-        'The three-room plan at Kayan Residence, Al Nahda: 120 square metres with two bedrooms, three bathrooms, a living room and a fitted kitchen, served by a private elevator. The building was completed in 2024 by Kian Al-Masiah.',
+        'The three-room plan at Kayan Residence, Al Nahda: 120 square metres with two bedrooms, three bathrooms, a living room and a fitted kitchen. The building was completed in 2024 by Kian Al-Masiah.',
         'Residents share the hotel-style ground floor with its coffee-shop area and children\'s play area, a gym, smart access and covered parking. Every apartment has a smart-home system and central air conditioning.',
         'Offered on the first and third floors at SAR 940,000.',
       ],
       ar: [
-        'مخطط الغرف الثلاث في كيان ريزيدنس بحي النهضة: 120 متراً مربعاً بغرفتي نوم وثلاث دورات مياه وصالة ومطبخ مجهز، ويخدمه مصعد خاص. اكتمل بناء المبنى عام 2024 على يد كيان الماسية.',
+        'مخطط الغرف الثلاث في كيان ريزيدنس بحي النهضة: 120 متراً مربعاً بغرفتي نوم وثلاث دورات مياه وصالة ومطبخ مجهز. اكتمل بناء المبنى عام 2024 على يد كيان الماسية.',
         'يتشارك السكان الطابق الأرضي ذا الطابع الفندقي بمنطقة المقهى ومنطقة ألعاب الأطفال، إلى جانب نادٍ رياضي ودخول ذكي ومواقف مغطاة. وفي كل شقة نظام منزل ذكي وتكييف مركزي.',
         'تُعرض في الدورين الأول والثالث بسعر 940,000 ريال سعودي.',
       ],
     },
     highlights: {
-      en: ['120 sqm, two bedrooms and three bathrooms', 'Private elevator to the apartment', 'Completed 2024', 'Coffee shop, gym and children\'s area', 'First or third floor', 'SAR 940,000'],
-      ar: ['120 متراً مربعاً، غرفتا نوم وثلاث دورات مياه', 'مصعد خاص للشقة', 'اكتمل البناء عام 2024', 'مقهى ونادٍ رياضي ومنطقة للأطفال', 'الدور الأول أو الثالث', '940,000 ريال سعودي'],
+      en: ['120 sqm, two bedrooms and three bathrooms', 'Completed 2024', 'Coffee shop, gym and children\'s area', 'First or third floor', 'SAR 940,000'],
+      ar: ['120 متراً مربعاً، غرفتا نوم وثلاث دورات مياه', 'اكتمل البناء عام 2024', 'مقهى ونادٍ رياضي ومنطقة للأطفال', 'الدور الأول أو الثالث', '940,000 ريال سعودي'],
     },
     listedAt: '2026-09-01',
   },

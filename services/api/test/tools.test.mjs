@@ -95,10 +95,10 @@ test('args come from `args`, or from the root when args_at_root is used', () => 
 
 test('search_properties returns at most five real listings as a JSON string', async () => {
   const h = harness();
-  const raw = await h.tools.run('search_properties', { call: { call_id: 'c1' }, name: 'search_properties', args: { district: 'Al Khalidiyah' } });
+  const raw = await h.tools.run('search_properties', { call: { call_id: 'c1' }, name: 'search_properties', args: { district: 'Jeddah' } });
   assert.equal(typeof raw, 'string');
   const payload = JSON.parse(raw);
-  assert.ok(payload.count > 0 && payload.count <= 5);
+  assert.equal(payload.count, 5, 'Jeddah has more than five: the answer is cut at five');
   assert.ok(payload.results.every((r) => r.id && r.title_ar && r.price_en && r.url_en));
   assert.ok(raw.length < 4000, 'must fit Retell’s tool-result cap');
   h.cleanup();
