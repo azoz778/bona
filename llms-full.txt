@@ -1264,7 +1264,7 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Location: Al Shati, Corniche, Jeddah, Saudi Arabia (الشاطئ، الكورنيش، جدة)
 - Asking price: SAR 2,650,000
 - Project: Trump Tower Jeddah (برج ترامب جدة) · Developer: Dar Global
-- Unit: floor 34, unit TJ-34-3413
+- Unit: floor 34, unit TJ-34-3410
 - Specs: 1 bed, 1 bath, 102.1 m² built
 - Coordinates (approximate, district centre): 21.600939, 39.113731
 - Highlights: One bedroom with walk-in closet; 102.10 sqm sellable area; Two private terraces; Separate guest powder room; City view; Estimated completion December 2029
@@ -1273,13 +1273,13 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Listed: 2026-12-19
 - Images: /listings/one-bedroom-apartment-trump-tower-jeddah/01.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/02.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/03.jpg , /listings/one-bedroom-apartment-trump-tower-jeddah/04.jpg
 
-A one-bedroom apartment in Trump Tower Jeddah, a residential tower now under construction in Jeddah. Unit TJ-34-3413 has a sellable area of 102.10 square metres and is listed with a city view. Completion is estimated for 31 December 2029. It is offered as a resale by its owner.
+A one-bedroom apartment in Trump Tower Jeddah, a residential tower now under construction in Jeddah. Unit TJ-34-3410 has a sellable area of 102.10 square metres and is listed with a city view. Completion is estimated for 31 December 2029. It is offered as a resale by its owner.
 
 The floor plan places an open living and dining room beside the kitchen, with a large terrace alongside the living area. The bedroom has its own walk-in closet and opens onto a second, smaller terrace. A full bathroom and a separate powder room serve the apartment.
 
 The developer's renderings show the tower's white façade, with curved fins wrapping every floor, and interiors designed around marble floors, warm timber and floor-to-ceiling glass. All images are the developer's renders of the project as a whole. The interiors are illustrative, and the sea outlook they show is not this unit's view, which faces the city.
 
-شقة بغرفة نوم واحدة في برج ترامب جدة، البرج السكني الذي يجري تشييده حالياً في مدينة جدة. تبلغ المساحة القابلة للبيع في الوحدة TJ-34-3413 ‏102.10 متراً مربعاً، وإطلالتها على المدينة. ويُقدَّر موعد الإنجاز في 31 ديسمبر 2029. والوحدة معروضة لإعادة البيع من مالكها.
+شقة بغرفة نوم واحدة في برج ترامب جدة، البرج السكني الذي يجري تشييده حالياً في مدينة جدة. تبلغ المساحة القابلة للبيع في الوحدة TJ-34-3410 ‏102.10 متراً مربعاً، وإطلالتها على المدينة. ويُقدَّر موعد الإنجاز في 31 ديسمبر 2029. والوحدة معروضة لإعادة البيع من مالكها.
 
 تتوسط المخطط صالة معيشة وطعام مفتوحة إلى جانب المطبخ، ويمتد بمحاذاتها تراس واسع. أما غرفة النوم فلها غرفة ملابس خاصة، وتنفتح على تراس ثانٍ أصغر. وتخدم الشقة دورة مياه كاملة إلى جانب دورة مياه مستقلة للضيوف.
 
@@ -1470,11 +1470,11 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Listed: 2026-08-26
 - Images: /land/LND-015.jpg , /land/LND-015-z15.jpg
 
-A residential plot of 1,200 square metres in Al Shati, in the row behind the Corniche. The rear of the plot faces toward the Corniche, and access is from a 20-metre street.
+A residential plot of 1,200 square metres in Al Shati, in the row behind the Corniche. The rear of the plot faces toward the Corniche, and access is from a 20-metre street. There is an old building on the plot that has to be demolished.
 
 The asking price is SAR 10,200,000, at SAR 8,500 per square metre. The satellite frames show the plot and its distance from the shore.
 
-قطعة أرض سكنية بمساحة 1,200 متر مربع في حي الشاطئ، في الصف الواقع خلف الكورنيش. تتجه الجهة الخلفية للقطعة نحو الكورنيش، والوصول إليها من شارع بعرض 20 متراً.
+قطعة أرض سكنية بمساحة 1,200 متر مربع في حي الشاطئ، في الصف الواقع خلف الكورنيش. تتجه الجهة الخلفية للقطعة نحو الكورنيش، والوصول إليها من شارع بعرض 20 متراً. يوجد على القطعة مبنى قديم يلزم هدمه.
 
 السعر المطلوب 10,200,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة ومسافتها من الشاطئ.
 
