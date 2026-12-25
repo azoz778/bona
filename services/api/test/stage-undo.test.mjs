@@ -89,7 +89,7 @@ test('two people on one card: who saw an older stage is told, and nothing is wri
   assert.equal(res.status, 409); assert.deepEqual(await res.json(), { error: 'moved_since', stage: 'viewing' });
   assert.equal(h.db.getLead('L1').stage, 'viewing'); assert.deepEqual(queue(h), []); assert.deepEqual(history(h, 'L1'), []);
   assert.equal((await h.json(stageUrl('L1'), { stage: 'offer', from: 'viewing' }, owner)).status, 200);
-  assert.equal((await h.json(stageUrl('L1'), { stage: 'won' }, owner)).status, 200, 'the old page sends no `from`');
+  assert.equal((await h.json(stageUrl('L1'), { stage: 'won' }, owner)).status, 200, 'a caller that sends no `from` still moves it');
 }));
 
 test('staff cannot undo or move a client outside the inbox', () => withDay(async (h) => {

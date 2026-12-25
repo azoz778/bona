@@ -89,6 +89,9 @@ export const dateTime = (ts) => {
   if (!Number.isFinite(t) || Math.abs(t) > MAX_TIME_MS) return '—';
   return new Date(t).toISOString().replace('T', ' ').slice(0, 16);
 };
+/** `dateTime` writes UTC; shifted by Riyadh's fixed +03:00 it reads as the owner's clock. A page shows one of these two, never `dateTime` itself. */
+export const riyadhClock = (ts) => (dateTime(ts) === '—' ? '—' : dateTime(Number(ts) + TZ_OFFSET_MS));
+export const riyadhTime = (ts) => (dateTime(ts) === '—' ? '—' : `${riyadhClock(ts)} Riyadh time`);
 const number = (v) => (Number.isFinite(Number(v)) ? Number(v).toLocaleString('en-US') : '—');
 const money = (v) => (Number.isFinite(Number(v)) ? `${Number(v).toLocaleString('en-US', { maximumFractionDigits: 2 })} SAR` : '—');
 
@@ -878,6 +881,7 @@ export const MESSAGES = {
   task_changed: 'Not saved: somebody changed this task after you opened the page. Look at it below, then try again.',
   number_unchecked: 'That chat joined on Bona’s own number, so it cannot be brought into the inbox until Bona’s WhatsApp number is checked.',
   bad_stage: 'That is not one of the stages.',
+  moved_since: 'Not saved: this client’s stage changed after you opened the page. The page shows the stage now; change it again only if it is still right.',
   bad_value: 'A deal value has to be a number.',
   empty_note: 'A note cannot be empty.',
   bad_request: 'That row was not accepted — check the day and the amount.',
@@ -1524,8 +1528,7 @@ export function overviewPage({
 
   return layout({
     title: 'Desk',
-    // The owner's clock, as riyadhTime shifts it: `dateTime` alone writes UTC, three hours behind Riyadh.
-    subtitle: dateTime(now + TZ_OFFSET_MS),
+    subtitle: riyadhClock(now),
     active: '/dashboard',
     counts: { '/dashboard': trueWaiting || null, '/dashboard/leads': allLeads || null },
     actions: `<div class="seg">${seg}</div>`,
@@ -1638,13 +1641,13 @@ export function leadsPage({
     <td data-label="Channel">${esc(l.channel ?? '—')}</td>
     <td data-label="Match">${esc(l.match_method ?? '—')}</td>
     <td data-label="Age">${esc(agoSince(now, l.created))}</td>
-    <td data-label="Created">${esc(dateTime(l.created))}</td>
+    <td data-label="Created (Riyadh time)">${esc(riyadhClock(l.created))}</td>
   </tr>`);
 
   const table = rows.length
     ? `<div class="scroll"><table class="stack"><thead><tr>` +
       `<th>Name</th><th>Phone</th><th>Stage</th><th>Source</th><th>Medium</th><th>Campaign</th>` +
-      `<th>Listing</th><th>District</th><th>Channel</th><th>Match</th><th>Age</th><th>Created</th>` +
+      `<th>Listing</th><th>District</th><th>Channel</th><th>Match</th><th>Age</th><th>Created (Riyadh time)</th>` +
       `</tr></thead><tbody>${rows.join('')}</tbody></table></div>`
     : `<p class="muted">Nothing to show.</p>`;
 
@@ -1725,7 +1728,7 @@ export function leadDetailPage({ lead, journey, tasks = [], notifications = [], 
 
   const items = journey.map((e) => {
     const label = from(JOURNEY_LABEL, e.kind);
-    return `<li><div class="when">${esc(dateTime(e.ts))} · ${esc(e.kind)}</div><div class="what" dir="auto">${esc(label ? label(e) : e.kind)}</div></li>`;
+    return `<li><div class="when">${esc(riyadhClock(e.ts))} · ${esc(e.kind)}</div><div class="what" dir="auto">${esc(label ? label(e) : e.kind)}</div></li>`;
   }).join('');
 
   const banner = error ? `<div class="err">${esc(messageFor(error))}</div>`
@@ -1736,7 +1739,7 @@ export function leadDetailPage({ lead, journey, tasks = [], notifications = [], 
     active: '/dashboard/leads',
     me,
     body: `<h1 dir="auto">${esc(lead.name || lead.lead_id)}</h1>
-<p class="sub">${esc(lead.lead_id)} · created ${esc(dateTime(lead.created))} (${esc(agoSince(now, lead.created))} ago)</p>
+<p class="sub">${esc(lead.lead_id)} · created ${esc(riyadhTime(lead.created))} (${esc(agoSince(now, lead.created))} ago)</p>
 ${banner}
 <div class="grid">
   <div class="card"><h3>Contact</h3><dl class="fields">
@@ -1784,6 +1787,7 @@ ${callsHtml}
 <h2>Move the lead</h2>
 <form class="stack" method="post" action="/v1/admin/leads/${encodeURIComponent(lead.lead_id)}/stage">
   <input type="hidden" name="_dash" value="1">
+  <input type="hidden" name="from" value="${esc(lead.stage)}">
   <div><label for="stage">Stage</label><select id="stage" name="stage">${stageOptions(lead.stage)}</select></div>
   <div><label for="value_sar">Deal value (SAR, on a win)</label><input id="value_sar" name="value_sar" inputmode="decimal" value="${esc(lead.value_sar ?? '')}"></div>
   <div><label for="stage-note">Note (optional)</label><textarea id="stage-note" name="note"></textarea></div>
@@ -1798,7 +1802,7 @@ ${callsHtml}
 </form>
 
 <h2>Journey</h2>
-${items ? `<ol class="timeline">${items}</ol>` : '<p class="muted">Nothing recorded yet.</p>'}`,
+${items ? `<p class="sub">Riyadh time</p><ol class="timeline">${items}</ol>` : '<p class="muted">Nothing recorded yet.</p>'}`,
   });
 }
 
@@ -1885,7 +1889,7 @@ ${banner}
 <div class="grid">
   ${kpi('Attribution coverage', `${number(coverage.percent)}%`, `${number(coverage.attributed)} of ${number(coverage.total)} leads`)}
   ${kpi('Unknown leads', totals.unknown_leads ?? 0, 'kept visible, never inferred')}
-  ${kpi('Spend freshness', report.spend_freshness ? dateTime(report.spend_freshness) : '—', report.spend_freshness ? 'latest imported row' : 'no imported spend yet')}
+  ${kpi('Spend freshness', riyadhClock(report.spend_freshness), report.spend_freshness ? 'latest imported row, Riyadh time' : 'no imported spend yet')}
 </div>
 <h2>Campaign ROI</h2>
 ${scrollTable('<th>Platform</th><th>Campaign ID</th><th>Name</th><th class="n">Spend</th><th class="n">Clicks</th><th class="n">Impressions</th><th class="n">Leads</th><th class="n">Qualified</th><th class="n">Won</th><th class="n">Revenue</th><th class="n">CPL</th><th class="n">ROAS</th>', roiRows, 'No campaign or lead data in this range.')}
@@ -1933,8 +1937,6 @@ const CHECKLIST_BASE = 'https://github.com/azoz778/bona/blob/main/docs/checklist
 /* Passkeys (2026-12-13 spec §3.4)                                     */
 /* ------------------------------------------------------------------ */
 
-/** `dateTime` writes UTC; shifted by Riyadh's fixed +03:00 it reads as the owner's clock. */
-const riyadhTime = (ms) => `${dateTime(ms + TZ_OFFSET_MS)} Riyadh time`;
 const isInstant = (v) => typeof v === 'number' && Number.isFinite(v) && v > 0;
 
 /**
@@ -1979,7 +1981,7 @@ export function integrationsPage({ keys, fanout, retell, poller, lastAccepted, d
   const destRows = Object.entries(dests).map(([dest, configured]) => {
     const last = seen[dest];
     return `<tr>${cell(dest)}<td>${configured ? '<span class="tag ok">configured</span>' : '<span class="tag warn">no keys</span>'}</td>` +
-      `${cell(last ? dateTime(last.ts) : '—')}${cell(last?.event_id ?? '—')}</tr>`;
+      `${cell(riyadhClock(last?.ts))}${cell(last?.event_id ?? '—')}</tr>`;
   });
 
   const flash = typeof error === 'string' && SETUP_ERRORS.has(error)
@@ -1988,7 +1990,7 @@ export function integrationsPage({ keys, fanout, retell, poller, lastAccepted, d
 
   const pollerBlock = poller
     ? `<div class="grid">
-        ${kpi('Poller last run', poll.lastRun ? dateTime(poll.lastRun) : '—', poll.lag === null || poll.lag === undefined ? '' : `lag ${ago(poll.lag)}`)}
+        ${kpi('Poller last run', poll.lastRun ? riyadhClock(poll.lastRun) : '—', [poll.lastRun ? 'Riyadh time' : '', poll.lag === null || poll.lag === undefined ? '' : `lag ${ago(poll.lag)}`].filter(Boolean).join(' · '))}
         ${kpi('Unmatched messages', poll.unmatched ?? '—', 'discarded in memory, never stored')}
       </div>`
     : '<p class="muted">The WhatsApp poller is not running in this process.</p>';
@@ -2016,7 +2018,7 @@ ${scrollTable('<th>Integration</th><th>Key</th><th>Note</th>', keyRows)}
   ${kpi('Failed', tallies.failed)}
   ${kpi('Skipped', tallies.skipped, 'no keys, or no ads consent')}
 </div>
-${scrollTable('<th>Destination</th><th>Status</th><th>Last accepted</th><th>Event</th>', destRows)}
+${scrollTable('<th>Destination</th><th>Status</th><th>Last accepted (Riyadh time)</th><th>Event</th>', destRows)}
 
 <h2>Poller</h2>
 ${pollerBlock}

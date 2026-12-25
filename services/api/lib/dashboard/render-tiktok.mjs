@@ -1,4 +1,4 @@
-import { esc, layout, dateTime } from './render.mjs';
+import { esc, layout, riyadhTime } from './render.mjs';
 export const ACCOUNT_MESSAGES = {
   not_configured: 'App approval, server credentials and the portal authorization URL are still required.',
   invalid_state: 'This authorization attempt expired or belongs to a different browser session. Start again here.',
@@ -28,7 +28,7 @@ export function validateTiktokDraft(fields, siteUrl, now = Date.now()) {
 export function tiktokAccountsPage({ me, state, error, ok, draft = null }) {
   const message = ACCOUNT_MESSAGES[error];
   const success = { forgotten: 'Local grant removed. This did not revoke access at TikTok. Revoke the app in your TikTok account settings.', connected: 'Authorization grant saved securely. Verify the account and scopes before implementing publishing.', refreshed: 'Grant renewed and expiry updated.', revoked: 'TikTok confirmed revocation; the local grant was removed.' }[ok];
-  const grant = state.grantStored ? `<p><b>Grant stored</b> · ${state.expired ? 'Access token expired' : 'Access token within its reported lifetime'}</p><p>Account identifier: <code>${esc(state.openId)}</code></p><p>Granted scopes: ${esc(state.scopes.join(', '))}</p><p>Access expiry: ${esc(dateTime(state.expiresAt))}<br>Refresh expiry: ${esc(dateTime(state.refreshExpiresAt))}</p><p>Account identity, media approval and publishing are not yet verified.</p>` : '<p>No TikTok account authorization grant is stored.</p>';
+  const grant = state.grantStored ? `<p><b>Grant stored</b> · ${state.expired ? 'Access token expired' : 'Access token within its reported lifetime'}</p><p>Account identifier: <code>${esc(state.openId)}</code></p><p>Granted scopes: ${esc(state.scopes.join(', '))}</p><p>Access expiry: ${esc(riyadhTime(state.expiresAt))}<br>Refresh expiry: ${esc(riyadhTime(state.refreshExpiresAt))}</p><p>Account identity, media approval and publishing are not yet verified.</p>` : '<p>No TikTok account authorization grant is stored.</p>';
   const preview = draft ? `<section class="card"><h2>Draft preflight</h2><p>${draft.issues.length ? 'Needs changes' : 'Local fields valid'} — preview only; not saved, scheduled or published.</p>${draft.issues.map(s => `<p class="err">${esc(s)}</p>`).join('')}<p>${esc(draft.caption)}</p><p>Media: ${esc(draft.media)}</p><p>Requested time: ${esc(draft.schedule)}</p><p>Still required: authorized account, verified media ownership/format, TikTok-specific content approval and a working publisher.</p><button disabled>Publish unavailable</button></section>` : '';
   return layout({ title: 'TikTok account setup', active: '/dashboard/integrations', me, body: `
 <p class="sub">Bona’s own-account authorization and publishing preflight. This is an integration prototype; it does not post or schedule content. Website Events API measurement is a separate connection.</p>

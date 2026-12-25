@@ -1670,7 +1670,7 @@ export function createDashboardRoutes({
   const stageUndo = createStageUndo({ db, now });
 
   /**
-   * `from` (the new look sends it): the stage the person saw. Somebody moved the lead since: they are told, nothing is written over.
+   * `from` (both looks send it): the stage the person saw. Somebody moved the lead since: they are told, nothing is written over.
    * `undo`: takes this person's own last move back, whole or not at all (stage-undo.mjs).
    */
   function setStage({ res, fields, form, me }, leadId) {
@@ -1691,16 +1691,20 @@ export function createDashboardRoutes({
       audit?.record({ userId: me.user_id, action: 'stage_undo', target: leadId, meta: { stage: after.stage, from: stage } });
       return answer(res, { form, back: `${back}?ok=stage`, status: 200, payload: { ok: true, undone: true, lead: withFullPhone(after), stage: null, event_id: null, dests: [] } });
     }
+    const saved = board ? `${board}?stage=${stage}` : `${back}?ok=stage`;
+    const rawValue = fields.value_sar;
+    const valueSar = rawValue === undefined || rawValue === null || String(rawValue).trim() === '' ? undefined : Number(rawValue);
+    const note = trimTo(fields.note, MAX_NOTE);
     if (STAGES.includes(fields.from) && lead.stage !== fields.from) {
+      // A form sent twice (a double tap): the first one saved all of it, so the person reads "saved", and nothing is written again.
+      const again = form && lead.stage === stage && (valueSar === undefined || valueSar === lead.value_sar) && note === (db.stageHistory(leadId).at(-1)?.note ?? null);
+      if (again) return redirect(res, saved);
       return answer(res, { form, back: refused('moved_since'), status: 409, payload: { error: 'moved_since', stage: lead.stage } });
     }
 
-    const rawValue = fields.value_sar;
-    const valueSar = rawValue === undefined || rawValue === null || String(rawValue).trim() === '' ? undefined : Number(rawValue);
     if (valueSar !== undefined && !(Number.isFinite(valueSar) && valueSar >= 0)) {
       return answer(res, { form, back: refused('bad_value'), status: 400, payload: { error: 'bad_value' } });
     }
-    const note = trimTo(fields.note, MAX_NOTE);
     const t = now();
 
     const history = db.setStage(leadId, stage, { actor: me.name, note, valueSar, now: t });
@@ -1715,7 +1719,7 @@ export function createDashboardRoutes({
     audit?.record({ userId: me.user_id, action: 'stage', target: leadId, meta: { stage } });
 
     return answer(res, {
-      form, back: board ? `${board}?stage=${stage}` : `${back}?ok=stage`, status: 200,
+      form, back: saved, status: 200,
       payload: { ok: true, lead: withFullPhone(updated), stage: history, event_id: queued.event.event_id, dests: queued.dests },
     });
   }

@@ -20,7 +20,7 @@
  * never claims more than "it came from that number".
  */
 import {
-  esc, maskPhone, fullPhone, agoSince, dateTime, layout, knownError, messageFor, stageName, postButton, INBOX_FILES_CSS, INBOX_PICKER_CSS,
+  esc, maskPhone, fullPhone, agoSince, riyadhClock, riyadhTime, layout, knownError, messageFor, stageName, postButton, INBOX_FILES_CSS, INBOX_PICKER_CSS,
 } from './render.mjs';
 import { MAX_TEXT_LEN } from '../wa-send.mjs';
 import { fundsBanner } from './render-team.mjs';
@@ -284,7 +284,6 @@ export const HOLD_REASON = {
   owed_handover: 'its hand-over message to the client is waiting to go',
   owed_closing: 'its closing message to the client is waiting to go',
 };
-const TZ_OFFSET_MS = 3 * 3_600_000;
 
 /**
  * The hold's sentence, or '' when the chat is not held: a reason with no end waits for a
@@ -297,7 +296,7 @@ function holdLine(lead, now) {
   const timed = until !== null && until !== undefined && until !== '';
   if (timed && !(Number(until) > now)) return '';
   const why = Object.hasOwn(HOLD_REASON, reason) ? ` (${HOLD_REASON[reason]})` : '';
-  const end = timed ? `${dateTime(Number(until) + TZ_OFFSET_MS)} Riyadh time` : 'someone on the team writes';
+  const end = timed ? riyadhTime(until) : 'someone on the team writes';
   return `The AI is paused in this chat${why} until ${end}.`;
 }
 
@@ -333,7 +332,7 @@ function bubble({ side, label, media = null, mediaHtml = '', text = null, ts, st
     `<span class="who"><bdi>${esc(label)}</bdi></span>` +
     (mediaHtml || (media ? `<span class="md">${esc(media)}</span>` : '')) +
     (text ? `<div class="tx" dir="auto">${esc(text)}</div>` : '') +
-    `<span class="at">${esc(dateTime(ts))}</span>${status}</div>`;
+    `<span class="at">${esc(riyadhClock(ts))}</span>${status}</div>`;
 }
 
 /** "1.4 MB" / "230 KB" / "12 B": a file's size for a person. */
