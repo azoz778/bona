@@ -362,17 +362,17 @@ export const LISTINGS = [
     images: [[1, 'facade_night'], [0, 'exterior'], [10, 'lobby'], [9, 'living'], [12, 'staircase'], [5, 'living'], [16, 'bathroom'], [18, 'bathroom']],
     description: {
       en: [
-        'NOBAL 5 is a building of five residences in Al Rawdah, one apartment per floor, each occupying its entire level with a private elevator. The apartment measures 307 square metres and holds three master bedrooms, five bathrooms, a maid\'s room, a large living room and a modern kitchen.',
+        'NOBAL 5 is a building of five residences in Al Rawdah, one apartment per floor, each occupying its entire level, with an elevator in the building. The apartment measures 307 square metres and holds three master bedrooms, five bathrooms, a maid\'s room, a large living room and a modern kitchen.',
         'Finishes include porcelain and parquet flooring and high-grade sanitaryware, with a smart-home system, central air conditioning and two private parking spaces. The developer provides a ten-year structural warranty backed by Malath Insurance, alongside warranties on plumbing, waterproofing, elevators and the underground tank.',
       ],
       ar: [
-        'نوبال 5 مبنى من خمسة مساكن في حي الروضة، شقة واحدة في كل طابق تشغل مستواها بالكامل بمصعد خاص. تبلغ مساحة الشقة 307 أمتار مربعة وتضم ثلاث غرف نوم رئيسية وخمس دورات مياه وغرفة خادمة وصالة واسعة ومطبخاً حديثاً.',
+        'نوبال 5 مبنى من خمسة مساكن في حي الروضة، شقة واحدة في كل طابق تشغل مستواها بالكامل، وفي المبنى مصعد. تبلغ مساحة الشقة 307 أمتار مربعة وتضم ثلاث غرف نوم رئيسية وخمس دورات مياه وغرفة خادمة وصالة واسعة ومطبخاً حديثاً.',
         'تشمل التشطيبات أرضيات البورسلان والباركيه وأدوات صحية عالية الجودة، مع نظام منزل ذكي وتكييف مركزي وموقفين خاصين. يقدم المطور ضماناً إنشائياً لعشر سنوات بدعم من شركة ملاذ للتأمين، إلى جانب ضمانات على السباكة والعزل المائي والمصاعد والخزان الأرضي.',
       ],
     },
     highlights: {
-      en: ['One residence per floor', 'Private elevator', '307 sqm, three master bedrooms', 'Two private parking spaces', 'Smart-home system', 'Ten-year structural warranty'],
-      ar: ['مسكن واحد في كل طابق', 'مصعد خاص', '307 أمتار مربعة وثلاث غرف نوم رئيسية', 'موقفان خاصان', 'نظام منزل ذكي', 'ضمان إنشائي لعشر سنوات'],
+      en: ['One residence per floor', 'Elevator in the building', '307 sqm, three master bedrooms', 'Two private parking spaces', 'Smart-home system', 'Ten-year structural warranty'],
+      ar: ['مسكن واحد في كل طابق', 'مصعد في المبنى', '307 أمتار مربعة وثلاث غرف نوم رئيسية', 'موقفان خاصان', 'نظام منزل ذكي', 'ضمان إنشائي لعشر سنوات'],
     },
     listedAt: '2026-03-21',
   },

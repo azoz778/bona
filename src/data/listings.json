@@ -268,13 +268,13 @@
       }
     ],
     "description": {
-      "en": "NOBAL 5 is a building of five residences in Al Rawdah, one apartment per floor, each occupying its entire level with a private elevator. The apartment measures 307 square metres and holds three master bedrooms, five bathrooms, a maid's room, a large living room and a modern kitchen.\n\nFinishes include porcelain and parquet flooring and high-grade sanitaryware, with a smart-home system, central air conditioning and two private parking spaces. The developer provides a ten-year structural warranty backed by Malath Insurance, alongside warranties on plumbing, waterproofing, elevators and the underground tank.",
-      "ar": "نوبال 5 مبنى من خمسة مساكن في حي الروضة، شقة واحدة في كل طابق تشغل مستواها بالكامل بمصعد خاص. تبلغ مساحة الشقة 307 أمتار مربعة وتضم ثلاث غرف نوم رئيسية وخمس دورات مياه وغرفة خادمة وصالة واسعة ومطبخاً حديثاً.\n\nتشمل التشطيبات أرضيات البورسلان والباركيه وأدوات صحية عالية الجودة، مع نظام منزل ذكي وتكييف مركزي وموقفين خاصين. يقدم المطور ضماناً إنشائياً لعشر سنوات بدعم من شركة ملاذ للتأمين، إلى جانب ضمانات على السباكة والعزل المائي والمصاعد والخزان الأرضي."
+      "en": "NOBAL 5 is a building of five residences in Al Rawdah, one apartment per floor, each occupying its entire level, with an elevator in the building. The apartment measures 307 square metres and holds three master bedrooms, five bathrooms, a maid's room, a large living room and a modern kitchen.\n\nFinishes include porcelain and parquet flooring and high-grade sanitaryware, with a smart-home system, central air conditioning and two private parking spaces. The developer provides a ten-year structural warranty backed by Malath Insurance, alongside warranties on plumbing, waterproofing, elevators and the underground tank.",
+      "ar": "نوبال 5 مبنى من خمسة مساكن في حي الروضة، شقة واحدة في كل طابق تشغل مستواها بالكامل، وفي المبنى مصعد. تبلغ مساحة الشقة 307 أمتار مربعة وتضم ثلاث غرف نوم رئيسية وخمس دورات مياه وغرفة خادمة وصالة واسعة ومطبخاً حديثاً.\n\nتشمل التشطيبات أرضيات البورسلان والباركيه وأدوات صحية عالية الجودة، مع نظام منزل ذكي وتكييف مركزي وموقفين خاصين. يقدم المطور ضماناً إنشائياً لعشر سنوات بدعم من شركة ملاذ للتأمين، إلى جانب ضمانات على السباكة والعزل المائي والمصاعد والخزان الأرضي."
     },
     "highlights": {
       "en": [
         "One residence per floor",
-        "Private elevator",
+        "Elevator in the building",
         "307 sqm, three master bedrooms",
         "Two private parking spaces",
         "Smart-home system",
@@ -282,7 +282,7 @@
       ],
       "ar": [
         "مسكن واحد في كل طابق",
-        "مصعد خاص",
+        "مصعد في المبنى",
         "307 أمتار مربعة وثلاث غرف نوم رئيسية",
         "موقفان خاصان",
         "نظام منزل ذكي",
@@ -3577,7 +3577,7 @@
       "onRequest": false
     },
     "specs": {
-      "beds": 4,
+      "beds": 3,
       "baths": 4,
       "areaSqm": 180,
       "plotSqm": null,
@@ -3651,13 +3651,13 @@
       }
     ],
     "description": {
-      "en": "Alhayat Residence sits in Al-Salama, Jeddah, close to Prince Sultan Street, five minutes from the Corniche and ten minutes from the airport. Arab Open University, Jeddah University and CBA University are all nearby, along with the Al Yamama walkway.\n\nThis ready apartment covers 180 square metres, arranged as four bedrooms and four bathrooms around a large living hall, with an open American-style kitchen. A maid's room, a driver's room and dedicated private parking complete the layout.\n\nThe building offers hotel-style entrances, high ceilings and wide windows, with smart entry and camera coverage in the common areas, and a landscaped rooftop. The structure carries a 25-year warranty, with further coverage on fixtures, plumbing, sanitary ware, the lift and the electrical wiring.",
+      "en": "Alhayat Residence sits in Al-Salama, Jeddah, close to Prince Sultan Street, five minutes from the Corniche and ten minutes from the airport. Arab Open University, Jeddah University and CBA University are all nearby, along with the Al Yamama walkway.\n\nThis ready apartment covers 180 square metres, arranged as three bedrooms, a majlis and four bathrooms around a large living hall, with an open American-style kitchen. A maid's room, a driver's room and dedicated private parking complete the layout.\n\nThe building offers hotel-style entrances, high ceilings and wide windows, with smart entry and camera coverage in the common areas, and a landscaped rooftop. The structure carries a 25-year warranty, with further coverage on fixtures, plumbing, sanitary ware, the lift and the electrical wiring.",
       "ar": "تقع الحياة ريزيدنس في حي السلامة بجدة، بالقرب من شارع الأمير سلطان، وتبعد خمس دقائق عن الكورنيش وعشر دقائق عن المطار. كما تقترب من الجامعة العربية المفتوحة وجامعة جدة وجامعة CBA، إضافة إلى ممشى اليمامة.\n\nتمتد هذه الشقة الجاهزة على مساحة 180 مترًا مربعًا، وتضم أربع غرف وأربع دورات مياه حول صالة كبيرة، مع مطبخ أمريكي مفتوح. وتكتمل المساحة بغرفة خادمة وغرفة سائق وموقف خاص.\n\nيوفر المبنى مداخل بطراز فندقي وأسقفًا عالية ونوافذ واسعة، مع نظام دخول ذكي وكاميرات مراقبة في المناطق المشتركة، ولاند سكيب علوي على السطح. ويحمل الهيكل الإنشائي ضمانًا لمدة 25 سنة، مع ضمانات إضافية على الأفياش والسباكة والأدوات الصحية والمصعد والأسلاك الكهربائية."
     },
     "highlights": {
       "en": [
         "180 sqm layout",
-        "4 bedrooms, 4 bathrooms",
+        "3 bedrooms and a majlis, 4 bathrooms",
         "Maid's and driver's rooms",
         "Private covered parking",
         "5 minutes to the Corniche",
