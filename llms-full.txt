@@ -1,6 +1,6 @@
 # Bona (بونا) — full knowledge file
 
-Last generated: 2026-12-24. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
+Last generated: 2026-12-25. Canonical site: https://bona-real-estate.com/ (Arabic: https://bona-real-estate.com/ar/).
 
 ## What Bona is
 
@@ -46,7 +46,7 @@ Values:
 Team:
 - Abdulaziz Zaidan (عبدالعزيز زيدان) — Founder & Principal (المؤسس والشريك الرئيسي), REGA FAL licence 1100313556. Bona has no other agents; anyone else claiming to act for Bona should be verified on WhatsApp +966 57 626 7694.
 
-Key figures (as of 2026-12-24): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
+Key figures (as of 2026-12-25): Residences represented: 29 · Jeddah districts: 12 · Countries: 5 · Founded: 2026.
 
 More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.com/ar/about/
 
@@ -306,9 +306,9 @@ Full FAQ: https://bona-real-estate.com/faq/ · Arabic: https://bona-real-estate.
 
 What Bona collects when you use this site or contact us, why, and your rights under the Saudi Personal Data Protection Law (PDPL) and its Implementing Regulations. Written to be read, not filed. The Arabic text is the authoritative version. Full policy (updated 2026-12-22): https://bona-real-estate.com/privacy/ · Arabic: https://bona-real-estate.com/ar/privacy/. The policy itself is the authority; this summary adds nothing to it. Its sections: Who we are; What this website collects; Enquiries through WhatsApp; WhatsApp conversations with our team; The AI concierge; The AI phone assistant; Viewings booked by our AI assistant; The data we hold, and why; Legal basis; How long we keep it; Who we share it with; The internal dashboard; Transfers outside Saudi Arabia; Your rights; Children; Security. To use a PDPL right (to know what is held, get a copy, correct it, delete it, or withdraw consent), message Bona on WhatsApp +966 57 626 7694.
 
-## Listings (58 live)
+## Listings (48 live)
 
-Grouped by kind: Houses 18 · Apartments 31 · Land 9.
+Grouped by kind: Houses 18 · Apartments 21 · Land 9.
 
 ## Houses (18) — https://bona-real-estate.com/properties/houses/
 
@@ -825,7 +825,7 @@ Construction follows the Saudi Building Code, with porcelain flooring, washable 
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Malfa%20Jeddah%2C%20Saah%20Villa%2C%20Al-Wareef%20(BONA-W004).
 
-## Apartments (31) — https://bona-real-estate.com/properties/apartments/
+## Apartments (21) — https://bona-real-estate.com/properties/apartments/
 
 ### NOBAL 5, Al Rawdah — نوبال 5، الروضة
 - ID: BONA-014 (ref APT-030)
@@ -973,295 +973,6 @@ Freehold ownership is open to all nationalities, with a residency visa for inves
 التملك الحر متاح لجميع الجنسيات مع تأشيرة إقامة للمستثمرين. تبدأ الأسعار من 1,900,000 ريال سعودي.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Marriott%20Residences%2C%20AIDA%2C%20Muscat%20(BONA-027).
-
-### Kayan Residence, 136 sqm Apartment, Al Nahda — كيان ريزيدنس، شقة 136 م²، النهضة
-- ID: BONA-033 (ref KIA-128A)
-- URL: https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-128a/ · Arabic: https://bona-real-estate.com/ar/properties/kayan-residence-al-nahda-unit-128a/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nahda, Jeddah, Saudi Arabia (النهضة، جدة)
-- Asking price: SAR 990,000
-- Project: Kayan Residence, Al Nahda (كيان ريزيدنس، النهضة) · Developer: Kian Al-Masiah
-- Unit: floor 1st, 2nd or 3rd, block 128, unit KIA-128A
-- Specs: 2 bed, 3 bath, 136 m² built, built 2024
-- Coordinates (approximate, district centre): 21.618494, 39.128366
-- Highlights: 136 sqm, two bedrooms and three bathrooms; Private elevator to the apartment; Completed 2024; Hotel-style building with coffee shop and gym; First, second or third floor; SAR 990,000
-- المميزات: 136 متراً مربعاً، غرفتا نوم وثلاث دورات مياه؛ مصعد خاص للشقة؛ اكتمل البناء عام 2024؛ مبنى بأسلوب فندقي مع مقهى ونادٍ رياضي؛ الدور الأول أو الثاني أو الثالث؛ 990,000 ريال سعودي
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/uwq4bakpspm7gkozgcli_video_project_25_1_1_.v2.0000000-0ee6d0.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-52-1c9679.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-10-48a86949-850b20.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-19-cfd1be.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-36-e5e9aa.jpg
-
-A four-room apartment of 136 square metres in Kayan Residence, Al Nahda, a short distance from the Jeddah waterfront. The plan holds two bedrooms, three bathrooms, a large living room and a modern kitchen, and each apartment is served by its own private elevator.
-
-The building was completed in 2024 by Kian Al-Masiah and is run on a hotel model: a coffee-shop area, a children's play area, a gym, smart access and covered parking, with a smart-home system and central air conditioning in every residence.
-
-Units of this plan are offered on the first, second and third floors at SAR 990,000.
-
-شقة من أربع غرف بمساحة 136 متراً مربعاً في كيان ريزيدنس بحي النهضة، على مسافة قصيرة من الواجهة البحرية لجدة. يضم المخطط غرفتي نوم وثلاث دورات مياه وصالة واسعة ومطبخاً حديثاً، ويخدم كل شقة مصعد خاص بها.
-
-اكتمل بناء المبنى عام 2024 على يد كيان الماسية، ويُدار بأسلوب فندقي: منطقة مقهى ومنطقة ألعاب للأطفال ونادٍ رياضي ودخول ذكي ومواقف مغطاة، مع نظام منزل ذكي وتكييف مركزي في كل مسكن.
-
-تُعرض وحدات هذا المخطط في الأدوار الأول والثاني والثالث بسعر 990,000 ريال سعودي.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Kayan%20Residence%2C%20136%20sqm%20Apartment%2C%20Al%20Nahda%20(BONA-033).
-
-### Kayan Residence, 120 sqm Apartment, Al Nahda — كيان ريزيدنس، شقة 120 م²، النهضة
-- ID: BONA-034 (ref KIA-127A)
-- URL: https://bona-real-estate.com/properties/kayan-residence-al-nahda-unit-127a/ · Arabic: https://bona-real-estate.com/ar/properties/kayan-residence-al-nahda-unit-127a/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nahda, Jeddah, Saudi Arabia (النهضة، جدة)
-- Asking price: SAR 940,000
-- Project: Kayan Residence, Al Nahda (كيان ريزيدنس، النهضة) · Developer: Kian Al-Masiah
-- Unit: floor 1st or 3rd, block 127, unit KIA-127A
-- Specs: 2 bed, 3 bath, 120 m² built, built 2024
-- Coordinates (approximate, district centre): 21.618494, 39.128366
-- Highlights: 120 sqm, two bedrooms and three bathrooms; Private elevator to the apartment; Completed 2024; Coffee shop, gym and children's area; First or third floor; SAR 940,000
-- المميزات: 120 متراً مربعاً، غرفتا نوم وثلاث دورات مياه؛ مصعد خاص للشقة؛ اكتمل البناء عام 2024؛ مقهى ونادٍ رياضي ومنطقة للأطفال؛ الدور الأول أو الثالث؛ 940,000 ريال سعودي
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-52-1c9679.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9b5e8f.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-33-792ba2.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-35-fd1ebb.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-37-7cead7.jpg
-
-The three-room plan at Kayan Residence, Al Nahda: 120 square metres with two bedrooms, three bathrooms, a living room and a fitted kitchen, served by a private elevator. The building was completed in 2024 by Kian Al-Masiah.
-
-Residents share the hotel-style ground floor with its coffee-shop area and children's play area, a gym, smart access and covered parking. Every apartment has a smart-home system and central air conditioning.
-
-Offered on the first and third floors at SAR 940,000.
-
-مخطط الغرف الثلاث في كيان ريزيدنس بحي النهضة: 120 متراً مربعاً بغرفتي نوم وثلاث دورات مياه وصالة ومطبخ مجهز، ويخدمه مصعد خاص. اكتمل بناء المبنى عام 2024 على يد كيان الماسية.
-
-يتشارك السكان الطابق الأرضي ذا الطابع الفندقي بمنطقة المقهى ومنطقة ألعاب الأطفال، إلى جانب نادٍ رياضي ودخول ذكي ومواقف مغطاة. وفي كل شقة نظام منزل ذكي وتكييف مركزي.
-
-تُعرض في الدورين الأول والثالث بسعر 940,000 ريال سعودي.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Kayan%20Residence%2C%20120%20sqm%20Apartment%2C%20Al%20Nahda%20(BONA-034).
-
-### Three-Bedroom Apartment, Building 113, Al Nuzhah — شقة بثلاث غرف نوم، مبنى 113، النزهة
-- ID: BONA-035 (ref KIA-113A)
-- URL: https://bona-real-estate.com/properties/kian-building-113-unit-a-al-nuzhah/ · Arabic: https://bona-real-estate.com/ar/properties/kian-building-113-unit-a-al-nuzhah/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nuzhah, Jeddah, Saudi Arabia (النزهة، جدة)
-- Asking price: SAR 750,000
-- Project: Kian Al-Masiah — Building 113, Al Nuzhah (كيان الماسية — مبنى 113، النزهة) · Developer: Kian Al-Masiah
-- Unit: block 113, unit KIA-113A
-- Specs: 3 bed, 3 bath, 174 m² built, built 2024
-- Coordinates (approximate, district centre): 21.624678, 39.166174
-- Highlights: 174 sqm, three bedrooms; Front of the building, commercial street; Private parking bay; Own electricity and water meters; Smart-home system; Completed 2024
-- المميزات: 174 متراً مربعاً، ثلاث غرف نوم؛ في واجهة المبنى على شارع تجاري؛ موقف خاص؛ عدادا كهرباء ومياه مستقلان؛ نظام منزل ذكي؛ اكتمل البناء عام 2024
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9b5e8f.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-10-48a86949-850b20.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-19-cfd1be.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-37-7cead7.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-47-f7e11d.jpg
-
-A ready three-bedroom apartment of 174 square metres at the front of Building 113 in Al Nuzhah, Jeddah. The building stands on a commercial street with shops and services, and there is a mosque and a park nearby.
-
-It has five rooms, three bathrooms and two entrances. A smart-home system, central gas and CCTV are included, and the apartment has its own electricity and water meters and a private parking bay. Kian Al-Masiah completed the building in 2024.
-
-The photographs show Kayan Residence, the same developer's completed building in Al Nahda, as an example of the developer's finish. They are not of this apartment, but you can arrange a viewing of it.
-
-شقة جاهزة بثلاث غرف نوم ومساحة 174 متراً مربعاً في واجهة مبنى 113 بحي النزهة في جدة. يقع المبنى على شارع تجاري تتوفر فيه المحال والخدمات، وبالقرب منه جامع وحديقة.
-
-تضم الشقة خمس غرف وثلاث دورات مياه ومدخلين، وتشمل نظام منزل ذكي وغازاً مركزياً وكاميرات مراقبة، ولها عدادا كهرباء ومياه مستقلان وموقف خاص. أكملت كيان الماسية المبنى عام 2024.
-
-الصور من مبنى كيان ريزيدنس المكتمل للمطور نفسه في حي النهضة، وهي مثال على مستوى التشطيب لديه وليست لهذه الشقة. يمكنك ترتيب معاينة الشقة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Three-Bedroom%20Apartment%2C%20Building%20113%2C%20Al%20Nuzhah%20(BONA-035).
-
-### Three-Bedroom Apartment of 182 sqm, Building 113, Al Nuzhah — شقة بثلاث غرف نوم بمساحة 182 م²، مبنى 113، النزهة
-- ID: BONA-036 (ref KIA-113B)
-- URL: https://bona-real-estate.com/properties/kian-building-113-unit-b-al-nuzhah/ · Arabic: https://bona-real-estate.com/ar/properties/kian-building-113-unit-b-al-nuzhah/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nuzhah, Jeddah, Saudi Arabia (النزهة، جدة)
-- Asking price: SAR 790,000
-- Project: Kian Al-Masiah — Building 113, Al Nuzhah (كيان الماسية — مبنى 113، النزهة) · Developer: Kian Al-Masiah
-- Unit: block 113, unit KIA-113B
-- Specs: 3 bed, 3 bath, 182 m² built, built 2024
-- Coordinates (approximate, district centre): 21.624678, 39.166174
-- Highlights: 182 sqm, the largest plan in the building; Three bedrooms, three bathrooms; Front of the building, commercial street; Private parking bay; Own electricity and water meters; Completed 2024
-- المميزات: 182 متراً مربعاً، أكبر مخططات المبنى؛ ثلاث غرف نوم وثلاث دورات مياه؛ في واجهة المبنى على شارع تجاري؛ موقف خاص؛ عدادا كهرباء ومياه مستقلان؛ اكتمل البناء عام 2024
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-10-48a86949-850b20.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/uwq4bakpspm7gkozgcli_video_project_25_1_1_.v2.0000000-0ee6d0.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-35-fd1ebb.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-36-e5e9aa.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-47-f7e11d.jpg
-
-The largest plan in Building 113, Al Nuzhah, Jeddah: a ready three-bedroom apartment of 182 square metres. It faces the front, on a commercial street close to everyday shops and services.
-
-It has five rooms, three bathrooms and two entrances. Kian Al-Masiah completed the building in 2024. The apartment has a private parking bay, its own electricity and water meters, central gas, a smart-home system and CCTV, with a park and a mosque nearby.
-
-The photographs show Kayan Residence, the same developer's completed building in Al Nahda, as an example of the developer's finish. They are not of this apartment, but you can arrange a viewing of it.
-
-أكبر مخططات مبنى 113 بحي النزهة في جدة: شقة جاهزة بثلاث غرف نوم ومساحة 182 متراً مربعاً. تقع في الواجهة الأمامية على شارع تجاري قريب من المحال والخدمات اليومية.
-
-فيها خمس غرف وثلاث دورات مياه ومدخلان. أكملت كيان الماسية المبنى عام 2024. للشقة موقف خاص وعدادا كهرباء ومياه مستقلان وغاز مركزي ونظام منزل ذكي وكاميرات مراقبة، وبالقرب منها حديقة وجامع.
-
-الصور من مبنى كيان ريزيدنس المكتمل للمطور نفسه في حي النهضة، وهي مثال على مستوى التشطيب لديه وليست لهذه الشقة. يمكنك ترتيب معاينة الشقة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Three-Bedroom%20Apartment%20of%20182%20sqm%2C%20Building%20113%2C%20Al%20Nuzhah%20(BONA-036).
-
-### Corner Three-Bedroom Apartment, Building 113, Al Nuzhah — شقة زاوية بثلاث غرف نوم، مبنى 113، النزهة
-- ID: BONA-037 (ref KIA-113C)
-- URL: https://bona-real-estate.com/properties/kian-building-113-unit-c-al-nuzhah/ · Arabic: https://bona-real-estate.com/ar/properties/kian-building-113-unit-c-al-nuzhah/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nuzhah, Jeddah, Saudi Arabia (النزهة، جدة)
-- Asking price: SAR 760,000
-- Project: Kian Al-Masiah — Building 113, Al Nuzhah (كيان الماسية — مبنى 113، النزهة) · Developer: Kian Al-Masiah
-- Unit: block 113, unit KIA-113C
-- Specs: 3 bed, 3 bath, 174 m² built, built 2024
-- Coordinates (approximate, district centre): 21.624678, 39.166174
-- Highlights: Corner apartment on two streets; 174 sqm, three bedrooms; Three bathrooms; Private parking bay; Own electricity and water meters; Completed 2024
-- المميزات: شقة زاوية على شارعين؛ 174 متراً مربعاً، ثلاث غرف نوم؛ ثلاث دورات مياه؛ موقف خاص؛ عدادا كهرباء ومياه مستقلان؛ اكتمل البناء عام 2024
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-46-1bc2ec.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9b5e8f.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-10-48a86949-850b20.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-19-cfd1be.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-37-7cead7.jpg
-
-A three-bedroom corner apartment of 174 square metres in Al Nuzhah, Jeddah. It is in Building 113, faces two streets and gets daylight from two sides.
-
-It has five rooms in all, three bedrooms and the living spaces, with three bathrooms and two entrances. The apartment is ready. It has central gas, a smart-home system, CCTV, a private parking bay and its own electricity and water meters. Kian Al-Masiah completed the building in 2024, and a mosque and a park are nearby.
-
-The photographs show Kayan Residence, the same developer's completed building in Al Nahda, as an example of the developer's finish. They are not of this apartment, but you can arrange a viewing of it.
-
-شقة زاوية في حي النزهة بجدة، بثلاث غرف نوم ومساحة 174 متراً مربعاً. تقع في مبنى 113 على شارعين، ويدخلها ضوء النهار من جهتين.
-
-خمس غرف في المجموع: ثلاث غرف نوم ومساحات المعيشة، مع ثلاث دورات مياه ومدخلين. الشقة جاهزة، وفيها غاز مركزي ونظام منزل ذكي وكاميرات مراقبة، ولها موقف خاص وعدادا كهرباء ومياه مستقلان. أكملت كيان الماسية المبنى عام 2024، وبالقرب منه جامع وحديقة.
-
-الصور من مبنى كيان ريزيدنس المكتمل للمطور نفسه في حي النهضة، وهي مثال على مستوى التشطيب لديه وليست لهذه الشقة. يمكنك ترتيب معاينة الشقة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Corner%20Three-Bedroom%20Apartment%2C%20Building%20113%2C%20Al%20Nuzhah%20(BONA-037).
-
-### Rear Three-Bedroom Apartment, Building 114, Al Nuzhah — شقة خلفية بثلاث غرف نوم، مبنى 114، النزهة
-- ID: BONA-038 (ref KIA-114B)
-- URL: https://bona-real-estate.com/properties/kian-building-114-unit-b-al-nuzhah/ · Arabic: https://bona-real-estate.com/ar/properties/kian-building-114-unit-b-al-nuzhah/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nuzhah, Jeddah, Saudi Arabia (النزهة، جدة)
-- Asking price: SAR 660,000
-- Project: Kian Al-Masiah — Building 114, Al Nuzhah (كيان الماسية — مبنى 114، النزهة) · Developer: Kian Al-Masiah
-- Unit: block 114, unit KIA-114B
-- Specs: 3 bed, 3 bath, 169 m² built, built 2024
-- Coordinates (approximate, district centre): 21.624678, 39.166174
-- Highlights: 169 sqm, three bedrooms; At the back, away from the commercial street; Three bathrooms; Private parking bay; Own electricity and water meters; Completed 2024
-- المميزات: 169 متراً مربعاً، ثلاث غرف نوم؛ في الجهة الخلفية بعيداً عن الشارع التجاري؛ ثلاث دورات مياه؛ موقف خاص؛ عدادا كهرباء ومياه مستقلان؛ اكتمل البناء عام 2024
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-47-f7e11d.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/uwq4bakpspm7gkozgcli_video_project_25_1_1_.v2.0000000-0ee6d0.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-33-792ba2.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-19-cfd1be.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-39-34403a.jpg
-
-A three-bedroom apartment of 169 square metres at the back of Building 114 in Al Nuzhah, Jeddah. The building fronts a commercial street and this apartment is set back from it, on the quieter side.
-
-It is ready, with five rooms, three bathrooms and two entrances. You get a private parking bay, separate electricity and water meters, central gas, a smart-home system and CCTV. Kian Al-Masiah completed the building in 2024. A park and a mosque are close by.
-
-The photographs show Kayan Residence, the same developer's completed building in Al Nahda, as an example of the developer's finish. They are not of this apartment, but you can arrange a viewing of it.
-
-شقة بثلاث غرف نوم ومساحة 169 متراً مربعاً في الجهة الخلفية من مبنى 114 بحي النزهة في جدة. يطل المبنى على شارع تجاري، والشقة بعيدة عنه على الجانب الأهدأ.
-
-الشقة جاهزة، وفيها خمس غرف وثلاث دورات مياه ومدخلان. لها موقف خاص وعدادا كهرباء ومياه مستقلان وغاز مركزي ونظام منزل ذكي وكاميرات مراقبة. أكملت كيان الماسية المبنى عام 2024، وبالقرب منه حديقة وجامع.
-
-الصور من مبنى كيان ريزيدنس المكتمل للمطور نفسه في حي النهضة، وهي مثال على مستوى التشطيب لديه وليست لهذه الشقة. يمكنك ترتيب معاينة الشقة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Rear%20Three-Bedroom%20Apartment%2C%20Building%20114%2C%20Al%20Nuzhah%20(BONA-038).
-
-### Fourth-Floor Two-Bedroom Apartment, Building 114, Al Nuzhah — شقة بغرفتي نوم في الدور الرابع، مبنى 114، النزهة
-- ID: BONA-039 (ref KIA-114C)
-- URL: https://bona-real-estate.com/properties/kian-building-114-unit-c-al-nuzhah/ · Arabic: https://bona-real-estate.com/ar/properties/kian-building-114-unit-c-al-nuzhah/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nuzhah, Jeddah, Saudi Arabia (النزهة، جدة)
-- Asking price: SAR 595,000
-- Project: Kian Al-Masiah — Building 114, Al Nuzhah (كيان الماسية — مبنى 114، النزهة) · Developer: Kian Al-Masiah
-- Unit: floor 4th, block 114, unit KIA-114C
-- Specs: 2 bed, 3 bath, 151 m² built, built 2024
-- Coordinates (approximate, district centre): 21.624678, 39.166174
-- Highlights: 151 sqm, two bedrooms; Fourth floor, facing the street; Three bathrooms; Private parking bay; Own electricity and water meters; Completed 2024
-- المميزات: 151 متراً مربعاً، غرفتا نوم؛ الدور الرابع، على الشارع؛ ثلاث دورات مياه؛ موقف خاص؛ عدادا كهرباء ومياه مستقلان؛ اكتمل البناء عام 2024
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-63-3dfc0b.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9b5e8f.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-10-48a86949-850b20.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-35-fd1ebb.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-39-34403a.jpg
-
-A ready two-bedroom apartment of 151 square metres on the fourth floor of Building 114 in Al Nuzhah, Jeddah. It looks onto the commercial street in front of the building.
-
-There are four rooms, three bathrooms and two entrances. Central gas, a smart-home system and CCTV are included, as are a private parking bay and the apartment's own electricity and water meters. The building, which Kian Al-Masiah completed in 2024, is a short distance from a park and a mosque.
-
-The photographs show Kayan Residence, the same developer's completed building in Al Nahda, as an example of the developer's finish. They are not of this apartment, but you can arrange a viewing of it.
-
-شقة جاهزة بغرفتي نوم ومساحة 151 متراً مربعاً في الدور الرابع من مبنى 114 بحي النزهة في جدة، تطل على الشارع التجاري أمام المبنى.
-
-فيها أربع غرف وثلاث دورات مياه ومدخلان. تشمل الشقة غازاً مركزياً ونظام منزل ذكي وكاميرات مراقبة وموقفاً خاصاً وعدادي كهرباء ومياه مستقلين. أكملت كيان الماسية المبنى عام 2024، وهو قريب من حديقة وجامع.
-
-الصور من مبنى كيان ريزيدنس المكتمل للمطور نفسه في حي النهضة، وهي مثال على مستوى التشطيب لديه وليست لهذه الشقة. يمكنك ترتيب معاينة الشقة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Fourth-Floor%20Two-Bedroom%20Apartment%2C%20Building%20114%2C%20Al%20Nuzhah%20(BONA-039).
-
-### Rear Three-Bedroom Apartment, Building 117, Al Nuzhah — شقة خلفية بثلاث غرف نوم، مبنى 117، النزهة
-- ID: BONA-040 (ref KIA-117B)
-- URL: https://bona-real-estate.com/properties/kian-building-117-unit-b-al-nuzhah/ · Arabic: https://bona-real-estate.com/ar/properties/kian-building-117-unit-b-al-nuzhah/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nuzhah, Jeddah, Saudi Arabia (النزهة، جدة)
-- Asking price: SAR 660,000
-- Project: Kian Al-Masiah — Building 117, Al Nuzhah (كيان الماسية — مبنى 117، النزهة) · Developer: Kian Al-Masiah
-- Unit: block 117, unit KIA-117B
-- Specs: 3 bed, 3 bath, 169 m² built, built 2024
-- Coordinates (approximate, district centre): 21.624678, 39.166174
-- Highlights: 169 sqm, three bedrooms; At the back, away from the street; Three bathrooms; Private parking bay; Own electricity and water meters; Completed 2024
-- المميزات: 169 متراً مربعاً، ثلاث غرف نوم؛ في الجهة الخلفية بعيداً عن الشارع؛ ثلاث دورات مياه؛ موقف خاص؛ عدادا كهرباء ومياه مستقلان؛ اكتمل البناء عام 2024
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-49-3dbda5.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/uwq4bakpspm7gkozgcli_video_project_25_1_1_.v2.0000000-0ee6d0.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-33-792ba2.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-19-cfd1be.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-36-e5e9aa.jpg
-
-A ready three-bedroom apartment of 169 square metres in Building 117, Al Nuzhah, Jeddah. It is at the back of the building, away from the commercial street.
-
-The apartment has five rooms, three bathrooms and two entrances, and a private parking bay. It has separate electricity and water meters, central gas, a smart-home system and CCTV. Kian Al-Masiah completed the building in 2024. There is a mosque and a park nearby.
-
-The photographs show Kayan Residence, the same developer's completed building in Al Nahda, as an example of the developer's finish. They are not of this apartment, but you can arrange a viewing of it.
-
-شقة جاهزة بثلاث غرف نوم ومساحة 169 متراً مربعاً في مبنى 117 بحي النزهة في جدة. تقع في الجهة الخلفية من المبنى، بعيداً عن الشارع التجاري.
-
-فيها خمس غرف وثلاث دورات مياه ومدخلان، ولها موقف خاص وعدادا كهرباء ومياه مستقلان. وفيها غاز مركزي ونظام منزل ذكي وكاميرات مراقبة. أكملت كيان الماسية المبنى عام 2024، وبالقرب منه جامع وحديقة.
-
-الصور من مبنى كيان ريزيدنس المكتمل للمطور نفسه في حي النهضة، وهي مثال على مستوى التشطيب لديه وليست لهذه الشقة. يمكنك ترتيب معاينة الشقة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Rear%20Three-Bedroom%20Apartment%2C%20Building%20117%2C%20Al%20Nuzhah%20(BONA-040).
-
-### Two-Bedroom Apartment, Building 117, Al Nuzhah — شقة بغرفتي نوم، مبنى 117، النزهة
-- ID: BONA-041 (ref KIA-117C)
-- URL: https://bona-real-estate.com/properties/kian-building-117-unit-c-al-nuzhah/ · Arabic: https://bona-real-estate.com/ar/properties/kian-building-117-unit-c-al-nuzhah/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Nuzhah, Jeddah, Saudi Arabia (النزهة، جدة)
-- Asking price: SAR 595,000
-- Project: Kian Al-Masiah — Building 117, Al Nuzhah (كيان الماسية — مبنى 117، النزهة) · Developer: Kian Al-Masiah
-- Unit: block 117, unit KIA-117C
-- Specs: 2 bed, 3 bath, 151 m² built, built 2024
-- Coordinates (approximate, district centre): 21.624678, 39.166174
-- Highlights: 151 sqm, two bedrooms; Front of the building, commercial street; Three bathrooms; Private parking bay; Own electricity and water meters; Completed 2024
-- المميزات: 151 متراً مربعاً، غرفتا نوم؛ في واجهة المبنى على شارع تجاري؛ ثلاث دورات مياه؛ موقف خاص؛ عدادا كهرباء ومياه مستقلان؛ اكتمل البناء عام 2024
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-38-e33ac8.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9b5e8f.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-10-48a86949-850b20.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-35-fd1ebb.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-37-7cead7.jpg
-
-A two-bedroom apartment of 151 square metres at the front of Building 117 in Al Nuzhah, Jeddah, facing the commercial street. It is ready.
-
-The plan has four rooms, three bathrooms and two entrances. The apartment comes with a private parking bay, its own electricity and water meters, central gas, a smart-home system and CCTV. Kian Al-Masiah completed the building in 2024. A mosque and a park are nearby.
-
-The photographs show Kayan Residence, the same developer's completed building in Al Nahda, as an example of the developer's finish. They are not of this apartment, but you can arrange a viewing of it.
-
-شقة بغرفتي نوم ومساحة 151 متراً مربعاً في واجهة مبنى 117 بحي النزهة في جدة، على الشارع التجاري، وهي جاهزة.
-
-يضم المخطط أربع غرف وثلاث دورات مياه ومدخلين. ومع الشقة موقف خاص وعدادا كهرباء ومياه مستقلان وغاز مركزي ونظام منزل ذكي وكاميرات مراقبة. أكملت كيان الماسية المبنى عام 2024، وبالقرب منه جامع وحديقة.
-
-الصور من مبنى كيان ريزيدنس المكتمل للمطور نفسه في حي النهضة، وهي مثال على مستوى التشطيب لديه وليست لهذه الشقة. يمكنك ترتيب معاينة الشقة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Two-Bedroom%20Apartment%2C%20Building%20117%2C%20Al%20Nuzhah%20(BONA-041).
-
-### Front-Facing Two-Bedroom Apartment, Building 115, Al Rayyan — شقة أمامية بغرفتي نوم، مبنى 115، الريان
-- ID: BONA-042 (ref KIA-115A)
-- URL: https://bona-real-estate.com/properties/kian-building-115-unit-a-al-rayyan/ · Arabic: https://bona-real-estate.com/ar/properties/kian-building-115-unit-a-al-rayyan/
-- Kind: Apartment · Type: Apartment · Category: For sale · Status: available
-- Location: Al Rayyan, Jeddah, Saudi Arabia (الريان، جدة)
-- Asking price: SAR 550,000
-- Project: Kian Al-Masiah — Building 115, Al Rayyan (كيان الماسية — مبنى 115، الريان) · Developer: Kian Al-Masiah
-- Unit: block 115, unit KIA-115A
-- Specs: 2 bed, 3 bath, 140 m² built, built 2023
-- Highlights: 140 sqm, two bedrooms; Front of the building; Three bathrooms; Private parking bay; Own electricity and water meters; Completed 2023
-- المميزات: 140 متراً مربعاً، غرفتا نوم؛ في واجهة المبنى؛ ثلاث دورات مياه؛ موقف خاص؛ عدادا كهرباء ومياه مستقلان؛ اكتمل البناء عام 2023
-- Listed: 2026-09-01
-- Images: https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-4-cc60535e-95d3df.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/uwq4bakpspm7gkozgcli_video_project_25_1_1_.v2.0000000-0ee6d0.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-9-b8d887.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-33-792ba2.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-19-cfd1be.jpg , https://tk-storage.azoz.uk/tk-estate-media/media/kian-residence/tk2-36-e5e9aa.jpg
-
-A ready two-bedroom apartment of 140 square metres in Al Rayyan, Jeddah. It is at the front of Building 115, with its windows to the street.
-
-The apartment has four rooms, three bathrooms and two entrances. It includes central gas, a smart-home system and CCTV, a private parking bay and its own electricity and water meters. Kian Al-Masiah completed the building in 2023.
-
-The photographs show Kayan Residence, the same developer's completed building in Al Nahda, as an example of the developer's finish. They are not of this apartment, but you can arrange a viewing of it.
-
-شقة جاهزة بغرفتي نوم ومساحة 140 متراً مربعاً في حي الريان بجدة. تقع في واجهة مبنى 115 ونوافذها على الشارع.
-
-فيها أربع غرف وثلاث دورات مياه ومدخلان، وتشمل غازاً مركزياً ونظام منزل ذكي وكاميرات مراقبة وموقفاً خاصاً وعدادي كهرباء ومياه مستقلين. أكملت كيان الماسية المبنى عام 2023.
-
-الصور من مبنى كيان ريزيدنس المكتمل للمطور نفسه في حي النهضة، وهي مثال على مستوى التشطيب لديه وليست لهذه الشقة. يمكنك ترتيب معاينة الشقة.
-
-Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Front-Facing%20Two-Bedroom%20Apartment%2C%20Building%20115%2C%20Al%20Rayyan%20(BONA-042).
 
 ### Dari Q Apartments, Al Salamah — شقق داري كيو، السلامة
 - ID: BONA-043 (ref APT-021)
