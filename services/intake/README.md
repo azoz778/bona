@@ -379,7 +379,8 @@ Anything else in the group is ignored, silently.
   RabbitMQ binding on the instance — another agent (Lisa) consumes its events and a webhook
   here would steal them.
 - **A failure never leaks command output.** The group gets one generic line; the git, build
-  and model output goes to the journal, where only the owner can read it.
+  and model output goes to the journal, where only the owner can read it. `status` says when the
+  last error was, not what it said.
 
 ## The publish order (this is load-bearing)
 
@@ -631,13 +632,14 @@ which `validate.mjs --head` stat-checks too).
 | symptom | cause | what to do |
 |---|---|---|
 | `✋ Not published — looks like a private document ("IBAN")` | the default-deny gate | correct: that PDF is not a brochure |
-| `✋ … not a property brochure` (AI gate) | a scan, certificate or site plan without property details | send the real brochure |
+| `✋ … this is not a property brochure I can publish …` (AI gate) | a scan, certificate or site plan without property details | send the real brochure. The model's own reason is in the journal (`pdf.rejected`, `detail`) and in `ai.json`, never in the group: it was written after reading an untrusted file |
+| `✋ … the PDF cannot be opened …` | the file is damaged, or is no PDF | send it again; `pdf.rejected` in the journal has the library's words |
 | `✋ … not enough usable photos — 0 of 4` | the PDF has no extractable photographs (only page renders) or they are all plans/logos | send a brochure with real photos, or the photos themselves |
 | `✋ … not enough usable photos — 3 of 4 needed (2 left out by the contact check; …)` | the gallery-photo contact check found a phone number, a logo, a watermark … on photos the ranking kept, and too few are left | correct: those pictures carry another company's details. `intake.photo_checked` in the journal says which candidate shows what (`photo-check/` in the work dir has the pictures); send the photos themselves, or a brochure without the footer |
 | `✋ … the gallery photos could not be checked for contact or brand details (…) — try again later` | the photo check's call failed or the AI quota ran out; nothing was published | send `retry` (or the PDF again) later |
 | `✋ … not enough usable photos — 2 of 4 (even after cutting 3 photo region(s) out of its own pages)` | the pages were composites, the crops were made, and the ranking step still would not publish enough of them | look in the work dir: `regions/regions.json` is where the model said the photographs were, `images/cNNN.jpg` is what came out |
 | `⚠️ … You've hit your session limit` | Claude Code quota | the saved job retries hourly; the PDF stays in `$BONA_DATA`, send `retry` |
-| `⚠️ Something went wrong …` | any failure: git, build, model | the reason is in the journal — the reply deliberately quotes none of it. The repo is rolled back. |
+| `⚠️ Something went wrong …` | any failure: git, build, model, or the PDF helper died (`pdf.helper_failed`: killed for memory, `uv` without a network) | the reason is in the journal — the reply deliberately quotes none of it. The repo is rolled back. A PDF is tried again at the next starts, three times in all; `retry` does it now. |
 | `⚠️ The page is still not answering …` | GitHub Pages did not deploy: a new brochure's page is not up after `BONA_LIVE_CHECK_MS`, or an edit (`remove`, `hide`/`show`, a status, `price`) is not on the live `/social-catalogue.json` after `BONA_EDIT_LIVE_CHECK_MS` | the listing or the edit IS committed; check the Actions run |
 | `the publishing clone has N uncommitted path(s)` | something other than the intake wrote to `~/bona-bot` | look at `git status` there yourself; the intake refuses to throw away work that is not its own |
 | `another intake job holds intake.lock` | a `run-once.mjs` is still running | wait, or remove the file if its pid is gone |

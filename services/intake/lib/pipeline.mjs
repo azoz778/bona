@@ -43,6 +43,7 @@ import {
   writeInboxListing,
 } from './listing.mjs';
 import { log } from './log.mjs';
+import { NOT_A_BROCHURE } from './messages.mjs';
 import { saysRoof } from '../../../scripts/curate/rooms.mjs';
 import { checkPhotoImages, checkPlanImages } from './plan-check.mjs';
 import { ABROAD_CURRENCIES, alignHeadline, checkModelPrices, countryCurrency, homeCurrency, isFigure, modelPriceCurrency } from './model-prices.mjs';
@@ -548,14 +549,27 @@ async function checkGalleryPhotos({ candidates, picks, workDir, cfg, settingsPat
   return { picks: picks.filter((p) => clean.has(p.index)).map((p, i) => ({ ...p, rank: i + 1 })), check };
 }
 
+/** `reason` goes to the WhatsApp group; `detail` (what a helper or the model said) to the journal only. */
 export class RejectError extends Error {
-  constructor(reason, stage) {
+  constructor(reason, stage, detail = null) {
     super(reason);
     this.name = 'RejectError';
     this.reason = reason;
     this.stage = stage;
+    if (detail) this.detail = detail;
   }
 }
+
+/**
+ * The PDF helper gave no usable answer. Its own verdict on the file refuses the brochure. A helper that died says nothing
+ * about the file, so that is an ordinary failure: the job keeps its three attempts (lib/pdf.mjs runScript `transient`).
+ */
+const extractorError = ({ error, detail = null, transient = false }) => (transient
+  ? Object.assign(new Error(error), { detail })
+  : new RejectError(error, 'extract', detail));
+
+/** The model refused. Its own sentence was written after it read an untrusted file, so the group gets a fixed one. */
+const modelRefused = (ai) => new RejectError(NOT_A_BROCHURE, 'ai', ai.rejectReason);
 
 /**
  * @param {object} opts
@@ -663,7 +677,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   const extraction = await extractPdf(pdfPath, workDir, {
     pyCmd: cfg.pyCmd, minSide: cfg.minImageSide, maxPages: cfg.maxPdfPages,
   });
-  if (extraction.ok === false) throw new RejectError(extraction.error, 'extract');
+  if (extraction.ok === false) throw extractorError(extraction);
   report.pages = extraction.pages;
   report.candidates = extraction.candidates.length;
   report.rendered = extraction.rendered;
@@ -700,7 +714,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
     const pages = await renderPdfPages(pdfPath, workDir, {
       pyCmd: cfg.pyCmd, maxPages: cfg.maxPdfPages, longSide: cfg.pageReadLongSide,
     });
-    if (pages.ok === false) throw new RejectError(pages.error, 'extract');
+    if (pages.ok === false) throw extractorError(pages);
     pageImages = pages.pageImages || [];
     report.pageImages = pageImages.length;
     log.info('intake.page_renders', { pages: pageImages.length, longSide: cfg.pageReadLongSide });
@@ -814,7 +828,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
   report.ai = ai;
   report.aiMeta = { ...aiMeta, attempt, model: cfg.claudeModel };
   log.info('intake.ai_done', { round: 1, attempt, costUsd: aiMeta.costUsd, durationMs: aiMeta.durationMs, reject: ai.reject, confidence: ai.confidence });
-  if (ai.reject) throw new RejectError(ai.rejectReason || 'not a publishable property brochure', 'ai');
+  if (ai.reject) throw modelRefused(ai);
   // --- 3b. withdrawn advertising, by name ----------------------------------------
   // A re-exported brochure has new bytes but the same project: the title, project name or copy the
   // model wrote from it still names it — the one check that sees a brochure with no text layer.
@@ -841,7 +855,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
       report.ai = ai;
       report.aiMeta = { ...aiMeta, attempt, model: cfg.claudeModel };
       log.info('intake.ai_done', { round: 2, attempt, costUsd: aiMeta.costUsd, durationMs: aiMeta.durationMs, reject: ai.reject, confidence: ai.confidence });
-      if (ai.reject) throw new RejectError(ai.rejectReason || 'not a publishable property brochure', 'ai');
+      if (ai.reject) throw modelRefused(ai);
       const withdrawnAgain = withdrawnInAnswer(ai.listing, report.sha256, withdrawals);
       if (withdrawnAgain) throw new RejectError(withdrawnNotice(withdrawnAgain), 'withdrawn');
       picks = orderedPicks(ai.images, { maxImages: cfg.maxImages, roofSaid });
@@ -881,6 +895,8 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
       : (extraction.rendered ? 'the PDF has no extractable photographs, only page renders' : 'the rest were floor plans, logos or duplicates')].join('; ');
     return `not enough usable photos — ${picks.length} of ${cfg.minImages} needed (${why})`;
   };
+  // No verdict on the brochure when the helper died while the photos were cut out of it: they may be there.
+  const refuseTooFew = () => (cropped?.died ? extractorError(cropped.died) : new RejectError(tooFewPhotos(), 'images'));
 
   // --- 3d. the gallery-photo contact check (bona.u19.ai.1) ------------------------
   // Every pick is checked, a page render and a bitmap covering its page with the rest: nothing reaches the gallery,
@@ -927,7 +943,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
     } else if (!dryRun && picks.length < cfg.minImages) {
       // The photo gate (5.) would refuse this publish after every price check: refused here, before one is paid for.
       // A dry run goes on to its preview, and the gate blocks it with the same words.
-      throw new RejectError(tooFewPhotos(), 'images');
+      throw refuseTooFew();
     }
   }
 
@@ -1628,7 +1644,7 @@ export async function processPdf({ pdfPath, cfg, caption = {}, workDir, dryRun =
     const reason = tooFewPhotos();
     // A dry run is a preview: show the owner what WOULD have been published and why it
     // cannot be, instead of hiding the listing behind an early exit.
-    if (!dryRun) throw new RejectError(reason, 'images');
+    if (!dryRun) throw refuseTooFew();
     report.blocked = reason;
     report.warnings.push(reason);
     report.warningCodes.push('not-enough-photos');

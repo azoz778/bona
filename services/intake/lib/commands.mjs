@@ -365,11 +365,11 @@ export function parseExpiryDate(text) {
  * Find a listing id anywhere in a string. Used for a WhatsApp VIDEO message: unlike the PDF
  * (which always mints a new listing) or the text commands above (one exact verb + id), a
  * video only ever attaches to a listing that already exists, so its caption just needs to
- * mention the id — `video BONA-W001`, `BONA-W001`, `add this to BONA-W001`, all work.
+ * mention the id — `video BONA-W001`, `BONA-W001`, `add this to BONA-W001`, all work, and so does BONA-W٠٠١.
  * @returns {string|null} the id, uppercased, or null when the text carries none.
  */
 export function findListingId(text) {
-  const m = LISTING_ID_SEARCH_RE.exec(String(text || ''));
+  const m = LISTING_ID_SEARCH_RE.exec(westernise(text || ''));
   return m ? m[0].toUpperCase() : null;
 }
 
@@ -382,7 +382,7 @@ export function findListingId(text) {
  *            retry | help | status
  *
  * `lang` rides along on the two licence commands: the owner who asks in Arabic (`ترخيص`,
- * `وافي`) is answered in Arabic. Nothing else in the intake speaks Arabic yet.
+ * `وافي`) is answered in Arabic. The other answers are in English, some with Arabic under it (messages.mjs).
  */
 export function parseCommand(text) {
   const raw = String(text || '').trim();
@@ -390,8 +390,10 @@ export function parseCommand(text) {
   const parts = raw.split(/\s+/);
   const verb = parts[0].toLowerCase().replace(/^[/!]/, '');
   const arg = (i) => parts[i] ?? '';
-  const idAt = (i) => (LISTING_ID_RE.test(arg(i)) ? arg(i).toUpperCase() : null);
-  const anyIdAt = (i) => (ANY_LISTING_ID_RE.test(arg(i)) ? arg(i).toUpperCase() : null);
+  // The digits of an id (and of `hero`) in Western or Arabic-Indic form, as in a price or a date (bona.u20.ar.5).
+  const latin = (i) => westernise(arg(i));
+  const idAt = (i) => (LISTING_ID_RE.test(latin(i)) ? latin(i).toUpperCase() : null);
+  const anyIdAt = (i) => (ANY_LISTING_ID_RE.test(latin(i)) ? latin(i).toUpperCase() : null);
   // The verb tells us which language to answer in — he typed it.
   const lang = /[\u0600-\u06FF]/.test(verb) ? 'ar' : 'en';
 
@@ -411,7 +413,7 @@ export function parseCommand(text) {
     }
     case 'hero': {
       const id = idAt(1);
-      const n = Number(arg(2));
+      const n = Number(latin(2));
       if (!id || !Number.isInteger(n) || n < 1) return { cmd: 'error', message: 'usage: hero BONA-W001 4  (4 = the photo number to promote)' };
       return { cmd: 'hero', id, index: n };
     }

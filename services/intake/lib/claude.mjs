@@ -234,6 +234,9 @@ export function runClaudeOnce({ prompt, cwd, model, bin = 'claude', addDirs = []
         reject(new Error(`${e.message}: ${String(envelope.result).slice(0, 300)}`));
       }
     });
+    // `claude` can end before it has read a long prompt (a bad setting, no sign-in). The write then fails with EPIPE, and an
+    // 'error' event nobody listens to stops the whole bot (bona.u19.ops.1). 'close' above reports the failed run.
+    child.stdin.on('error', () => {});
     child.stdin.end(prompt);
   });
 }

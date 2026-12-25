@@ -194,8 +194,7 @@ export function readLicences(repo) {
   try {
     data = JSON.parse(raw);
   } catch (cause) {
-    // Generic message, detail on `err.detail` — publish.mjs::must()'s rule. `err.message`
-    // reaches the group through `status` ("Last error: …"), and a parser message is one Node
+    // Generic message, detail on `err.detail` — publish.mjs::must()'s rule: a parser message is one Node
     // release away from quoting the bytes it choked on.
     const err = new Error(`${LICENCES_FILE} is not valid JSON — refusing to overwrite it. See the journal.`);
     err.detail = cause.message;

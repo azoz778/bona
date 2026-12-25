@@ -115,6 +115,9 @@ export const transcodeArgs = ({ input, output, width, height, crf = CRF, audioKb
   '-nostdin', '-v', 'error', '-y',
   '-i', input,
   '-map', '0:v:0', '-map', '0:a:0?',
+  // Without the tags and chapters of the original: a clip sent as a file can carry the place and the phone it was made
+  // with, and this copy is public (bona.u26.sec.1; images.mjs does the same for photos).
+  '-map_metadata', '-1', '-map_chapters', '-1',
   '-vf', `scale=${width}:${height}:flags=bicubic`,
   '-c:v', 'libx264', '-preset', 'veryfast', '-crf', String(crf),
   '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-level', '4.0',

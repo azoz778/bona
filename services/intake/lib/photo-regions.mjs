@@ -393,7 +393,8 @@ export function buildRegionPrompt({ views, sheets = [], minShortSide = MIN_CROP_
  * @param {object} opts.cfg
  * @param {string} [opts.settingsPath] the SAME confinement the main call uses
  * @param {Function} [opts.runAi]      injected for tests; defaults to runClaudeOnce
- * @returns {Promise<{ok:boolean, crops:Array<object>, views:number, boxes:number, dropped:Array<object>, pages:number[], error?:string, meta?:object}>}
+ * @returns {Promise<{ok:boolean, crops:Array<object>, views:number, boxes:number, dropped:Array<object>, pages:number[], error?:string, meta?:object, died?:object}>}
+ *   `died`: the answer of a PDF helper that died on the way (lib/pdf.mjs `transient`), so photos may be missing that are there
  */
 export async function cropPhotoRegions({
   pdfPath, workDir, pages, startIndex = 0, cfg, settingsPath = null, runAi = runClaudeOnce,
@@ -413,7 +414,7 @@ export async function cropPhotoRegions({
     pages,
   });
   if (rendered.ok === false || !rendered.views?.length) {
-    return { ...empty, error: rendered.error || 'no views could be rendered' };
+    return { ...empty, error: rendered.error || 'no views could be rendered', ...(rendered.transient && { died: rendered }) };
   }
   const views = rendered.views;
 
@@ -468,6 +469,7 @@ export async function cropPhotoRegions({
   const crops = [];
   let index = startIndex;
   let renderedPages = 0;
+  let died;
 
   // libvips keeps decoded images in an operation cache and runs one thread per core, each
   // with its own working buffers. Both are wrong for cutting eight crops out of one 12 MP
@@ -488,6 +490,7 @@ export async function cropPhotoRegions({
       });
       const image = render.ok === false ? null : (render.pageImages || []).find((p) => p.page === page);
       if (!image) {
+        if (render.transient) died = render;
         for (const b of byPage.get(page)) dropped.push({ page, box: b.box, reason: render.error || 'page render missing' });
         continue;
       }
@@ -539,7 +542,7 @@ export async function cropPhotoRegions({
     sharp.concurrency(prevConcurrency);
   }
   if (!renderedPages) {
-    return { ...empty, views: views.length, boxes: boxes.length, dropped, meta, error: 'no page could be rendered at crop resolution' };
+    return { ...empty, views: views.length, boxes: boxes.length, dropped, meta, error: 'no page could be rendered at crop resolution', died };
   }
 
   return {
@@ -550,5 +553,6 @@ export async function cropPhotoRegions({
     dropped,
     pages: cropPages,
     meta,
+    died,
   };
 }

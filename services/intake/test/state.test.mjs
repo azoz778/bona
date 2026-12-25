@@ -313,6 +313,17 @@ describe('reply messages', () => {
     assert.match(msg.failed('git push failed'), /^⚠️ /);
   });
 
+  it('`status` says when the last error was, never what it said (bona.u14.sec.1)', () => {
+    const text = msg.statusReport({ listings: [], groups: [{}], queueLength: 0, lastError: { message: 'claude -p failed: Villa of A Client, 0500000000', at: '2026-12-31T21:07:00.000Z' } });
+    assert.deepEqual(text.split('\n').slice(-2), [
+      "Last error: 1 Jan 00:07. The details are in the bot's log: ask Claude.",
+      'آخر خطأ: 1 يناير 00:07. التفاصيل في سجل البوت: اسأل Claude.',
+    ], 'Riyadh time');
+    assert.ok(!text.includes('A Client'));
+    assert.match(msg.statusReport({ listings: [], groups: [{}], queueLength: 0, lastError: { message: 'x' } }), /\nLast error\. The details .*\nآخر خطأ\. التفاصيل/, 'a state file without its time');
+    assert.doesNotMatch(msg.statusReport({ listings: [], groups: [{}], queueLength: 0, lastError: null }), /Last error/);
+  });
+
   it('the announcement documents the caption hints', () => {
     for (const hint of ['#test', '#nobrochure', 'rent', 'help']) assert.ok(msg.ANNOUNCE.includes(hint), hint);
   });

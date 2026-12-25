@@ -421,6 +421,7 @@ async function handlePdf({ group, record, doc, retryPath }) {
   // published the same brochure again. It answers with the live URL instead, once: closing
   // the job here takes it out of `pendingJobs()` for good.
   const sha = sha256File(pdfPath);
+  state.updateJob(messageId, { sha });
   // A brochure whose advertising permission was withdrawn (rules.mjs WITHDRAWN_ADVERTISING) is
   // answered as that, BEFORE the duplicate guard would call it "already published" with a URL that
   // no longer exists. processPdf() repeats the check with the review register's flags as well.
@@ -488,7 +489,7 @@ async function handlePdf({ group, record, doc, retryPath }) {
         await reply(jid, msg.alreadyLive(err.published));
         return;
       }
-      log.warn('pdf.rejected', { id: messageId, stage: err.stage, reason: err.reason });
+      log.warn('pdf.rejected', { id: messageId, stage: err.stage, reason: err.reason, detail: err.detail });
       // A rejected PDF is never copied into the repo; drop the download too when the gate
       // says it is a private document.
       if (err.stage === 'classify' && !retryPath) fs.rmSync(pdfPath, { force: true });

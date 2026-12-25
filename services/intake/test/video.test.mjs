@@ -10,7 +10,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { parseProbe, probeArgs, scaleTarget, pickListingForVideo, wakeParkedClip } from '../lib/video.mjs';
+import { spawnSync } from 'node:child_process';
+import { prepareVideo, transcodeArgs, parseProbe, probeArgs, scaleTarget, pickListingForVideo, wakeParkedClip } from '../lib/video.mjs';
 import { createState } from '../lib/state.mjs';
 import { messageTs, oldestFirst } from '../lib/evolution.mjs';
 import * as edits from '../lib/edits.mjs';
@@ -730,5 +731,43 @@ describe('parseProbe — portrait phone clips with rotation metadata', () => {
     assert.equal(parseProbe(probe({ tags: { rotate: '270' } })).width, 1080);
     assert.equal(parseProbe(probe({ tags: { rotate: '180' } })).width, 1920);
     assert.equal(parseProbe(probe({})).width, 1920);
+  });
+});
+
+// bona.u26.sec.1: ffmpeg copies the tags of its input. A clip sent as a file keeps where and on which phone it was
+// made, and the copy on the public site carried them; photos lose theirs (images.mjs).
+describe('the published clip carries none of the tags of the original', () => {
+  const HAS_FFMPEG = ['ffmpeg', 'ffprobe'].every((bin) => spawnSync(bin, ['-version']).status === 0);
+
+  it('ffmpeg is told to copy neither tags nor chapters', () => {
+    const args = transcodeArgs({ input: 'in.mov', output: 'out.mp4', width: 1920, height: 1080 });
+    for (const flag of ['-map_metadata', '-map_chapters']) assert.equal(args[args.indexOf(flag) + 1], '-1', flag);
+    assert.ok(args.indexOf('-map_metadata') > args.indexOf('-i'), 'an option of the output, not of the input');
+  });
+
+  it('a real clip with a place, a phone, a time and a chapter', { skip: !HAS_FFMPEG && 'ffmpeg not installed' }, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-clip-tags-'));
+    try {
+      const input = path.join(dir, 'phone.mov');
+      fs.writeFileSync(path.join(dir, 'chapter.txt'), ';FFMETADATA1\n[CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=500\ntitle=SECRET-ROOM\n');
+      const made = spawnSync('ffmpeg', [
+        '-nostdin', '-v', 'error', '-y', '-f', 'lavfi', '-i', 'testsrc=size=320x240:rate=10:duration=1',
+        '-f', 'lavfi', '-i', 'sine=duration=1', '-i', path.join(dir, 'chapter.txt'), '-map', '0:v', '-map', '1:a', '-map_chapters', '2',
+        '-metadata', 'location=+21.5000+039.1700/', '-metadata', 'com.apple.quicktime.location.ISO6709=+21.5000+039.1700/',
+        '-metadata', 'make=SECRET-PHONE', '-metadata', 'title=SECRET-TITLE', '-metadata', 'creation_time=2026-01-02T03:04:05Z',
+        '-metadata:s:v', 'creation_time=2026-01-02T03:04:05Z', '-metadata:s:v', 'handler_name=SECRET-HANDLER',
+        '-c:v', 'libx264', '-c:a', 'aac', '-movflags', 'use_metadata_tags', input,
+      ], { encoding: 'utf8' });
+      assert.equal(made.status, 0, made.stderr);
+      const tags = (file) => spawnSync('ffprobe', ['-v', 'error', '-show_format', '-show_streams', '-show_chapters', '-of', 'json', file], { encoding: 'utf8' }).stdout;
+      const PRIVATE = /SECRET|21\.5000|2026-01-02/;
+      assert.match(tags(input), PRIVATE, 'the clip as sent carries them');
+      const res = await prepareVideo({ input, outDir: path.join(dir, 'out'), cfg: { ffmpegBin: 'ffmpeg', ffprobeBin: 'ffprobe', maxVideoMb: 25, ffmpegTimeoutMs: 60000 } });
+      assert.equal(res.ok, true, res.error);
+      assert.doesNotMatch(tags(res.file), PRIVATE);
+      assert.deepEqual(JSON.parse(tags(res.file)).chapters, []);
+      assert.ok(!/SECRET|21\.5000/.test(fs.readFileSync(res.file, 'latin1')), 'nor anywhere else in the file');
+      assert.ok(res.poster && !/SECRET|21\.5000/.test(fs.readFileSync(res.poster, 'latin1')));
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   });
 });

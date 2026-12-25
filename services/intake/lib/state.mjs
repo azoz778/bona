@@ -16,7 +16,7 @@ const EMPTY = () => ({
   seenByGroup: {}, // group jid -> its last MAX_SEEN_PER_GROUP message ids, oldest first
   announcedGroups: [],
   bySha256: {}, // sha256 -> { slug, id, url, at }
-  jobs: {},     // messageId -> { id, jid, key, caption, fileName, pdfPath, status, attempts, at, ts }
+  jobs: {},     // messageId -> { id, jid, key, caption, fileName, pdfPath, sha, status, attempts, at, ts }
                 //   video jobs add: kind:'video', fileLength, videoPath, waitingFor, waitSince, waitNotified, wakeSeen[],
                 //   contentTried (the lib/video-match.mjs pass has been paid for once — a parked clip
                 //   is re-queued on every new brochure and must not buy a model call each time) and
@@ -149,6 +149,11 @@ export function createState(file) {
       if (sha) data.bySha256[sha] = { id, slug, url, messageId, at };
       data.lastPublishedAt = at;
       if (messageId && data.jobs[messageId]) data.jobs[messageId] = { ...data.jobs[messageId], status: 'done', doneAt: at };
+      // The same bytes failed before and were sent again (or `retry`): that older job is answered by this publish. Left
+      // open, a later start would run it, and put the listing back when it was removed in between.
+      for (const job of Object.values(data.jobs)) {
+        if (sha && job.sha === sha && job.status === 'pending') data.jobs[job.id] = { ...job, status: 'duplicate', retryAt: null, doneAt: at };
+      }
       save();
       return sha ? data.bySha256[sha] : null;
     },

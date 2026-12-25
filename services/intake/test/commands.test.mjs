@@ -899,7 +899,29 @@ describe('findListingId — pulling an id out of a video\'s caption', () => {
     }
   });
 
+  it('reads an id typed with Arabic digits (bona.u20.ar.5)', () => {
+    assert.equal(findListingId('فيديو BONA-W٠٠٣'), 'BONA-W003');
+    assert.equal(findListingId('bona-w۰۱۲۳'), 'BONA-W0123', 'the Persian digits too');
+  });
+
   it('takes the first id when a caption somehow carries more than one', () => {
     assert.equal(findListingId('BONA-W001 not BONA-W002'), 'BONA-W001');
+  });
+});
+
+describe('a command with the listing id in Arabic digits (bona.u20.ar.5)', () => {
+  for (const [typed, want] of [
+    ['remove BONA-W٠٠٣', { cmd: 'remove', id: 'BONA-W003' }],
+    ['hero bona-w٠٠٣ 4', { cmd: 'hero', id: 'BONA-W003', index: 4 }],
+    ['hero BONA-W٠٠٣ ٤', { cmd: 'hero', id: 'BONA-W003', index: 4 }],
+    ['sold BONA-W۰۰۳', { cmd: 'status-set', id: 'BONA-W003', status: 'sold' }],
+    ['وافي BONA-٠١٥ ١٢٣٤٥٦٧٨٩٠', { cmd: 'wafi', id: 'BONA-015', wafiNumber: '1234567890', lang: 'ar' }],
+  ]) {
+    it(typed, () => assert.deepEqual(parseCommand(typed), want));
+  }
+
+  it('is still an error when it is no listing id', () => {
+    assert.equal(parseCommand('remove BONA-W٣').cmd, 'error');
+    assert.equal(parseCommand('hero BONA-W٠٠٣ ٠').cmd, 'error');
   });
 });

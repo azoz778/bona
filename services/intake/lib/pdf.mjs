@@ -3,6 +3,7 @@ import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { log } from './log.mjs';
 
 export const SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'extract_pdf.py');
 // PyMuPDF is PINNED (as WeasyPrint in lib/brochure.mjs): uv takes a new release at once, and 2.3 changed how it names pictures.
@@ -29,10 +30,15 @@ function run(cmd, args, { cwd, timeoutMs = 300000 } = {}) {
     child.stdout.on('data', (d) => { out += d; });
     child.stderr.on('data', (d) => { err += d; });
     child.on('error', (e) => { clearTimeout(timer); reject(e); });
-    child.on('close', (code) => { clearTimeout(timer); resolve({ code, out, err }); });
+    child.on('close', (code, signal) => { clearTimeout(timer); resolve({ code: code ?? signal, out, err }); });
   });
 }
 
+/**
+ * The JSON line the script prints. `ok: false` in it is the script's own verdict on the PDF. No such line means that the
+ * helper itself failed (killed for memory, `uv` without a network, a crash): `transient`, which says nothing about the
+ * PDF (bona.u22.cor.1). `detail` (its stderr) is for the journal only, never for the group.
+ */
 async function runScript(args, { pyCmd, timeoutMs }) {
   const argv = pyArgv(pyCmd);
   const { code, out, err } = await run(argv[0], [...argv.slice(1), SCRIPT, ...args], { timeoutMs: timeoutMs ?? 300000 });
@@ -40,7 +46,9 @@ async function runScript(args, { pyCmd, timeoutMs }) {
   try {
     return JSON.parse(line);
   } catch {
-    return { ok: false, error: `extract_pdf.py failed (exit ${code}): ${(err || out).trim().slice(-400) || 'no output'}` };
+    const detail = (err || out).trim().slice(-400) || 'no output';
+    log.warn('pdf.helper_failed', { exit: code, detail });
+    return { ok: false, transient: true, error: `extract_pdf.py failed (exit ${code})`, detail };
   }
 }
 
@@ -48,7 +56,7 @@ async function runScript(args, { pyCmd, timeoutMs }) {
  * @param {string} pdfPath
  * @param {string} outDir  candidate images land in <outDir>/images/
  * @param {{pyCmd?:string[]|string, minSide?:number, maxPages?:number, maxCandidates?:number}} opts
- * @returns {Promise<object>} the extract_pdf.py JSON (ok:false + error on failure)
+ * @returns {Promise<object>} the extract_pdf.py JSON (ok:false + error on failure; `transient`: see runScript)
  */
 export async function extractPdf(pdfPath, outDir, opts = {}) {
   if (!fs.existsSync(pdfPath)) return { ok: false, error: `no such file: ${pdfPath}` };

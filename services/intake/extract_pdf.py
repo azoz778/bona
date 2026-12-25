@@ -434,7 +434,8 @@ def main() -> int:
     try:
         import pymupdf  # noqa: PLC0415
     except Exception as exc:  # pragma: no cover - environment problem
-        print(json.dumps({"ok": False, "error": f"pymupdf unavailable: {exc}"}))
+        # No JSON line: this says nothing about the PDF, so the caller tries it again (lib/pdf.mjs runScript).
+        print(f"pymupdf unavailable: {exc}", file=sys.stderr)
         return 1
 
     img_dir = os.path.join(args.outdir, "images")
@@ -443,7 +444,9 @@ def main() -> int:
     try:
         doc = pymupdf.open(args.pdf)
     except Exception as exc:
-        print(json.dumps({"ok": False, "error": f"unreadable PDF: {exc}"}))
+        # `error` is sent to the WhatsApp group (its Arabic is in lib/messages.mjs REJECTED_AR). The library's own words
+        # name the file's path on this machine: `detail`, for the journal only.
+        print(json.dumps({"ok": False, "error": "the PDF cannot be opened. Please send the file again.", "detail": str(exc)}))
         return 1
 
     if doc.needs_pass:

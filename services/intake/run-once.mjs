@@ -277,6 +277,7 @@ async function main() {
     if (err instanceof RejectError && !err.retryable) {
       say('');
       say(`REJECTED at "${err.stage}": ${err.reason}`);
+      if (err.detail) say(err.detail);
       say('Nothing was written to the repo.');
       say(`work dir: ${work}`);
       process.exit(1);

@@ -592,7 +592,7 @@ send(process.stdout, read('stdout.bin'), () => send(process.stderr, read('stderr
     const { pdfPath, pyCmd } = rig({ 'stderr.bin': buf, 'code.txt': '1' });
     const res = await extractPdf(pdfPath, path.join(dir, 'out'), { pyCmd, timeoutMs: 60000 });
     assert.equal(res.ok, false);
-    assert.equal(res.error.includes('�'), false, 'a letter cut at the chunk boundary became U+FFFD');
-    assert.match(res.error, /^extract_pdf\.py failed \(exit 1\): x+خطأ في قراءة الصفحة ٣$/);
+    assert.equal(res.detail.includes('�'), false, 'a letter cut at the chunk boundary became U+FFFD');
+    assert.match(res.detail, /^x+خطأ في قراءة الصفحة ٣$/);
   });
 });

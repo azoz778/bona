@@ -100,7 +100,14 @@ export function dryRunSummary(report) {
   return lines.join('\n');
 }
 
-export const rejected = (reason) => `✋ Not published — ${reason}`;
+/** What the group reads when the model refuses a file. The model's own reason is in the journal (pipeline.mjs modelRefused). */
+export const NOT_A_BROCHURE = 'this is not a property brochure I can publish. The reason is in the bot\'s log: ask Claude.';
+/** The refusals that are said in Arabic too, by their English reason. */
+const REJECTED_AR = {
+  [NOT_A_BROCHURE]: 'هذا الملف ليس بروشور عقار أستطيع نشره. السبب في سجل البوت: اسأل Claude.',
+  'the PDF cannot be opened. Please send the file again.': 'لا يمكن فتح ملف PDF. من فضلك أرسل الملف مرة أخرى.',
+};
+export const rejected = (reason) => `✋ Not published — ${reason}${REJECTED_AR[reason] ? `\n✋ لم يُنشر — ${REJECTED_AR[reason]}` : ''}`;
 
 /**
  * A document the intake cannot read. It only ever publishes from a PDF brochure, and
@@ -157,9 +164,8 @@ export function brochureRebuilt(id, listing, brochure = {}) {
  * `licence <id> <no> <expiry>` — the REGA advertisement licence is on the listing.
  *
  * The reply follows the VERB the owner typed (lib/commands.mjs sets `lang`): he asked in
- * Arabic with `ترخيص`, he is answered in Arabic. Nothing else in the intake speaks Arabic
- * yet, so this pair is the whole locale rule — and it is the right place for one, because a
- * REGA licence line is the part of the site a Saudi regulator reads in Arabic.
+ * Arabic with `ترخيص`, he is answered in Arabic. A REGA licence line is the part of the site a
+ * Saudi regulator reads in Arabic. (The few other Arabic texts here stand under their English one.)
  */
 export function licenceRecorded(id, licence, lang = 'en') {
   const ar = lang === 'ar';
@@ -249,13 +255,32 @@ export function videoAdded(id, listing, video = {}, { matched = null } = {}) {
   ].filter((line) => line !== null).join('\n');
 }
 
+/**
+ * WHEN the last error was, never what it said: that can quote a brochure, a model or git (bona.u14.sec.1), and everybody
+ * in the group reads the answer to `status`. Riyadh time.
+ */
+function lastErrorLines(at) {
+  const time = new Date(at ?? NaN);
+  const when = (locale, month) => {
+    if (Number.isNaN(time.getTime())) return '';
+    const part = Object.fromEntries(new Intl.DateTimeFormat(`${locale}-u-ca-gregory-nu-latn`, {
+      timeZone: 'Asia/Riyadh', day: 'numeric', month, hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    }).formatToParts(time).map((p) => [p.type, p.value]));
+    return `: ${part.day} ${part.month} ${part.hour}:${part.minute}`;
+  };
+  return [
+    `Last error${when('en-US', 'short')}. The details are in the bot's log: ask Claude.`,
+    `آخر خطأ${when('ar', 'long')}. التفاصيل في سجل البوت: اسأل Claude.`,
+  ];
+}
+
 export function statusReport({ listings, groups, lastError, queueLength }) {
   const lines = ['*Bona intake*', `Watching ${groups.length} group${groups.length === 1 ? '' : 's'}${queueLength ? `, ${queueLength} in the queue` : ''}.`];
   if (!listings.length) lines.push('No listings published from WhatsApp yet.');
   else {
     lines.push('', ...listings.map((l) => `${l.id} · ${l.title.en}${l.hidden ? ' _(hidden)_' : ''}${l.status !== 'available' ? ` _(${l.status})_` : ''}`));
   }
-  if (lastError) lines.push('', `Last error: ${lastError.message}`);
+  if (lastError) lines.push('', ...lastErrorLines(lastError.at));
   return lines.join('\n');
 }
 

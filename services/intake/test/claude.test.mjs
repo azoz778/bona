@@ -592,7 +592,7 @@ function fakeSpawn(responses) {
       child.stdout = new EventEmitter();
       child.stderr = new EventEmitter();
       const call = calls[calls.length - 1];
-      child.stdin = { end(prompt) { call.prompt = String(prompt ?? ''); } };
+      child.stdin = { on() {}, end(prompt) { call.prompt = String(prompt ?? ''); } };
       child.kill = () => {};
       setImmediate(() => {
         child.stdout.emit('data', Buffer.from(JSON.stringify(r.envelope)));
@@ -616,7 +616,7 @@ describe('runClaudeOnce reads the reply as one UTF-8 stream (r9 #8)', () => {
       const child = new EventEmitter();
       child.stdout = new EventEmitter();
       child.stderr = new EventEmitter();
-      child.stdin = { end() {} };
+      child.stdin = { on() {}, end() {} };
       child.kill = () => {};
       setImmediate(() => {
         child.stdout.emit('data', reply.subarray(0, cut));
