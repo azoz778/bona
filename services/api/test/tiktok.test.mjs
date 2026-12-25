@@ -92,16 +92,20 @@ test('consent must exist at event time and still be granted at delivery', async 
   }
 });
 
-test('TikTok API-envelope throttling and system errors retry; invalid credentials do not', async () => {
-  for (const code of [40100, 50000, 40105]) {
-    const h = harness({ response: { status: 200, ok: true, text: JSON.stringify({ code }) } });
+test('TikTok API-envelope throttling and system errors retry; a refused key waits without using up an attempt', async () => {
+  const run = async (response) => {
+    const h = harness({ response });
     try {
-      const tally = await h.worker.drainOnce();
-      assert.equal(tally.retried, code === 40105 ? 0 : 1);
-      assert.equal(tally.failed, code === 40105 ? 1 : 0);
-      assert.equal(tally.sent, 0);
+      assert.deepEqual(await h.worker.drainOnce(), { sent: 0, skipped: 0, retried: 1, failed: 0 });
+      return { ...h.db.db.prepare('SELECT attempts, next_at - ? AS wait, last_error FROM fanout').get(ts) };
     } finally { h.db.close(); }
+  };
+  for (const code of [40100, 50000]) assert.equal((await run({ status: 200, ok: true, text: JSON.stringify({ code }) })).attempts, 1);
+  for (const code of [40001, 40102, 40104, 40105]) {
+    assert.deepEqual(await run({ status: 200, ok: true, text: JSON.stringify({ code, message: 'private-test-token' }) }),
+      { attempts: 0, wait: 3_600_000, last_error: `key_refused HTTP 200 code ${code}` });
   }
+  assert.deepEqual(await run({ status: 401, ok: false, text: 'private-test-token' }), { attempts: 0, wait: 3_600_000, last_error: 'key_refused HTTP 401' });
 });
 
 test('Contact uses the event id and never borrows session/first-touch click ids', () => {

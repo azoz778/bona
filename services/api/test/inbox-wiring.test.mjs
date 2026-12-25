@@ -1718,6 +1718,109 @@ test('T14 e2e: a booking → a calendar event, the confirmation to the client an
   }
 });
 
+/** A calendar that takes bookings, its events shared by every process of the test, and the key file they read. */
+function calendar14() {
+  const { privateKey } = crypto.generateKeyPairSync('rsa', { modulusLength: 2048, privateKeyEncoding: { type: 'pkcs8', format: 'pem' }, publicKeyEncoding: { type: 'spki', format: 'pem' } });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bona-t14-sa-'));
+  const saFile = path.join(dir, 'sa.json');
+  fs.writeFileSync(saFile, JSON.stringify({ type: 'service_account', client_email: 'robot@example.iam.gserviceaccount.com', private_key: privateKey }), { mode: 0o600 });
+  const events = new Map();
+  const google = ({ method, url, body }) => {
+    const p = url.pathname;
+    if (p.endsWith('/freeBusy')) return { status: 200, json: { calendars: Object.fromEntries(body.items.map((i) => [i.id, { busy: [] }])) } };
+    if (method === 'GET' && p.endsWith('/events') && url.searchParams.get('fields') === 'accessRole') return { status: 200, json: { accessRole: 'writer' } };
+    if (method === 'GET' && p.endsWith('/events')) return { status: 200, json: { items: [] } };
+    if (method === 'POST' && p.endsWith('/events')) { const ev = { ...body, status: 'confirmed' }; events.set(body.id, ev); return { status: 200, json: ev }; }
+    const m = /\/events\/([^/]+)$/.exec(p);
+    if (m && method === 'GET') { const ev = events.get(m[1]); return ev ? { status: 200, json: ev } : { status: 404, json: {} }; }
+    return null;
+  };
+  return { google, config: { gcalSaFile: saFile, gcalCalendarId: 'test-calendar@example.com' }, remove: () => fs.rmSync(dir, { recursive: true, force: true }) };
+}
+
+test('a viewing booked right before a restart: the next process tells the owner, once, that the client was not told, and writes nothing to the client', async () => {
+  const cal = calendar14();
+  const db = openDb(':memory:');
+  const listing = inventory.all().find((l) => l.slug && l.status === 'available' && l.location?.city?.en === 'Jeddah');
+  const first = rig14({ db, google: cal.google, config: cal.config });
+  let second = null;
+  try {
+    first.app.team.setSetting('calendar_booking', '1');
+    const lead = first.seedLead('LEAD-20261203-cut00001', '966500000044', { inbox_via: 'own_number', match_method: 'own_number', name: 'Example Client' });
+    const offered = await first.app.viewing.slots({ leadId: lead.lead_id, listingId: listing.id });
+    // The booking is made; the process stops while its confirmation still waits its turn.
+    const made = await first.app.viewing.commitBooking({ leadId: lead.lead_id, listingId: listing.id, slotId: offered.slots[0].slot_id });
+    assert.equal(made.ok, true, JSON.stringify(made));
+    first.advance(10 * 60_000);
+    await first.app.ticks.viewing();
+    assert.deepEqual(first.notes("kind = 'booking'"), [], 'while that process lives, its confirmation may still go: no note');
+
+    // After the restart Bona's own number is not proven at once: nothing is lost meanwhile.
+    let proven = false;
+    const waLink = { ...provenLink(), identityOk: () => proven };
+    second = rig14({ db, google: cal.google, config: cal.config, startAt: first.now, waLink });
+    await second.app.ticks.viewing();
+    assert.deepEqual(second.notes("kind = 'booking'"), []);
+    proven = true;
+    second.advance(5 * 60_000);
+    await second.app.ticks.viewing();
+    second.advance(5 * 60_000);
+    await second.app.ticks.viewing();
+    await second.app.ticks.notes();
+    assert.deepEqual(second.notes("kind = 'booking'").map((r) => [r.dedupe_key, r.status]), [[`bk-untold:${made.bookingId}`, 'sent']]);
+    const toOwner = second.sendsTo(OWNER14).map((s) => s.body.text);
+    assert.equal(toOwner.length, 1);
+    assert.match(toOwner[0], /Booked, but the client was NOT told; please write to them\./);
+    assert.deepEqual([...first.sendsTo('966500000044'), ...second.sendsTo('966500000044')], [], 'nothing to the client');
+    assert.doesNotMatch(JSON.stringify(second.logs), /Example Client|966500000044/);
+  } finally {
+    await second?.close();
+    await first.close();
+    db.close();
+    cal.remove();
+  }
+});
+
+test('a restart after the confirmation went but before it was noted: the booking counts as told, with the ordinary booking note', async () => {
+  const cal = calendar14();
+  const db = openDb(':memory:');
+  const listing = inventory.all().find((l) => l.slug && l.status === 'available' && l.location?.city?.en === 'Jeddah');
+  let slot = null;
+  const first = rig14({
+    db, google: cal.google, config: cal.config,
+    turns: [() => brainReply('Booked for you.', { tools: [{ name: 'book_viewing', args: { listing_id: listing.id, slot_id: slot, name: 'Example Client' }, result: { reserved: true, slot_id: slot, listing_id: listing.id } }] })],
+  });
+  let second = null;
+  try {
+    first.app.team.setSetting('dana_enabled', '1');
+    first.app.team.setSetting('calendar_booking', '1');
+    const lead = first.seedLead('LEAD-20261203-went0001', '966500000044', { inbox_via: 'own_number', match_method: 'own_number', name: 'Example Client' });
+    slot = (await first.app.viewing.slots({ leadId: lead.lead_id, listingId: listing.id })).slots[0].slot_id;
+    // The process stops between WhatsApp's answer and what is written after it.
+    first.app.danaCommit.afterSend = async () => ({});
+    await first.poll(first.rec('966500000044', 'C-1', `Can I see ${listing.id} on the first slot?`));
+    const booking = () => db.db.prepare('SELECT booking_id, status, client_told FROM viewing_bookings').get();
+    assert.deepEqual([booking().status, booking().client_told], ['booked', 0]);
+    assert.ok(danaOnly(first.sendsTo('966500000044')).length >= 1, 'the client has the confirmation');
+    first.advance(5 * 60_000);
+    second = rig14({ db, google: cal.google, config: cal.config, startAt: first.now });
+    await second.app.ticks.viewing();
+    assert.equal(booking().client_told, 1);
+    assert.deepEqual(second.notes("kind = 'booking'").map((r) => [r.dedupe_key, r.meta.told]), [[`bk:${booking().booking_id}`, 1]]);
+    // The owner's notes switched off: nothing is queued for him, and the booking counts as told all the same.
+    db.db.exec("UPDATE viewing_bookings SET client_told = 0; DELETE FROM owner_notes WHERE kind = 'booking'");
+    second.app.team.setSetting('owner_notes', '0');
+    await second.app.ticks.viewing();
+    assert.equal(booking().client_told, 1);
+    assert.deepEqual(second.notes("kind = 'booking' AND status <> 'dropped'"), []);
+  } finally {
+    await second?.close();
+    await first.close();
+    db.close();
+    cal.remove();
+  }
+});
+
 test('T14 e2e: a hand-over → the chat flagged and a hand-over note queued', async () => {
   const h = rig14({ turns: [brainReply('A colleague will take this over shortly.', { tools: [{ name: 'request_human', args: { kind: 'offer' }, result: { ok: true, kind: 'offer' } }] })] });
   try {

@@ -83,6 +83,13 @@ const CALENDAR_DOWN = new Set(['auth', 'forbidden', 'network', 'timeout', 'quota
  * few 5 s calls; the margin also covers a commit in another process over the same database.
  */
 export const STRANDED_MS = 2 * 60_000;
+/** untold(): a booking older than this is not told to the owner any more; what he knew by then, he knew without us. */
+export const UNTOLD_MAX_AGE_MS = 24 * 3_600_000;
+/**
+ * This process's own booking is left alone for this long: its confirmation may still wait its turn (up to two hours
+ * behind the hourly send cap, lib/pacing.mjs and FRESH_MS in lib/dana-wa.mjs) or be on its way.
+ */
+export const OWN_UNTOLD_MS = 3 * 3_600_000;
 /**
  * How long an insert that went uncertain may still land in Google after its call timed out: until then a 404 for
  * that booking's event is no proof it is gone, and the worker tries the deletion again (Codex r16).
@@ -103,6 +110,9 @@ export function pinOf(listing) {
 
 const homeUrl = (siteUrl, listing, lang) => `${String(siteUrl).replace(/\/+$/, '')}${propertyPath(listing.slug, lang)}`;
 
+/** The confirmation's first line: what untold() knows an accepted confirmation by. */
+const CONFIRMED_LINE = { en: 'Your viewing is booked ✅', ar: 'تم حجز موعد معاينتك ✅' };
+
 /**
  * The confirmation that REPLACES the model's text (DESIGN §4.1, §8.3 step 8): built in code, so
  * only code ever states a booked time. A maps link for an exact pin; otherwise the meeting point
@@ -117,8 +127,8 @@ export function confirmationText({ listing, startTs, language = 'ar', siteUrl })
     ? `https://maps.google.com/?q=${Number(listing.map.lat)},${Number(listing.map.lng)}`
     : (en ? 'our team will send you the meeting point before the viewing' : 'يرسل لك فريقنا نقطة اللقاء قبل الموعد');
   return en
-    ? ['Your viewing is booked ✅', `${slotWhen(startTs, 'en')} (one hour)`, `${title} — ${url}`, `Location: ${where}`, 'To change or cancel, write to us here.'].join('\n')
-    : ['تم حجز موعد معاينتك ✅', `${slotWhen(startTs, 'ar')} (ساعة واحدة)`, `${title} — ${url}`, `الموقع: ${where}`, 'لتغيير الموعد أو إلغائه اكتب لنا هنا.'].join('\n');
+    ? [CONFIRMED_LINE.en, `${slotWhen(startTs, 'en')} (one hour)`, `${title} — ${url}`, `Location: ${where}`, 'To change or cancel, write to us here.'].join('\n')
+    : [CONFIRMED_LINE.ar, `${slotWhen(startTs, 'ar')} (ساعة واحدة)`, `${title} — ${url}`, `الموقع: ${where}`, 'لتغيير الموعد أو إلغائه اكتب لنا هنا.'].join('\n');
 }
 
 /** The dashboard link of a lead, on the API's own origin. */
@@ -149,6 +159,7 @@ const errClass = (err) => (err && typeof err === 'object' && typeof err.name ===
  * @property {(o: { lead?: object, leadId?: string, listingId: string, slotId: string, name?: string, language?: 'ar'|'en' }) => Promise<object>} commitBooking
  *   `{ ok: true, bookingId, eventId, listingId, slotId, startTs, endTs, pin, text }` or `{ ok: false, reason, code? }`
  * @property {(bookingId: string) => boolean} markTold  the confirmation reached the client (client_told = 1)
+ * @property {() => { bookingId: string, told: boolean }[]} untold  booked rows left with no owner note
  * @property {(leadId: string) => boolean} hasToldBooking  a booked row the client was told about, not over yet
  * @property {(leadId: string) => number} cancelForLead  booked rows → cancel_pending (rows only)
  * @property {(leadId: string) => number} deleteForLead  booked AND done rows → cancel_pending (rows only)
@@ -377,6 +388,8 @@ export function createViewing(deps = {}) {
   // or a purge in that window would let them finish the row (a 404, since the event does not exist
   // yet) and leave the event that lands afterwards behind with no row to delete it.
   const inFlight = new Set();
+  /** The bookings this process made: untold() gives their confirmation its time first. */
+  const own = new Set();
   let chain = Promise.resolve();
   const locked = (fn) => {
     const run = chain.then(fn);
@@ -556,6 +569,7 @@ export function createViewing(deps = {}) {
       log({ level: 'error', evt: 'viewing.task_failed', bookingId: row.bookingId, error: errClass(err) });
       return { ok: false, reason: 'task_failed' };
     }
+    own.add(row.bookingId);
     log({ evt: 'viewing.booked', bookingId: row.bookingId, leadId: v.leadId });
     return {
       ok: true, bookingId: row.bookingId, eventId: row.eventId, listingId: listing.id, slotId: v.slotId, startTs: v.startTs,
@@ -589,6 +603,27 @@ export function createViewing(deps = {}) {
     try {
       return Boolean(prep("SELECT 1 FROM viewing_bookings WHERE lead_id = ? AND status = 'booked' AND client_told = 1 AND end_ts >= ? LIMIT 1").get(String(leadId), now()));
     } catch { return false; }
+  }
+
+  /**
+   * The bookings left half said: booked on the calendar, the client not marked as told, and no booking note to the
+   * owner, because the process stopped, or failed, before it could write either (audit bona.u07.race.1). Only a
+   * viewing still ahead, booked in the last 24 hours, so the first run after a deploy brings up nothing old. `told` =
+   * WhatsApp accepted the confirmation all the same. Reads only: the caller tells the owner, nothing goes to the client.
+   * @returns {{ bookingId: string, told: boolean }[]}
+   */
+  function untold() {
+    if (!configured) return [];
+    const t = now();
+    const rows = prep(`SELECT b.booking_id, b.lead_id, b.created FROM viewing_bookings b
+      WHERE b.status = 'booked' AND b.task_id IS NOT NULL AND b.client_told = 0 AND b.start_ts > ? AND b.created >= ? AND b.created <= ?
+        AND NOT EXISTS (SELECT 1 FROM owner_notes n WHERE n.dedupe_key IN ('bk:' || b.booking_id, 'bk-untold:' || b.booking_id))
+      ORDER BY b.created`).all(t, t - UNTOLD_MAX_AGE_MS, t - STRANDED_MS);
+    return rows.filter((r) => !own.has(r.booking_id) || r.created <= t - OWN_UNTOLD_MS).map((r) => ({
+      bookingId: r.booking_id,
+      told: prep("SELECT text FROM wa_outbox WHERE lead_id = ? AND sender_kind = 'dana' AND status = 'accepted' AND created >= ?").all(r.lead_id, r.created)
+        .some((m) => String(m.text ?? '').split('\n').some((line) => line === CONFIRMED_LINE.en || line === CONFIRMED_LINE.ar)),
+    }));
   }
 
   /** A lead's rows in `statuses` → cancel_pending; a booked row's open task is cancelled with it. Rows only, no network. */
@@ -982,6 +1017,7 @@ export function createViewing(deps = {}) {
     commitBooking,
     markTold,
     hasToldBooking,
+    untold,
     cancelForLead,
     deleteForLead,
     onTaskChange,

@@ -126,6 +126,41 @@ function stageValue(event) {
  */
 export const isRetryable = (status) => status === 0 || status === 429 || status >= 500;
 
+/**
+ * A key the platform does not take (expired, withdrawn, a permission gone) says nothing about the result it came with:
+ * the result waits for the new key instead of being thrown away (audit bona.u14.ops.1). It is tried again every hour,
+ * without using up its attempts, until it is too old to send:
+ *  - 7 days for what only this server reports (a new lead, a stage move). Meta refuses a request with an older
+ *    event_time, and Snap takes nothing older either;
+ *  - 48 hours for what the browser's pixel reported too (a form, a WhatsApp click): Meta counts the two as one only
+ *    when they arrive within 48 hours of each other, so a later one would be counted twice.
+ */
+export const KEY_RETRY_MS = 3_600_000;
+const KEY_WAIT_MS = 7 * 24 * 3_600_000;
+const KEY_WAIT_TWIN_MS = 48 * 3_600_000;
+const SERVER_ONLY = new Set(['lead_created', 'lead_stage']);
+const tooLateAt = (event) => event.ts + (SERVER_ONLY.has(event.name) ? KEY_WAIT_MS : KEY_WAIT_TWIN_MS);
+const KEY_REFUSED = 'key_refused';
+
+/** Meta's error code: 190 and 102 are the token, 10 and 200-299 a permission it lacks. */
+const META_KEY_CODE = (code) => code === 190 || code === 102 || code === 10 || (code >= 200 && code <= 299);
+/** TikTok's: 40001 no permission, 40102 expired, 40104 empty, 40105 wrong or withdrawn. 40002 is a bad parameter, not the key. */
+const TIKTOK_KEY_CODES = new Set([40001, 40102, 40104, 40105]);
+
+/**
+ * Whether this answer refuses the key: null, or what the row keeps about it. Codes only, never the platform's words:
+ * Meta can repeat the token in them. A code the platform gave decides; without one the HTTP status does.
+ */
+function keyRefused(dest, res) {
+  if (res.ok || !['meta', 'snap', 'tiktok'].includes(dest)) return null;
+  let code = null;
+  if (dest !== 'snap') {
+    try { const body = JSON.parse(res.text); code = dest === 'meta' ? body?.error?.code : body?.code; } catch { /* no code to read */ }
+  }
+  if (!Number.isInteger(code)) return res.status === 401 || res.status === 403 ? `${KEY_REFUSED} HTTP ${res.status}` : null;
+  return (dest === 'meta' ? META_KEY_CODE(code) : TIKTOK_KEY_CODES.has(code)) ? `${KEY_REFUSED} HTTP ${res.status} code ${code}` : null;
+}
+
 /* ------------------------------------------------------------------ payloads */
 
 /**
@@ -322,8 +357,9 @@ export function enqueueStage(db, lead, { stage, valueSar = null, now = Date.now(
  * @param {typeof globalThis.fetch} [o.fetch]
  * @param {() => number} [o.now]
  * @param {() => boolean} [o.enabled]   the owner's switch, read once per due row
+ * @param {(dest: string) => void} [o.alert]  a platform refused its key: once a pass and platform (the notes ledger makes it one a day)
  */
-export function createFanout({ db, cfg, log = () => {}, fetch: doFetch = globalThis.fetch, now = () => Date.now(), timeoutMs = 10_000, enabled = () => true } = {}) {
+export function createFanout({ db, cfg, log = () => {}, fetch: doFetch = globalThis.fetch, now = () => Date.now(), timeoutMs = 10_000, enabled = () => true, alert = null } = {}) {
   const requireConsent = cfg.fanoutRequireConsent !== false;
   let timer = null;
   let running = false;
@@ -373,6 +409,19 @@ export function createFanout({ db, cfg, log = () => {}, fetch: doFetch = globalT
     const tally = { sent: 0, skipped: 0, retried: 0, failed: 0 };
     try {
       const t = now();
+      /** The platforms that refused their key in this pass, and with what: one refusal is enough, the rest wait uncalled. */
+      const refused = new Map();
+      /**
+       * The row waits for the key, its attempts untouched, or is closed when the next try would come too late. The one
+       * that was asked comes due after the ones that were not: were it refused for itself, it holds nobody back twice.
+       */
+      const waitForKey = (row, event, lastError, { asked = false } = {}) => {
+        const nextAt = t + KEY_RETRY_MS - (asked ? 0 : 1);
+        const wait = nextAt < tooLateAt(event);
+        db.markFanout(row.event_id, row.dest, { status: wait ? 'pending' : 'failed', nextAt: wait ? nextAt : undefined, lastError });
+        if (wait) tally.retried += 1; else tally.failed += 1;
+        log({ level: wait ? 'warn' : 'error', evt: 'fanout.key_refused', dest: row.dest, eventId: row.event_id, wait });
+      };
       for (const row of db.dueFanout(t, { limit })) {
         // Off: the row is closed, not kept: what happened while the owner had it off is never sent later.
         if (!switchedOn()) {
@@ -402,8 +451,29 @@ export function createFanout({ db, cfg, log = () => {}, fetch: doFetch = globalT
           continue;
         }
 
+        // It waited for a new key past its time (the server was down, or the platform once the key was new): closed, never
+        // sent late.
+        const waited = String(row.last_error ?? '').startsWith(KEY_REFUSED);
+        if (waited && t >= tooLateAt(event)) {
+          db.markFanout(row.event_id, row.dest, { status: 'failed' });
+          tally.failed += 1;
+          log({ level: 'error', evt: 'fanout.key_refused', dest: row.dest, eventId: row.event_id, wait: false });
+          continue;
+        }
+        if (refused.has(row.dest)) {
+          waitForKey(row, event, refused.get(row.dest));
+          continue;
+        }
+
         let res = await post(req);
         if (row.dest === 'tiktok') res = tiktokResponse(res);
+        const noKey = keyRefused(row.dest, res);
+        if (noKey) {
+          refused.set(row.dest, noKey);
+          waitForKey(row, event, noKey, { asked: true });
+          try { alert?.(row.dest); } catch (err) { log({ level: 'error', evt: 'fanout.alert_failed', dest: row.dest, name: err?.name ?? 'Error' }); }
+          continue;
+        }
         const attempts = (row.attempts ?? 0) + 1;
         if (res.ok) {
           db.markFanout(row.event_id, row.dest, { status: 'sent', attempts, lastError: null, response: res.text });
@@ -415,7 +485,8 @@ export function createFanout({ db, cfg, log = () => {}, fetch: doFetch = globalT
           status: retry ? 'pending' : 'failed',
           attempts,
           nextAt: retry ? t + backoffMs(attempts) : undefined,
-          lastError: `HTTP ${res.status} ${res.text}`.slice(0, 500),
+          // The mark of the key wait stays, and its limit with it.
+          lastError: `${waited ? `${KEY_REFUSED}, then ` : ''}HTTP ${res.status} ${res.text}`.slice(0, 500),
         });
         if (retry) tally.retried += 1; else tally.failed += 1;
         log({ level: retry ? 'warn' : 'error', evt: 'fanout.failed', dest: row.dest, eventId: row.event_id, status: res.status, attempts, retry });

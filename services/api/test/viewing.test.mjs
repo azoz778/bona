@@ -1488,6 +1488,73 @@ test('a restart between the reserve and the task: the next process moves the unt
   } finally { h.db.close(); }
 });
 
+test('untold(): the booked viewings an earlier process left without a word to the client or a note to the owner, and nothing else', async () => {
+  const clock = { t: NOW };
+  const h = setup({ clock });
+  try {
+    const { db } = h;
+    const MINUTE = 60_000;
+    const ahead = NOW + 2 * DAY;
+    let n = 0;
+    /** One booking of its own lead; the defaults are the one untold() is for: made 5 minutes before this process started. */
+    const booking = (id, over = {}) => {
+      n += 1;
+      const leadId = `LEAD-20261201-${String(n).padStart(8, '0')}`;
+      h.lead(leadId);
+      insertRow(db, { id, leadId, start: ahead + n * H, created: NOW - 5 * MINUTE, ...over });
+      return leadId;
+    };
+    const outbox = (leadId, { status, text, created = NOW - 4 * MINUTE }) => db.db.prepare(`INSERT INTO wa_outbox (send_id, lead_id, jid, text, sender_kind, status, created, updated)
+      VALUES (?,?,'966500000000@s.whatsapp.net',?,'dana',?,?,?)`).run(`SND-${leadId}-${status}-${created}`, leadId, text, status, created, created);
+    const note = (key) => db.db.prepare(`INSERT INTO owner_notes (note_id, kind, dedupe_key, due_ts, status, created, updated) VALUES (?, 'booking', ?, ?, 'sent', ?, ?)`).run(`N-${key}`, key, NOW, NOW, NOW);
+
+    // This process's own booking: its confirmation may still wait its turn.
+    const own = h.lead('LEAD-20261201-0000ffff');
+    const made = await h.viewing.commitBooking({ lead: own, listingId: 'BONA-W901', slotId: SLOT });
+    assert.equal(made.ok, true, JSON.stringify(made));
+
+    booking('bk-cut');
+    // Its confirmation went and was accepted, and the process stopped before it could say so (with her first words in front).
+    outbox(booking('bk-went'), { status: 'accepted', text: 'Hello, this is Bona.\n\nYour viewing is booked ✅\nSun 6 Dec' });
+    outbox(booking('bk-went-ar'), { status: 'accepted', text: 'تم حجز موعد معاينتك ✅\nالأحد' });
+    // Not proof: a send nobody confirmed, another message, and the confirmation of an earlier booking.
+    outbox(booking('bk-unsure'), { status: 'uncertain', text: 'Your viewing is booked ✅\nSun 6 Dec' });
+    outbox(booking('bk-other'), { status: 'accepted', text: 'One moment please.' });
+    outbox(booking('bk-older'), { status: 'accepted', text: 'Your viewing is booked ✅\nSun 6 Dec', created: NOW - 3 * H });
+    const wanted = [
+      { bookingId: 'bk-cut', told: false }, { bookingId: 'bk-older', told: false }, { bookingId: 'bk-other', told: false },
+      { bookingId: 'bk-unsure', told: false }, { bookingId: 'bk-went', told: true }, { bookingId: 'bk-went-ar', told: true },
+    ];
+
+    // None of these: over, made more than a day ago, told, off, no task (the sweep's), or a note is there already.
+    booking('bk-past', { start: NOW - 2 * H });
+    booking('bk-dayold', { created: NOW - DAY - MINUTE });
+    booking('bk-told');
+    db.db.prepare("UPDATE viewing_bookings SET client_told = 1 WHERE booking_id = 'bk-told'").run();
+    booking('bk-pending', { status: 'cancel_pending' });
+    booking('bk-cancelled', { status: 'cancelled' });
+    booking('bk-notask', { taskId: null });
+    booking('bk-noted'); note('bk:bk-noted');
+    booking('bk-warned'); note('bk-untold:bk-warned');
+    const sorted = () => h.viewing.untold().sort((a, b) => (a.bookingId < b.bookingId ? -1 : 1));
+    assert.deepEqual(sorted(), wanted);
+    clock.t = NOW + 179 * MINUTE;
+    assert.deepEqual(sorted(), wanted, 'its own booking is not one of them: its confirmation may still go');
+    // Three hours on nothing of it waits any more (a reply can wait two for the hourly cap): what should have said so
+    // failed in this process too.
+    clock.t = NOW + 181 * MINUTE;
+    assert.deepEqual(sorted(), [...wanted, { bookingId: made.bookingId, told: false }].sort((a, b) => (a.bookingId < b.bookingId ? -1 : 1)));
+
+    // A row this young may still be another process's: left alone for two minutes.
+    const after = createViewing({ db, cfg: { siteUrl: SITE, publicApi: API_BASE }, team: h.team, ownerTest: { autoMode: () => true }, inventory, gcal: h.gcal, now: () => clock.t });
+    booking('bk-young', { created: clock.t - 1000 });
+    assert.equal(after.untold().some((r) => r.bookingId === 'bk-young'), false);
+    clock.t += 3 * MINUTE;
+    assert.equal(after.untold().some((r) => r.bookingId === 'bk-young'), true);
+  } finally { h.db.close(); }
+  assert.deepEqual(createViewing().untold(), [], 'no calendar, nothing booked');
+});
+
 test('reconcile sweeps an untold row (booked, no task) left by an earlier process before it checks the calendar', async () => {
   const h = setup();
   try {

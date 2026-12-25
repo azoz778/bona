@@ -83,7 +83,8 @@
  *     an answer no longer brings it forward, and no earlier send takes it along), then failed;
  *   - the `owner_notes` switch '0' drops new and queued notes.
  * Form enquiries (critic round 2 #17b): the form path's note is due at once and the request
- * awaits the first attempt for up to 4 s, as before; `enquiry_receipts.notify_status` follows the
+ * awaits the first attempt for up to 4 s, as before; its row is written in the transaction that saves the lead
+ * (queueLead), so a failure or a restart after it cannot lose it; `enquiry_receipts.notify_status` follows the
  * ledger: held → pending, sent → sent, failed or uncertain → uncertain (a later send moves it on),
  * dropped → dropped, held over the day's limit → over, a merge → skipped. enquiry-receipt.mjs
  * leaves a receipt whose own note (by its event id) is still queued alone at start-up.
@@ -165,7 +166,9 @@ export const HEADERS = Object.freeze({
 });
 
 /** The alert codes a WhatsApp note may carry. */
-export const ALERT_CODES = Object.freeze(['breaker', 'greeting_away', 'turns_month', 'gcal', 'mail', 'brain_out', 'brain_spend', 'brain_bug', 'old_out_wrote', 'brain_meter', 'reach', 'reach_paused']);
+export const ALERT_CODES = Object.freeze(['breaker', 'greeting_away', 'turns_month', 'gcal', 'mail', 'brain_out', 'brain_spend', 'brain_bug', 'old_out_wrote', 'brain_meter', 'reach', 'reach_paused', 'ad_key']);
+/** The ad platforms whose key an `ad_key` note names (lib/fanout.mjs). */
+const AD_PLATFORMS = Object.freeze({ meta: 'Meta', snap: 'Snapchat', tiktok: 'TikTok' });
 /** Never by WhatsApp: the link is down, or the instance may not be Bona's (DESIGN §5.3, §7.2). */
 const PUSH_ONLY_ALERTS = new Set(['link_down', 'identity']);
 /** The only upstream error codes a note prints (DESIGN §5.4's enum): never upstream text. */
@@ -317,6 +320,8 @@ const errMessage = (err) => {
 /**
  * @typedef {object} OwnerNotes
  * @property {(lead: object, o: { why: string, created?: boolean, eventId?: string|null, ts?: number|null }) => Promise<void>} leadEvent
+ * @property {(lead: object, o: { why: string, created?: boolean, eventId?: string|null, ts?: number|null }) => string|null} queueLead
+ *   the note's row alone, inside the caller's transaction (the form path); leadEvent then sends it
  * @property {(lead: object|string, o: { kind: string, coversTs?: number|null, reason?: string|null }) => { queued: boolean, reason?: string }} handover
  * @property {(bookingId: string, o: { told: boolean }) => { queued: boolean, reason?: string }} booking
  * @property {(lead: object|string, reason: string) => { queued: boolean, reason?: string }} stopped
@@ -764,6 +769,13 @@ function createLedgerNotes({
       // The website chat (T28 fix round 3): a spend counter holds a value that is not a counter.
       case 'brain_meter': return 'The AI spend counter holds a value that cannot be read. The website chat stays offline (visitors get the WhatsApp button) until the counter is fixed.';
       case 'old_out_wrote': return 'A chat you marked Not a client before the move wrote to Bona; the AI does not answer it.';
+      case 'ad_key': {
+        // TikTok only hears of forms and WhatsApp clicks (lib/tiktok.mjs).
+        const name = AD_PLATFORMS[meta.dest];
+        const wait = meta.dest === 'tiktok' ? 'Results wait up to 2 days for a new key'
+          : 'Results wait for a new key: forms and WhatsApp clicks up to 2 days, new leads, viewings and sales up to 7 days';
+        return `${name} does not accept Bona's key for ad results (expired or withdrawn). ${wait}. After that they are lost to ${name}.`;
+      }
       case 'reach': {
         const why = REACH_CODES.has(meta.code) ? ` (code: ${meta.code})` : '';
         const [real, dry] = REACH_STEPS[meta.step] ?? REACH_STEPS.tk;
@@ -1180,16 +1192,23 @@ function createLedgerNotes({
 
   /* ---------------- the kinds ---------------- */
 
-  async function leadEvent(lead, { why, created = false, eventId = null, ts = null } = {}) {
-    if (!lead || !db || !sendNote) return;
+  /**
+   * The row of a new client's note, and a form's receipt with it. Synchronous, and only rows: the form path calls it
+   * inside the transaction that saves the lead (index.mjs enquiry()), so the lead and its note are saved together or
+   * not at all, and leadEvent() then finds the row and waits for it. Asked again for the same enquiry it changes
+   * nothing: one row per lead, and the receipt keeps what became of the note.
+   * @returns {string|null} the id of a form's note that still has to go, for leadEvent() to wait for; null otherwise
+   */
+  function queueLead(lead, { why, created = false, eventId = null, ts = null } = {}) {
+    if (!lead || !db || !sendNote) return null;
     const id = String(lead.lead_id ?? '');
-    if (!ID_RE.test(id)) return;
+    if (!ID_RE.test(id)) return null;
     const form = why === 'form';
     const ev = typeof eventId === 'string' && eventId && eventId.length <= 128 ? eventId : null;
     // A merge is not a new client (DESIGN §7.2, critic C11); an own-number join always is (G13).
     if (!(created === true || why === 'joined')) {
       if (form) setReceipt(ev, 'skipped');
-      return;
+      return null;
     }
     const t = now();
     const first = Number.isFinite(Number(ts)) && ts !== null ? Math.trunc(Number(ts)) : t;
@@ -1197,19 +1216,29 @@ function createLedgerNotes({
     const meta = { why: WHYS.has(why) ? why : 'wa' };
     if (!quick) meta.ts = first;
     if (form && ev) meta.ev = ev;
-    const r = enqueue({ kind: 'new_client', leadId: id, key: `new:${id}`, due: quick ? t : first + FIRST_MESSAGE_WAIT_MS, meta });
-    if (!form) return;
-    if (r.status === 'dropped') { setReceipt(ev, 'dropped'); return; }
-    if (!r.inserted) { setReceipt(ev, 'skipped'); return; }
+    const key = `new:${id}`;
+    const r = enqueue({ kind: 'new_client', leadId: id, key, due: quick ? t : first + FIRST_MESSAGE_WAIT_MS, meta });
+    if (!form) return null;
+    if (r.status === 'dropped') { setReceipt(ev, 'dropped'); return null; }
+    if (r.inserted) return r.noteId;
+    const row = byKey(key);
+    if (ev && row?.meta.ev === ev) return row.status === 'queued' ? row.note_id : null;
+    setReceipt(ev, 'skipped');
+    return null;
+  }
+
+  async function leadEvent(lead, o = {}) {
+    const noteId = queueLead(lead, o);
+    if (!noteId) return;
     // The request waits for the first attempt, at most formWaitMs (as before).
     let wait = null;
     const timedOut = await Promise.race([
       tick().then(() => false, () => false),
       new Promise((resolve) => { wait = setTimeout(() => resolve(true), formWaitMs); wait.unref?.(); }),
     ]).finally(() => clearTimeout(wait));
-    if (timedOut && inflight.has(r.noteId) && !purgedNote(r.noteId)) {
-      setReceipt(ev, 'uncertain');
-      say({ evt: 'lead.wa_error', id, error: 'owner notification unconfirmed' });
+    if (timedOut && inflight.has(noteId) && !purgedNote(noteId)) {
+      setReceipt(o.eventId, 'uncertain');
+      say({ evt: 'lead.wa_error', id: String(lead.lead_id), error: 'owner notification unconfirmed' });
     }
   }
 
@@ -1328,6 +1357,12 @@ function createLedgerNotes({
       // Once a Riyadh day (fix round 4, Codex 4): the brain's own once-a-day mark lives in memory, so with an hourly key a
       // restart later the same day queued a second note.
       return oncePer(`al:brain_meter:${dayKey(t, off)}`);
+    }
+    if (c === 'ad_key') {
+      // Once a Riyadh day and platform: the fan-out asks each hour while results wait for a new key.
+      if (!Object.hasOwn(AD_PLATFORMS, m.dest)) return { queued: false, reason: 'bad_meta' };
+      out.dest = m.dest;
+      return oncePer(`al:ad_key:${out.dest}:${dayKey(t, off)}`);
     }
     if (c === 'reach') {
       // A real day: once a Riyadh day per step (the planner makes no list after a failure and tries again the next
@@ -1460,7 +1495,7 @@ function createLedgerNotes({
     try { armNext(); } catch { /* no ledger to read: nothing to pick up */ }
   }
 
-  return { leadEvent, handover, booking, stopped, alert, mail: mailNote, command, summary, reachList, onPurge, tick, stop, health };
+  return { leadEvent, queueLead, handover, booking, stopped, alert, mail: mailNote, command, summary, reachList, onPurge, tick, stop, health };
 }
 
 /**
@@ -1538,6 +1573,8 @@ function createTodaysNotes({
   const nothing = () => {};
   return {
     leadEvent,
+    // No ledger, no row to queue with the lead: leadEvent sends.
+    queueLead: nothing,
     handover: nothing,
     booking: nothing,
     stopped: nothing,

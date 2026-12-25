@@ -385,7 +385,11 @@ export function createApp(options = {}) {
   // The queue behind `db.enqueueFanout()`. Constructed always, started only by the real
   // server (below): a test drains it by hand so nothing goes out on a timer.
   // `team` is created a few lines below; the switch is read only when the worker drains (after start), never here.
-  const fanout = options.fanout ?? createFanout({ db, cfg, log, enabled: () => team.isOn('ad_data_enabled') });
+  const fanout = options.fanout ?? createFanout({
+    db, cfg, log, enabled: () => team.isOn('ad_data_enabled'),
+    // `notes` is created further down as well, before the worker starts.
+    alert: (dest) => notes?.alert?.('ad_key', { dest }),
+  });
   const probeRetell = options.probeRetell ?? createHealthProbe(retell);
   const sendWhatsApp = options.sendWhatsApp ?? ((text) => sendText(text, { env: cfg.env }));
   // Team accounts (2026-09-27 design §3). The owner is (re)seeded on every start from
@@ -1248,6 +1252,22 @@ export function createApp(options = {}) {
     }
     return { woken };
   }
+  /**
+   * The bookings a stopped process left without a word to the owner (viewing.untold()): his booking note goes now, "not
+   * told" unless WhatsApp had accepted the confirmation. Nothing to the client. Asked at every tick, not once at the
+   * start: until Bona's own number is proven the notes module answers `not_auto`, and the row waits for the next tick.
+   */
+  function tellUntold() {
+    for (const { bookingId, told } of viewing.untold?.() ?? []) {
+      const queued = db.transaction(() => {
+        const r = notes.booking(bookingId, { told });
+        // Told is told, also when no note goes (owner notes off); `not_auto` alone is asked again, both together.
+        if (told && r.reason !== 'not_auto') viewing.markTold(bookingId);
+        return r.queued;
+      });
+      if (queued) log({ level: 'warn', evt: 'viewing.untold', bookingId, told });
+    }
+  }
   app.ticks = {
     identity: tick('identity', identityWatch),
     notes: tick('notes', () => {
@@ -1266,7 +1286,12 @@ export function createApp(options = {}) {
       if (cfg.webChatBrain === true) { try { store.sweep(); } catch { /* the sweep goes on */ } }
       return dana.sweep?.();
     }),
-    viewing: tick('viewing', () => viewing.tick?.()),
+    viewing: tick('viewing', () => {
+      try { tellUntold(); } catch (err) {
+        log({ level: 'error', evt: 'viewing.untold_failed', name: loggableName(err), code: loggableCode(err) });
+      }
+      return viewing.tick?.();
+    }),
     brainProbe: tick('brainProbe', async () => {
       const out = brain.configured === true ? await brain.probe?.() : undefined;
       if (out && typeof out === 'object') probeAnswered = true;
@@ -1877,29 +1902,42 @@ export function createApp(options = {}) {
     if (!checked.ok) throw Object.assign(new Error(checked.message), { code: 'BAD_BODY' });
     const q = checked.enquiry;
     const now = server.received ?? Date.now();
+    // The enquiry itself is what must be stored. Whatever else goes with it (its event, its hand-over task, its ad rows,
+    // the owner's note) may fail without costing the lead: a journal line, ids and codes only. An error that ended the
+    // transaction itself (a full disk, say) is thrown on: nothing is saved then, and the visitor is asked to try again.
+    const part = (name, fn) => {
+      try { return fn(); } catch (err) {
+        if (db.db.isTransaction === false) throw err;
+        log({ level: 'error', evt: 'enquiry.part_failed', part: name, name: loggableName(err), code: loggableCode(err) });
+        return undefined;
+      }
+    };
     const result = db.transaction(() => {
     const previous = previousEnquiry(db, q);
     if (previous) return { previous };
 
+    let eventLost = false;
     if (q.ids.anon_id && q.ids.session_id) {
       const ev = validateEvent({
         v: 1, event_id: q.event_id, ts: now, event: 'form_submit', anon_id: q.ids.anon_id, session_id: q.ids.session_id, ref: q.ids.ref,
         page: q.page, locale: q.locale, listing_id: q.listing_id, props: { form: q.form, cta: 'enquiry' }, attr: q.attr, consent: q.consent,
       }, { now });
-      if (ev.ok) recordEvent(db, ev.event, server);
+      if (ev.ok) eventLost = !part('event', () => recordEvent(db, ev.event, server));
     }
 
-    const notes = [q.message, q.type ? `Type: ${q.type}` : null, q.location ? `Location: ${q.location}` : null].filter(Boolean).join('\n') || null;
+    const said = [q.message, q.type ? `Type: ${q.type}` : null, q.location ? `Location: ${q.location}` : null].filter(Boolean).join('\n') || null;
     const { lead, created } = createOrMergeLead(db, {
-      name: q.name, phone: q.phone, interest: q.interest, budget: q.budget, listingId: q.listing_id, language: q.locale, district: q.location, notes,
+      name: q.name, phone: q.phone, interest: q.interest, budget: q.budget, listingId: q.listing_id, language: q.locale, district: q.location, notes: said,
     }, {
       channel: 'form', matchMethod: 'form', sessionId: q.ids.session_id, anonId: q.ids.anon_id, ref: q.ids.ref, eventId: q.event_id,
-      now, dataDir: cfg.dataDir, consent: q.consent, raw: { form: q.form, page: q.page },
+      now, dataDir: cfg.dataDir, consent: q.consent, raw: { form: q.form, page: q.page }, part, adRows: !eventLost,
     });
-    ensureHandoff(db, { leadId: lead.lead_id, source:'form', reason:'Enquiry received', details:{budget:q.budget,area:q.location,property_type:q.type}, now });
     saveEnquiryReceipt(db, q, lead.lead_id, now);
+    part('handoff', () => ensureHandoff(db, { leadId: lead.lead_id, source:'form', reason:'Enquiry received', details:{budget:q.budget,area:q.location,property_type:q.type}, now }));
     // Every accepted enquiry, including an existing contact, gets one conversion event.
-    if (db.getEvent(q.event_id)) db.enqueueFanout(q.event_id, ['meta','ga4','snap','tiktok'], { now });
+    part('fanout', () => { if (db.getEvent(q.event_id)) db.enqueueFanout(q.event_id, ['meta','ga4','snap','tiktok'], { now }); });
+    // The owner's note is queued with the lead, so a failure or a restart from here on cannot lose it: the ledger sends it.
+    part('note', () => notes.queueLead?.(lead, { why: 'form', created, eventId: q.event_id }));
     return { lead: db.getLead(lead.lead_id), created };
     }, {immediate:true});
     if (result.previous) return result.previous;
@@ -1907,8 +1945,13 @@ export function createApp(options = {}) {
     log({ evt: 'enquiry', leadId: lead.lead_id, created, form: q.form, source: lead.source, listingId: lead.listing_id });
 
     // The owner's note (DESIGN §7.1): the notes module sends it through today's transport and
-    // records the receipt's notify_status; the request waits for it for up to 4 s, as before.
-    await notes.leadEvent(lead, { why: 'form', created, eventId: q.event_id });
+    // records the receipt's notify_status; the request waits for it for up to 4 s, as before. The lead is saved, so
+    // nothing that goes wrong here may tell the visitor otherwise.
+    try {
+      await notes.leadEvent(lead, { why: 'form', created, eventId: q.event_id });
+    } catch (err) {
+      log({ level: 'error', evt: 'enquiry.note_failed', leadId: lead.lead_id, name: loggableName(err), code: loggableCode(err) });
+    }
     await notifyHandoff(lead.lead_id);
     return { lead_id: lead.lead_id };
   }

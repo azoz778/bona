@@ -1333,6 +1333,79 @@ test('ambiguous owner notification failure is visible as uncertain and retries d
   await call('/v1/enquiry',{method:'POST',body:JSON.stringify(body)});assert.equal(calls,1);
  });
 });
+const noteRows=(app)=>app.db.db.prepare("SELECT status, meta FROM owner_notes WHERE kind='new_client'").all().map((r)=>({status:r.status,meta:JSON.parse(r.meta)}));
+const receiptStatus=(app)=>app.db.db.prepare('SELECT notify_status FROM enquiry_receipts').get()?.notify_status;
+test('the owner\'s note of an enquiry is saved with the lead: a failure or a stop right after the save loses no note, and the second try makes no second one',async()=>{
+ const logs=[];await withServer({log:(e)=>logs.push(e)},async({call,app,sent})=>{
+  // What follows the commit fails here, as it would when the process stops at that moment.
+  const real=app.notes.leadEvent;app.notes.leadEvent=async()=>{throw new Error('database is locked');};
+  const body=enquiryBody();const post=()=>call('/v1/enquiry',{method:'POST',body:JSON.stringify(body)});
+  const res=await post();assert.equal(res.status,200,'the lead is saved, so the visitor is not told to try again');
+  const {lead_id}=await res.json();assert.ok(app.db.getLead(lead_id));
+  const rows=noteRows(app);assert.equal(rows.length,1,'the note is in the ledger');assert.equal(rows[0].meta.ev,body.event_id);
+  assert.equal(logs.filter((e)=>e.evt==='enquiry.note_failed'&&e.leadId===lead_id).length,1);
+  app.notes.leadEvent=real;
+  assert.deepEqual(await(await post()).json(),{lead_id});
+  await app.notes.tick();
+  assert.equal(sent.length,1,'the ledger sends it, once');assert.equal(noteRows(app).length,1);assert.equal(receiptStatus(app),'sent');
+ });
+});
+test('a ledger that cannot take the note costs neither the lead nor the visitor\'s answer, and the journal says so',async()=>{
+ const logs=[];await withServer({log:(e)=>logs.push(e)},async({call,app,sent})=>{
+  app.db.db.exec("CREATE TRIGGER no_notes BEFORE INSERT ON owner_notes BEGIN SELECT RAISE(ABORT,'ledger closed'); END");
+  const res=await call('/v1/enquiry',{method:'POST',body:JSON.stringify(enquiryBody())});assert.equal(res.status,200);
+  const {lead_id}=await res.json();assert.ok(app.db.getLead(lead_id));assert.equal(app.db.db.prepare('SELECT COUNT(*) n FROM enquiry_receipts').get().n,1);
+  assert.equal(sent.length,0);assert.equal(receiptStatus(app),'pending');
+  const failed=logs.filter((e)=>e.evt==='enquiry.note_failed');assert.ok(failed.length>=1);assert.equal(failed[0].level,'error');
+  assert.doesNotMatch(JSON.stringify(failed),/Sara|0500000|966500/);
+ });
+});
+test('an enquiry is stored and told to the owner whatever else about it fails: its event, its hand-over task, its ad rows',async()=>{
+ for(const table of ['events','touchpoints','lead_tasks','fanout']){
+  const logs=[];await withServer({log:(e)=>logs.push(e)},async({call,app,sent})=>{
+   app.db.db.exec(`CREATE TRIGGER closed_table BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ABORT,'table closed'); END`);
+   const res=await call('/v1/enquiry',{method:'POST',body:JSON.stringify(enquiryBody())});assert.equal(res.status,200,table);
+   const {lead_id}=await res.json();const lead=app.db.getLead(lead_id);assert.equal(lead.name,'Sara Ahmed',table);
+   assert.equal(app.db.db.prepare('SELECT COUNT(*) n FROM enquiry_receipts').get().n,1,table);assert.equal(sent.length,1,`${table}: the owner is told`);
+   const failed=logs.filter((e)=>e.evt==='enquiry.part_failed');assert.ok(failed.length>=1,table);assert.equal(failed[0].level,'error');
+   assert.doesNotMatch(JSON.stringify(failed),/Sara|0500000|966500/);
+  });
+ }
+});
+test('a form event that could not be written sends no ad result under another id: the pixel already reported the person',async()=>{
+ await withServer({},async({call,app,sent})=>{
+  app.db.db.exec("CREATE TRIGGER no_submit BEFORE INSERT ON events WHEN NEW.name='form_submit' BEGIN SELECT RAISE(ABORT,'closed'); END");
+  assert.equal((await call('/v1/enquiry',{method:'POST',body:JSON.stringify(enquiryBody())})).status,200);
+  assert.equal(sent.length,1);assert.equal(app.db.db.prepare('SELECT COUNT(*) n FROM fanout').get().n,0);
+ });
+});
+test('an error that ends the whole transaction is never swallowed: nothing is half saved, and the second try stores and tells',async()=>{
+ await withServer({},async({call,app,sent})=>{
+  const post=()=>call('/v1/enquiry',{method:'POST',body:JSON.stringify(enquiryBody())});
+  for(const table of ['events','lead_tasks','fanout','owner_notes']){
+   // What a full disk or an I/O error does: SQLite takes the transaction back by itself, and later statements stand alone.
+   app.db.db.exec(`CREATE TRIGGER gone BEFORE INSERT ON ${table} BEGIN SELECT RAISE(ROLLBACK,'disk gone'); END`);
+   assert.equal((await post()).status,500,table);
+   for(const t of ['leads','enquiry_receipts','owner_notes','fanout'])assert.equal(app.db.db.prepare(`SELECT COUNT(*) n FROM ${t}`).get().n,0,`${table} failed: ${t} is empty`);
+   app.db.db.exec('DROP TRIGGER gone');
+  }
+  const res=await post();assert.equal(res.status,200);assert.ok(app.db.getLead((await res.json()).lead_id));assert.equal(sent.length,1);
+ });
+});
+test('an expired ad key: the enquiry\'s ad result waits and the owner is told, by the app as it is wired',async()=>{
+ // The ad worker takes the global fetch when the app is made; every other call here goes through as it is.
+ const real=globalThis.fetch;globalThis.fetch=async(url,init)=>(String(url).startsWith('https://graph.facebook.com/')?{status:400,ok:false,text:async()=>'{"error":{"code":190,"message":"expired-test-key"}}'}:real(url,init));
+ try{await withServer({config:{metaPixelId:'111',metaCapiToken:'expired-test-key'}},async({call,app,sent})=>{
+  app.team.setSetting('ad_data_enabled','1');
+  assert.equal((await call('/v1/enquiry',{method:'POST',body:JSON.stringify(enquiryBody())})).status,200);
+  assert.equal((await app.fanout.drainOnce()).retried,1);
+  const row=app.db.db.prepare("SELECT status,attempts,last_error FROM fanout WHERE dest='meta'").get();
+  assert.deepEqual({...row},{status:'pending',attempts:0,last_error:'key_refused HTTP 400 code 190'});
+  const note=app.db.db.prepare("SELECT dedupe_key,meta FROM owner_notes WHERE dedupe_key LIKE 'al:ad_key:%'").all();
+  assert.equal(note.length,1);assert.match(note[0].dedupe_key,/^al:ad_key:meta:\d{4}-\d\d-\d\d$/);
+  assert.doesNotMatch(note[0].meta,/expired-test-key/);assert.equal(sent.length,1,'the enquiry note first, the alert after its pause');
+ });}finally{globalThis.fetch=real;}
+});
 test('two independent SQLite connections acknowledge the same enquiry once; changed replay is 409',async()=>{
  const {Worker}=await import('node:worker_threads');const dataDir=fs.mkdtempSync(path.join(os.tmpdir(),'bona-multi-'));
  const workerSource=`const {parentPort,workerData}=require('node:worker_threads');(async()=>{const {createApp}=await import(workerData.module);let sends=0;const app=createApp({config:{port:0,host:'127.0.0.1',siteUrl:'https://bona.azoz.uk',publicApi:'https://bona-api.azoz.uk',dataDir:workerData.dataDir,inventoryFile:workerData.inventoryFile,origins:['https://bona.azoz.uk'],maxBodyBytes:16384,env:{},retellMock:true,chatRatePerMin:30,tokenRatePerMin:6,toolRatePerMin:600,toolAuthFailRatePerMin:10,maxChatsPerDay:300,maxCallsPerDay:60,maxTurnsPerSession:40,trustedProxies:[]},sendWhatsApp:async()=>{sends++;return {ok:true}},log:()=>{}});app.server.listen(0,'127.0.0.1',()=>parentPort.postMessage({port:app.server.address().port}));parentPort.on('message',m=>{if(m==='count')parentPort.postMessage({sends});});})().catch(e=>{parentPort.postMessage({error:e.message});process.exitCode=1});`;

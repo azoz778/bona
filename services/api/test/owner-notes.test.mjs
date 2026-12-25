@@ -887,6 +887,68 @@ test('a thrown transport error is logged by name, and its message only when it i
   assert.doesNotMatch(JSON.stringify(h.logs), /966500000001/);
 });
 
+/* ---------------- a form's note is queued inside the transaction that saves its lead ---------------- */
+
+test('queueLead writes the form note in the caller\'s transaction: rolled back with it, and leadEvent then sends that one row', async () => {
+  const h = harness();
+  const lead = addLead(h, { channel: 'form', match_method: 'form' });
+  receiptFor(h, 'ev-tx-00000001', lead.lead_id);
+  const o = { why: 'form', created: true, eventId: 'ev-tx-00000001' };
+  assert.throws(() => h.db.transaction(() => { h.notes.queueLead(lead, o); throw new Error('rolled back'); }), /rolled back/);
+  assert.equal(h.rows().length, 0, 'no lead, no note');
+  h.db.transaction(() => h.notes.queueLead(lead, o));
+  assert.equal(h.row(`new:${lead.lead_id}`).status, 'queued');
+  assert.equal(h.receipt('ev-tx-00000001'), 'pending');
+  await h.notes.leadEvent(lead, o);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.rows().length, 1);
+  assert.equal(h.receipt('ev-tx-00000001'), 'sent');
+  // Said again after it went: nothing more goes, and the receipt keeps what became of the note.
+  await h.notes.leadEvent(lead, o);
+  assert.equal(h.sent.length, 1);
+  assert.equal(h.receipt('ev-tx-00000001'), 'sent');
+});
+
+test('the same enquiry again while its note is still on its way sends no second note', async () => {
+  let release = null;
+  const texts = [];
+  const h = harness({ sendNote: (text) => { texts.push(text); return new Promise((resolve) => { release = () => resolve({ ok: true }); }); } });
+  const lead = addLead(h, { channel: 'form', match_method: 'form' });
+  receiptFor(h, 'ev-twice-0001', lead.lead_id);
+  const o = { why: 'form', created: true, eventId: 'ev-twice-0001' };
+  h.notes.queueLead(lead, o);
+  const first = h.notes.leadEvent(lead, o);
+  const second = h.notes.leadEvent(lead, o);
+  for (let i = 0; i < 50 && !release; i += 1) await new Promise((resolve) => setImmediate(resolve)); // eslint-disable-line no-await-in-loop
+  release();
+  await settled(Promise.all([first, second]), 'both answers');
+  assert.equal(texts.length, 1);
+  assert.equal(h.receipt('ev-twice-0001'), 'sent');
+});
+
+test('queueLead decides a form\'s receipt as before: a merge and another form of a lead that has its note are skipped, owner notes off is dropped', async () => {
+  const h = harness();
+  const lead = addLead(h, { channel: 'form', match_method: 'form' });
+  for (const ev of ['ev-first-0001', 'ev-merge-0001', 'ev-other-0001']) receiptFor(h, ev, lead.lead_id);
+  h.notes.queueLead(lead, { why: 'form', created: false, eventId: 'ev-merge-0001' });
+  assert.equal(h.rows().length, 0);
+  assert.equal(h.receipt('ev-merge-0001'), 'skipped');
+  h.notes.queueLead(lead, { why: 'form', created: true, eventId: 'ev-first-0001' });
+  h.notes.queueLead(lead, { why: 'form', created: true, eventId: 'ev-other-0001' });
+  assert.equal(h.rows().length, 1);
+  assert.equal(h.receipt('ev-other-0001'), 'skipped');
+
+  const off = harness();
+  const l2 = addLead(off, { channel: 'form', match_method: 'form' });
+  receiptFor(off, 'ev-off-000001', l2.lead_id);
+  off.team.setSetting('owner_notes', '0');
+  const o = { why: 'form', created: true, eventId: 'ev-off-000001' };
+  off.notes.queueLead(l2, o);
+  await off.notes.leadEvent(l2, o);
+  assert.equal(off.receipt('ev-off-000001'), 'dropped');
+  assert.equal(off.sent.length, 0);
+});
+
 /* ---------------- 5. rendered at send time ---------------- */
 
 test('a note is rendered when it is sent: a name changed after it was queued shows the new name; no note text is stored', async () => {
@@ -1121,6 +1183,22 @@ test('alerts: a fixed sentence per code, one per code an hour; link-down and ide
   await h.notes.tick();
   assert.doesNotMatch(h.sent.at(-1), /Bearer/, 'only an enum code is ever printed');
   for (const code of ALERT_CODES) assert.match(code, /^[a-z_]+$/);
+});
+
+test('ad_key: one note a Riyadh day for each ad platform, in words of its own; a platform it does not know says nothing', async () => {
+  const h = harness();
+  assert.deepEqual(h.notes.alert('ad_key', { dest: 'meta' }), { queued: true });
+  h.at(NOW + HOUR);
+  assert.deepEqual(h.notes.alert('ad_key', { dest: 'meta' }), { queued: false, reason: 'duplicate' });
+  assert.deepEqual(h.notes.alert('ad_key', { dest: 'tiktok' }), { queued: true }, 'another platform is another key');
+  assert.deepEqual(h.notes.alert('ad_key', { dest: 'constructor' }), { queued: false, reason: 'bad_meta' });
+  assert.deepEqual(h.notes.alert('ad_key', {}), { queued: false, reason: 'bad_meta' });
+  for (let i = 0; i < 4; i += 1) { h.at(NOW + HOUR + i * MIN_GAP_MS); await h.notes.tick(); } // eslint-disable-line no-await-in-loop
+  const all = h.sent.join('\n');
+  assert.match(all, /Meta does not accept Bona's key for ad results/);
+  assert.match(all, /TikTok does not accept Bona's key for ad results/);
+  h.at(NOW + 24 * HOUR);
+  assert.deepEqual(h.notes.alert('ad_key', { dest: 'meta' }), { queued: true }, 'still refused the next day: said again');
 });
 
 test('old_out_wrote: a fixed sentence and the Chats to check link, no name; once a day per chat; purged with its lead', async () => {

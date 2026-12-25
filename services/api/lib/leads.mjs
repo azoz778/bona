@@ -125,7 +125,7 @@ const asRef = (v) => { const s = oneLine(v, 8)?.toUpperCase(); return s && /^[A-
  * @param {{ channel: 'whatsapp'|'form'|'concierge_chat'|'concierge_voice'|'manual',
  *           matchMethod?: 'ref'|'phone'|'keyword'|'time_window'|'concierge'|'form'|'ad_meta'|'owner_outbound'|'owner_added'|'own_number'|'owner_test',
  *           sessionId?, anonId?, ref?, eventId?, adMeta?, now?: number,
- *           dataDir?: string, raw?: object }} meta
+ *           dataDir?: string, raw?: object, part?: (name: string, fn: () => any) => any, adRows?: boolean }} meta
  *   `dataDir` is where the raw log lives (defaults to the directory of the db file);
  *   `raw` holds extra fields for the raw-log line only (e.g. the Retell conversation id).
  *
@@ -174,6 +174,10 @@ export function createOrMergeLead(db, input = {}, meta = {}) {
   const sessionId = session?.session_id ?? null;
   const anonId = oneLine(meta.anonId, 32) ?? session?.anon_id ?? null;
   const touchMeta = { match_method: matchMethod, ref, session_id: sessionId, event_id: meta.eventId ?? null, ad_meta: meta.adMeta ?? null, snippet };
+
+  // How the writes that only go with the lead are run: as they are, so one that throws takes the lead back with it and the
+  // caller tries again (the poller does). The site's form hands in its own: there a lost lead costs more than a lost part.
+  const part = typeof meta.part === 'function' ? meta.part : (_name, fn) => fn();
 
   return db.transaction(() => {
     let existing = phone ? db.getLeadByPhone(phone) : null;
@@ -236,12 +240,12 @@ export function createOrMergeLead(db, input = {}, meta = {}) {
       }
       if (ownerStarted && (existing.inbox_state == null || existing.inbox_state === 'unsure')) Object.assign(patch, joined);
       db.updateLead(existing.lead_id, patch);
-      db.addTouchpoint({
+      part('touchpoint', () => db.addTouchpoint({
         lead_id: existing.lead_id, ts: now, channel, event_type: ownerStarted ? 'owner_contact' : MERGE_EVENT[channel],
         source: src.source, medium: src.medium, campaign: src.campaign, campaign_id: src.campaign_id,
         listing_id: fields.listing_id ?? existing.listing_id ?? null, meta: touchMeta,
-      });
-      if (meta.eventId) db.setEventLead(meta.eventId, existing.lead_id);
+      }));
+      if (meta.eventId) part('event_lead', () => db.setEventLead(meta.eventId, existing.lead_id));
       return { lead: db.getLead(existing.lead_id), created: false };
     }
 
@@ -257,12 +261,12 @@ export function createOrMergeLead(db, input = {}, meta = {}) {
       consent_ads: session?.consent_ads ?? 0, consent_analytics: session?.consent_analytics ?? 0,
       ...joined,
     });
-    db.setStage(id, 'new', { actor: 'system', now });
-    db.addTouchpoint({
+    part('stage', () => db.setStage(id, 'new', { actor: 'system', now }));
+    part('touchpoint', () => db.addTouchpoint({
       lead_id: id, ts: now, channel, event_type: 'lead_created',
       source: src.source, medium: src.medium, campaign: src.campaign, campaign_id: src.campaign_id,
       listing_id: fields.listing_id, meta: touchMeta,
-    });
+    }));
 
     // The server-side event every destination hears about. It carries the session's
     // client context so the Conversions APIs can match the person to the click.
@@ -272,8 +276,8 @@ export function createOrMergeLead(db, input = {}, meta = {}) {
       src_first: session?.first_touch ?? null, src_last: session?.last_touch ?? null,
       ip: session?.ip ?? null, ua: session?.ua ?? null, country: session?.country ?? null,
     };
-    db.insertEvent(event);
-    if (meta.eventId) db.setEventLead(meta.eventId, id);
+    part('event', () => db.insertEvent(event));
+    if (meta.eventId) part('event_lead', () => db.setEventLead(meta.eventId, id));
 
     // Which id the ad platforms hear this under decides whether they count one lead or two.
     // Meta and Snap de-duplicate on `event_id`, and when the lead came from the site's own
@@ -286,15 +290,16 @@ export function createOrMergeLead(db, input = {}, meta = {}) {
     // reporting it would credit a campaign that never reached this person. Its event row
     // above stays — it is the lead's own history — only the ad queue is skipped.
     const browserEvent = meta.eventId ? db.getEvent(meta.eventId) : null;
-    if (!ownerStarted) db.enqueueFanout(browserEvent ? meta.eventId : event.event_id, LEAD_FANOUT, { now });
+    // `adRows: false`: the form's own event could not be written, so the id the pixel used is not here to report under.
+    if (!ownerStarted && meta.adRows !== false) part('fanout', () => db.enqueueFanout(browserEvent ? meta.eventId : event.event_id, LEAD_FANOUT, { now }));
 
     const dataDir = meta.dataDir ?? db.dataDir;
     if (dataDir) {
-      appendLead(dataDir, input, {
+      part('raw_log', () => appendLead(dataDir, input, {
         id, ts: now, channel: RAW_LOG_CHANNEL[channel] ?? channel,
         source: channel.startsWith('concierge') ? 'concierge' : src.source,
         extra: { ...(meta.raw ?? {}), session_id: sessionId, ref, match_method: matchMethod },
-      });
+      }));
     }
     return { lead: db.getLead(id), created: true };
   });

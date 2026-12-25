@@ -455,3 +455,150 @@ test('only who asks for it waits: a stage move without holdMs is due at once, an
   assert.deepEqual(at(db, later.event.event_id), [NOW + 60_000]);
   assert.equal(later.event.ts, NOW);
 });
+
+/* ---------------- a key the platform refuses ---------------- */
+
+const HOUR = 3_600_000;
+const DAY = 24 * HOUR;
+/** What a platform says when it does not take the key. Meta may repeat the key in its own words. */
+const REFUSALS = [
+  ['meta', { status: 400, body: '{"error":{"message":"Malformed access token meta-token","type":"OAuthException","code":190}}' }, 'key_refused HTTP 400 code 190'],
+  ['meta', { status: 400, body: '{"error":{"message":"(#200) Missing permission","code":200}}' }, 'key_refused HTTP 400 code 200'],
+  ['meta', { status: 401, body: '' }, 'key_refused HTTP 401'],
+  ['snap', { status: 401, body: 'snap-token is not valid' }, 'key_refused HTTP 401'],
+  ['snap', { status: 403, body: '{}' }, 'key_refused HTTP 403'],
+];
+const rowsOf = (db) => db.db.prepare('SELECT event_id, dest, status, attempts, next_at, last_error FROM fanout ORDER BY rowid').all().map((r) => ({ ...r }));
+
+test('a refused key keeps the result: no attempt is used up, it is tried again each hour, the owner hears, and it goes once when the key works', async () => {
+  for (const [dest, refusal, lastError] of REFUSALS) {
+    const clock = { t: NOW };
+    const db = seeded({ dests: [dest] });
+    const logs = [];
+    const alerts = [];
+    // More refusals than MAX_ATTEMPTS: an ordinary retry would have given up.
+    const { fetch, calls } = recorder([...Array(MAX_ATTEMPTS + 3).fill(refusal), { status: 200, body: '{}' }]);
+    const fanout = createFanout({ db, cfg: CFG, fetch, now: () => clock.t, log: (e) => logs.push(e), alert: (d) => alerts.push(d) });
+    for (let i = 1; i <= MAX_ATTEMPTS + 3; i += 1) {
+      assert.deepEqual(await fanout.drainOnce(), { sent: 0, skipped: 0, retried: 1, failed: 0 }, `${dest} ${i}`);
+      assert.deepEqual(rowsOf(db), [{ event_id: 'ev-1', dest, status: 'pending', attempts: 0, next_at: clock.t + HOUR, last_error: lastError }]);
+      clock.t += HOUR - 1;
+      assert.equal((await fanout.drainOnce()).retried, 0, 'not before the hour');
+      clock.t += 1;
+    }
+    assert.equal(alerts.length, MAX_ATTEMPTS + 3, 'every refusal is reported; the notes ledger makes it one note a day');
+    assert.ok(alerts.every((d) => d === dest));
+    assert.equal((await fanout.drainOnce()).sent, 1);
+    clock.t += 30 * DAY;
+    assert.deepEqual(await fanout.drainOnce(), { sent: 0, skipped: 0, retried: 0, failed: 0 });
+    assert.equal(calls.length, MAX_ATTEMPTS + 4, 'sent once, never again');
+    assert.doesNotMatch(JSON.stringify([rowsOf(db)[0].last_error, logs]), /meta-token|snap-token|Malformed/);
+    db.close();
+  }
+});
+
+test('any other refusal fails at once as before, and nobody is told about a key', async () => {
+  for (const [dest, r] of [['meta', { status: 400, body: '{"error":{"code":100,"message":"Invalid parameter"}}' }], ['snap', { status: 400, body: '{}' }],
+    ['meta', { status: 403, body: '{"error":{"code":4,"message":"Application request limit reached"}}' }], ['ga4', { status: 403, body: '' }]]) {
+    const db = seeded({ dests: [dest] });
+    const alerts = [];
+    const fanout = createFanout({ db, cfg: CFG, fetch: recorder([r]).fetch, now: () => NOW, alert: (d) => alerts.push(d) });
+    assert.deepEqual(await fanout.drainOnce(), { sent: 0, skipped: 0, retried: 0, failed: 1 }, dest);
+    assert.deepEqual(alerts, []);
+    assert.equal(rowsOf(db)[0].attempts, 1);
+    db.close();
+  }
+});
+
+test('one refusal is enough for a pass: the platform\'s other results wait without a call, the other platforms go on', async () => {
+  const db = seeded({ dests: ['meta', 'snap'] });
+  db.insertEvent({ ...db.getEvent('ev-1'), event_id: 'ev-2' });
+  db.enqueueFanout('ev-2', ['meta', 'snap'], { now: NOW });
+  const urls = [];
+  const alerts = [];
+  const fanout = createFanout({ db, cfg: CFG, now: () => NOW, alert: (d) => { alerts.push(d); throw new Error('ledger closed'); },
+    fetch: async (url) => { urls.push(url); const ok = !url.includes('facebook'); return { status: ok ? 200 : 401, ok, text: async () => '' }; } });
+  assert.deepEqual(await fanout.drainOnce(), { sent: 2, skipped: 0, retried: 2, failed: 0 }, 'an alert that fails stops nothing');
+  assert.equal(urls.filter((u) => u.includes('facebook')).length, 1);
+  assert.deepEqual(alerts, ['meta']);
+  assert.deepEqual(rowsOf(db).filter((r) => r.dest === 'meta').map((r) => [r.status, r.attempts, r.next_at, r.last_error]),
+    [['pending', 0, NOW + HOUR, 'key_refused HTTP 401'], ['pending', 0, NOW + HOUR - 1, 'key_refused HTTP 401']], 'the one that was asked goes last next time');
+  db.close();
+});
+
+test('a platform that refuses one result only, with the same answer, does not hold back the others', async () => {
+  const clock = { t: NOW };
+  const db = seeded({ dests: ['meta'] });
+  for (const id of ['ev-2', 'ev-3']) { db.insertEvent({ ...db.getEvent('ev-1'), event_id: id }); db.enqueueFanout(id, ['meta'], { now: NOW }); }
+  const fanout = createFanout({ db, cfg: CFG, now: () => clock.t,
+    fetch: async (_url, init) => { const ok = JSON.parse(init.body).data[0].event_id !== 'ev-1'; return { status: ok ? 200 : 403, ok, text: async () => '' }; } });
+  assert.equal((await fanout.drainOnce()).retried, 3, 'the refused one was asked first: all wait');
+  clock.t += HOUR;
+  assert.deepEqual(await fanout.drainOnce(), { sent: 2, skipped: 0, retried: 1, failed: 0 });
+  assert.deepEqual(rowsOf(db).map((r) => r.status), ['pending', 'sent', 'sent']);
+  db.close();
+});
+
+test('the wait ends: 7 days for a result only the server reports, 48 hours for one the browser reported too, and nothing older is ever sent', async () => {
+  for (const [name, limit] of [['lead_created', 7 * DAY], ['form_submit', 48 * HOUR], ['whatsapp_click', 48 * HOUR]]) {
+    const run = async (steps) => {
+      const clock = { t: NOW };
+      const db = seeded({ name, dests: ['meta'] });
+      const { fetch, calls } = recorder([{ status: 401, body: '' }]);
+      const fanout = createFanout({ db, cfg: CFG, fetch, now: () => clock.t });
+      await steps({ clock, fanout, calls });
+      const [row] = rowsOf(db);
+      db.close();
+      return row;
+    };
+    // A key that stays dead: the last try is before the limit, then the row is closed as failed.
+    const dead = await run(async ({ clock, fanout, calls }) => {
+      while (clock.t < NOW + limit + 3 * HOUR) { await fanout.drainOnce(); clock.t += HOUR; } // eslint-disable-line no-await-in-loop
+      assert.equal(calls.length, limit / HOUR, name);
+    });
+    assert.deepEqual([dead.status, dead.attempts, dead.last_error], ['failed', 0, 'key_refused HTTP 401'], name);
+    // The server was down over the limit: the late row is closed, not sent.
+    const late = await run(async ({ clock, fanout, calls }) => {
+      await fanout.drainOnce();
+      clock.t = NOW + limit;
+      assert.deepEqual(await fanout.drainOnce(), { sent: 0, skipped: 0, retried: 0, failed: 1 }, name);
+      assert.equal(calls.length, 1, name);
+    });
+    assert.equal(late.status, 'failed');
+    // The new key came and the platform was down at that moment: the ordinary retries keep the limit too.
+    const clock = { t: NOW + limit - 2 * HOUR };
+    const db = seeded({ name, dests: ['meta'] });
+    const { fetch, calls } = recorder([{ status: 401, body: '' }, { status: 503, body: '' }, { status: 503, body: '' }, { status: 200, body: '{}' }]);
+    const fanout = createFanout({ db, cfg: CFG, fetch, now: () => clock.t });
+    await fanout.drainOnce();
+    clock.t += HOUR;
+    assert.equal((await fanout.drainOnce()).retried, 1);
+    clock.t = NOW + limit - 60_000;
+    assert.equal((await fanout.drainOnce()).retried, 1);
+    clock.t = NOW + limit + 10 * 60_000;
+    assert.equal((await fanout.drainOnce()).failed, 1, name);
+    assert.equal(calls.length, 3, 'not sent past the limit');
+    db.close();
+  }
+});
+
+test('a closed row stays closed: 30 days of sent, skipped and failed results make no call at all', async () => {
+  const db = seeded({ dests: [] });
+  const set = (status, n) => {
+    for (let i = 0; i < n; i += 1) {
+      const id = `ev-${status}-${i}`;
+      const ts = NOW - (i % 30) * DAY;
+      db.insertEvent({ ...db.getEvent('ev-1'), event_id: id, ts });
+      db.enqueueFanout(id, ['meta'], { now: ts });
+      db.markFanout(id, 'meta', { status, attempts: 1, lastError: status === 'failed' ? 'HTTP 401 ' : null });
+    }
+  };
+  set('sent', 100); set('skipped', 150); set('failed', 20);
+  const before = rowsOf(db);
+  const { fetch, calls } = recorder();
+  const fanout = createFanout({ db, cfg: CFG, fetch, now: () => NOW });
+  for (let i = 0; i < 5; i += 1) await fanout.drainOnce(); // eslint-disable-line no-await-in-loop
+  assert.equal(calls.length, 0);
+  assert.deepEqual(rowsOf(db), before);
+  db.close();
+});
