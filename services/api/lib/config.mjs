@@ -226,6 +226,8 @@ export function loadConfig({ env = loadEnv(), ids = readIds(), home = os.homedir
     toolToken: env.BONA_TOOL_TOKEN ?? '',
     // The phone line's call upload (lib/calls-upload.mjs): HMAC key shared with the PC's call_upload.py; unset = off.
     callsUploadSecret: env.BONA_CALLS_UPLOAD_SECRET ?? null,
+    // An unknown caller who left details becomes a lead (lib/call-leads.mjs): off unless it is exactly 1.
+    callLeads: env.BONA_CALL_LEADS === '1',
     // The PC mirror's token (lib/switches.mjs): unset or under 32 characters = GET /v1/switches and POST /v1/switches/applied answer 404.
     switchesToken: env.BONA_SWITCHES_TOKEN ?? null,
     // The owner's Claude Duet reading new inquiries (lib/inquiries-read.mjs): its own HMAC key; unset = off.
@@ -351,7 +353,7 @@ export function redacted(cfg) {
     dataDir: cfg.dataDir, inventoryFile: cfg.inventoryFile, publishedListings: cfg.publishedListings === true, origins: cfg.origins,
     legacyHosts: cfg.legacyHosts,
     retellMock: cfg.retellMock, hasRetellKey: Boolean(cfg.retellApiKey),
-    hasToolToken: Boolean(cfg.toolToken), allowQueryToken: cfg.allowQueryToken, callsUpload: Boolean(cfg.callsUploadSecret), switchesApi: String(cfg.switchesToken ?? '').length >= 32,
+    hasToolToken: Boolean(cfg.toolToken), allowQueryToken: cfg.allowQueryToken, callsUpload: Boolean(cfg.callsUploadSecret), callLeads: cfg.callLeads === true, switchesApi: String(cfg.switchesToken ?? '').length >= 32,
     // the same rule as the reader itself (inquiries-read.mjs): 32+ characters and never the call-upload key
     inquiryRead: typeof cfg.inquiryReadSecret === 'string' && cfg.inquiryReadSecret.length >= 32
       && cfg.inquiryReadSecret !== cfg.callsUploadSecret,

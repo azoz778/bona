@@ -46,7 +46,8 @@ export function collectNeeds({ now, chats, firstUnanswered, waiting, missed, lat
   }
   for (const l of waiting) if (!spoken.has(l.lead_id)) add(l.lead_id, row(l, Number(l.first_inbound_ts ?? l.created)));
 
-  const answered = (caller, since) => later.some((c) => c.caller_e164 === caller && c.started > since && !c.missed && c.seconds > 0);
+  // 'answer failed': the line cut the caller off when it answered, so nobody spoke to them (lib/calls.mjs).
+  const answered = (caller, since) => later.some((c) => c.caller_e164 === caller && c.started > since && !c.missed && c.seconds > 0 && c.end_reason !== 'answer failed');
   for (const c of missed) {
     if (now - c.started > OLD_MS || (c.caller_e164 && answered(c.caller_e164, c.started))) continue;
     const lead = leadOfCall(c);

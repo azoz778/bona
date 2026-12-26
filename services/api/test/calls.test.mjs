@@ -426,6 +426,7 @@ test('the Calls page: every member sees the list and the call; the transcript, t
     const ownerDetail = await (await get('/dashboard/calls/bona-20261213-182051-ee74ea', { cookie: owner })).text();
     assert.match(ownerDetail, /Lead Name/, 'the owner sees the lead with the caller\'s number');
     assert.match(ownerDetail, /Delete every call from this person/);
+    assert.match(ownerDetail, /Only calls are deleted here: the saved client stays, with their name, number and wishes\./);
     const staffDetail = await (await get('/dashboard/calls/bona-20261213-182051-ee74ea', { cookie: staff })).text();
     assert.doesNotMatch(staffDetail, /Lead Name/, 'a lead outside the Bona inbox stays hidden from staff');
     assert.doesNotMatch(staffDetail, /Delete this call/);
@@ -812,6 +813,7 @@ test('follow-up: the owner\'s delete takes the write lock first (IMMEDIATE), and
   const call = { call_id: 'bona-20261213-182051-ee74ea', kind: 'phone', started: T0, seconds: 50, end_reason: 'goodbye', turns: [], details: {}, listings: {}, has_audio: false, audio_status: 'none', caller_e164: null };
   const html = callDetailPage({ call, me: { role: 'owner' } });
   assert.match(html, /Calls from a hidden number are never in “every call from this person”/);
+  assert.doesNotMatch(html, /the saved client stays/, 'no client, no word about one');
   assert.doesNotMatch(callDetailPage({ call, me: { role: 'staff' } }), /hidden number are never/);
   assert.match(callsPage({ ok: 'deleted' }), /the calls and their recordings are gone/);
   assert.match(callsPage({ ok: 'deleted', left: 2 }), /2 recordings could not be removed/);

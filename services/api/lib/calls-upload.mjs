@@ -40,9 +40,10 @@ export function readRaw(req, max) {
 
 /**
  * @param {{ calls: ReturnType<import('./calls.mjs').createCalls>, secret?: string|null, limiter?: { take: (k: string) => { ok: boolean } },
- *   now?: () => number, log?: Function }} o
+ *   now?: () => number, log?: Function, onNewCall?: ((call: object|null) => any)|null }} o
+ *   `onNewCall` gets a call the first time its record comes in, never a resend (lib/call-leads.mjs)
  */
-export function createCallUpload({ calls, secret = null, limiter = null, now = () => Date.now(), log = () => {} }) {
+export function createCallUpload({ calls, secret = null, limiter = null, now = () => Date.now(), log = () => {}, onNewCall = null }) {
   const on = typeof secret === 'string' && secret.length >= 32;
   const owns = (p) => p === '/v1/calls' || p.startsWith('/v1/calls/');
 
@@ -95,6 +96,7 @@ export function createCallUpload({ calls, secret = null, limiter = null, now = (
         log({ level: 'warn', evt: 'calls.record_refused', error: out.error });
         return send(res, out.status, { error: out.error });
       }
+      if (out.created) onNewCall?.(calls.get(rec.call_id));
       return send(res, 200, { ok: true, audio: out.audio });
     }
     const out = calls.storeAudio(audioMatch[1], body);

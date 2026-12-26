@@ -88,6 +88,7 @@ import { createBrain, defaultKeyFile, readKey } from './lib/brain.mjs';
 import { createWebCalls } from './lib/webcall.mjs';
 import { createCalls } from './lib/calls.mjs';
 import { createCallUpload } from './lib/calls-upload.mjs';
+import { createCallLeads } from './lib/call-leads.mjs';
 import { createSwitches } from './lib/switches.mjs';
 import { createInquiriesRead } from './lib/inquiries-read.mjs';
 import { createMcpAction } from './lib/mcp-action.mjs';
@@ -793,6 +794,7 @@ export function createApp(options = {}) {
   const calls = options.calls ?? createCalls({ db, dataDir: cfg.dataDir, now: clock, log, audioEarlyMs: AUDIO_EARLY_MS });
   const callUpload = createCallUpload({
     calls, secret: cfg.callsUploadSecret, limiter: createLimiter({ capacity: 120, perMs: perMin }), now: clock, log,
+    onNewCall: cfg.callLeads ? createCallLeads({ db, team, inbox: inboxStore, ownNumbers, now: clock, log }) : null,
   });
   // The PC mirror's two routes (lib/switches.mjs): off unless BONA_SWITCHES_TOKEN is set (32+ characters).
   const pcSwitches = createSwitches({

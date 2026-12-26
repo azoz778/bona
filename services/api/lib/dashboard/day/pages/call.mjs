@@ -15,6 +15,7 @@ export const CALL_TEXTS = Object.freeze({
   back: ['Calls', 'المكالمات'], recording: ['Recording', 'التسجيل'], summary: ['Summary', 'الملخص'], homes: ['Homes asked about', 'العقارات التي سأل عنها'], words: ['Every word', 'نص المكالمة'],
   facts: ['The call', 'المكالمة'], saved: ['Saved by the assistant', 'ما حفظه المساعد'],
   a_declined: ['The caller declined the recording', 'رفض المتصل التسجيل'], a_expired: ['Older than two years, deleted', 'أقدم من سنتين، حُذف'], a_missing: ['The line could not record this call', 'لم يتمكن الخط من تسجيل هذه المكالمة'],
+  a_no_notice: ['The caller could not be told that calls are recorded, so nothing was recorded', 'تعذّر إبلاغ المتصل بأن المكالمات تُسجَّل، فلم يُسجَّل شيء'],
   a_failed: ['The recording could not be made', 'تعذّر إعداد التسجيل'], a_wait: ['The recording is on its way', 'التسجيل في الطريق'], a_none: ['No recording', 'لا يوجد تسجيل'],
   no_summary: ['No summary', 'لا يوجد ملخص'], no_homes: ['No home was named', 'لم يُذكر أي عقار'], no_words: ['No text of this call', 'لا يوجد نص لهذه المكالمة'], off_site: ['Not on the website now', 'غير معروض على الموقع الآن'], on_site: ['On the website', 'على الموقع'],
   f_caller: ['Caller', 'المتصل'], f_called: ['Number called', 'الرقم المتصَل به'], f_client: ['Client', 'العميل'], f_time: ['Time', 'الوقت'], f_length: ['Length', 'المدة'], f_end: ['How it ended', 'كيف انتهت'], f_lang: ['Language', 'اللغة'],
@@ -30,6 +31,7 @@ export const CALL_TEXTS = Object.freeze({
   del_all_q: ['All {n} calls from this number and this person’s website calls go, with their text and recordings. This cannot be undone', 'تُحذف كل المكالمات ({n}) من هذا الرقم ومكالمات هذا الشخص على الموقع، مع نصوصها وتسجيلاتها. لا يمكن التراجع عن ذلك'],
   del_go: ['Yes, delete it', 'نعم، احذفها'], del_all_go: ['Yes, delete all {n}', 'نعم، احذفها كلها ({n})'], del_t: ['Deleted', 'تم الحذف'],
   del_hidden: ['Calls from a hidden number are never part of “every call from this person”. Delete each one on its own page', 'مكالمات الرقم المخفي لا تدخل ضمن "كل مكالمات هذا الشخص". احذف كل واحدة من صفحتها'],
+  del_client: ['Only calls are deleted here: the saved client stays, with their name, number and wishes', 'تُحذف المكالمات فقط: يبقى ملف العميل باسمه ورقمه وطلباته'],
   er_failed: ['Not deleted. Try again', 'لم تُحذف. حاول مجددًا'], er_count: ['Not deleted: the number of calls has changed. Look at it, then press again', 'لم تُحذف: تغيّر عدد المكالمات. راجعه ثم اضغط مجددًا'], gone_c: ['This call is not here', 'هذه المكالمة غير موجودة هنا'], gone_c_2: ['It was deleted, or the address is not right', 'حُذفت أو أن العنوان غير صحيح'],
 });
 
@@ -47,7 +49,7 @@ const STYLES = `
 @media (max-width: 760px) { .crumb { min-block-size: 44px; } .co-h .acts { inline-size: 100%; } .co-h .acts > * { flex: 1 1 auto; } .co-h .dial-s .btn { inline-size: 100%; } .hm li > a.btn { min-inline-size: 44px; } }
 `;
 
-const LISTEN = { declined: 'a_declined', expired: 'a_expired', missing: 'a_missing', failed: 'a_failed', ok: 'a_wait', pending: 'a_wait' };
+const LISTEN = { declined: 'a_declined', no_notice: 'a_no_notice', expired: 'a_expired', missing: 'a_missing', failed: 'a_failed', ok: 'a_wait', pending: 'a_wait' };
 const SAVED = ['name', 'need', 'property_type', 'area', 'budget', 'timing', 'viewing_times', 'callback_number', 'notes'];
 const own = (v) => (v === null || v === undefined || v === '' ? '' : `<bdi>${esc(v)}</bdi>`);
 const list = (t, rows) => rows.filter(([, html]) => html).map(([key, html]) => `<div><dt>${esc(t(key))}</dt><dd>${html}</dd></div>`).join('');
@@ -116,7 +118,7 @@ function savedBox(c, { call, lead }) {
 }
 
 /** The owner's delete: the button opens the question, and the button inside it deletes. */
-function deleteBox(c, { call }) {
+function deleteBox(c, { call, lead }) {
   const { t } = c;
   if (c.me.role !== 'owner') return '';
   const all = call.caller_e164 || call.lead_id ? c.calls.callerCount(call.call_id) : 1;
@@ -124,7 +126,7 @@ function deleteBox(c, { call }) {
     action: `/v1/admin/calls/${encodeURIComponent(call.call_id)}/delete`, fields: { scope, back: 'day', ...(scope === 'caller' ? { count: all } : {}) }, done: t('del_t'), go: `${c.href('calls')}?ok=deleted&left={left}`,
     body: `<button class="btn danger" type="submit">${icon('trash-2')}${esc(go)}</button>` })}</details>`;
   return box({ id: 'del', title: t('del'), again: true, body: `<p class="hint">${esc(t('del_why'))}</p><div class="acts">${ask(t('del_one'), t('del_one_q'), t('del_go'), 'call')}${
-    all > 1 ? ask(t('del_all'), t('del_all_q').replace('{n}', all), t('del_all_go').replace('{n}', all), 'caller') : ''}</div>${call.kind === 'phone' && !call.caller_e164 ? `<p class="hint">${esc(t('del_hidden'))}</p>` : ''}` });
+    all > 1 ? ask(t('del_all'), t('del_all_q').replace('{n}', all), t('del_all_go').replace('{n}', all), 'caller') : ''}</div>${call.kind === 'phone' && !call.caller_e164 ? `<p class="hint">${esc(t('del_hidden'))}</p>` : ''}${lead ? `<p class="hint">${esc(t('del_client'))}</p>` : ''}` });
 }
 
 export const callPage = {

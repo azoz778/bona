@@ -13,14 +13,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomId } from './store.mjs';
-import { normalisePhone } from './phone.mjs';
+import { normalisePhone, phoneForms } from './phone.mjs';
 import { sourceFromTouch } from './attribution.mjs';
 import { newId } from './db.mjs';
 import { JOIN_HISTORY_MS, OWNER_HISTORY_MS } from './inbox/store.mjs';
 
 export const LEAD_FIELDS = ['name', 'phone', 'interest', 'budget', 'timeline', 'notes', 'language', 'district', 'listingId'];
 
-export const CHANNELS = ['whatsapp', 'form', 'concierge_chat', 'concierge_voice', 'manual'];
+export const CHANNELS = ['whatsapp', 'form', 'concierge_chat', 'concierge_voice', 'phone', 'manual'];
 /**
  * How a lead was matched. `own_number` (PR-A1, DESIGN §3.1): a chat that joined because it wrote
  * to Bona's own number, under the own-number rule. `owner_test` (PR-A2, §3.2): the owner's own
@@ -43,9 +43,9 @@ export const MATCH_METHODS = ['ref', 'phone', 'keyword', 'time_window', 'concier
 export const OWNER_METHODS = new Set(['owner_outbound', 'owner_added', 'owner_test', 'reach']);
 
 /** Where a lead came from when there is no session to say better. */
-const DEFAULT_SOURCE = { whatsapp: 'whatsapp_organic', form: 'form', concierge_chat: 'concierge', concierge_voice: 'concierge', manual: 'manual' };
+const DEFAULT_SOURCE = { whatsapp: 'whatsapp_organic', form: 'form', concierge_chat: 'concierge', concierge_voice: 'concierge', phone: 'phone', manual: 'manual' };
 /** The touchpoint written when an existing lead is heard from again. */
-const MERGE_EVENT = { whatsapp: 'inbound_message', form: 'form_submit', concierge_chat: 'concierge', concierge_voice: 'concierge', manual: 'manual' };
+const MERGE_EVENT = { whatsapp: 'inbound_message', form: 'form_submit', concierge_chat: 'concierge', concierge_voice: 'concierge', phone: 'phone_call', manual: 'manual' };
 /** The raw log predates the channel vocabulary; its old names stay so the file reads as one. */
 const RAW_LOG_CHANNEL = { concierge_chat: 'chat', concierge_voice: 'voice' };
 /** What every destination is told about on a new lead. */
@@ -122,7 +122,7 @@ const asRef = (v) => { const s = oneLine(v, 8)?.toUpperCase(); return s && /^[A-
  *
  * @param {ReturnType<import('./db.mjs').openDb>} db
  * @param {{ name?, phone?, waJid?, waLid?, interest?, budget?, timeline?, district?, listingId?, language?, notes?, snippet? }} input
- * @param {{ channel: 'whatsapp'|'form'|'concierge_chat'|'concierge_voice'|'manual',
+ * @param {{ channel: 'whatsapp'|'form'|'concierge_chat'|'concierge_voice'|'phone'|'manual',
  *           matchMethod?: 'ref'|'phone'|'keyword'|'time_window'|'concierge'|'form'|'ad_meta'|'owner_outbound'|'owner_added'|'own_number'|'owner_test',
  *           sessionId?, anonId?, ref?, eventId?, adMeta?, now?: number,
  *           dataDir?: string, raw?: object, part?: (name: string, fn: () => any) => any, adRows?: boolean }} meta
@@ -180,9 +180,13 @@ export function createOrMergeLead(db, input = {}, meta = {}) {
   const part = typeof meta.part === 'function' ? meta.part : (_name, fn) => fn();
 
   return db.transaction(() => {
-    let existing = phone ? db.getLeadByPhone(phone) : null;
+    // A landline stands in two forms: as somebody types it, and as the phone line writes it (lib/phone.mjs phoneForms). The
+    // other form is asked last: a lead that has this very WhatsApp comes before it.
+    const [stored, ...otherForms] = phoneForms(phone);
+    let existing = stored ? db.getLeadByPhone(stored) : null;
     if (!existing && waJid) existing = db.getLeadByJid(waJid);
     if (!existing && waLid) existing = db.getLeadByJid(waLid);
+    for (const form of otherForms) existing ??= db.getLeadByPhone(form);
 
     if (existing) {
       // A merge fills what is empty and appends notes; it never blanks a field.

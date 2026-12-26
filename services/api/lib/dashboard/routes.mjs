@@ -1325,12 +1325,15 @@ export function createDashboardRoutes({
   function callList({ url, me }) {
     const asked = url.searchParams.get('show');
     const show = CALL_SHOWS.includes(asked) ? asked : 'all';
-    const total = calls.count(show);
+    const q = String(url.searchParams.get('q') ?? '').trim().slice(0, 100);
+    const found = q ? calls.search(q, { show, leadOf: (call) => leadOfCall(me, call) }) : null;
+    const total = found ? found.length : calls.count(show);
     const pages = Math.max(1, Math.ceil(total / CALLS_PAGE));
     const page = Math.min(pages, Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1));
-    const rows = calls.list({ show, limit: CALLS_PAGE, offset: (page - 1) * CALLS_PAGE }).map((call) => ({ call, lead: leadOfCall(me, call) }));
+    const offset = (page - 1) * CALLS_PAGE;
+    const rows = (found?.slice(offset, offset + CALLS_PAGE) ?? calls.list({ show, limit: CALLS_PAGE, offset })).map((call) => ({ call, lead: leadOfCall(me, call) }));
     const left = Math.min(999, Math.max(0, Number.parseInt(url.searchParams.get('left') ?? '0', 10) || 0));
-    return { rows, show, page, total, ok: url.searchParams.get('ok') === 'deleted' ? 'deleted' : null, left };
+    return { rows, show, q, page, total, ok: url.searchParams.get('ok') === 'deleted' ? 'deleted' : null, left };
   }
 
   function callsList({ res, url, me }) {

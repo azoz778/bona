@@ -30,7 +30,7 @@ function harness() {
 }
 
 test('the channel and match vocabularies are the ones the spec names', () => {
-  assert.deepEqual(CHANNELS, ['whatsapp', 'form', 'concierge_chat', 'concierge_voice', 'manual']);
+  assert.deepEqual(CHANNELS, ['whatsapp', 'form', 'concierge_chat', 'concierge_voice', 'phone', 'manual']);
   assert.deepEqual(MATCH_METHODS, ['ref', 'phone', 'keyword', 'time_window', 'concierge', 'form', 'ad_meta', 'owner_outbound', 'owner_added', 'own_number', 'owner_test', 'reach']);
   assert.deepEqual([...OWNER_METHODS], ['owner_outbound', 'owner_added', 'owner_test', 'reach']);
 });
@@ -119,6 +119,31 @@ test('the same phone, spelled differently, merges: a touchpoint, no second lead,
   assert.equal(h.db.fanoutCounts().pending, 4, 'no second fan-out');
   assert.equal(h.db.listLeads().length, 1);
   assert.equal(h.jsonl().length, 1, 'the raw log records enquiries, not repeats');
+  h.cleanup();
+});
+
+test('a landline is one person in its two forms: as the phone line writes it, and as somebody types it in a form', () => {
+  const h = harness();
+  const said = (phone, channel) => createOrMergeLead(h.db, { name: 'Demo Caller', phone }, { channel, now: NOW, adRows: false });
+  const call = said('966110000001', 'phone');
+  const form = said('011 000 0001', 'form');
+  assert.deepEqual([form.created, form.lead.lead_id, form.lead.phone_e164], [false, call.lead.lead_id, '966110000001']);
+  assert.equal(said('+966 11 000 0001', 'form').created, false);
+  assert.equal(said('011 000 0002', 'form').created, true, 'another landline is somebody else');
+  h.cleanup();
+});
+
+test('a landline: the client whose WhatsApp it is comes before the one that has only the other form of the number', () => {
+  const h = harness();
+  const said = (lead, channel) => createOrMergeLead(h.db, { name: 'Demo Caller', ...lead }, { channel, now: NOW, adRows: false });
+  const chat = said({ waLid: '222000000000001@lid' }, 'whatsapp');
+  const form = said({ phone: '011 000 0001' }, 'form');
+  assert.notEqual(form.lead.lead_id, chat.lead.lead_id);
+  const wrote = said({ waLid: '222000000000001@lid', phone: '966110000001' }, 'whatsapp');
+  assert.deepEqual([wrote.created, wrote.lead.lead_id, wrote.lead.phone_e164], [false, chat.lead.lead_id, '966110000001']);
+  // The number as it stands still comes first, and the other form is still found when nothing else is.
+  assert.equal(said({ waLid: '222000000000001@lid', phone: '0110000001' }, 'whatsapp').lead.lead_id, form.lead.lead_id);
+  assert.equal(said({ waLid: '222000000000002@lid', phone: '966110000001' }, 'whatsapp').lead.lead_id, chat.lead.lead_id);
   h.cleanup();
 });
 

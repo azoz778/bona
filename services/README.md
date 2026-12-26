@@ -147,7 +147,15 @@ line's calls with their recordings, and the website voice calls (text only). Pla
 - **Upload:** the PC's `bona-line/call_upload.py` (user timer `bona-line-call-upload.timer`) POSTs each record to
   `/v1/calls` and PUTs its MP3 to `/v1/calls/<id>/audio`, HMAC-signed with `BONA_CALLS_UPLOAD_SECRET` (at least 32
   characters; in `bona-vps.env` on the VPS and `~/.secrets/bona-calls-upload.env` on the PC). Unset = the routes
-  answer 404. A declined recording is never stored.
+  answer 404. A declined recording is never stored, nor one of a call whose notice could not be played (`no_notice`).
+- **Finding a call (26 Dec 2026):** filters for who answered (the AI, a person; a call both had is in both), missed, outgoing,
+  the phone line and the website, and a search over the number in any usual form, the names, what was said and the summary
+  (`lib/calls.mjs` `search`, `lib/fold.mjs`). A person finds a call by a client's name only when they may see that client. The
+  search is never logged.
+- **Leads from calls (`BONA_CALL_LEADS=1`, off by default):** an unknown caller who left a name or what they want becomes a lead
+  (`lib/call-leads.mjs`), only when the call's record first comes in. Never for a declined recording, a hidden number, a team
+  number or somebody not to be contacted. It sends nothing, but the lead then counts as waiting for a first reply. Off again: remove the
+  line and restart `bona-api`; the leads that were made stay. "Delete every call from this person" takes the calls, never the lead.
 - **Recordings:** `$BONA_DATA/call-audio/<call id>.mp3` (0700 folder, 0600 files), played only through the signed-in
   route `/dashboard/calls/<id>/audio`. Kept two years from the call, every call (owner, 22 Dec 2026; it was a year, 90 days for calls before
   14 Dec 2026); call rows 5 years. The daily upkeep deletes them (`calls.retention` log line).

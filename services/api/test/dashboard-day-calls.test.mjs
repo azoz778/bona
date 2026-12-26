@@ -5,7 +5,7 @@ import { withDay, withCalls, partOf, OWNER, OTHER_OWNER, STAFF, NOW, DAY, HOME }
 import { open, until } from './helpers/day-page.mjs';
 import { hrefOf, newFor } from '../lib/dashboard/day/pages.mjs';
 import { REASON_CODES } from '../lib/dashboard/render-calls.mjs';
-import { reasonWords, durationWords } from '../lib/dashboard/day/call-words.mjs';
+import { CALL_WORDS, reasonWords, durationWords } from '../lib/dashboard/day/call-words.mjs';
 import { translator } from '../lib/dashboard/day/texts.mjs';
 import { CALLS_TEXTS } from '../lib/dashboard/day/pages/calls.mjs';
 import { CALL_TEXTS } from '../lib/dashboard/day/pages/call.mjs';
@@ -226,6 +226,13 @@ test('delete asks first and says what goes; "every call from this person" says h
   assert.doesNotMatch(h1, /value="caller"/); assert.match(flat(h1), /hidden number/);
 }));
 
+test('the delete says that a saved client stays, and only where there is one', () => withDay(async (h) => {
+  h.client('L1', { phone_e164: '966500000101', name: 'Layan Bashir' });
+  const a = phone(h); const nobody = phone(h, { caller: '+966500000333' }); const owner = await h.login(OWNER);
+  assert.match(flat(partOf(await text(h, `${LIST}/${a}`, owner), 'del')), /Only calls are deleted here: the saved client stays/);
+  assert.doesNotMatch(flat(partOf(await text(h, `${LIST}/${nobody}`, owner), 'del')), /the saved client stays/);
+}));
+
 test('deleting from the page with the script: the calls go, the list opens and says so, with what is left', () => withDay(async (h) => {
   const a = phone(h); phone(h, { minutes: 90 }); const other = phone(h, { caller: '+966500000333' });
   const owner = await h.login(OWNER);
@@ -264,6 +271,9 @@ test('every way a call can end has its words in both languages; an unknown one s
   const en = translator('en', CALLS_TEXTS); const ar = translator('ar', CALLS_TEXTS);
   for (const code of REASON_CODES) { assert.ok(reasonWords(en, code).length > 2, code); assert.match(reasonWords(ar, code), /[\u0600-\u06FF]/, code); }
   assert.equal(reasonWords(en, 'new thing'), 'new thing'); assert.equal(reasonWords(en, null), ''); assert.equal(reasonWords(en, 'constructor'), 'constructor');
+  // Every reason that the old look names has its words here; one without them would show as it came, and never break the list.
+  assert.deepEqual(REASON_CODES.filter((code) => !Object.hasOwn(CALL_WORDS, `r_${code.replace(/ /g, '_')}`)), []);
+  assert.equal(reasonWords(en, 'cap', {}), 'cap'); assert.throws(() => en('r_no_such_reason'), 'the texts themselves are strict');
   assert.deepEqual([0, 45, 60, 125].map((s) => durationWords(s, 'en')), ['0 s', '45 s', '1 min 00 s', '2 min 05 s']); assert.equal(durationWords(125, 'ar'), '2 د 05 ث');
   for (const texts of [CALLS_TEXTS, CALL_TEXTS]) for (const [k, v] of Object.entries(texts)) { assert.equal(v.length, 2, k); assert.match(v[1], /[\u0600-\u06FF]/, k); assert.doesNotMatch(v[0], /\.$/, k); }
 });

@@ -48,6 +48,12 @@ test('a missed call waits until somebody spoke to the caller, on the phone or in
   assert.equal(r.list[1].missed, true);
 });
 
+test('a later call that the line cut when it answered is no talk: the missed call still waits', () => {
+  const r = collectNeeds({ ...base, missed: [{ call_id: 'c1', caller_e164: '1', started: NOW - 60 * MIN, missed: 1, seconds: 0 }],
+    later: [{ caller_e164: '1', started: NOW - 30 * MIN, missed: 0, seconds: 12, end_reason: 'answer failed' }] });
+  assert.deepEqual(ids(r), ['c1']);
+});
+
 test('a client who wrote and rang is one line', () => {
   const r = collectNeeds({ ...base, chats: [chat('a', 5)], firstUnanswered: () => NOW - 5 * MIN,
     missed: [{ call_id: 'c', caller_e164: '1', started: NOW - 30 * MIN, missed: 1 }], leadOfCall: () => lead('a') });

@@ -9,7 +9,7 @@ import { westernDigits } from '../phone.mjs';
 
 export const RIYADH_MS = 3 * 3_600_000;
 export const CALLS_PAGE = 50;
-const SHOW_LABEL = [['all', 'All'], ['missed', 'Missed'], ['phone', 'Phone line'], ['web', 'Website']];
+const SHOW_LABEL = [['all', 'All'], ['ai', 'AI answered'], ['person', 'Person answered'], ['missed', 'Missed'], ['out', 'Outbound'], ['phone', 'Phone line'], ['web', 'Website']];
 
 /** `2026-12-13 18:20` in Jeddah time, or '—'. */
 export function jeddahTime(ts) {
@@ -36,6 +36,11 @@ const REASON = {
   'staff hung up': 'Hung up by us',
   // A dial the PC refused at its last check, after the switch or a pause file changed (Part A review r2, Claude N3).
   off: 'Dialling was off',
+  // The line's program was killed in the call; the record was made from its files at the next start (26 Dec 2026).
+  'line restarted': 'Cut off: the line restarted',
+  // The line picked the call up, could not confirm it and hung up on the caller; or its AI failed in the call.
+  'answer failed': 'Cut off when we answered: nobody spoke', 'model session lost': 'Cut off: the AI lost its connection', 'model failed': 'Cut off: the AI failed',
+  'owner hung up': 'Owner hung up',
 };
 export const reasonLabel = (r) => REASON[r] ?? (r ? String(r) : '—');
 /** Every way a call can end that has a word of its own (the new look has them in two languages: day/call-words.mjs). */
@@ -52,10 +57,14 @@ const AUDIO_NOTE = {
   expired: 'No recording: its keep time has ended (two years from the call), so none is kept.',
   missing: 'No recording: the line could not record this call.',
   failed: 'No recording: it could not be made.',
+  no_notice: 'No recording: the caller could not be told that calls are recorded, so nothing was recorded.',
   none: '',
   ok: 'The recording is on its way from the phone line (it usually arrives within a few minutes).',
   pending: 'The recording is on its way from the phone line (it usually arrives within a few minutes).',
 };
+
+/** Why a call has no recording, for the list: only what somebody decided, or the notice that could not be played. */
+const AUDIO_TAG = { declined: 'Declined recording', no_notice: 'Not recorded' };
 
 /**
  * "Person on the call": the name, then how. The name sits in its own <bdi>: inside the field's `dir="auto"` an
@@ -97,34 +106,52 @@ function firstWords(s, n = 120) {
   return t.length > n ? `${t.slice(0, n - 1)}…` : t;
 }
 
+/** Who took a call to Bona, or who placed ours, for the list; '' when nobody took it (`answered` and `staff_name`: lib/calls.mjs). */
+const whoTook = (call) => {
+  const person = calledBy({ name: call.staff_name });
+  if (isOutbound(call)) return call.staff_name ? `Called by ${person}` : '';
+  return { ai: 'Answered by the AI', person: `Answered by ${person}`, both: `Answered by the AI, then ${person}` }[call.answered] ?? '';
+};
+
 /** One row of the list. `lead` is the lead the viewer may open, or null; undefined leaves the lead out (the lead page). */
 export function callRow(call, lead) {
   const href = `/dashboard/calls/${encodeURIComponent(call.call_id)}`;
   const out = isOutbound(call);
   const number = call.caller_e164 ? maskPhone(call.caller_e164) : 'Hidden number';
+  const took = whoTook(call);
   const who = call.kind === 'web' ? 'Website visitor' : out ? `To ${number}` : number;
   const tags = [
     `<span class="pl">${esc(KIND[call.kind] ?? call.kind)}</span>`,
     out ? '<span class="pl">Outbound</span>' : '',
     call.missed ? '<span class="pl hot">Missed</span>' : '',
-    call.has_audio ? '<span class="pl gold">Recording</span>' : '',
+    call.has_audio ? '<span class="pl gold">Recording</span>' : AUDIO_TAG[call.audio_status] ? `<span class="pl">${esc(AUDIO_TAG[call.audio_status])}</span>` : '',
   ].join('');
   return `<div class="lr">
   <span class="av2" aria-hidden="true"><span>${call.kind === 'web' ? 'W' : call.missed ? '!' : 'P'}</span></span>
   <div>
     <div class="l1"><span class="nm"><a href="${esc(href)}">${esc(jeddahTime(call.started))}</a></span>${tags}</div>
-    <div class="l2"><span class="tel">${esc(who)}</span><span>·</span><span>${esc(notAnswered(call) ? 'Not answered' : duration(call.seconds))}</span><span>·</span><span>${esc(reasonLabel(call.end_reason))}</span>${lead === undefined ? '' : `<span>·</span><span>Lead: ${leadCell(lead)}</span>`}</div>
+    <div class="l2"><span class="tel">${esc(who)}</span><span>·</span><span>${esc(notAnswered(call) ? 'Not answered' : duration(call.seconds))}</span>${took ? `<span>·</span><span>${took}</span>` : ''}<span>·</span><span>${esc(reasonLabel(call.end_reason))}</span>${lead === undefined ? '' : `<span>·</span><span>Lead: ${leadCell(lead)}</span>`}</div>
     ${call.summary && !call.missed ? `<div class="l2"><span dir="auto">${esc(firstWords(call.summary))}</span></div>` : ''}
   </div>
   <div class="acts"><a class="ib" href="${esc(href)}" aria-label="Open call"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M6 3.5 10.5 8 6 12.5" fill="none"/></svg></a></div>
 </div>`;
 }
 
-/** The list: `rows` are `{ call, lead }`, newest first. */
-export function callsPage({ rows = [], show = 'all', page = 1, total = 0, me = null, ok = null, left = 0 }) {
-  const seg = SHOW_LABEL.map(([k, label]) => `<a${show === k ? ' class="on"' : ''} href="/dashboard/calls${k === 'all' ? '' : `?show=${k}`}">${esc(label)}</a>`).join('');
+/** The list: `rows` are `{ call, lead }`, newest first; `q` what was searched for, '' for no search. */
+export function callsPage({ rows = [], show = 'all', q = '', page = 1, total = 0, me = null, ok = null, left = 0 }) {
+  /** The list's address: a link changes one of the three and keeps the others; another filter or search starts at its first page. */
+  const address = (o) => {
+    const to = { show, q, page: 1, ...o };
+    const sp = new URLSearchParams({ ...(to.show === 'all' ? {} : { show: to.show }), ...(to.q ? { q: to.q } : {}), ...(to.page > 1 ? { page: to.page } : {}) });
+    return `/dashboard/calls${sp.size ? `?${sp}` : ''}`;
+  };
+  const seg = SHOW_LABEL.map(([k, label]) => `<a${show === k ? ' class="on"' : ''} href="${esc(address({ show: k }))}">${esc(label)}</a>`).join('');
+  const find = `<form class="row" role="search" method="get" action="/dashboard/calls" style="margin:0 0 14px">${show === 'all' ? '' : `<input type="hidden" name="show" value="${esc(show)}">`}
+  <div style="flex:1 1 200px"><label for="c-q">Search</label><input id="c-q" type="search" name="q" value="${esc(q)}" maxlength="100" placeholder="Name, number or words of the call" dir="auto" style="width:100%"></div>
+  <button type="submit">Search</button>${q ? `<a class="btn" href="${esc(address({ q: '' }))}">Clear</a>` : ''}
+</form>`;
   const pages = Math.max(1, Math.ceil(total / CALLS_PAGE));
-  const qs = (n) => `/dashboard/calls?${show === 'all' ? '' : `show=${encodeURIComponent(show)}&`}page=${n}`;
+  const qs = (n) => address({ page: n });
   const nav = pages > 1 ? `<p class="sub">${page > 1 ? `<a href="${esc(qs(page - 1))}">Newer</a> · ` : ''}Page ${page} of ${pages}${page < pages ? ` · <a href="${esc(qs(page + 1))}">Older</a>` : ''}</p>` : '';
   const n = Math.max(0, Math.trunc(Number(left) || 0));
   const banner = ok !== 'deleted' ? ''
@@ -132,13 +159,14 @@ export function callsPage({ rows = [], show = 'all', page = 1, total = 0, me = n
       : '<div class="ok">Deleted: the calls and their recordings are gone.</div>';
   return layout({
     title: 'Calls',
-    subtitle: `${total} call${total === 1 ? '' : 's'} · Jeddah time`,
+    subtitle: `${total} call${total === 1 ? '' : 's'}${q ? ' found' : ''} · Jeddah time`,
     active: '/dashboard/calls',
-    actions: `<div class="seg">${seg}</div>`,
+    actions: `<div class="seg" style="flex-wrap:wrap">${seg}</div>`,
     me,
     body: `${banner}
 <p class="sub">Every call to and from Bona: the phone line (with its recording, unless the caller declined), the calls you place with the Call button, and the website's "Talk to our AI" calls (text only). Recordings are kept for two years from the call.</p>
-${rows.length ? `<div class="card">${rows.map(({ call, lead }) => callRow(call, lead)).join('')}</div>` : '<p class="muted">No calls yet.</p>'}
+${find}
+${rows.length ? `<div class="card">${rows.map(({ call, lead }) => callRow(call, lead)).join('')}</div>` : `<p class="muted">${q ? 'No calls match this search.' : 'No calls yet.'}</p>`}
 ${nav}`,
   });
 }
@@ -177,7 +205,8 @@ export function callDetailPage({ call, lead = null, homes = [], me = null, error
 <p class="sub">For a deletion request. This cannot be undone.</p>
 <div class="acts" style="flex-wrap:wrap">${postButton(`/v1/admin/calls/${id}/delete`, 'Delete this call', { scope: 'call' })}${
   call.caller_e164 || call.lead_id ? postButton(`/v1/admin/calls/${id}/delete`, 'Delete every call from this person', { scope: 'caller' }) : ''}</div>
-<p class="sub">Calls from a hidden number are never in “every call from this person”: open each one and delete it on its own page.</p>` : '';
+<p class="sub">Calls from a hidden number are never in “every call from this person”: open each one and delete it on its own page.</p>${
+  lead ? '\n<p class="sub">Only calls are deleted here: the saved client stays, with their name, number and wishes.</p>' : ''}` : '';
   return layout({
     title: `Call ${jeddahTime(call.started)}`,
     active: '/dashboard/calls',

@@ -12,10 +12,15 @@ export const CALL_WORDS = Object.freeze({
   r_silence: ['Silent caller', 'متصل صامت'], r_visitor: ['Visitor ended it', 'أنهاها الزائر'], r_closed: ['Connection closed', 'انقطع الاتصال'], r_abandoned: ['Page left open', 'بقيت الصفحة مفتوحة'],
   r_shutdown: ['Server restart', 'أُعيد تشغيل الخادم'], r_tamper: ['Stopped (bad data)', 'أُوقفت (بيانات غير سليمة)'], r_sideband_failed: ['Could not connect', 'تعذّر الاتصال'],
   r_no_answer: ['No answer', 'لم يُرد'], r_not_connected: ['Not connected', 'لم تتصل'], r_customer_hung_up: ['They hung up', 'أنهى العميل المكالمة'], r_staff_hung_up: ['Hung up by us', 'أنهيناها نحن'], r_off: ['Dialling was off', 'كان الاتصال موقوفًا'],
+  r_line_restarted: ['Cut off: the line restarted', 'انقطعت: أُعيد تشغيل الخط'], r_answer_failed: ['Cut off when we answered: nobody spoke', 'انقطعت عند الرد: لم يتحدث أحد'],
+  r_model_session_lost: ['Cut off: the assistant lost its connection', 'انقطعت: فقد المساعد الاتصال'], r_model_failed: ['Cut off: the assistant failed', 'انقطعت: تعطّل المساعد'], r_owner_hung_up: ['Owner hung up', 'أنهاها المالك'],
 });
 
-/** How a call ended, in this language; a reason we have no word for as it came, '' for none. */
-export const reasonWords = (t, code) => (REASON_CODES.includes(code) ? t(`r_${code.replace(/ /g, '_')}`) : String(code ?? ''));
+/** How a call ended, in this language; a reason we have no word for as it came (also one that only the old look knows), '' for none. */
+export const reasonWords = (t, code, words = CALL_WORDS) => {
+  const key = REASON_CODES.includes(code) ? `r_${code.replace(/ /g, '_')}` : '';
+  return Object.hasOwn(words, key) ? t(key) : String(code ?? '');
+};
 
 /** `45 s`, `2 min 05 s`. */
 export function durationWords(seconds, lang) {

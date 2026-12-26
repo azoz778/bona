@@ -13,6 +13,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { normalisePhone, phoneForms } from './phone.mjs';
+import { matchesPerson } from './fold.mjs';
 import { RETENTION_MS } from './inbox/store.mjs';
 
 export const CALL_RECORD_SCHEMA = 'bona-call-record/1';
@@ -40,10 +41,22 @@ export const PHONE_CALL_ID_RE = /^bona-\d{8}-\d{6}-(?:[0-9a-f]{6}|m\d{5,9})$/;
 /** A website call's id: OpenAI's Realtime call id (lib/webcall.mjs). */
 export const WEB_CALL_ID_RE = /^rtc_[A-Za-z0-9_-]{1,120}$/;
 export const CALL_ID_RE = /^(?:bona-\d{8}-\d{6}-(?:[0-9a-f]{6}|m\d{5,9})|rtc_[A-Za-z0-9_-]{1,120})$/;
-export const SHOWS = ['all', 'missed', 'phone', 'web'];
+export const SHOWS = ['all', 'ai', 'person', 'missed', 'out', 'phone', 'web'];
 
 const DETAIL_FIELDS = ['name', 'need', 'property_type', 'area', 'budget', 'timing', 'viewing_times', 'callback_number', 'notes'];
-const AUDIO_STATUSES = new Set(['ok', 'pending', 'missing', 'failed', 'declined', 'none']);
+/** `no_notice` (26 Dec 2026): the notice that calls are recorded could not be played, so the line recorded nothing. */
+const AUDIO_STATUSES = new Set(['ok', 'pending', 'missing', 'failed', 'declined', 'none', 'no_notice']);
+/** One key of a call's saved details as SQL; NULL when they cannot be read (json_extract raises on malformed JSON, so a CASE asks first: lib/db.mjs v4). */
+const detail = (key) => `CASE WHEN json_valid(details) THEN json_extract(details, '$.${key}') END`;
+/**
+ * Who took a call to Bona: 'ai', 'person', 'both' (a person took over from the assistant; 'owner took over' = on the phone itself, which sends
+ * no staff), or NULL: nobody did, it never came up ('answer failed': the line picked it up, could not confirm it and hung up), or Bona placed it.
+ */
+const ANSWERED = `CASE WHEN direction = 'outbound' OR missed = 1 THEN NULL
+  WHEN ${detail('staff')} IS NOT NULL THEN CASE WHEN ${detail('staff.took_over')} = 1 THEN 'both' ELSE 'person' END
+  WHEN end_reason = 'owner took over' THEN 'both' WHEN end_reason IN ('failed', 'sideband_failed', 'answer failed') THEN NULL ELSE 'ai' END`;
+const LIST_COLUMNS = `call_id, kind, direction, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
+        audio_file IS NOT NULL AS has_audio, ${ANSWERED} AS answered, ${detail('staff.name')} AS staff_name`;
 const LISTING_RE = /^BONA-W?\d{3}$/;
 const MAX_TURNS = 400;
 const TURN_MAX = 2000;
@@ -104,7 +117,7 @@ export function parsePhoneRecord(rec) {
   const details = {};
   for (const k of DETAIL_FIELDS) details[k] = text(raw[k], k === 'notes' ? 1000 : 200);
   details.listing_ids = ids(raw.listing_ids, 20);
-  details.recording_declined = raw.recording_declined === true;
+  details.recording_declined = raw.recording_declined === true || rec.recording_declined === true;
   if (raw.paused === true) details.paused = true;
   // The Bona desk's key (bona-line call_record.py): a person had the call. No spans = the person answered it; spans =
   // they took it over from the assistant. Only the name and which of the two are kept.
@@ -307,7 +320,9 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
   const withAudio = (r) => ({ ...r, has_audio: r.has_audio === 1 && !audioExpired(r.started, now()) });
 
   function where(show) {
+    if (show === 'ai' || show === 'person') return `WHERE ${ANSWERED} IN ('${show}', 'both')`;
     if (show === 'missed') return 'WHERE missed = 1';
+    if (show === 'out') return "WHERE direction = 'outbound'";
     if (show === 'phone') return "WHERE kind = 'phone'";
     if (show === 'web') return "WHERE kind = 'web'";
     return '';
@@ -317,12 +332,36 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
   function list({ show = 'all', limit = 50, offset = 0 } = {}) {
     const n = Math.trunc(Math.max(1, Math.min(200, Number(limit) || 50)));
     const skip = Math.trunc(Math.max(0, Number(offset) || 0));
-    return q(`SELECT call_id, kind, direction, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
-        audio_file IS NOT NULL AS has_audio FROM calls ${where(SHOWS.includes(show) ? show : 'all')} ORDER BY started DESC, call_id DESC LIMIT ? OFFSET ?`)
+    return q(`SELECT ${LIST_COLUMNS} FROM calls ${where(SHOWS.includes(show) ? show : 'all')} ORDER BY started DESC, call_id DESC LIMIT ? OFFSET ?`)
       .all(n, skip).map(withAudio);
   }
 
   const count = (show = 'all') => q(`SELECT COUNT(*) AS n FROM calls ${where(SHOWS.includes(show) ? show : 'all')}`).get().n;
+
+  /**
+   * Whether a call answers this search: a number (the caller's, the one they gave, their client's), or every word in what was saved, said and
+   * summed up. Its id only for 8 letters or more: it holds the date, so the last four digits of a number (1224) would find a whole day.
+   */
+  function finds(what, { call_id, caller_e164, summary, details, turns }, lead) {
+    const d = fromJson(details, null) ?? {};
+    const said = (fromJson(turns, null) ?? []).map((t) => t.text);
+    const phones = [caller_e164, normalisePhone(d.callback_number), lead?.phone_e164].filter(Boolean).join(' ');
+    return matchesPerson(what, [lead?.name, d.staff?.name, ...DETAIL_FIELDS.map((k) => d[k]), ...(d.listing_ids ?? []), summary, ...said], phones, what.length < 8 ? [] : [call_id]);
+  }
+
+  /**
+   * Every call of `show` that answers the search, newest first, as `list` gives them. `leadOf(row)` is the client the searcher may see for
+   * a call, or null: a call is never found by a name they may not see. SQLite reads the rows one by one; the search is never logged.
+   */
+  function search(what, { show = 'all', leadOf = () => null } = {}) {
+    const found = [];
+    for (const row of q(`SELECT ${LIST_COLUMNS}, details, turns FROM calls ${where(SHOWS.includes(show) ? show : 'all')} ORDER BY started DESC, call_id DESC`).iterate()) {
+      if (!finds(what, row, null) && !finds(what, row, leadOf(row))) continue;
+      const { details, turns, ...listed } = row;
+      found.push(withAudio(listed));
+    }
+    return found;
+  }
 
   /** One call with its JSON parsed, or null. */
   function get(callId) {
@@ -340,8 +379,7 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     // A landline lead kept in the domestic form also matches the 966 form the phone line records (lib/phone.mjs phoneForms).
     const forms = phoneForms(lead.phone_e164);
     const byNumber = forms.length ? ` OR caller_e164 IN (${forms.map(() => '?').join(', ')})` : '';
-    return q(`SELECT call_id, kind, direction, started, seconds, caller_e164, end_reason, missed, language, lead_id, summary, audio_status,
-        audio_file IS NOT NULL AS has_audio FROM calls WHERE lead_id = ?${byNumber}
+    return q(`SELECT ${LIST_COLUMNS} FROM calls WHERE lead_id = ?${byNumber}
         ORDER BY started DESC LIMIT ?`).all(lead.lead_id, ...forms, limit).map(withAudio);
   }
 
@@ -579,5 +617,5 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     return { ...out, lines, orphans, stuck };
   }
 
-  return { upsertPhone, storeAudio, addWeb, list, count, get, forLead, audioFile, remove, callerCount, retention, audioDir };
+  return { upsertPhone, storeAudio, addWeb, list, count, search, get, forLead, audioFile, remove, callerCount, retention, audioDir };
 }
