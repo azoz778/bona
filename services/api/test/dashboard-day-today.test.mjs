@@ -1,6 +1,7 @@
 /** The new look's first page, Today (lib/dashboard/day/pages/today.mjs). */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { hrefOf } from '../lib/dashboard/day/pages.mjs';
 import { withDay, OWNER, STAFF, NOW, HOUR, DAY, HOME, HOME2, at } from './helpers/day-harness.mjs';
 import { addTask, bookViewing, updateTask, tasksForLead } from '../lib/lead-tasks.mjs';
 import { TODAY_TEXTS } from '../lib/dashboard/day/pages/today.mjs';
@@ -125,7 +126,7 @@ test('a missed call waits too; without a lead it shows the last digits and opens
   const w = part(await page(h, await h.login(OWNER)), 'waiting');
   assert.equal((flat(w).match(/Missed call/g) ?? []).length, 2);
   assert.match(w, /href="\/dashboard\/day\/clients\/L1"/);
-  assert.match(w, /href="\/dashboard\/calls\/call-000002"/);
+  assert.match(w, new RegExp(`href="${hrefOf('call', 'call-000002')}"`));
   assert.match(w, /…1234/);
   assert.doesNotMatch(w, /966511111234/);
 }));

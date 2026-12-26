@@ -54,6 +54,13 @@ export function createDayRoutes({
       openThread: (id) => desk.openThread(me, id),
       /** One client's record as the old lead page reads it; null when this person may not see it. */
       openClient: (id) => desk.leadRecord(me, id),
+      /** One page of the calls, and one call, as the old pages read them; null when there is none. */
+      callList: () => desk.callList(me, url),
+      openCall: (id) => desk.callRecord(me, id),
+      /** The spend, the campaigns and their clients for the dates of the address, as the old page reads them. */
+      spendView: () => desk.spendView(url),
+      /** The figures of the old Desk (stats.mjs). */
+      stats: desk.statistics,
       listToken: () => desk.listToken(me),
       mayDial: (digits) => desk.mayDial(me, digits),
       // An owner's alone, as on the old Inbox: the chats to decide on, and Retell's credit.

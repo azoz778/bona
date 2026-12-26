@@ -5,7 +5,7 @@
  *
  *   form[data-day]      posted as JSON with `X-Bona-Dash: 1`; `data-done` is what the toast says, `data-undo` the fields that take
  *                       it back, `data-next` + `data-next-words` a link to the step that follows, `data-go` the page that opens
- *                       when it was saved. `{lead_id}` in either address is the id the server answered.
+ *                       when it was saved. `{lead_id}` in either address (or any other key) is what the server answered.
  *   [data-again]        with an id: drawn again together with `#live`.
  *   [data-live]         the address that says what this part was drawn from (`data-live-token`): asked every 15 s while the part is on
  *                       the screen, and the page is read again when it changed.
@@ -172,6 +172,8 @@
       // What somebody opened to read (a fold with an id) is open again afterwards.
       var folds = Array.prototype.filter.call(el.querySelectorAll('details[id]'), function (d) { return d.open; }).map(function (d) { return d.id; });
       el.replaceChildren.apply(el, Array.prototype.slice.call(made.childNodes));
+      // A part that is now drawn only once (a recording that has come: its player) is left alone from here on.
+      if (el.id !== 'live' && !made.hasAttribute('data-again')) el.removeAttribute('data-again');
       folds.forEach(function (id) { var d = document.getElementById(id); if (d) d.open = true; });
     });
     owed = left;
@@ -213,8 +215,8 @@
 
   /* ---------------- forms ---------------- */
 
-  /** An address of ours from the page, with the id the server answered in its place. */
-  function filled(href, body) { return href.replace('{lead_id}', encodeURIComponent(String((body && body.lead_id) || ''))); }
+  /** An address of ours from the page, with what the server answered (`{lead_id}`, `{left}`) in its place. */
+  function filled(href, body) { return href.replace(/\{([a-z_]+)\}/g, function (all, key) { return encodeURIComponent(String(body && Object.prototype.hasOwnProperty.call(body, key) && body[key] !== null ? body[key] : '')); }); }
 
   /**
    * Forms go out one after the other, never thrown away: two quick taps are two saves. The page is drawn once, after the last of

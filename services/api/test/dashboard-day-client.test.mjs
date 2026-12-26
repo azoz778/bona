@@ -1,6 +1,7 @@
 /** One client in the new look (lib/dashboard/day/pages/client.mjs): PRESENT-FUNCTIONS rows 2.39-2.47, 3.4, 3.5, 4.1 and 6.13. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { hrefOf } from '../lib/dashboard/day/pages.mjs';
 import { withDay, withCalls, partOf as part, OWNER, STAFF, NOW, HOUR, DAY, HOME, HOME2, at } from './helpers/day-harness.mjs';
 import { addTask, updateTask, bookViewing } from '../lib/lead-tasks.mjs';
 import { CLIENT_TEXTS } from '../lib/dashboard/day/pages/client.mjs';
@@ -131,7 +132,7 @@ test('calls of this client, each a link; the state of the owner’s own WhatsApp
   const lead = one(h);
   h.call('c1', { minutes: 40, caller: lead.phone_e164 }); h.call('c2', { minutes: 90, caller: lead.phone_e164, missed: 0, seconds: 125 }); h.call('c3', { minutes: 95, caller: '966500000777' });
   const calls = part(await page(h, await h.login(OWNER)), 'calls');
-  assert.deepEqual([...calls.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), ['/dashboard/calls/c1', '/dashboard/calls/c2']);
+  assert.deepEqual([...calls.matchAll(/href="([^"]+)"/g)].map((m) => m[1]), [hrefOf('call', 'c1'), hrefOf('call', 'c2')]);
   assert.match(flat(calls), /Missed call/); assert.match(flat(calls), /2 min 05 s/);
 }));
 

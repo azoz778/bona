@@ -38,11 +38,13 @@ const REASON = {
   off: 'Dialling was off',
 };
 export const reasonLabel = (r) => REASON[r] ?? (r ? String(r) : '—');
+/** Every way a call can end that has a word of its own (the new look has them in two languages: day/call-words.mjs). */
+export const REASON_CODES = Object.freeze(Object.keys(REASON));
 
 /** An outgoing call that never reached the person: its seconds are the ring time, not a talk (review r1, Claude C2). */
 const UNANSWERED_OUT = new Set(['no answer', 'not connected']);
 /** Missed (inbound), or an outgoing call that never reached the person: the list row and the call page say the same. */
-const notAnswered = (call) => Boolean(call.missed) || (isOutbound(call) && UNANSWERED_OUT.has(call.end_reason));
+export const notAnswered = (call) => Boolean(call.missed) || (isOutbound(call) && UNANSWERED_OUT.has(call.end_reason));
 
 const KIND = { phone: 'Phone', web: 'Website' };
 const AUDIO_NOTE = {
@@ -64,14 +66,13 @@ const AUDIO_NOTE = {
  * own end and pull the action out of order (review r1 C1). Display only; the stored name is unchanged.
  */
 const BIDI_CONTROLS = /[‪-‮⁦-⁩]/g;
-export const personOnCall = (staff) => {
-  const name = String(staff?.name ?? '').replace(BIDI_CONTROLS, '').trim();
-  return `<bdi>${esc(name || 'A team member')}</bdi>: ${staff?.took_over ? 'took over from the AI' : 'answered the call'}`;
-};
+/** The name of the person on a call without those controls; '' when the record has none. */
+export const staffName = (staff) => String(staff?.name ?? '').replace(BIDI_CONTROLS, '').trim();
+export const personOnCall = (staff) => `<bdi>${esc(staffName(staff) || 'A team member')}</bdi>: ${staff?.took_over ? 'took over from the AI' : 'answered the call'}`;
 /** "Called by" on a call Bona placed: the name only, in its <bdi>, with the same controls dropped. */
-export const calledBy = (staff) => `<bdi>${esc(String(staff?.name ?? '').replace(BIDI_CONTROLS, '').trim() || 'A team member')}</bdi>`;
+export const calledBy = (staff) => `<bdi>${esc(staffName(staff) || 'A team member')}</bdi>`;
 /** A call Bona placed (the Call button): the record said so exactly (lib/calls.mjs). Every other call is to Bona. */
-const isOutbound = (call) => call?.direction === 'outbound';
+export const isOutbound = (call) => call?.direction === 'outbound';
 
 /** The lead a call shows, as the viewer may see it: `{ lead_id, name }` or null. */
 const leadCell = (lead) => (lead

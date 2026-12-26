@@ -1321,8 +1321,8 @@ export function createDashboardRoutes({
     return lead ? leadFor(me, lead.lead_id) : null;
   }
 
-  function callsList({ res, url, me }) {
-    if (!calls) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'There is no such page.', me }));
+  /** One page of the calls for this person: the filter, its count, and each call with the lead they may see. Both looks read it. */
+  function callList({ url, me }) {
     const asked = url.searchParams.get('show');
     const show = CALL_SHOWS.includes(asked) ? asked : 'all';
     const total = calls.count(show);
@@ -1330,7 +1330,12 @@ export function createDashboardRoutes({
     const page = Math.min(pages, Math.max(1, Number.parseInt(url.searchParams.get('page') ?? '1', 10) || 1));
     const rows = calls.list({ show, limit: CALLS_PAGE, offset: (page - 1) * CALLS_PAGE }).map((call) => ({ call, lead: leadOfCall(me, call) }));
     const left = Math.min(999, Math.max(0, Number.parseInt(url.searchParams.get('left') ?? '0', 10) || 0));
-    return sendHtml(res, 200, callsPage({ rows, show, page, total, me, ok: url.searchParams.get('ok') === 'deleted' ? 'deleted' : null, left }));
+    return { rows, show, page, total, ok: url.searchParams.get('ok') === 'deleted' ? 'deleted' : null, left };
+  }
+
+  function callsList({ res, url, me }) {
+    if (!calls) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'There is no such page.', me }));
+    return sendHtml(res, 200, callsPage({ ...callList({ url, me }), me }));
   }
 
   /** The homes a call asked about (else the ones it found), with their public page when the listing is still on the site. */
@@ -1351,13 +1356,16 @@ export function createDashboardRoutes({
     });
   }
 
-  function callDetail({ res, url, me }, callId) {
+  /** One call with the lead this person may see and the homes it was about, or null. Both looks read it. */
+  function callRecord(me, callId) {
     const call = calls?.get(callId) ?? null;
-    if (!call) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'No call with that id.', me }));
-    return sendHtml(res, 200, callDetailPage({
-      call, lead: leadOfCall(me, call), homes: homesOf(call), me, error: url.searchParams.get('error') ? 'failed' : null,
-      canDial: ownerSees(me) && dialOn(),
-    }));
+    return call ? { call, lead: leadOfCall(me, call), homes: homesOf(call) } : null;
+  }
+
+  function callDetail({ res, url, me }, callId) {
+    const record = callRecord(me, callId);
+    if (!record) return sendHtml(res, 404, messagePage({ title: 'Not found', message: 'No call with that id.', me }));
+    return sendHtml(res, 200, callDetailPage({ ...record, me, error: url.searchParams.get('error') ? 'failed' : null, canDial: ownerSees(me) && dialOn() }));
   }
 
   /**
@@ -1402,12 +1410,15 @@ export function createDashboardRoutes({
   function callDelete({ res, fields, form, me }, callId) {
     if (!calls) return sendJson(res, 404, { error: 'not_found' });
     const scope = fields.scope === 'caller' ? 'caller' : 'call';
-    const back = `/dashboard/calls/${encodeURIComponent(callId)}`;
+    const list = fields.back === 'day' && look.mayOpen(me) ? '/dashboard/day/calls' : '/dashboard/calls';
+    // The new page's question names how many calls go (`count`): one that came since is not deleted unseen.
+    if (scope === 'caller' && Object.hasOwn(fields, 'count') && asText(fields.count) !== String(calls.callerCount(callId))) {
+      return answer(res, { form, back: `${list}/${encodeURIComponent(callId)}?error=calls_changed`, status: 409, payload: { error: 'calls_changed', stale: true } });
+    }
     const out = calls.remove(callId, { scope });
-    if (!out.ok) return answer(res, { form, back: `${back}?error=failed`, status: out.status ?? 400, payload: { error: out.error } });
+    if (!out.ok) return answer(res, { form, back: `${list}/${encodeURIComponent(callId)}?error=failed`, status: out.status ?? 400, payload: { error: out.error } });
     audit?.record({ userId: me.user_id, action: 'call_delete', target: callId, meta: { scope, calls: out.calls, recordings: out.recordings, left: out.left ?? 0 } });
-    const back2 = out.left ? `/dashboard/calls?ok=deleted&left=${out.left}` : '/dashboard/calls?ok=deleted';
-    return answer(res, { form, back: back2, status: 200, payload: { ok: true, calls: out.calls, recordings: out.recordings, left: out.left ?? 0 } });
+    return answer(res, { form, back: `${list}?ok=deleted${out.left ? `&left=${out.left}` : ''}`, status: 200, payload: { ok: true, calls: out.calls, recordings: out.recordings, left: out.left ?? 0 } });
   }
 
   /* -------------------- the Call button (2026-12-18 design §4.2) -------------------- */
@@ -1475,7 +1486,8 @@ export function createDashboardRoutes({
   /** How much of the spend ledger the page shows. The CPL table is unbounded and cheap. */
   const SPEND_WINDOW_DAYS = 90;
 
-  function spend({ res, url, me }) {
+  /** The Ad spend page's data for the dates of the address. Both looks read it. */
+  function spendView(url) {
     const today = dayKey(now());
     const fallbackFrom = dayKey(now() - SPEND_WINDOW_DAYS * 86_400_000);
     const requestedFrom = url.searchParams.get('from');
@@ -1483,18 +1495,14 @@ export function createDashboardRoutes({
     let fromDay = isDay(requestedFrom) ? requestedFrom : fallbackFrom;
     let toDay = isDay(requestedTo) ? requestedTo : today;
     if (fromDay > toDay) [fromDay, toDay] = [toDay, fromDay];
-    return sendHtml(res, 200, spendPage({
-      rows: db.listSpend({ fromDay, toDay }).reverse(),
-      windowDays: SPEND_WINDOW_DAYS,
-      campaigns: statistics.cplByCampaign(),
-      roi: statistics.roi({ fromDay, toDay }),
-      fromDay,
-      toDay,
-      saved: url.searchParams.get('ok') === '1',
-      error: knownError(url.searchParams.get('error')),
-      today,
-      me,
-    }));
+    return {
+      rows: db.listSpend({ fromDay, toDay }).reverse(), windowDays: SPEND_WINDOW_DAYS, campaigns: statistics.cplByCampaign(),
+      roi: statistics.roi({ fromDay, toDay }), fromDay, toDay, today,
+    };
+  }
+
+  function spend({ res, url, me }) {
+    return sendHtml(res, 200, spendPage({ ...spendView(url), saved: url.searchParams.get('ok') === '1', error: knownError(url.searchParams.get('error')), me }));
   }
 
   async function integrations({ res, url, me }) {
@@ -1789,7 +1797,10 @@ export function createDashboardRoutes({
     const typed = typeof raw === 'number' || (typeof raw === 'string' && raw.trim() !== '');
     const spendSar = typed ? Number(raw) : NaN;
     const bad = !isDay(day) || !platform || !Number.isFinite(spendSar) || spendSar < 0;
-    if (bad) return answer(res, { form, back: '/dashboard/spend?error=bad_request', status: 400, payload: { error: 'bad_request' } });
+    // The new look's form comes back to its own page, in the dates it was showing.
+    const ofDay = fields.back === 'day' && look.mayOpen(me);
+    const back = (k, v) => `${ofDay ? '/dashboard/day/spend' : '/dashboard/spend'}?${new URLSearchParams([...(ofDay ? ['from', 'to'].filter((f) => isDay(fields[f])).map((f) => [f, fields[f]]) : []), [k, v]])}`;
+    if (bad) return answer(res, { form, back: back('error', 'bad_request'), status: 400, payload: { error: 'bad_request' } });
 
     db.upsertSpend({
       day,
@@ -1802,7 +1813,7 @@ export function createDashboardRoutes({
     });
     log({ evt: 'dash.spend', day, platform });
     audit?.record({ userId: me.user_id, action: 'spend', target: `${day}:${platform}`, meta: { spend_sar: spendSar } });
-    return answer(res, { form, back: '/dashboard/spend?ok=1', status: 200, payload: { ok: true } });
+    return answer(res, { form, back: back('ok', '1'), status: 200, payload: { ok: true } });
   }
 
   /* -------------------- JSON views -------------------- */
@@ -3032,6 +3043,7 @@ export function createDashboardRoutes({
     },
     // The Inbox pages' own reads, one rule for both looks. The chat list's token is over the old page's rows: the pulse answers that.
     desk: {
+      callList: (me, url) => (calls ? callList({ url, me }) : null), callRecord, spendView, statistics,
       leadRecord, openThread, threadHeaders, unsureLists, unsureCount, fundsOut: fundsOutNow, listToken: (me) => listToken(inboxRowsFor(me)),
       pushKey: () => (alerts?.configured ? alerts.publicKey : null),
       alertDevices: (me) => alerts?.countFor?.(me.user_id) ?? 0,

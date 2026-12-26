@@ -135,6 +135,14 @@ export function moneyShort(sar, lang) {
   if (lang === 'ar') return `${s}${big ? ' مليون' : n >= 1000 ? ' ألف' : ''} ريال`;
   return `SAR ${s}${big ? 'm' : n >= 1000 ? 'k' : ''}`;
 }
+/** `1,234.56 SAR`, the whole amount as the old pages write it; a missing one is a dash, never 0. */
+export function moneyFull(sar, lang) {
+  if (sar === null || sar === undefined || !Number.isFinite(Number(sar))) return '—';
+  const halalas = Math.round(Number(sar) * 100) % 100 !== 0;
+  return `${Number(sar).toLocaleString('en-US', { minimumFractionDigits: halalas ? 2 : 0, maximumFractionDigits: 2 })} ${lang === 'ar' ? 'ريال' : 'SAR'}`;
+}
+/** `1,234`; a missing number is a dash. */
+export const count = (n) => (n === null || n === undefined || !Number.isFinite(Number(n)) ? '—' : Number(n).toLocaleString('en-US'));
 /** `47 min`, `2 h 8 min`, `3 d`; the first minute counts as one. */
 export function waitText(ms, lang) {
   const m = Math.max(1, Math.floor(ms / 60_000)); const h = Math.floor(m / 60); const r = m % 60;

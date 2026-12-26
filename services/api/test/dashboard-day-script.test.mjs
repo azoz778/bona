@@ -42,7 +42,7 @@ function page({ answer, form = {}, pulses = [] }) {
     location: { pathname: '/dashboard/day', search: '', assign: (u) => went.push(u), reload: () => went.push('reload') },
     fetch: async (url, init = {}) => { sent.push([url, init]); return answer(url, init); },
     FormData: class { constructor(f) { this.f = f; } forEach(cb) { Object.entries(this.f.fields).forEach(([k, v]) => cb(v, k)); } },
-    DOMParser: class { parseFromString() { return { body: { className: state.nextClass ?? '' }, getElementById: (id) => ({ childNodes: [`new ${id}`] }) }; } },
+    DOMParser: class { parseFromString() { return { body: { className: state.nextClass ?? '' }, getElementById: (id) => ({ childNodes: [`new ${id}`], hasAttribute: () => true }) }; } },
   };
   vm.runInNewContext(SRC, context, { filename: 'day.js' });
   const press = (target) => { const e = { target, defaultPrevented: false, stopped: false, preventDefault() { this.defaultPrevented = true; }, stopPropagation() { this.stopped = true; } }; on.submit(e); return e; };

@@ -69,7 +69,7 @@ test('new: every member opens it, and an old address goes to its new page with t
   assert.equal((await h.get('/dashboard?days=30', staff)).status, 200);
   assert.equal((await h.get('/dashboard?tasks_page=1', staff)).status, 200);
   // A page that is not ready stays the old one.
-  assert.equal((await h.get('/dashboard/spend', staff)).status, 200);
+  assert.equal((await h.get('/dashboard/integrations', staff)).status, 200);
   h.team.setSetting('dashboard_look', 'old');
   assert.equal((await h.get('/dashboard', staff)).status, 200);
   assert.equal((await h.get('/dashboard/day', staff)).status, 404);

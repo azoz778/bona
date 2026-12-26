@@ -145,11 +145,13 @@ export function webTurns(transcript) {
   }).filter(Boolean).slice(0, MAX_TURNS);
 }
 
+/** The end of a website call's own summary when the visitor left their details. */
+export const WEB_SAVED = 'Details saved as a lead.';
 /** The short English line a website call gets (the phone record brings its own). */
 export function webSummary({ seconds, locale, endedBy, saved }) {
   const min = Math.floor(seconds / 60);
   const sec = String(seconds % 60).padStart(2, '0');
-  return `Website call, ${min} min ${sec} s, ${locale === 'ar' ? 'Arabic' : 'English'} page, ended: ${endedBy || 'unknown'}. ${saved ? 'Details saved as a lead.' : 'No details saved.'}`;
+  return `Website call, ${min} min ${sec} s, ${locale === 'ar' ? 'Arabic' : 'English'} page, ended: ${endedBy || 'unknown'}. ${saved ? WEB_SAVED : 'No details saved.'}`;
 }
 
 /**
@@ -425,6 +427,36 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
   }
 
   /**
+   * The calls a delete takes: this one, or (`scope` "caller") every call from its number and the website calls of the lead with that number.
+   * A hidden number has no phone: only its own call. May name a call twice.
+   */
+  function rowsToDelete(r, scope) {
+    if (scope !== 'caller') return [r];
+    let rows = [r];
+    const phone = r.caller_e164 ?? (r.lead_id ? db.getLead(r.lead_id)?.phone_e164 : null) ?? null;
+    const leadIds = new Set(r.lead_id ? [r.lead_id] : []);
+    if (phone) {
+      // Every stored spelling of the same number (lib/phone.mjs phoneForms: a landline is '0110000001' from a form
+      // and '966110000001' from the phone line), and nothing wider.
+      const forms = phoneForms(phone);
+      for (const form of forms) {
+        const lead = db.getLeadByPhone(form);
+        if (lead) leadIds.add(lead.lead_id);
+      }
+      rows = q(`SELECT * FROM calls WHERE caller_e164 IN (${forms.map(() => '?').join(', ')})`).all(...forms);
+    }
+    for (const id of leadIds) rows.push(...q('SELECT * FROM calls WHERE lead_id = ?').all(id));
+    if (!rows.some((x) => x.call_id === r.call_id)) rows.push(r);
+    return rows;
+  }
+
+  /** How many calls "every call from this person" would delete, by the rule `remove` uses; 0 for a call that is not there. */
+  function callerCount(callId) {
+    const r = getRow(callId);
+    return r ? new Set(rowsToDelete(r, 'caller').map((x) => x.call_id)).size : 0;
+  }
+
+  /**
    * The owner's delete (a deletion request): `scope` "call" takes this call; "caller" every call from its number and
    * the website calls of the lead with that number. Rows first (one transaction), then their files.
    * -> `{ ok, calls, recordings, left }` (left: recordings whose file could not be deleted now; nothing can open them,
@@ -438,23 +470,7 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     let n;
     try {
       n = db.transaction(() => {
-        let rows = [r];
-        if (scope === 'caller') {
-          const phone = r.caller_e164 ?? (r.lead_id ? db.getLead(r.lead_id)?.phone_e164 : null) ?? null;
-          const leadIds = new Set(r.lead_id ? [r.lead_id] : []);
-          if (phone) {
-            // Every stored spelling of the same number (lib/phone.mjs phoneForms: a landline is '0110000001' from a form
-            // and '966110000001' from the phone line), and nothing wider. A hidden number has no phone: only its own call.
-            const forms = phoneForms(phone);
-            for (const form of forms) {
-              const lead = db.getLeadByPhone(form);
-              if (lead) leadIds.add(lead.lead_id);
-            }
-            rows = q(`SELECT * FROM calls WHERE caller_e164 IN (${forms.map(() => '?').join(', ')})`).all(...forms);
-          }
-          for (const id of leadIds) rows.push(...q('SELECT * FROM calls WHERE lead_id = ?').all(id));
-          if (!rows.some((x) => x.call_id === r.call_id)) rows.push(r);
-        }
+        const rows = rowsToDelete(r, scope);
         const seen = new Set();
         const t = now();
         for (const x of rows) {
@@ -563,5 +579,5 @@ export function createCalls({ db, dataDir = null, now = () => Date.now(), log = 
     return { ...out, lines, orphans, stuck };
   }
 
-  return { upsertPhone, storeAudio, addWeb, list, count, get, forLead, audioFile, remove, retention, audioDir };
+  return { upsertPhone, storeAudio, addWeb, list, count, get, forLead, audioFile, remove, callerCount, retention, audioDir };
 }

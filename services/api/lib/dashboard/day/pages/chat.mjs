@@ -69,7 +69,7 @@ export const CHAT_ERRORS = Object.freeze({
 const OK = { sent: 't_sent', handler: 't_agent', moved: 't_moved', added: 't_added', dana: 't_dana', again: 't_again' };
 /** wa-send's reasons for a send that failed → the words. */
 export const FAIL_TEXTS = Object.freeze({ rate_limited: 'f_rate', sending_disabled: 'f_off', disabled: 'f_server', 'evolution-not-configured': 'f_setup', network: 'f_network', bad_recipient: 'f_number' });
-const SOURCES = { whatsapp: 'WhatsApp', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', meta: 'Meta', google: 'Google', snapchat: 'Snapchat', youtube: 'YouTube', x: 'X' };
+const SOURCES = { whatsapp: 'WhatsApp', whatsapp_organic: 'WhatsApp', tiktok: 'TikTok', instagram: 'Instagram', facebook: 'Facebook', meta: 'Meta', google: 'Google', snapchat: 'Snapchat', youtube: 'YouTube', x: 'X' };
 /** The name of the place a client came from, else its own code. */
 export const sourceWord = (code) => { const k = String(code ?? '').toLowerCase(); return Object.hasOwn(SOURCES, k) ? SOURCES[k] : String(code ?? ''); };
 /** How long the line after a reply stands. */
@@ -235,11 +235,12 @@ ${toolsSlot(d.tools)}<div class="write"><label class="vh" for="r-text">${esc(t('
 
 /** The words of that button, for a page that shows it. */
 export const DIAL_TEXTS = Object.freeze(Object.fromEntries(['call', 'd_off', 'd_too_many', 'd_no_number', 'd_failed'].map((k) => [k, CHAT_TEXTS[k]])));
-/** The call through Bona's own phone page; '' where this person or this number may not. */
-export function dialButton(c, lead) {
+/** The call through Bona's own phone page; '' where this person or this number may not. `kind`: what `id` names, a client or a call. */
+export function dialTo(c, { kind, id, phone, words }) {
   const { t } = c;
-  return c.mayDial(lead.phone_e164) ? `<span class="dial-s"><button type="button" class="btn dial" data-dial="lead" data-dial-id="${esc(lead.lead_id)}"${['off', 'too_many', 'no_number', 'failed'].map((k) => ` data-w-${k}="${esc(t(`d_${k}`))}"`).join('')} hidden>${icon('phone')}<span>${esc(t('call'))}</span></button><span class="hint" data-dial-msg role="status" hidden></span></span>` : '';
+  return c.mayDial(phone) ? `<span class="dial-s"><button type="button" class="btn dial" data-dial="${kind}" data-dial-id="${esc(id)}"${['off', 'too_many', 'no_number', 'failed'].map((k) => ` data-w-${k}="${esc(t(`d_${k}`))}"`).join('')} hidden>${icon('phone')}<span>${esc(words)}</span></button><span class="hint" data-dial-msg role="status" hidden></span></span>` : '';
 }
+export const dialButton = (c, lead) => dialTo(c, { kind: 'lead', id: lead.lead_id, phone: lead.phone_e164, words: c.t('call') });
 
 function head(c, d, show) {
   const { t } = c;

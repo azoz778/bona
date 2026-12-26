@@ -39,11 +39,14 @@ export function box({ id, title, link = null, body, className = '', again = fals
 /** What a list says when there is nothing in it. */
 export const empty = (iconName, title, line = '') => `<div class="empty">${icon(iconName)}<b>${esc(title)}</b>${line ? `<span>${esc(line)}</span>` : ''}</div>`;
 
+/** A box whose data could not be read: the rest of the page is right. */
+export const failedBox = (t, id, title) => box({ id, title, body: empty('circle-alert', t('part_failed'), t('part_failed_2')) });
+
 /**
  * The attributes and hidden fields of a form day.js posts in place (`data-day`); without the script it is the same plain post.
  * `done` is what the toast says after it was saved. `undo`: the fields to post again, over the form's own, to take it back.
  * `next`: `[href, words]`, a link in the toast to the step that follows. `go`: the page that opens once it was saved, for a form
- * whose own page is then gone. `keep`: words typed into it are not drawn over (a form that always stands open). `{lead_id}` in either address is the id the server answered.
+ * whose own page is then gone. `keep`: words typed into it are not drawn over (a form that always stands open). `{lead_id}` in either address (or any other key) is what the server answered.
  */
 export function postForm({ action, fields = {}, done, undo = null, next = null, go = null, keep = false, className = '', body }) {
   const data = ` data-done="${esc(done)}"${undo ? ` data-undo="${esc(JSON.stringify(undo))}"` : ''}${next ? ` data-next="${esc(next[0])}" data-next-words="${esc(next[1])}"` : ''}${go ? ` data-go="${esc(go)}"` : ''}${keep ? ' data-keep' : ''}`;
