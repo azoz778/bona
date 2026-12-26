@@ -34,6 +34,8 @@ export const PAGE_SIZE = 200;
 export const MAX_PAGES = 40;
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const FILE = path.join(ROOT, 'src', 'data', 'listings.json');
+/** Written in CI when a listing that TK no longer lists stays on the site (notInTk warnings): one line each. */
+const HELD_FILE = path.join(ROOT, '.tk-sync-held');
 
 const STATUS_MAP = { available: 'available', sold: 'sold', reserved: 'reserved' };
 
@@ -743,6 +745,8 @@ async function main() {
     console.error(w);
     if (process.env.GITHUB_ACTIONS === 'true') console.log(`::warning title=TK sync::${w}`);
   }
+  // In CI: a mark for the site job's Kuma message, which then says down (scripts/ci/kuma-push.mjs). The run stays green.
+  if (gone.warnings.length && process.env.GITHUB_ACTIONS === 'true') fs.writeFileSync(HELD_FILE, `${gone.warnings.join('\n')}\n`);
 
   if (changes.length) {
     // Atomic replace: write a temp file next to the target, fsync, then rename over it.

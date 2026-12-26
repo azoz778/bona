@@ -4,6 +4,8 @@ dist/
 .astro/
 .env
 .DS_Store
+# The TK sync's mark of a HOLD in CI (scripts/sync-listings.mjs), read by scripts/ci/kuma-push.mjs
+.tk-sync-held
 *.log
 .builds/
 __pycache__/

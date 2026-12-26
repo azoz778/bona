@@ -2252,9 +2252,10 @@ test('a listing TK no longer lists comes off the site; intake listings and a lis
   const dir = tree(all);
   try {
     const [first, ref] = FROM_TK[0];
-    const r = syncCi(dir, tkWithout(ref));
+    const r = syncCi(dir, tkWithout(ref), true);
     assert.equal(r.status, 0, r.stderr);
     assert.equal(r.stderr, '', 'no warning: one of 8 is no mass drop, and 6 featured stay');
+    assert.ok(!fs.existsSync(path.join(dir, '.tk-sync-held')), 'nothing was held: no mark');
     assert.match(r.stdout, new RegExp(`${first} REMOVED — not in TK's list any more \\(sourceRef ${ref}\\)`));
     assert.match(r.stdout, /, 1 change\(s\) — /);
     assert.deepEqual(ids(read(dir)), ids(all).filter((id) => id !== first), 'only that listing is off listings.json');
@@ -2291,6 +2292,7 @@ test('more than a quarter of the listings from TK missing at once: none comes of
       assert.match(r.stderr, /none of them is taken off the site/);
       for (const ref of gone) assert.match(r.stderr, new RegExp(`\\(${ref}\\)`), `${ref} is named`);
       assert.match(r.stdout, /^::warning title=TK sync::sync HOLD: /m, 'a warning on the CI run');
+      assert.match(fs.readFileSync(path.join(dir, '.tk-sync-held'), 'utf8'), /^sync HOLD: .*\n$/, 'the mark for the Kuma message of the site job (scripts/ci/kuma-push.mjs)');
       assert.doesNotMatch(r.stdout, /REMOVED/);
       const after = read(dir);
       assert.deepEqual(ids(after), ids(all), `${gone.length} of 8: every listing stays`);
@@ -2315,6 +2317,7 @@ test('a featured listing TK no longer lists stays while taking it off would leav
     assert.equal(r.status, 0, `the deploy is not failed: ${r.stderr}`);
     assert.match(r.stderr, new RegExp(`^sync WARNING: ${FROM_TK[0][0]} \\(${FROM_TK[0][1]}\\) is not in TK's list but stays on the site: it is featured, and taking it off would leave 5 featured listings \\(validate\\.mjs needs 6–9\\)`));
     assert.match(r.stdout, /^::warning title=TK sync::sync WARNING: /m);
+    assert.match(fs.readFileSync(path.join(dir, '.tk-sync-held'), 'utf8'), /^sync WARNING: /, 'a listing that stays although TK dropped it is marked too');
     assert.match(r.stdout, new RegExp(`${FROM_TK[7][0]} REMOVED — not in TK's list any more`), 'the listing that is not featured comes off');
     const after = read(dir);
     assert.deepEqual(ids(after), ids(all).filter((id) => id !== FROM_TK[7][0]));
