@@ -16,6 +16,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 export const API = 'https://graph.facebook.com/v23.0';
+/** The Page Reel calls: the version of Meta's Reels guide and reference that name `is_ai_generated` (read 25 Dec 2026). */
+export const REELS_VERSION = 'v27.0';
 export const AD_LICENCE_TOKEN = '{{AD_LICENCE}}';
 /** Art. 34(5) of the Valuers Law makes "free valuation" a criminal offence to advertise. */
 export const FORBIDDEN_PHRASES = ['تقييم مجاني', 'free valuation'];
@@ -55,8 +57,8 @@ export class GraphError extends Error {
  * GET and a form body on POST; a `files` map ({ field: { buffer, name, type } }) switches the
  * POST to multipart so a local file can be sent as `source`.
  */
-export async function graph({ fetch: doFetch, token, method = 'GET', pathname, params = {}, files = null, timeoutMs = 60_000 }) {
-  const url = new URL(`${API}/${pathname}`);
+export async function graph({ fetch: doFetch, token, method = 'GET', pathname, params = {}, files = null, timeoutMs = 60_000, api = API }) {
+  const url = new URL(`${api}/${pathname}`);
   const headers = { Authorization: `Bearer ${token}` };
   let res;
   try {
@@ -149,6 +151,36 @@ export async function postVideo({ fetch, pageToken: tok, pageId, file, bytes = n
     files: { source: bytes ? { buffer: bytes, name: label, type: 'video/mp4' } : readFile(file) }, timeoutMs: 600_000,
   });
   return { videoId: r.id };
+}
+
+/**
+ * One AI-voiced MP4 as a Page Reel with Meta's own AI label (`is_ai_generated`; /videos has no such field): start, ONE
+ * upload of the whole file to rupload.facebook.com, finish. Only the finish call makes it visible, so a failure before it
+ * leaves at most an unpublished upload. `beforeFinish(videoId)` runs right before that call; after it, an error means "unknown".
+ */
+export async function postReel({ fetch, pageToken: tok, pageId, bytes, description = '', title = '', beforeFinish = () => {} }) {
+  const reel = params => graph({ fetch, token: tok, method: 'POST', pathname: `${pageId}/video_reels`, params, timeoutMs: 120_000, api: `https://graph.facebook.com/${REELS_VERSION}` });
+  const { video_id: videoId } = await reel({ upload_phase: 'start' });
+  if (!videoId) throw new Error(`POST /${pageId}/video_reels (start) answered with no video id`);
+  await uploadReel({ fetch, token: tok, videoId, bytes });
+  await beforeFinish(videoId);
+  const r = await reel({ upload_phase: 'finish', video_id: videoId, video_state: 'PUBLISHED', is_ai_generated: 'true', ...(description ? { description } : {}), ...(title ? { title } : {}) });
+  if (r.success !== true) throw new Error(`POST /${pageId}/video_reels (finish) answered without success`);
+  return { videoId };
+}
+
+/** The bytes of a started Page Reel, in one request. Throws unless it answers success; the token is in the header only. */
+async function uploadReel({ fetch: doFetch, token, videoId, bytes }) {
+  let res;
+  try {
+    res = await doFetch(`https://rupload.facebook.com/video-upload/${REELS_VERSION}/${encodeURIComponent(videoId)}`, { method: 'POST',
+      headers: { Authorization: `OAuth ${token}`, 'Content-Type': 'application/octet-stream', offset: '0', file_size: String(bytes.length) }, body: bytes, signal: AbortSignal.timeout(600_000) });
+  } catch (e) {
+    throw new Error(redact(`POST rupload /${videoId}: ${e.message}`, token));
+  }
+  const json = await res.json().catch(() => ({}));
+  const why = json.debug_info || json.error || {};
+  if (!res.ok || json.success !== true) throw new Error(redact(`POST rupload /${videoId} → HTTP ${res.status}: ${why.message || why.type || 'no success'}`, token));
 }
 
 // ---------------------------------------------------------------------------- refusals

@@ -2,15 +2,17 @@
 // Not a command of its own: scripts/social/daily-publish.mjs calls videoDaily() on a video day, before the
 // property path.
 //
-//   Facebook   the oldest approved video not yet posted there, as a Page video (Graph /videos).
+//   Facebook   the oldest approved video not yet posted there, as a Page Reel (Graph /video_reels: start, upload,
+//              finish) of the approved MP4 itself.
 //   Instagram  the oldest approved video not yet posted there, as a Reel (Graph REELS container, resumable
 //              upload, media_publish) of a 1080-wide copy of the approved MP4 (lib/ig-reel-copy.mjs).
 //              A channel left out of the policy's `autoPublish` posts nothing: `video-manual`, heartbeat up.
+//   Both       carry Meta's AI label (`is_ai_generated`): every approved video has an AI voice.
 //
 // Same discipline as the property path (property-publish.mjs): one post per channel per Riyadh day,
 // 20:30–23:00 only, a per-channel lock, and a journal (~/bona-data/daily/video.jsonl) where `intent` is
-// fsync'd immediately before the one Graph request that can make the post visible (Facebook: /videos;
-// Instagram: media_publish, after the container is uploaded and FINISHED). A failure before that request
+// fsync'd before the one Graph request that can make the post visible (Facebook: before the Reel is started, its
+// finish call; Instagram: media_publish, after the container is uploaded and FINISHED). A failure before that request
 // is sent records `confirmed-not-published` (Instagram: nothing, as nothing was recorded yet; the next run
 // retries); a failure after it records `uncertain`, which blocks the channel until a human settles it
 // (docs/video-publishing.md).
@@ -18,7 +20,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { ROOT, ksaNow } from './lib/daily-pack.mjs';
 import { ACCOUNT, dayState, unsettled, riyadhDayName } from './lib/property-daily.mjs';
-import { withLock, pageToken, postVideo, appendLedger, captionFromEntry } from './lib/facebook.mjs';
+import { withLock, pageToken, postReel, appendLedger, captionFromEntry } from './lib/facebook.mjs';
 import { createGraph, checkCaption, CAPTION_MAX_HASHTAGS } from './lib/graph.mjs';
 import { igReelFile } from './lib/ig-reel-copy.mjs';
 import { isOn } from '../lib/pc-switch.mjs';
@@ -56,12 +58,12 @@ export function assertVideoSettled(channel, { env = process.env } = {}) {
 
 /**
  * The day's video run on Instagram or Facebook. `now` (read when the run starts) picks the slot and the day;
- * `clock` is read again just before the intent record. Test hooks: `fetchImpl`, `postVideoImpl`,
- * `legacyTimersDisabled`, `approvedDir`, `log`, and for Instagram `reelFileImpl` (the 1080-wide copy) and
+ * `clock` is read again just before the intent record. Test hooks: `fetchImpl`, `legacyTimersDisabled`,
+ * `approvedDir`, `log`, and for Instagram `reelFileImpl` (the 1080-wide copy) and
  * `graphOptions` (extra createGraph options, e.g. a fast `sleep`).
  */
 export async function videoDaily(channel, { dry = false, now = new Date(), root = ROOT, env = process.env, fetchImpl = fetch, clock = () => new Date(),
-  legacyTimersDisabled = legacyTimersOff, approvedDir = null, postVideoImpl = postVideo, log = console.log,
+  legacyTimersDisabled = legacyTimersOff, approvedDir = null, log = console.log,
   reelFileImpl = igReelFile, graphOptions = {} } = {}) {
   if (!['instagram', 'facebook'].includes(channel)) throw new Error('Choose instagram or facebook');
   const { date, time } = ksaNow(now), day = riyadhDayName(now);
@@ -129,12 +131,10 @@ export async function videoDaily(channel, { dry = false, now = new Date(), root 
     if (captionFromEntry(facebookVideoEntry(again)) !== message) throw new Error(`Video ${pick.id}: the caption changed during preflight; nothing recorded or sent`);
     const base = { channel, date, id, kind: 'video', itemId: pick.id, mp4Sha256: pick.approval.mp4Sha256 };
     record(journal, { ...base, status: 'intent', ...(refused.length ? { passedOver: refused } : {}) });
-    // The one request that can make anything visible is the /videos upload: `sent` says whether it started.
-    let sent = false;
-    const tracked = (...args) => { sent = true; return fetchImpl(...args); };
+    // The one request that can make anything visible is the Reel's finish call: `finishing` is its video id from right before it.
+    let finishing = null;
     try {
-      const receipt = await postVideoImpl({ fetch: tracked, pageToken: page.token, pageId: ACCOUNT.facebook, bytes, name: `${pick.id}.mp4`, description: message, title: pick.script.title.ar });
-      if (!receipt?.videoId) throw new Error('Facebook returned no video id');
+      const receipt = await postReel({ fetch: fetchImpl, pageToken: page.token, pageId: ACCOUNT.facebook, bytes, description: message, title: pick.script.title.ar, beforeFinish: id => { finishing = id; } });
       appendLedger(path.join(data, 'fb/published.jsonl'), { id, date, kind: 'video', itemId: pick.id, status: 'published', fbVideoId: receipt.videoId, mp4Sha256: base.mp4Sha256, at: new Date().toISOString() });
       record(journal, { ...base, status: 'published', fbVideoId: receipt.videoId });
       log(JSON.stringify({ status: 'published', channel, id, itemId: pick.id, fbVideoId: receipt.videoId }));
@@ -142,11 +142,11 @@ export async function videoDaily(channel, { dry = false, now = new Date(), root 
     } catch (e) {
       const why = reasonOf(e).replace(/\s+/g, ' ').trim().slice(0, 300);
       console.error(`Facebook video send failed: ${why}`);
-      if (!sent) {
-        record(journal, { ...base, status: 'confirmed-not-published', evidence: `failed before the Graph /videos request was sent: ${why}` });
+      if (!finishing) {
+        record(journal, { ...base, status: 'confirmed-not-published', evidence: `failed before the Reel's finish call, the only one that makes it visible: ${why}` });
         throw new Error(`Facebook video not sent (${why}); recorded confirmed-not-published, the next run retries`);
       }
-      record(journal, { ...base, status: 'uncertain', error: why });
+      record(journal, { ...base, status: 'uncertain', fbVideoId: finishing, error: why });
       throw uncertainError(`Facebook video publication unconfirmed (${why}); recorded uncertain, automatic retry stopped until a human settles it (docs/video-publishing.md)`);
     }
   };

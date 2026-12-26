@@ -1,4 +1,4 @@
-// PR-3a: approved voiced videos go out automatically on Facebook (Graph /videos, from daily-publish.mjs)
+// PR-3a: approved voiced videos go out automatically on Facebook (a Page Reel with Meta's AI label, from daily-publish.mjs)
 // and TikTok (browser upload, browser-publish.mjs) on the video days (Mon, Wed, Sat; owner 2026-12-08).
 // PR-3b: Instagram too, as a Reel (Graph REELS container + resumable upload, from daily-publish.mjs). Fixed dates and fixtures only: no network (Graph and the browser
 // are fakes), no listing data, nothing that depends on today's register. New file on purpose:
@@ -70,23 +70,30 @@ test('videoLane(): auto on a video day for an autoPublish channel, manual for a 
 
 // ------------------------------------------------------------------ Facebook (videoDaily)
 const ENV = fx => ({ ...fx.env, META_ACCESS_TOKEN: 'EAAfixtureTokenNotReal0000000000', FB_PAGE_ID: ACCOUNT.facebook });
-/** A fake Graph API: the identity and Page-token reads, and the /videos upload (`videos` decides its answer). */
-function graphFake({ videos = async () => Response.json({ id: 'fbv-1' }), onIdentity = null } = {}) {
+const REEL_EDGE = `/v27.0/${ACCOUNT.facebook}/video_reels`;
+/**
+ * A fake Graph API: the identity and Page-token reads, and the three calls of a Page Reel. `start`, `upload`
+ * (rupload.facebook.com) and `finish` decide the answers; only the finish call makes the Reel visible.
+ */
+function graphFake({ start = async () => Response.json({ video_id: 'fbv-1', upload_url: 'https://rupload.facebook.com/video-upload/fbv-1' }),
+  upload = async () => Response.json({ success: true }), finish = async () => Response.json({ success: true }), onIdentity = null } = {}) {
   const calls = [];
   const fetchImpl = async (url, opts = {}) => {
     const u = new URL(url), method = opts.method ?? 'GET';
-    calls.push({ method, path: u.pathname, fields: u.searchParams.get('fields'), body: opts.body, auth: opts.headers?.Authorization });
+    calls.push({ method, path: u.pathname, fields: u.searchParams.get('fields'), body: opts.body, auth: opts.headers?.Authorization, headers: opts.headers });
+    if (u.host === 'rupload.facebook.com' && method === 'POST') return upload(opts, u);
     if (u.pathname === '/v23.0/me') { onIdentity?.(); return Response.json({ id: 'system-user', name: 'bona-poster' }); }
     if (u.pathname === `/v23.0/${ACCOUNT.facebook}` && u.searchParams.get('fields') === 'id,name,access_token') return Response.json({ id: ACCOUNT.facebook, name: 'Bona Real Estate', access_token: 'PAGE-TOKEN' });
     if (u.pathname === `/v23.0/${ACCOUNT.facebook}`) return Response.json({ id: ACCOUNT.facebook, name: 'Bona Real Estate', link: 'https://www.facebook.com/bona', fan_count: 0, is_published: true });
-    if (u.pathname === `/v23.0/${ACCOUNT.facebook}/videos` && method === 'POST') return videos(opts);
+    if (u.pathname === REEL_EDGE && method === 'POST') return opts.body.get('upload_phase') === 'start' ? start(opts) : finish(opts);
     throw new Error(`unexpected request ${method} ${u.pathname}`);
   };
-  return { calls, fetchImpl, posts: () => calls.filter(c => c.method === 'POST') };
+  const posts = () => calls.filter(c => c.method === 'POST');
+  return { calls, fetchImpl, posts, finishes: () => posts().filter(c => c.path === REEL_EDGE && c.body.get('upload_phase') === 'finish') };
 }
 const fbOpts = (fx, when, g, extra = {}) => ({ now: when, clock: () => when, root: fx.root, env: ENV(fx), fetchImpl: g.fetchImpl, legacyTimersDisabled: () => true, log: quiet, ...extra });
 
-test('Facebook: the oldest approved video goes out as a Page video with the approved caption and the exact approved bytes', async () => {
+test('Facebook: the oldest approved video goes out as a Page Reel with the AI label, the approved caption and the exact approved bytes', async () => {
   await withFixture({}, async fx => {
     const two = approveFixture(fx, TWO, { reviewedAt: '2026-12-09T08:00:00Z' });   // older: first
     const one = approveFixture(fx, ONE, { reviewedAt: '2026-12-10T08:00:00Z' });
@@ -100,12 +107,15 @@ test('Facebook: the oldest approved video goes out as a Page video with the appr
     const ledger = rows(path.join(fx.data, 'fb/published.jsonl'));
     assert.equal(ledger.length, 1);
     assert.deepEqual([ledger[0].kind, ledger[0].itemId, ledger[0].status, ledger[0].fbVideoId], ['video', TWO.id, 'published', 'fbv-1']);
-    // Identity first (me, Page token, Page info), the Page token again, then ONE upload with the Page token.
-    assert.deepEqual(g.calls.map(c => `${c.method} ${c.path}`), ['GET /v23.0/me', `GET /v23.0/${ACCOUNT.facebook}`, `GET /v23.0/${ACCOUNT.facebook}`, `GET /v23.0/${ACCOUNT.facebook}`, `POST /v23.0/${ACCOUNT.facebook}/videos`]);
-    const post = g.posts()[0];
-    assert.equal(post.auth, 'Bearer PAGE-TOKEN');
-    const sent = Buffer.from(await post.body.get('source').arrayBuffer());
-    assert.equal(sha256(sent), two.sha, 'the uploaded bytes are the approved MP4');
+    // Identity first (me, Page token, Page info), the Page token again, then the Reel: start, ONE upload, finish, all with the Page token.
+    assert.deepEqual(g.calls.map(c => `${c.method} ${c.path}`), ['GET /v23.0/me', `GET /v23.0/${ACCOUNT.facebook}`, `GET /v23.0/${ACCOUNT.facebook}`, `GET /v23.0/${ACCOUNT.facebook}`, `POST ${REEL_EDGE}`, 'POST /video-upload/v27.0/fbv-1', `POST ${REEL_EDGE}`]);
+    const [start, up, post] = g.posts();
+    assert.deepEqual([start.auth, up.auth, post.auth], ['Bearer PAGE-TOKEN', 'OAuth PAGE-TOKEN', 'Bearer PAGE-TOKEN']);
+    assert.equal(start.body.get('upload_phase'), 'start');
+    assert.equal(sha256(Buffer.from(up.body)), two.sha, 'the uploaded bytes are the approved MP4');
+    assert.deepEqual([up.headers['Content-Type'], up.headers.offset, up.headers.file_size], ['application/octet-stream', '0', String(fs.statSync(two.mp4).size)]);
+    assert.deepEqual([post.body.get('upload_phase'), post.body.get('video_id'), post.body.get('video_state')], ['finish', 'fbv-1', 'PUBLISHED']);
+    assert.equal(post.body.get('is_ai_generated'), 'true', "Meta's AI label: every approved video has an AI voice");
     const description = post.body.get('description');
     assert.equal(description, [two.caption.ar, two.caption.en, two.caption.hashtags.join(' ')].join('\n\n'), 'the approved caption, verbatim, then its tags');
     for (const line of [COMMITTED_POLICY.brokerPhrase.ar, COMMITTED_POLICY.brokerPhrase.en, COMMITTED_POLICY.disclosure.ar, COMMITTED_POLICY.disclosure.en]) assert.ok(description.includes(line), line);
@@ -117,9 +127,10 @@ test('Facebook: the oldest approved video goes out as a Page video with the appr
     assert.equal((await videoDaily('facebook', fbOpts(fx, at(MON, '20:45'), again))).status, 'already-published');
     assert.deepEqual(again.calls, []);
     // Next video day: the other one. Never the same one twice.
-    const wed = graphFake({ videos: async () => Response.json({ id: 'fbv-2' }) });
+    const wed = graphFake({ start: async () => Response.json({ video_id: 'fbv-2' }) });
     assert.equal((await videoDaily('facebook', fbOpts(fx, at(WED, '20:30'), wed))).status, 'published');
-    assert.equal(sha256(Buffer.from(await wed.posts()[0].body.get('source').arrayBuffer())), one.sha);
+    assert.equal(sha256(Buffer.from(wed.posts()[1].body)), one.sha);
+    assert.equal(rows(videoJournal(fx.data)).at(-1).fbVideoId, 'fbv-2');
     assert.deepEqual(rows(videoJournal(fx.data)).filter(x => x.status === 'published').map(x => x.itemId), [TWO.id, ONE.id]);
     // Saturday: both published here, nothing left. Recorded once, no request.
     for (const hhmm of ['20:30', '20:45']) {
@@ -132,36 +143,67 @@ test('Facebook: the oldest approved video goes out as a Page video with the appr
   });
 });
 
-test('Facebook: a failure before the /videos request is confirmed-not-published, and the next run retries', async () => {
+test('Facebook: a failed start or upload is not sent (nothing is visible before the finish call), and the next run retries', async () => {
+  const refused = (message, status = 400) => async () => new Response(JSON.stringify({ error: { message, code: 100 } }), { status });
+  const cases = [
+    ['start refused', { start: refused('start refused') }, /start refused/, 1],
+    ['start network', { start: async () => { throw new TypeError('fetch failed: ECONNRESET'); } }, /ECONNRESET/, 1],
+    ['start without a video id', { start: async () => Response.json({ success: true }) }, /no video id/, 1],
+    ['upload refused', { upload: async () => new Response(JSON.stringify({ debug_info: { type: 'ProcessingFailedError', message: 'Request processing failed' } }), { status: 500 }) }, /Request processing failed/, 2],
+    ['upload refused, the answer echoes the token', { upload: async () => Response.json({ debug_info: { message: 'invalid OAuth PAGE-TOKEN' } }, { status: 400 }) }, /invalid OAuth <token>/, 2],
+    ['upload not confirmed', { upload: async () => Response.json({ success: false }) }, /rupload/, 2],
+    ['upload network, the error echoes the token', { upload: async () => { throw new TypeError('socket hang up (OAuth PAGE-TOKEN)'); } }, /socket hang up/, 2],
+  ];
+  for (const [label, fake, why, posts] of cases) {
+    await withFixture({}, async fx => {
+      approveFixture(fx, ONE);
+      const g = graphFake(fake);
+      const err = await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g)).then(() => null, e => e);
+      assert.match(String(err?.message), /not sent .*recorded confirmed-not-published, the next run retries/s, label);
+      assert.match(err.message, why, label);
+      assert.ok(!err.uncertain, label);
+      assert.doesNotMatch(err.message, /PAGE-TOKEN|EAAfixture/, `${label}: no token in the error`);
+      const j = rows(videoJournal(fx.data));
+      assert.deepEqual(j.map(x => x.status), ['intent', 'confirmed-not-published'], label);
+      assert.match(j[1].evidence, /^failed before the Reel's finish call, the only one that makes it visible: /, label);
+      assert.doesNotMatch(JSON.stringify(j), /PAGE-TOKEN|EAAfixture/, label);
+      assert.equal(g.posts().length, posts, label);
+      assert.deepEqual(g.finishes(), [], `${label}: no finish call`);
+      assert.doesNotThrow(() => assertVideoSettled('facebook', { env: fx.env }), label);
+      // The 20:45 run posts it.
+      assert.equal((await videoDaily('facebook', fbOpts(fx, at(MON, '20:45'), graphFake()))).status, 'published', label);
+      assert.deepEqual(rows(videoJournal(fx.data)).map(x => x.status), ['intent', 'confirmed-not-published', 'intent', 'published'], label);
+    });
+  }
+});
+
+test('Facebook: an error on the AI label stops the post with a clear "down" at once; it is never sent again without the label', async () => {
   await withFixture({}, async fx => {
     approveFixture(fx, ONE);
-    const g = graphFake();
-    const failing = async () => { throw new Error('could not build the upload'); }; // never calls fetch
-    await assert.rejects(videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g, { postVideoImpl: failing })),
-      e => /not sent .*recorded confirmed-not-published, the next run retries/.test(e.message) && !e.uncertain);
-    const j = rows(videoJournal(fx.data));
-    assert.deepEqual(j.map(x => x.status), ['intent', 'confirmed-not-published']);
-    assert.match(j[1].evidence, /^failed before the Graph \/videos request was sent: could not build the upload/);
-    assert.deepEqual(g.posts(), []);
-    assert.doesNotThrow(() => assertVideoSettled('facebook', { env: fx.env }));
-    // The 20:45 run posts it.
-    const next = graphFake();
-    assert.equal((await videoDaily('facebook', fbOpts(fx, at(MON, '20:45'), next))).status, 'published');
-    assert.deepEqual(rows(videoJournal(fx.data)).map(x => x.status), ['intent', 'confirmed-not-published', 'intent', 'published']);
+    const g = graphFake({ finish: async () => new Response(JSON.stringify({ error: { message: '(#100) Param is_ai_generated must be a boolean', type: 'OAuthException', code: 100 } }), { status: 400 }) });
+    const err = await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g)).then(() => null, e => e);
+    assert.ok(err?.uncertain);
+    const beat = heartbeatFor({ error: err, uncertain: err.uncertain, now: at(MON, '20:30') });
+    assert.equal(beat.status, 'down');
+    assert.match(beat.msg, /is_ai_generated/, 'the alert names the field');
+    assert.deepEqual(g.finishes().map(c => c.body.get('is_ai_generated')), ['true'], 'one finish call, with the label');
+    assert.deepEqual(rows(videoJournal(fx.data)).map(x => x.status), ['intent', 'uncertain']);
   });
 });
 
-test('Facebook: a failure after the request is sent is uncertain and blocks the channel (both lanes) until a human settles it', async () => {
-  for (const [label, videos] of [['network reset', async () => { throw new TypeError('fetch failed: socket hang up'); }],
-    ['HTTP 500', async () => new Response(JSON.stringify({ error: { message: 'An unknown error occurred', code: 1 } }), { status: 500 })]]) {
+test('Facebook: a failed or unclear finish call is uncertain and blocks the channel (both lanes) until a human settles it', async () => {
+  for (const [label, finish] of [['network reset', async () => { throw new TypeError('fetch failed: socket hang up'); }],
+    ['HTTP 500', async () => new Response(JSON.stringify({ error: { message: 'An unknown error occurred', code: 1 } }), { status: 500 })],
+    ['answered without success', async () => Response.json({ success: false })],
+    ['an answer that is not JSON', async () => new Response('<html>', { status: 200 })]]) {
     await withFixture({}, async fx => {
       approveFixture(fx, ONE);
-      const g = graphFake({ videos });
+      const g = graphFake({ finish });
       const err = await videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), g)).then(() => null, e => e);
       assert.ok(err?.uncertain, `${label}: uncertain`);
       assert.match(err.message, /unconfirmed .*recorded uncertain/);
       assert.doesNotMatch(err.message, /EAAfixture|PAGE-TOKEN/, 'no token in the error');
-      assert.deepEqual(rows(videoJournal(fx.data)).map(x => x.status), ['intent', 'uncertain'], label);
+      assert.deepEqual(rows(videoJournal(fx.data)).map(x => [x.status, x.fbVideoId]), [['intent', undefined], ['uncertain', 'fbv-1']], `${label}: the video id to look at`);
       assert.equal(heartbeatFor({ error: err, uncertain: true, now: at(MON, '20:30') }).status, 'down', 'down at once');
       // Blocked: later runs (that day and the next video day) make no request and write nothing.
       const before = fs.readFileSync(videoJournal(fx.data), 'utf8');
@@ -509,7 +551,7 @@ test('the settlement templates in docs/video-publishing.md settle an uncertain F
   for (const t of templates) {
     await withFixture({}, async fx => {
       approveFixture(fx, ONE);
-      await assert.rejects(videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), graphFake({ videos: async () => { throw new TypeError('fetch failed'); } }))), e => e.uncertain);
+      await assert.rejects(videoDaily('facebook', fbOpts(fx, at(MON, '20:30'), graphFake({ finish: async () => { throw new TypeError('fetch failed'); } }))), e => e.uncertain);
       const filled = JSON.parse(JSON.stringify(t).replaceAll('YYYY-MM-DD', MON).replaceAll('v-…', ONE.id).replaceAll('"…"', '"2026-12-15T08:00:00Z"'));
       fs.appendFileSync(videoJournal(fx.data), JSON.stringify(filled) + '\n');
       assert.doesNotThrow(() => assertVideoSettled('facebook', { env: fx.env }), t.status);

@@ -5,7 +5,7 @@
      node scripts/social/facebook-post.mjs post-photo  --file marketing/queue/posts/x.jpg (--message "…" | --message-file f)
      node scripts/social/facebook-post.mjs post-photos --file a.jpg --file b.jpg … (--message …)      # 2–10 photos, one post
      node scripts/social/facebook-post.mjs post-link   --link https://bona-real-estate.com/ --message "…"
-     node scripts/social/facebook-post.mjs post-video  --file marketing/queue/reels/reel-BONA-032.mp4 --message "…"
+     node scripts/social/facebook-post.mjs post-video  --file marketing/queue/reels/reel-BONA-032.mp4 --message "…"   # has no AI label: never a video with an AI voice (docs/video-publishing.md)
      node scripts/social/facebook-post.mjs queue [--dry-run] [--grace 6] [--limit 3]   # publish what marketing/queue/queue.json says is due
      node scripts/social/facebook-post.mjs queue --id q-046 [--dry-run]                 # one specific entry (still refuses blocked ones)
 

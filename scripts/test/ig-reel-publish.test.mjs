@@ -10,6 +10,7 @@ import { ACCOUNT } from '../social/lib/property-daily.mjs';
 import { sha256 } from '../social/lib/video-script.mjs';
 import { DEFAULT_GRAPH_VERSION, createGraph } from '../social/lib/graph.mjs';
 import { videoDaily, assertVideoSettled, videoJournal } from '../social/video-publish.mjs';
+import { heartbeatFor } from '../social/lib/heartbeat.mjs';
 import { IG_REEL_WIDTH, ffmpegArgs, igReelFile } from '../social/lib/ig-reel-copy.mjs';
 import { ONE, TWO, approveFixture, repoFixture, scratchRoot } from './video-fixture.mjs';
 import { REPO_ROOT } from '../social/lib/repo-root.mjs';
@@ -84,6 +85,7 @@ test('Instagram: the oldest approved video goes out as a Reel: container, one up
     assert.equal(create.get('media_type'), 'REELS');
     assert.equal(create.get('upload_type'), 'resumable');
     assert.equal(create.get('share_to_feed'), 'true');
+    assert.equal(create.get('is_ai_generated'), 'true', "Meta's AI label: every approved video has an AI voice");
     assert.equal(create.get('caption'), [two.caption.ar, two.caption.en, two.caption.hashtags.join(' ')].join('\n\n'));
     assert.equal(create.get('video_url'), null, 'no public URL: the bytes are uploaded');
     // The upload: the copy's bytes, the token only in the Authorization header.
@@ -151,6 +153,19 @@ test('Instagram: a failure before media_publish makes nothing visible, records n
       assert.equal((await videoDaily('instagram', igOpts(fx, at(MON, '20:45'), next))).status, 'published', `${label}: the next run posts it`);
     });
   }
+});
+
+test('Instagram: an error on the AI label stops the post with a clear "down"; it is never posted without the label', async () => {
+  await withFixture(AUTO, async fx => {
+    approveFixture(fx, ONE);
+    const g = igFake({ create: async () => new Response(JSON.stringify({ error: { message: '(#100) Param is_ai_generated must be a boolean', type: 'OAuthException', code: 100 } }), { status: 400 }) });
+    const err = await videoDaily('instagram', igOpts(fx, at(MON, '22:45'), g)).then(() => null, e => e);
+    const beat = heartbeatFor({ error: err, uncertain: Boolean(err?.uncertain), now: at(MON, '22:45') });
+    assert.equal(beat?.status, 'down');
+    assert.match(beat.msg, /is_ai_generated/, 'the alert names the field');
+    assert.deepEqual(g.posts().map(c => c.params.get('is_ai_generated')), ['true'], 'one container request, with the label, and nothing after it');
+    assert.deepEqual(rows(videoJournal(fx.data)), [], 'nothing recorded: the next run retries');
+  });
 });
 
 test('Instagram: a media_publish failure is uncertain, names the container, and blocks the channel until a human settles it', async () => {

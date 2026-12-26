@@ -17,7 +17,7 @@ import { KINDS, composeCaption, loadPolicy } from './video-script.mjs';
 import { AD_KIND, adCaption, adCaptionProblems, liveListing } from './ad-approval.mjs';
 import { REPO_ROOT } from './repo-root.mjs';
 
-/** The channels the publishers can post a video to: Facebook (Graph /videos), TikTok (browser), Instagram (Graph REELS upload, PR-3b). */
+/** The channels the publishers can post a video to: Facebook (Graph /video_reels), TikTok (browser), Instagram (Graph REELS upload, PR-3b). */
 export const AUTO_CHANNELS = Object.freeze(['facebook', 'tiktok', 'instagram']);
 /** TikTok: a voiced 15–30 s video can take longer to process than a silent reel; poll Studio up to 10 min (property: 6). */
 export const VIDEO_CONFIRM_MS = 10 * 60_000;

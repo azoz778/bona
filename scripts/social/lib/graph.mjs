@@ -243,11 +243,13 @@ export function createGraph({
    * log line or an error), a wait until FINISHED, then `beforePublish(containerId)` and media_publish.
    * Nothing is visible on Instagram before media_publish: a failure up to beforePublish leaves at most an
    * unpublished container, which Instagram drops by itself after 24 h.
+   * `is_ai_generated` is Meta's own AI label: every video this repository posts has an AI voice. A refusal of the
+   * field fails the container, so nothing is ever posted without it.
    */
   async function publishReel({ bytes, caption, shareToFeed = true, onStep = noop, beforePublish = noop }) {
     if (!bytes?.length) throw new GraphError('reel has no video bytes', { local: true });
     onStep('1/4 creating reel container…');
-    const c = await call('POST', `${id}/media`, { media_type: 'REELS', upload_type: 'resumable', caption, share_to_feed: shareToFeed ? 'true' : 'false' });
+    const c = await call('POST', `${id}/media`, { media_type: 'REELS', upload_type: 'resumable', caption, share_to_feed: shareToFeed ? 'true' : 'false', is_ai_generated: 'true' });
     onStep(`2/4 uploading ${bytes.length} bytes to container ${c.id}…`);
     await uploadReel(c.id, bytes);
     onStep(`3/4 waiting for container ${c.id}…`);

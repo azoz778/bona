@@ -125,7 +125,7 @@ also a video day. On a video day no channel posts a property.
 
 | Riyadh Mon, Wed, Sat | What happens | Timer |
 |---|---|---|
-| Facebook | the oldest approved video not yet posted there, as a Page video (Graph `/{page}/videos`) | `bona-daily@facebook` 20:30, then every 15 min to 22:45 |
+| Facebook | the oldest approved video not yet posted there, as a Page Reel (Graph `/{page}/video_reels`) | `bona-daily@facebook` 20:30, then every 15 min to 22:45 |
 | TikTok | the same rule, uploaded through Bona's Chrome (`browser-publish.mjs`) | `bona-browser@tiktok` 21:45, 22:15, 22:45 |
 | Instagram | the same rule, as a Reel: a 1080-wide copy of the approved MP4, uploaded through the Graph API (PR-3b, below) | `bona-daily@instagram` 20:30, then every 15 min to 22:45 |
 | LinkedIn | unchanged (Mon and Wed are off; Sat is not a LinkedIn day) | |
@@ -170,16 +170,28 @@ property path. It checks the Page identity, then the steps run in this order:
 1. The Page token is fetched.
 2. The checks above run again.
 3. The run writes `intent` (fsync'd) to `~/bona-data/daily/video.jsonl`.
-4. It sends ONE `/videos` request with the verified bytes, the caption (`ar`, `en`, the hashtags,
-   blank lines between) and the Arabic title.
+4. It posts a Page Reel in Meta's three calls (`postReel()` in `lib/facebook.mjs`, Graph v27.0):
+   `/video_reels` start (gives the video id), ONE upload of the verified bytes (the approved MP4 itself) to
+   `rupload.facebook.com`, and `/video_reels` finish with `is_ai_generated=true`, the caption (`ar`, `en`, the
+   hashtags, blank lines between) and the Arabic title. Only the finish call makes the video visible.
 5. Then it records the result:
    - `published` (with `fbVideoId`), also in `~/bona-data/fb/published.jsonl` with `kind:"video"`;
-   - `confirmed-not-published` when the run failed before that request was sent (the next run
-     retries);
-   - `uncertain` when the request was sent but not answered with a video id.
+   - `confirmed-not-published` when the start or the upload failed, so the finish call was never sent (the
+     next run retries with a new upload);
+   - `uncertain` (with `fbVideoId`) when the finish call was sent but not answered with `success`.
 
 The run uses a per-channel lock (`~/bona-data/daily/.video-facebook.lock`). The id is
 `bona-video-fb-<date>`.
+
+**Meta's AI label (Facebook and Instagram, since 26 Dec 2026).** Meta wants its own label on realistic video or sound
+made with AI, and every approved video has an AI voice. So both posts send `is_ai_generated=true`: Instagram on the
+container (`publishReel()`), Facebook on the finish call. The field is part of the one request, so a post never goes out
+without it: when Instagram refuses it, the container fails (nothing recorded, the next run retries, down from 22:30);
+when Facebook refuses it, the finish call fails (`uncertain`, down at once). Never take the field out to get a post
+through. Read it back on Instagram with `GET /{igMediaId}?fields=is_ai_generated`; Meta documents no read for
+Facebook, so look for "AI info" on the Reel. The AI-voice line in the caption stays as well. A video posted by hand
+needs the label too: `facebook-post.mjs post-video` uses `/videos`, which has no such field, so never post an
+AI-voiced video with it.
 
 **Instagram install step.** The Reel run needs more memory and time than the unit template gives, so
 `ops/systemd/bona-daily@instagram.service.d/ig-reel.conf` must be a drop-in of the live unit. `install-daily.sh` installs it.
@@ -201,8 +213,8 @@ quota, then:
    `~/.local/bin`) and kept as `~/bona-data/video/ig/<approved sha256>-1080.mp4` with a `.json` sidecar; every run
    checks it (1080 wide, the same height ratio and duration, the sidecar's SHA-256) and remakes it when it fails. An
    approved MP4 already 1080 wide or less is posted as it is.
-2. **The container:** `POST /{ig}/media` with `media_type=REELS`, `upload_type=resumable`, the caption and
-   `share_to_feed=true`, then ONE `POST https://rupload.facebook.com/ig-api-upload/<version>/<container>` with the
+2. **The container:** `POST /{ig}/media` with `media_type=REELS`, `upload_type=resumable`, the caption,
+   `share_to_feed=true` and `is_ai_generated=true`, then ONE `POST https://rupload.facebook.com/ig-api-upload/<version>/<container>` with the
    copy's bytes (the token only in its `Authorization: OAuth` header), then polls until `FINISHED` (every 10 s, up to
    10 min). Nothing is visible on Instagram yet, so a failure here records nothing; the next run (every 15 min to
    22:45) retries, and the unused container expires by itself.
@@ -329,15 +341,17 @@ must print `OK`. Then print the caption with:
 node --input-type=module -e "import fs from 'node:fs'; const a=JSON.parse(fs.readFileSync('marketing/video/approvals.json','utf8'))['<id>']; console.log([a.caption.ar,a.caption.hashtags.join(' ')].join('\n\n'))"
 ```
 
-Post it as a Reel with that caption, unchanged (a 1080-wide copy if the MP4 is wider, as above). The
+Post it as a Reel with that caption, unchanged, and with Meta's AI label on (a 1080-wide copy if the MP4 is wider, as above). The
 agents' Chrome is not signed in to Meta (21 Dec 2026); the 21 Dec post went through the Graph API with the
 same steps as the publisher. Then write the `published` line.
 
 ### Settling an uncertain Facebook video
 
 The run exits 1 and the heartbeat is down ("Facebook video publication unconfirmed ... recorded
-uncertain"). Look at the Page: Meta Business Suite → Content → Videos (or the Page's Videos tab).
-Find a video with the attempt's Arabic title posted after the `intent` line's `at`. Then append
+uncertain"). Wait 10 minutes: a finish call that timed out can still go through. Then look at the Page: Meta Business
+Suite → Content → Reels (or the Page's Reels tab). Find a Reel with the attempt's caption posted after the `intent`
+line's `at`. The `uncertain` line has its `fbVideoId`; `GET /v27.0/<fbVideoId>?fields=status` with the Page token
+shows its `publishing_phase` (an upload that was never finished is not visible to anyone). Then append
 ONE line to `~/bona-data/daily/video.jsonl` for the open id. Use the `date`, `id` and `itemId` of
 the `intent` line:
 

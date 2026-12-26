@@ -453,14 +453,16 @@ Stories: `post-story --image-url …`. Reels are not supported by that script �
 ```bash
 curl -X POST "https://graph.facebook.com/v26.0/$IG_BUSINESS_ID/media" \
   -d media_type=REELS -d video_url="https://<host>/reel-BONA-001.mp4" \
+  -d is_ai_generated=true \
   -d caption="$(cat /tmp/caption.ar.txt)" -d access_token=$META_ACCESS_TOKEN
+# is_ai_generated is Meta's AI label: for every video with an AI voice or AI pictures.
 # poll GET /<container-id>?fields=status_code until FINISHED, then:
 curl -X POST "https://graph.facebook.com/v26.0/$IG_BUSINESS_ID/media_publish" \
   -d creation_id=<container-id> -d access_token=$META_ACCESS_TOKEN
 ```
 
 Facebook Page equivalent: `POST /{page-id}/photos` (`url=`, `message=`) and
-`POST /{page-id}/videos` for a reel, with a Page token.
+`POST /{page-id}/video_reels` for a reel (start, upload, finish; `is_ai_generated=true` on the finish call), with a Page token.
 
 ### TikTok — permission-gated setup
 
