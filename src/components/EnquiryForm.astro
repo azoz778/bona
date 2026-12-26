@@ -41,7 +41,7 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
     </div>
     <div>
       <label class="field-label" for={`${id}-phone`}>{t(ui.formPhone, locale)}</label>
-      <input class="field" id={`${id}-phone`} name="phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" placeholder={locale === 'ar' ? '+966 5٠ ٠٠٠ ٠٠٠٠' : '+966 5x xxx xxxx'} required aria-describedby={`${id}-phone-error`} class:list={[locale === 'ar' && 'text-end']} />
+      <input class="field" id={`${id}-phone`} name="phone" type="tel" inputmode="tel" autocomplete="tel" dir="ltr" placeholder={locale === 'ar' ? '+966 50 000 0000' : '+966 5x xxx xxxx'} required aria-describedby={`${id}-phone-error`} class:list={[locale === 'ar' && 'text-end']} />
       <p class="field-error" id={`${id}-phone-error`} data-error-for="phone" aria-live="polite" hidden></p>
     </div>
 
@@ -92,7 +92,7 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
 </form>
 
 <script>
-  import { createEnquirySubmitter, enquiryPhone } from '../lib/enquiry-client.mjs';
+  import { createEnquirySubmitter, enquiryPhone, whatsappPhone } from '../lib/enquiry-client.mjs';
   const LISTING_RE = /^BONA-W?\d{3}$/;
   type Attr = { anon_id?: string; session?: { id?: string; ref?: string } | null; first?: unknown; last?: unknown; fbp?: unknown; fbc?: unknown; ga?: unknown; scid?: unknown; ttp?: unknown };
   type Hooks = Window & { bonaMeasurementAllowed?: () => boolean; BONA_API?: string; BONA_ATTR?: Attr; bonaEventId?: () => string; bonaTrack?: (e: string, p?: Record<string, unknown>, o?: { eventId?: string }) => unknown };
@@ -101,6 +101,7 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
   function consentFlags() {
     try { const c = JSON.parse(localStorage.getItem('bona_consent') || 'null'); return { analytics: c?.analytics === true, ads: c?.ads === true }; } catch { return { analytics: false, ads: false }; }
   }
+  const isArabic = () => document.documentElement.lang === 'ar';
   function initForm(form: HTMLFormElement) {
     if (form.dataset.ready) return;
     form.dataset.ready = '1';
@@ -136,7 +137,7 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
       const lines = [labels.greeting, ''];
       const ref = field('ref')?.value; if(ref) lines.push(`${labels.ref}: ${ref}`);
       for(const [key,label] of [['name',labels.name],['phone',labels.phone],['interest',labels.interest],['type',labels.type],['budget',labels.budget],['location',labels.location]]) {
-        const value=field(key)?.value.trim();if(value)lines.push(`${label}: ${value}`);
+        const value=field(key)?.value.trim();if(value)lines.push(`${label}: ${key==='phone'?whatsappPhone(value,isArabic()):value}`);
       }
       const message=field('message')?.value.trim();if(message)lines.push('',`${labels.message}:`,message);
       lines.push('',`${labels.sentFrom} ${page}`);
@@ -160,7 +161,7 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
       const lines: string[] = [labels.greeting, ''];
       const ref = field('ref')?.value;
       if (ref) lines.push(`${labels.ref}: ${ref}`);
-      lines.push(`${labels.name}: ${name}`, `${labels.phone}: ${phoneRaw}`);
+      lines.push(`${labels.name}: ${name}`, `${labels.phone}: ${whatsappPhone(phoneRaw, isArabic())}`);
       const pairs: [string, string][] = [['interest', labels.interest], ['type', labels.type], ['budget', labels.budget], ['location', labels.location]];
       for (const [n, l] of pairs) { const v = field(n)?.value.trim(); if (v) lines.push(`${l}: ${v}`); }
       const msg = field('message')?.value.trim();
@@ -192,7 +193,7 @@ const pageUrl = new URL(listing?.path ?? path ?? '/', site.url).href;
       const result = await submit({
         form: form.dataset.variant || 'contact', name, phone: phoneRaw,
         interest: value('interest'), type: value('type'), budget: value('budget'), location: value('location'), message: msg || null,
-        listing_id: listing, page: window.location.pathname, locale: document.documentElement.lang === 'ar' ? 'ar' : 'en',
+        listing_id: listing, page: window.location.pathname, locale: isArabic() ? 'ar' : 'en',
       }, {
         attr: attr && attr.anon_id ? { anon_id: attr.anon_id, session_id: attr.session?.id ?? null, ref: sessionRef ?? null, first: attr.first ?? null, last: attr.last ?? null, fbp: attr.fbp ?? null, fbc: attr.fbc ?? null, ga: attr.ga ?? null, scid: attr.scid ?? null, ttp: attr.ttp ?? null } : null,
         consent: consentFlags(),

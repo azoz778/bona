@@ -14,6 +14,13 @@ export function enquiryPhone(value) {
     .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x660)).replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x6F0));
   return { text, digits: text.replace(/[\s\-().]/g, '') };
 }
+/** The phone field as the form's WhatsApp text writes it. In an Arabic line the spaces of "+966 50 000 0000" take the
+ * line's direction and WhatsApp shows the groups in reverse order; so there it is one piece, inside a left-to-right
+ * isolate (LRI … PDI). English: as typed. */
+export function whatsappPhone(value, arabic) {
+  const { text, digits } = enquiryPhone(value);
+  return arabic ? `\u2066${digits}\u2069` : text;
+}
 export function createEnquirySubmitter({ api, fetchImpl = globalThis.fetch, eventId, timeoutMs = ENQUIRY_TIMEOUT_MS }) {
   let attempt = null;
   let pending = null;

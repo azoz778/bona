@@ -38,10 +38,11 @@ const sitemapAlias = {
 
 /**
  * public/ is copied into dist/ whole, so the map drawings of every curated plot (public/land/map/), published or not,
- * and the social cards of a listing the deploy's TK sync took off (public/social/property/<id>/) went out to GitHub
- * Pages, where anyone with the URL could fetch them (Codex review of PR #108). This removes from dist/ every such file of
- * a listing that is not in the listings.json the build read (scripts/curate/published-assets.mjs); they stay in public/.
- * test/published-assets.test.mjs checks dist/ before the deploy uploads it.
+ * the social cards of a listing the deploy's TK sync took off (public/social/property/<id>/) and the photos and brochure
+ * of a hidden listing (public/listings/<slug>/) went out to GitHub Pages, where anyone with the URL could fetch them
+ * (Codex review of PR #108). This removes from dist/ every such file of a listing that is not in the listings.json the
+ * build read (scripts/curate/published-assets.mjs); they stay in public/. test/published-assets.test.mjs checks dist/
+ * before the deploy uploads it.
  */
 /** The project root (astro:config:done), where src/data/listings.json is. */
 let projectRoot = /** @type {URL | null} */ (null);

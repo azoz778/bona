@@ -139,13 +139,23 @@ function chevron(): SVGSVGElement {
   return svg;
 }
 
-/** A chat bubble. `who` is announced to screen readers, visually hidden. */
+const ARABIC_WORD = /[\u0621-\u064A][\u0621-\u0652]*/g;
+/** Is the message Arabic? More Arabic words than English ones; a word with a capital does not count: Arabic messages are
+    full of our names and codes (BONA-W014, Perla Apartments). */
+const isArabic = (text: string) => (text.match(ARABIC_WORD) ?? []).length > (text.match(/(?:^|\s)[a-z]+/g) ?? []).length;
+
+/** A chat bubble. `who` is announced to screen readers, visually hidden. The chat is in the visitor's language on every
+    page, so each line has its own direction. dir="auto" goes by the first letter; a line of an Arabic message that starts
+    with a Latin code is right to left all the same. */
 export function bubble(role: 'agent' | 'user', text: string, who: string): HTMLElement {
   const wrap = el('div', `cg-msg cg-msg-${role}`);
   wrap.append(el('span', 'cg-sr', `${who}: `));
   const body = el('div', 'cg-bubble');
+  const arabic = isArabic(text);
   for (const [i, line] of text.split(/\n+/).map(s => s.trim()).filter(Boolean).entries()) {
-    body.append(el('p', i ? 'cg-p' : undefined, line));
+    const p = el('p', i ? 'cg-p' : undefined, line);
+    p.dir = arabic && /[\u0621-\u064A]/.test(line) ? 'rtl' : 'auto';
+    body.append(p);
   }
   if (!body.childNodes.length) body.append(el('p', undefined, text));
   wrap.append(body);

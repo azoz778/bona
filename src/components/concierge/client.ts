@@ -385,10 +385,11 @@ class Concierge {
     return true;
   }
 
-  private async deliver(text: string) {
+  /** `again`: a second try of a message the chat already shows. */
+  private async deliver(text: string, again = false) {
     this.hideQuick();
     this.lastSent = text;
-    this.push({ t: 'user', text });
+    if (!again) this.push({ t: 'user', text });
     const epoch = this.epoch;
     this.busy = true;
     this.setTyping(true);
@@ -443,7 +444,7 @@ class Concierge {
   private async retry() {
     this.setOffline(false);
     if (!this.chat.greeted) { await this.ensureSession(); return; }
-    if (this.lastSent) { const t = this.lastSent; this.lastSent = ''; this.send(t); }
+    if (this.lastSent && !this.busy) void this.deliver(this.lastSent, true);
   }
 
   private async reset() {

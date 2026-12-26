@@ -83,7 +83,25 @@ test('the map drawings in land/map/ go file by file: a plot that came off does n
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
-test('a dist/ without land/ or social/property/ is fine; listings that are not an array are refused', () => {
+// Audit bona.u28.sec.1 and bona.u90.flow.8: public/listings/<slug>/ holds a listing's photos, brochure.pdf and videos, and
+// "hide" in the intake only leaves the listing out of listings.json: the files stayed open to anyone with the old link.
+test('the photos and the brochure of a hidden listing go; the folders of the published ones stay whole', () => {
+  const kept = ['listings/some-villa/01.jpg', 'listings/some-villa/01-thumb.jpg', 'listings/some-villa/brochure.pdf', 'listings/some-villa/unnamed.pdf',
+    'listings/shared-tower/03.jpg', 'listings/shared-tower/plan.pdf'];
+  const dir = distTree(['index.html', ...kept, 'listings/hidden-villa/01.jpg', 'listings/hidden-villa/brochure.pdf', 'listings/some/01.jpg']);
+  try {
+    // some-villa is a published listing: its folder stays whole, also a file no field names. shared-tower is no listing's
+    // slug, but a published listing uses a photo in it. "some" is only the start of a published slug.
+    const listings = [
+      { id: 'BONA-W001', slug: 'some-villa', kind: 'house', images: [{ src: '/listings/some-villa/01.jpg' }], brochure: 'https://bona-real-estate.com/listings/some-villa/brochure.pdf' },
+      { id: 'BONA-W002', slug: 'other-flat', kind: 'house', images: [{ src: '/listings/shared-tower/03.jpg' }] },
+    ];
+    assert.deepEqual(pruneUnpublishedAssets(dir, listings), ['listings/hidden-villa', 'listings/some']);
+    assert.deepEqual(list(dir), ['index.html', ...kept].sort());
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test('a dist/ without land/, listings/ or social/property/ is fine; listings that are not an array are refused', () => {
   const dir = distTree(['index.html']);
   try {
     assert.deepEqual(pruneUnpublishedAssets(dir, []), []);

@@ -1,7 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
-import { createEnquirySubmitter, enquiryPhone, PHONE_INVISIBLE_RE } from '../../src/lib/enquiry-client.mjs';
+import { createEnquirySubmitter, enquiryPhone, PHONE_INVISIBLE_RE, whatsappPhone } from '../../src/lib/enquiry-client.mjs';
+import { parseRef } from '../../services/api/lib/attribution.mjs';
+import { inboundSignal } from '../../services/api/lib/inbox/eligibility.mjs';
+import { minimise } from '../../services/api/lib/brain/minimise.mjs';
 
 const fields = { name: 'Local Test', phone: '0500000000', message: 'Viewing request', form: 'listing', listing_id: 'BONA-001' };
 const accepted = () => ({ ok: true, json: async () => ({ lead_id: 'LEAD-20261010-1234abcd' }) });
@@ -78,4 +81,30 @@ test('the form and the API strip the same marks, and the form reads its phone fi
   const form = read('src/components/EnquiryForm.astro');
   assert.equal(form.match(/enquiryPhone\(field\('phone'\)\?\.value\)/g)?.length, 2);
   assert.doesNotMatch(form, /0x660|0x6F0/i);
+});
+
+// Audit bona.u26.ar.4: in the Arabic WhatsApp text «الجوال: +966 55 123 4567» the spaces take the direction of the Arabic
+// line, and WhatsApp showed the groups in reverse order: a colleague who read the number and typed it got a wrong one.
+test('the Arabic WhatsApp text writes the phone as one left-to-right piece', () => {
+  for (const value of ['+966 50 000 0000', ' +966-50-000-0000 ', '\u202A+966 50 000 0000\u202C', '+٩٦٦ ٥٠ ٠٠٠ ٠٠٠٠']) {
+    assert.equal(whatsappPhone(value, true), '\u2066+966500000000\u2069', JSON.stringify(value));
+  }
+  assert.equal(whatsappPhone('+966 50 000 0000', false), '+966 50 000 0000', 'English: as typed');
+});
+test('both WhatsApp texts of the form write the phone that way, and its Arabic example has one kind of digits', () => {
+  const form = fs.readFileSync(new URL('../../src/components/EnquiryForm.astro', import.meta.url), 'utf8');
+  assert.equal(form.match(/whatsappPhone\(/g)?.length, 2, 'the submit and the WhatsApp button');
+  const example = form.match(/placeholder=\{locale === 'ar' \? '([^']+)'/)?.[1];
+  assert.ok(example, 'the phone field has an Arabic example');
+  assert.ok(!(/[0-9]/.test(example) && /[٠-٩]/.test(example)), `two kinds of digits: ${example}`);
+});
+test('the API reads that text as before: the Ref line, the website signal, and the phone it hides from the AI', () => {
+  const text = (phone) => ['مرحباً بونا', '', 'الاسم: تجربة', `الجوال: ${phone}`, '', 'أُرسلت من https://bona-real-estate.com/ar/contact/', 'Ref BONA-W003 · K7Q2XR'].join('\n');
+  const marked = text(whatsappPhone('+966 50 000 0000', true));
+  assert.ok(marked.includes('\u2066') && marked.includes('\u2069'), 'the marks are in the text');
+  assert.deepEqual(parseRef(marked), { listingId: 'BONA-W003', code: 'K7Q2XR' });
+  assert.equal(inboundSignal({ text: marked }), 'certain');
+  const hidden = JSON.stringify(minimise(marked));
+  assert.ok(!/0000000|\+966/.test(hidden), `the phone is hidden: ${hidden}`);
+  assert.equal(hidden.replace(/\\u206[69]|[\u2066\u2069]/g, ''), JSON.stringify(minimise(text('+966500000000'))), 'as without the marks');
 });

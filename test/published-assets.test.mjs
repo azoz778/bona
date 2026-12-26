@@ -35,3 +35,29 @@ test('dist/ holds no still or social card of a listing the site does not publish
 test('and every still a published listing names is there: the hook removes nothing the site uses', () => {
   assert.deepEqual(landRefs.filter((ref) => !existsSync(path.join(dist, ref))), []);
 });
+
+// listings/<slug>/ holds a listing's photos, brochure.pdf and videos (audit bona.u28.sec.1, bona.u90.flow.8).
+const folders = (dir) => (existsSync(dir) ? readdirSync(dir, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name) : []);
+
+test('dist/listings/ holds no folder of a listing the site does not publish, and every file of the published ones', () => {
+  const refs = new Set([...JSON.stringify(listings).matchAll(/\/listings\/([^/"\\]+)\//g)].map((m) => m[1]));
+  const slugs = new Set(listings.map((l) => l.slug));
+  const mine = (name) => slugs.has(name) || refs.has(name);
+  assert.deepEqual(folders(path.join(dist, 'listings')).filter((name) => !mine(name)), []);
+  const source = path.join(root, 'public', 'listings');
+  const missing = folders(source).filter(mine).flatMap((name) => readdirSync(path.join(source, name), { recursive: true })
+    .filter((f) => !existsSync(path.join(dist, 'listings', name, f))).map((f) => `${name}/${f}`));
+  assert.deepEqual(missing, []);
+});
+
+test('every /listings/, /land/ and /social/ file the built site names is there', () => {
+  const missing = new Set();
+  for (const rel of readdirSync(dist, { recursive: true })) {
+    if (!/\.(html|xml|txt|json|js|css)$/.test(rel)) continue;
+    const text = readFileSync(path.join(dist, rel), 'utf8');
+    for (const [, ref] of text.matchAll(/(?:(?<![\w.-])|https:\/\/bona-real-estate\.com)(\/(?:listings|land|social)\/[\w./%-]+\.\w+)/g)) {
+      if (!existsSync(path.join(dist, decodeURIComponent(ref)))) missing.add(`${ref} (named by ${rel})`);
+    }
+  }
+  assert.deepEqual([...missing], []);
+});

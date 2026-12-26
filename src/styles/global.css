@@ -477,6 +477,8 @@ html[dir="rtl"] .cg-fallback-title { font-family: var(--font-arabic-display); fo
 /* ---- Composer ---- */
 .cg-composer { display: flex; align-items: flex-end; gap: .6rem; padding: .8rem 1.15rem; border-top: 1px solid color-mix(in oklab, var(--color-ink) 10%, transparent); }
 .cg-input { flex: 1 1 auto; min-height: 2.5rem; max-height: 120px; padding: .6rem 0; background: transparent; border: 0; border-bottom: 1px solid color-mix(in oklab, var(--color-ink) 22%, transparent); border-radius: 0; font-size: 14px; line-height: 1.5; resize: none; transition: border-color .3s var(--ease-luxe); }
+/* What the visitor types takes its direction from its own text, as the bubbles do; the placeholder keeps the page's. */
+.cg-input { unicode-bidi: plaintext; text-align: start; }
 html[dir="rtl"] .cg-input { font-size: 15px; }
 .cg-input:focus { outline: none; border-bottom-color: var(--color-ink); }
 .cg-input::placeholder { color: var(--color-stone); }
