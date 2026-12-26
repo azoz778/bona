@@ -96,17 +96,17 @@ The WhatsApp intake publishes them; all four keys are optional and left out when
 - `virtualTourUrl`: full Matterport URL (`https://my.matterport.com/show/?m=<modelId>`); the site embeds it inline. `scripts/sync-listings.mjs` also syncs this field from TK's API (`virtual_tour_url`).
 - Optional `project`: `{ "name": {en,ar}, "developer": {en,ar} }` for units inside a development (e.g. Kian Residence units).
 - Optional `unit`: `{ "floor": "1st" | number | null, "block": string | null, "unitRef": string | null }`.
-- Optional `map`: `{ "lat": number, "lng": number }` (land plots); land images may be satellite stills.
+- Optional `map`: `{ "lat": number, "lng": number }` (land plots); the images of land are map drawings centred on it.
 
 ### Round 2 as implemented (2026-09-05, data agent)
 - `kind` is emitted by `scripts/curate/build.mjs` from `type` and enforced by `validate.mjs` (a `kind` that disagrees with `type` fails).
 - `project`, `unit`, `map` are always present in the JSON, `null` when not applicable (consumers can test truthiness).
-- **Land listings** (`kind: "land"`): `map` is REQUIRED and must be the exact plot pin (never a district-level pin); `specs.plotSqm` required; `images` may be 1–10 and each `src` may be a site-local still `"/land/<PLOT-ID>.jpg"` (served from `public/land/`, `thumb: null`) produced by `scripts/curate/land-stills.mjs` from TK's Esri tile proxy — `images[0]` is z=17 (the plot), `images[1]` is z=15 (context). The z=17 frame carries a small ring at the pin. Consumers must not prefix these with a CDN host. A plot over the land cap has no pin and no still in this repo ("Land over the cap" below). The build ships only the stills a listing in `listings.json` names: the stills of a plot that is not on the site (curated but not published, or taken off by the deploy's TK sync) stay in `public/land/` and are left out of `dist/`, as are the `social/property/<id>/` cards of a listing not on the site (`scripts/curate/published-assets.mjs`, the `astro:build:done` hook in `astro.config.mjs`; checked by `test/published-assets.test.mjs`).
+- **Land listings** (`kind: "land"`): `map` is REQUIRED and must be the exact plot pin (never a district-level pin); `specs.plotSqm` required; `images` may be 1–10 and each `src` may be a site-local map drawing `"/land/map/<PLOT-ID>.jpg"` (served from `public/land/map/`, `thumb: null`) drawn by `scripts/media/land-maps.mjs` from OpenStreetMap data (`scripts/media/land-osm.json`) and the listing's own facts — `images[0]` is z=17 (the streets round the plot), `images[1]` is z=15 with the suffix `-z15` (the district). Both carry the pin, the place, a scale and the credit "© OpenStreetMap contributors"; the gallery and the card write that credit beside them (`isDrawnMap` in `src/lib/listings.ts`). They show no plot outline, building or tree. A new plot, in this order: entry with its `map` and `images`, `node scripts/media/land-osm.mjs`, `node scripts/media/land-maps.mjs`, `node scripts/curate/build.mjs`. A changed area, place or pin: `land-maps.mjs` again (after `land-osm.mjs` for a pin); `scripts/test/land-map.test.mjs` fails until then. Consumers must not prefix these with a CDN host. A plot over the land cap has no pin and no picture in this repo ("Land over the cap" below). The build ships only the drawings a listing in `listings.json` names: those of a plot that is not on the site (curated but not published, or taken off by the deploy's TK sync) stay in `public/land/map/` and are left out of `dist/`, as are the `social/property/<id>/` cards of a listing not on the site (`scripts/curate/published-assets.mjs`, the `astro:build:done` hook in `astro.config.mjs`; checked by `test/published-assets.test.mjs`).
 - **Image sharing**: images are unique across listings EXCEPT between listings that share the same `project.developer.en` (units of one development legitimately reuse the developer's renders). `images[0]` (the hero) is unique across the whole file, so a project's units never render identical cards.
 - **Units**: `project.name` matches the parent project page's `title` when the unit belongs to that named project (Kian Residence units in Al Nahda → `kayan-residence-al-nahda`). Units in the same developer's other buildings carry their own `project.name` (e.g. "Kian Al-Masiah — Building 113, Al Nuzhah") and link by `project.developer`. `unit.unitRef` is the TK unit id (also `sourceRef`), `unit.block` the building number, `unit.floor` the floor(s) offered as a string (e.g. `"1st, 2nd or 3rd"`).
 - `virtualTourUrl` must be a full `https://my.matterport.com/show/?m=<id>` URL; `scripts/sync-listings.mjs` fills it from the API when local is null and never clears a local value.
 - IDs are positional (`BONA-###` = index+1 in `listings.source.mjs`): new listings are appended at the END of the array, never inserted.
-- Curation helpers: `node scripts/curate/contact-sheet.mjs <gallery-folder> <out.jpg>` (labelled index sheet) and `node scripts/curate/land-stills.mjs <PLOT-ID> <lat> <lng>`.
+- Curation helpers: `node scripts/curate/contact-sheet.mjs <gallery-folder> <out.jpg>` (labelled index sheet) and the land drawings above.
 
 ## REGA advertising compliance (2026-09-06, tracking round)
 - Optional `licence`: `{ "adNumber": string|null, "adExpiry": "YYYY-MM-DD"|null, "wafiNumber": string|null, "escrowAccount": string|null } | null` — the advertisement licence REGA issues per listing on the FAL platform, and the Wafi licence / escrow account for off-plan projects. `validate.mjs` checks the shape only (strings ≤ 64 chars, `adExpiry` a date that needs an `adNumber`); whether a licence is required is the owner's call.
@@ -153,30 +153,30 @@ Only listings whose `sourceRef` exists in TK's live public API (scripts/tk-publi
 - Land plots: every `available` LND in the live list that has an exact pin is published (15 plots). Pins for LND-007…024 come from the saved land-register source page `C:\Users\ASUS\TK-LAND-REGISTER-source-2026-08-25.html` (`const PROPS` lat/lng — the values `scripts/import-land-register.js` in the TK repo wrote into `properties.amenities.land`, which the register's gated `/api/public/land/details` serves). LND-004/006 keep their Google-Maps-link pins. **Skipped for lack of a pin: LND-016, LND-019, LND-021** (empty lat/lng at source → null in prod); LND-009/018 are sold.
 - Land copy uses only the API `description`/`description_ar` plus the register's tiles (frontages, deeds, street widths, permitted use). LND-024 is priced per 300 sqm plot (`price.amount` = per-plot price, `specs.plotSqm` = 300).
 - VIL-043 (Wadi Safar / Rayana mansions) is NOT published: only 2 tk-storage images exist (gallery folder `wadi-safar-trump-mansions-rayana-mansions`); the API/TK-page images are on `le-de.cdn-website.com`, which the MEDIA rule rejects.
-- Featured = exactly 8 published listings: 5 houses, 2 apartments, 1 land plot (LND-011, the Corniche waterfront still).
+- Featured = exactly 8 published listings: 5 houses, 2 apartments, 1 land plot (LND-011, on the Corniche waterfront).
 
 ## Land (owner decision 2026-09-05 21:00)
-Land plots are curated (13 in listings.source.mjs, stills in public/land/) but NOT published: `LAND_PUBLIC = false` in build.mjs. Share plot details only on enquiry. The /properties/land/ route is not generated while there are no land listings.
+Land plots are curated (13 in listings.source.mjs) but NOT published: `LAND_PUBLIC = false` in build.mjs. Share plot details only on enquiry. The /properties/land/ route is not generated while there are no land listings.
 
 ## Land over the cap (owner decision 2026-12-06, "Remove going forward")
 A plot that `rules.mjs` `isLandPublic()` keeps off the site (SAR 50,000,000 and above, or no published price) keeps its
-exact pin and its satellite stills out of this public repo too, not only out of `listings.json`: Pages serves every file
-in `public/land/` at `/land/<name>.jpg` whether a page links it or not.
+exact pin and the pictures centred on it out of this public repo too, not only out of `listings.json`: Pages serves every
+file under `public/land/` whether a page links it or not.
 - In `scripts/curate/listings.source.mjs` such a plot carries `map: null` and `images: []`, and `public/land/` holds no
-  still of it. The entry itself stays (ids are positional; title, price and copy come from TK's public API).
+  picture of it. The entry itself stays (ids are positional; title, price and copy come from TK's public API).
 - Since 2026-12-06 that is LND-007, LND-008, LND-010, LND-011, LND-012, LND-013 and LND-014. Their pins and stills were
   committed from 2026-09-05 (d39dc1a) to 2026-12-06 and stay in git history: there is no history rewrite.
 - Their exact pins and stills live outside git, in the owner's private data: `~/bona-data/private/land-over-cap/` on the
   PC (`pins.json` + `stills/` + `stills.sha256`), made on 2026-12-06 from commit 36636a3, the last `main` commit that
   held them (it can be made again from that commit). Nothing reads that folder: bona-api only sees `listings.json`,
   which does not hold these plots, and the site build does not need them. Share plot details on enquiry, as before.
-- To publish one after its price comes under the cap: in the same change, set its `map` from `pins.json`, put its
-  stills back (or run `scripts/curate/land-stills.mjs`) and name them in `images`. The checks below follow each plot's
+- To publish one after its price comes under the cap: in the same change, set its `map` from `pins.json`, name its two
+  drawings in `images` and make them (`scripts/media/land-osm.mjs`, then `scripts/media/land-maps.mjs`). The checks below follow each plot's
   current price, so this change passes them; no check holds a named plot over the cap for good.
 - Guard: `rules.mjs` `overCapLandLeaks()`. `scripts/curate/build.mjs` refuses to build (so the WhatsApp intake refuses
   to publish) and `scripts/test/land-overcap-private.test.mjs` fails (CI and the deploy run it) when an over-cap plot,
-  curated or intake, carries a `map` or names a `/land/` still, or when `public/land/` holds a still that no plot under
-  the cap names. The test also keeps the 7 entries above in place, with no pin and no still while they are over the cap.
+  curated or intake, carries a `map` or names a `/land/` picture, or when `public/land/` holds one that no plot under
+  the cap names. The test also keeps the 7 entries above in place, with no pin and no picture while they are over the cap.
 
 ## WhatsApp intake (2026-09-05, `services/intake`)
 The owner publishes a listing by dropping a property brochure PDF into a WhatsApp group whose
@@ -203,8 +203,8 @@ this repo. Nothing else in the pipeline changes.
   A `status: "sold"` intake listing stays published and renders with the Sold badge.
 - **Images**: stored in this repo at `public/listings/<slug>/<nn>.jpg` (max 1920 px, q82, EXIF
   stripped) with `<nn>-thumb.webp` (640 px). `src` and `thumb` are therefore site-local paths, and
-  `validate.mjs` accepts `/^\/(land|listings)\/[A-Za-z0-9-]+(?:\/[A-Za-z0-9-]+)?\.(jpg|webp)$/`
-  for both (`/land/` stills remain land-only). Consumers must not prefix them with a CDN host —
+  `validate.mjs` accepts only the exact shapes of `rules.mjs` (`isLocalSrc`, `LOCAL_LISTING_THUMB`; the
+  `/land/map/` drawings are for land only). Consumers must not prefix them with a CDN host —
   `ListingCard`, `Gallery` and `Head` already pass them through, and `lib/seo.ts::absoluteUrl`
   turns `/listings/<slug>/01.jpg` into a full `https://bona-real-estate.com/...` OG image.
   `images[0]` is the hero, exactly as for curated listings. 4–10 images; a PDF that yields fewer

@@ -8,7 +8,7 @@ import { fileURLToPath } from 'node:url';
 import { LISTINGS } from './listings.source.mjs';
 import { soldInSource } from './sold.mjs';
 import { ROOMS } from './rooms.mjs';
-import { INTAKE_ID_RE, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, localFilesOf, overCapLandLeaks, photoNoteProblems, sarAmount, withdrawnAdvertising, WITHDRAWN_ADVERTISING, WITHHELD_LISTINGS } from './rules.mjs';
+import { INTAKE_ID_RE, isLandPublic, isPublishable, LAND_PRICE_CAP, loadRegisterWithdrawals, localFilesOf, LOCAL_LAND_STILL, landFilesIn, overCapLandLeaks, photoNoteProblems, sarAmount, withdrawnAdvertising, WITHDRAWN_ADVERTISING, WITHHELD_LISTINGS } from './rules.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 const GALLERY = path.join(ROOT, 'scripts', 'tk-gallery-data.json');
@@ -43,9 +43,9 @@ function resolveImage(listing, entry) {
   const room = ROOMS[spec.room];
   if (!room) throw new Error(`${listing.slug}: unknown room key "${spec.room}"`);
   if (spec.local) {
-    // Site-hosted still (land satellite frames under public/land, produced by land-stills.mjs).
-    if (!/^\/land\/[A-Za-z0-9-]+\.jpg$/.test(spec.local)) throw new Error(`${listing.slug}: local image must be /land/<name>.jpg, got ${spec.local}`);
-    if (!fs.existsSync(path.join(ROOT, 'public', spec.local))) throw new Error(`${listing.slug}: missing public${spec.local}`);
+    // Site-hosted picture: the map drawings of a plot (public/land/map/).
+    if (!LOCAL_LAND_STILL.test(spec.local)) throw new Error(`${listing.slug}: local image must be /land/map/<name>.jpg, got ${spec.local}`);
+    if (!fs.existsSync(path.join(ROOT, 'public', spec.local))) throw new Error(`${listing.slug}: missing public${spec.local} — draw it first: node scripts/media/land-maps.mjs`);
     return { src: spec.local, thumb: null, alt: altFor(listing, room) };
   }
   const photos = byFolder.get(spec.folder);
@@ -174,12 +174,12 @@ if (stillPublic.length) {
   throw new Error(`withdrawn listing(s) still have public assets: ${stillPublic.map((slug) => `public/listings/${slug}/`).join(', ')} — a withdrawal is a full takedown: delete the directory (photos, brochure.pdf, videos) in the same change`);
 }
 
-// A plot over the land cap keeps its exact pin and its satellite stills out of this PUBLIC repo,
+// A plot over the land cap keeps its exact pin and the pictures centred on it out of this PUBLIC repo,
 // not only out of listings.json (owner 2026-12-06; rules.mjs overCapLandLeaks): Pages serves every
-// file in public/land/ whether a page links it or not. Checked on every curated entry and every
+// file under public/land/ whether a page links it or not. Checked on every curated entry and every
 // committed inbox file, and on what public/land/ holds — refuse to build until it is out.
 const LAND_DIR = path.join(ROOT, 'public', 'land');
-const landLeaks = overCapLandLeaks({ listings: [...out, ...inboxAll], landFiles: fs.existsSync(LAND_DIR) ? fs.readdirSync(LAND_DIR) : [] });
+const landLeaks = overCapLandLeaks({ listings: [...out, ...inboxAll], landFiles: landFilesIn(LAND_DIR) });
 if (landLeaks.length) {
   throw new Error(`over-cap land in the public repo:\n  - ${landLeaks.join('\n  - ')}`);
 }

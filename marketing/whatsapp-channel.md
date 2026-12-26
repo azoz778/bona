@@ -143,7 +143,7 @@ to two to four lines — a broadcast that has to be scrolled is one nobody reads
 ---
 
 ### 8 — Land
-**Media:** aerial/satellite still of an Al Shati plot · **Link:** `/properties/land/`
+**Media:** map drawing of an Al Shati plot, from its page · **Link:** `/properties/land/`
 
 > ثماني قطع سكنية في جدة — الشاطئ، والخالدية، ودرة البساتين.
 > من 300 م² إلى 1,200 م²، وأسعارها المطلوبة منشورة مع كل قطعة.

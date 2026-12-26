@@ -1,9 +1,10 @@
 // Owner decision 2026-12-06 ("Remove going forward"): a plot the land cap keeps off the site
 // (rules.mjs isLandPublic: SAR 50,000,000 and above, or no published price) keeps its exact map pin
-// and its pin-centred satellite stills OUT of this public repo too, not only out of listings.json.
+// and the pictures centred on it OUT of this public repo too, not only out of listings.json.
 // Until then the 7 over-cap plots (LND-007, 008, 010, 011, 012, 013, 014) carried their exact pins
-// in scripts/curate/listings.source.mjs and their stills in public/land/, which Pages served to
-// anyone at /land/<PLOT>.jpg. No history rewrite: this guards the tree from now on.
+// in scripts/curate/listings.source.mjs and their pictures in public/land/, which Pages served to
+// anyone who had the URL. No history rewrite: this guards the tree from now on. The pictures are map
+// drawings since 25 Dec 2026: public/land/map/<PLOT>.jpg and <PLOT>-z15.jpg.
 //
 // The rule follows each plot's CURRENT price, so a plot whose price comes under the cap can be
 // published again the documented way (LISTING-SCHEMA.md "Land over the cap": pin and stills back in
@@ -21,7 +22,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { LISTINGS } from '../curate/listings.source.mjs';
-import { isLandPublic, overCapLandLeaks } from '../curate/rules.mjs';
+import { isLandPublic, landFilesIn, overCapLandLeaks } from '../curate/rules.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
 const LAND_DIR = path.join(ROOT, 'public/land');
@@ -32,10 +33,10 @@ const sar = (amount, extra = {}) => ({ amount, currency: 'SAR', from: false, per
 const plot = (ref, amount, extra = {}) => ({
   slug: `plot-${ref.toLowerCase()}`, sourceRef: ref, type: 'land', price: sar(amount),
   map: { lat: 21.5, lng: 39.2 },
-  images: [{ local: `/land/${ref}.jpg`, room: 'satellite' }, { local: `/land/${ref}-z15.jpg`, room: 'satellite_wide' }],
+  images: [{ local: `/land/map/${ref}.jpg`, room: 'plot_map' }, { local: `/land/map/${ref}-z15.jpg`, room: 'plot_map_wide' }],
   ...extra,
 });
-const files = (...refs) => refs.flatMap((r) => [`${r}.jpg`, `${r}-z15.jpg`]);
+const files = (...refs) => refs.flatMap((r) => [`map/${r}.jpg`, `map/${r}-z15.jpg`]);
 
 /** Every committed intake listing, hidden and withdrawn ones included: they are in the public repo too. */
 function inboxListings() {
@@ -43,7 +44,7 @@ function inboxListings() {
   return fs.readdirSync(INBOX).filter((n) => n.endsWith('.json') && n !== '_index.json')
     .map((n) => JSON.parse(fs.readFileSync(path.join(INBOX, n), 'utf8')));
 }
-const committedLandFiles = () => (fs.existsSync(LAND_DIR) ? fs.readdirSync(LAND_DIR) : []);
+const committedLandFiles = () => landFilesIn(LAND_DIR);
 
 test('overCapLandLeaks: a plot under the cap keeps its pin and stills', () => {
   assert.deepEqual(overCapLandLeaks({ listings: [plot('LND-900', 3_000_000)], landFiles: files('LND-900') }), []);
@@ -58,9 +59,9 @@ test('overCapLandLeaks: an over-cap plot with its exact pin is a leak, named by 
 
 test('overCapLandLeaks: an over-cap plot that names a /land/ still is a leak, and so is the still file', () => {
   const problems = overCapLandLeaks({ listings: [plot('LND-902', 198_000_000, { map: null })], landFiles: files('LND-902') });
-  assert.equal(problems.filter((p) => /LND-902: .*\/land\/LND-902(-z15)?\.jpg/.test(p)).length, 2, problems.join('\n'));
-  assert.ok(problems.some((p) => p.startsWith('public/land/LND-902.jpg')), problems.join('\n'));
-  assert.ok(problems.some((p) => p.startsWith('public/land/LND-902-z15.jpg')), problems.join('\n'));
+  assert.equal(problems.filter((p) => /LND-902: .*\/land\/map\/LND-902(-z15)?\.jpg/.test(p)).length, 2, problems.join('\n'));
+  assert.ok(problems.some((p) => p.startsWith('public/land/map/LND-902.jpg')), problems.join('\n'));
+  assert.ok(problems.some((p) => p.startsWith('public/land/map/LND-902-z15.jpg')), problems.join('\n'));
 });
 
 test('overCapLandLeaks: a plot with no published price is off-market, so its pin may not be committed either', () => {
@@ -71,27 +72,27 @@ test('overCapLandLeaks: a plot with no published price is off-market, so its pin
 });
 
 test('overCapLandLeaks: a still in public/land that no plot under the cap names is a leak (an orphan is still served)', () => {
-  const problems = overCapLandLeaks({ listings: [plot('LND-905', 3_000_000)], landFiles: [...files('LND-905'), 'LND-906.jpg'] });
-  assert.deepEqual(problems.map((p) => p.split(':')[0]), ['public/land/LND-906.jpg']);
+  const problems = overCapLandLeaks({ listings: [plot('LND-905', 3_000_000)], landFiles: [...files('LND-905'), 'map/LND-906.jpg', 'LND-905.jpg'] });
+  assert.deepEqual(problems.map((p) => p.split(':')[0]), ['public/land/map/LND-906.jpg', 'public/land/LND-905.jpg'], 'beside the folder counts as well');
 });
 
 test('overCapLandLeaks: a still only an over-cap plot names is not made legal by a cheaper plot', () => {
   const cheap = plot('LND-907', 3_000_000);
   const dear = plot('LND-908', 60_000_000, { map: null });
   const problems = overCapLandLeaks({ listings: [cheap, dear], landFiles: files('LND-907', 'LND-908') });
-  assert.ok(problems.some((p) => p.startsWith('public/land/LND-908.jpg')), problems.join('\n'));
+  assert.ok(problems.some((p) => p.startsWith('public/land/map/LND-908.jpg')), problems.join('\n'));
   assert.ok(!problems.some((p) => p.includes('LND-907')), problems.join('\n'));
 });
 
 test('overCapLandLeaks: intake-shaped listings (images as { src }) and built ones (kind: land) count too', () => {
   const intake = { id: 'BONA-W900', slug: 'big-plot', type: 'land', price: sar(80_000_000), map: { lat: 21.6, lng: 39.1 },
-    images: [{ src: '/land/W900.jpg', thumb: null }, { src: '/listings/big-plot/01.jpg', thumb: '/listings/big-plot/01-thumb.webp' }] };
+    images: [{ src: '/land/map/W900.jpg', thumb: null }, { src: '/listings/big-plot/01.jpg', thumb: '/listings/big-plot/01-thumb.webp' }] };
   const built = { id: 'BONA-031', sourceRef: 'LND-909', kind: 'land', price: sar(70_000_000), map: { lat: 21.7, lng: 39.1 }, images: [] };
-  const problems = overCapLandLeaks({ listings: [intake, built], landFiles: ['W900.jpg'] });
+  const problems = overCapLandLeaks({ listings: [intake, built], landFiles: ['map/W900.jpg'] });
   assert.ok(problems.some((p) => /BONA-W900.*exact pin/.test(p)), problems.join('\n'));
-  assert.ok(problems.some((p) => /BONA-W900.*\/land\/W900\.jpg/.test(p)), problems.join('\n'));
+  assert.ok(problems.some((p) => /BONA-W900.*\/land\/map\/W900\.jpg/.test(p)), problems.join('\n'));
   assert.ok(problems.some((p) => /BONA-031 \/ LND-909.*exact pin/.test(p)), problems.join('\n'));
-  assert.ok(problems.some((p) => p.startsWith('public/land/W900.jpg')), problems.join('\n'));
+  assert.ok(problems.some((p) => p.startsWith('public/land/map/W900.jpg')), problems.join('\n'));
   assert.ok(!problems.some((p) => p.includes('/listings/big-plot/')), 'intake photos are not land stills');
 });
 
@@ -117,7 +118,7 @@ function takenOutProblems(listings, landFiles) {
     if (isLandPublic(l)) continue; // under the cap again: its pin and stills may come back (LISTING-SCHEMA.md)
     if ((l.map ?? null) !== null) problems.push(`${ref}: carries a map pin`);
     if (!Array.isArray(l.images) || l.images.length) problems.push(`${ref}: names images ${JSON.stringify(l.images)}`);
-    for (const f of landFiles.filter((n) => n.startsWith(`${ref}.`) || n.startsWith(`${ref}-`))) problems.push(`${ref}: public/land/${f}`);
+    for (const f of landFiles.filter((n) => [`${ref}.`, `${ref}-`].some((x) => path.posix.basename(n).startsWith(x)))) problems.push(`${ref}: public/land/${f}`);
   }
   return problems;
 }
@@ -133,8 +134,8 @@ test('the 7-plot check: a removed entry, a pin, an image or a file of a plot ove
   const base = cleanBase();
   assert.deepEqual(takenOutProblems(base, []), []);
   assert.deepEqual(takenOutProblems(base.filter((l) => l.sourceRef !== 'LND-007'), []), ['LND-007: no curated entry (positional ids: never remove an entry)']);
-  const leaky = base.map((l) => (l.sourceRef === 'LND-008' ? { ...l, map: { lat: 21.5, lng: 39.2 }, images: [{ local: '/land/LND-008.jpg', room: 'satellite' }] } : l));
-  const problems = takenOutProblems(leaky, ['LND-008-z15.jpg']);
+  const leaky = base.map((l) => (l.sourceRef === 'LND-008' ? { ...l, map: { lat: 21.5, lng: 39.2 }, images: [{ local: '/land/map/LND-008.jpg', room: 'plot_map' }] } : l));
+  const problems = takenOutProblems(leaky, ['map/LND-008-z15.jpg']);
   assert.equal(problems.length, 3, problems.join('\n'));
   assert.ok(problems.every((p) => p.startsWith('LND-008: ')), problems.join('\n'));
 });
@@ -142,7 +143,7 @@ test('the 7-plot check: a removed entry, a pin, an image or a file of a plot ove
 test('the restore steps (LISTING-SCHEMA.md "Land over the cap"): a plot whose price comes under the cap may have its pin and stills back', () => {
   // What Codex did by hand in review round 1: LND-013 at SAR 49,000,000 with a pin and both stills back.
   const back = (amount) => ({ ...LISTINGS.find((l) => l.sourceRef === 'LND-013'), price: sar(amount), map: { lat: 21.7, lng: 39.1 },
-    images: [{ local: '/land/LND-013.jpg', room: 'satellite' }, { local: '/land/LND-013-z15.jpg', room: 'satellite_wide' }] });
+    images: [{ local: '/land/map/LND-013.jpg', room: 'plot_map' }, { local: '/land/map/LND-013-z15.jpg', room: 'plot_map_wide' }] });
   const withBack = (amount) => cleanBase().map((l) => (l.sourceRef === 'LND-013' ? back(amount) : l));
   assert.deepEqual(takenOutProblems(withBack(49_000_000), files('LND-013')), []);
   assert.deepEqual(overCapLandLeaks({ listings: [back(49_000_000)], landFiles: files('LND-013') }), []);
@@ -176,7 +177,7 @@ function tree() {
     fs.mkdirSync(path.join(dir, 'scripts/curate/inbox'), { recursive: true });
     fs.mkdirSync(path.join(dir, 'public/listings'), { recursive: true });
     for (const d of fs.readdirSync(path.join(ROOT, 'public/listings'))) fs.symlinkSync(path.join(ROOT, 'public/listings', d), path.join(dir, 'public/listings', d));
-    fs.mkdirSync(path.join(dir, 'public/land'));
+    fs.mkdirSync(path.join(dir, 'public/land/map'), { recursive: true });
     for (const f of committedLandFiles()) fs.symlinkSync(path.join(LAND_DIR, f), path.join(dir, 'public/land', f));
     return dir;
   } catch (e) {
@@ -195,7 +196,7 @@ const FAKE = 'LND-TEST'; // not a TK reference (those are LND-<digits>), so it c
 function withFakePlot(source, { amount, pin, stills }) {
   const end = source.lastIndexOf('\n];');
   assert.ok(end > 0, 'listings.source.mjs closes LISTINGS with "];" on its own line');
-  const images = stills ? `[{ local: '/land/${FAKE}.jpg', room: 'satellite' }, { local: '/land/${FAKE}-z15.jpg', room: 'satellite_wide' }]` : '[]';
+  const images = stills ? `[{ local: '/land/map/${FAKE}.jpg', room: 'plot_map' }, { local: '/land/map/${FAKE}-z15.jpg', room: 'plot_map_wide' }]` : '[]';
   const entry = `
   {
     slug: 'plot-test-only', sourceRef: '${FAKE}', status: 'available', category: 'buy', type: 'land', featured: false,
@@ -233,8 +234,8 @@ test('build.mjs refuses to build when an over-cap plot has its exact pin or a st
     fs.writeFileSync(src, withFakePlot(clean, { amount: 80_000_000, pin: false, stills: true }));
     const still = build(dir);
     assert.notEqual(still.status, 0, 'an over-cap still: no build');
-    assert.match(still.stderr, new RegExp(`${FAKE}: .*satellite still /land/${FAKE}\\.jpg`));
-    assert.match(still.stderr, new RegExp(`public/land/${FAKE}\\.jpg: no land listing under the cap`));
+    assert.match(still.stderr, new RegExp(`${FAKE}: .*picture /land/map/${FAKE}\\.jpg`));
+    assert.match(still.stderr, new RegExp(`public/land/map/${FAKE}\\.jpg: no land listing under the cap`));
 
     // The restore steps: price under the cap, pin and stills back in the same change -> it builds.
     fs.writeFileSync(src, withFakePlot(clean, { amount: 49_000_000, pin: true, stills: true }));
@@ -245,7 +246,7 @@ test('build.mjs refuses to build when an over-cap plot has its exact pin or a st
     fs.writeFileSync(src, clean);
     const orphan = build(dir);
     assert.notEqual(orphan.status, 0, 'an orphan still: no build');
-    assert.match(orphan.stderr, new RegExp(`public/land/${FAKE}-z15\\.jpg: no land listing under the cap`));
+    assert.match(orphan.stderr, new RegExp(`public/land/map/${FAKE}-z15\\.jpg: no land listing under the cap`));
     for (const f of stills) fs.rmSync(f);
 
     // A hidden intake plot over the cap with a pin: hidden files are committed all the same.

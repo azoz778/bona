@@ -1199,12 +1199,12 @@ export const LISTINGS = [
     },
     listedAt: '2026-03-21',
   },
-  // Land — only plots with an exact pin (Google Maps links in the API descriptions). Stills: scripts/curate/land-stills.mjs.
+  // Land — only plots with an exact pin (Google Maps links in the API descriptions). Their pictures are map drawings: scripts/media/land-maps.mjs.
   // A plot OVER the land cap (rules.mjs isLandPublic: SAR 50,000,000 and above) carries `map: null` and `images: []`
-  // here, and has no still in public/land/: this repo is public, so its exact pin and stills stay in the owner's private
+  // here, and has no picture in public/land/: this repo is public, so its exact pin and pictures stay in the owner's private
   // data (owner 2026-12-06; LISTING-SCHEMA.md "Land over the cap"). build.mjs and scripts/test/land-overcap-private.test.mjs
-  // refuse one that comes back. To publish such a plot after its price comes under the cap, restore its pin and stills
-  // in the same change (the checks follow the current price). Keep every entry in place either way: ids are positional.
+  // refuse one that comes back. To publish such a plot after its price comes under the cap, restore its pin and
+  // draw its pictures in the same change (the checks follow the current price). Keep every entry in place either way: ids are positional.
   {
     slug: 'plot-285-al-shati', sourceRef: 'LND-006', status: 'available', category: 'buy', type: 'land', featured: false,
     title: { en: 'Residential Plot 285, Al Shati', ar: 'قطعة أرض رقم 285، الشاطئ' },
@@ -1212,15 +1212,15 @@ export const LISTINGS = [
     price: { amount: 3816000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 636, yearBuilt: null, floors: null },
     map: { lat: 21.6011128, lng: 39.1195974 },
-    images: [{ local: '/land/LND-006.jpg', room: 'satellite' }, { local: '/land/LND-006-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-006.jpg', room: 'plot_map' }, { local: '/land/map/LND-006-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'Plot 285 in Al Shati, moments from King Road and a few minutes from the Corniche. The plot measures 636 square metres with a north-facing frontage of 21.25 metres on a 16-metre street.',
-        'Offered directly by the owner at SAR 6,000 per square metre net, a total of SAR 3,816,000. The satellite frames show the plot\'s position and its surroundings.',
+        'Offered directly by the owner at SAR 6,000 per square metre net, a total of SAR 3,816,000. The maps show the plot\'s position and its surroundings.',
       ],
       ar: [
         'القطعة رقم 285 في حي الشاطئ، على مقربة من طريق الملك ودقائق من الكورنيش. تبلغ مساحتها 636 متراً مربعاً بواجهة شمالية بطول 21.25 متراً على شارع بعرض 16 متراً.',
-        'تُعرض من المالك مباشرة بسعر 6,000 ريال للمتر المربع صافياً، بإجمالي 3,816,000 ريال سعودي. توضح الصور الجوية موقع القطعة ومحيطها.',
+        'تُعرض من المالك مباشرة بسعر 6,000 ريال للمتر المربع صافياً، بإجمالي 3,816,000 ريال سعودي. توضح الخرائط موقع القطعة ومحيطها.',
       ],
     },
     highlights: {
@@ -1236,15 +1236,15 @@ export const LISTINGS = [
     price: { amount: 4200000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 625, yearBuilt: null, floors: null },
     map: { lat: 21.613996, lng: 39.1172 },
-    images: [{ local: '/land/LND-004.jpg', room: 'satellite' }, { local: '/land/LND-004-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-004.jpg', room: 'plot_map' }, { local: '/land/map/LND-004-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'A corner plot of 625 square metres in Al Shati, on two 12-metre streets to the north and east, measuring 24 metres wide by 26 metres deep. It sits on the second block from King Road, north of Heraa Street, close to the district\'s commercial centres and the Jeddah waterfront.',
-        'Asking price SAR 4,200,000, about SAR 6,720 per square metre. The satellite frames show the plot\'s position and its surroundings.',
+        'Asking price SAR 4,200,000, about SAR 6,720 per square metre. The maps show the plot\'s position and its surroundings.',
       ],
       ar: [
         'أرض زاوية بمساحة 625 متراً مربعاً في حي الشاطئ، على شارعين بعرض 12 متراً من الجهتين الشمالية والشرقية، بأبعاد 24 متراً عرضاً و26 متراً عمقاً. تقع في المربع الثاني من طريق الملك شمال شارع حراء، على مقربة من المراكز التجارية والواجهة البحرية لجدة.',
-        'السعر المطلوب 4,200,000 ريال سعودي، أي نحو 6,720 ريالاً للمتر المربع. توضح الصور الجوية موقع القطعة ومحيطها.',
+        'السعر المطلوب 4,200,000 ريال سعودي، أي نحو 6,720 ريالاً للمتر المربع. توضح الخرائط موقع القطعة ومحيطها.',
       ],
     },
     highlights: {
@@ -1267,11 +1267,11 @@ export const LISTINGS = [
     description: {
       en: [
         'Twelve thousand square metres on King Abdulaziz Road, held as four separate deeds of 3,000 square metres each. The land presents a 50-metre frontage to the road with a depth of 60 metres.',
-        'Offered below market at SAR 198,000,000, which is SAR 16,500 per square metre. The four deeds can be taken together or considered separately. The satellite frames show the position of the land and its surroundings.',
+        'Offered below market at SAR 198,000,000, which is SAR 16,500 per square metre. The four deeds can be taken together or considered separately. The maps show the position of the land and its surroundings.',
       ],
       ar: [
         'اثنا عشر ألف متر مربع على طريق الملك عبدالعزيز، مقسّمة إلى أربعة صكوك منفصلة بمساحة 3,000 متر مربع لكل منها. تطل الأرض على الطريق بواجهة بطول 50 متراً وبعمق 60 متراً.',
-        'تُعرض بسعر أقل من السوق بقيمة 198,000,000 ريال سعودي، أي 16,500 ريال للمتر المربع. يمكن شراء الصكوك الأربعة معاً أو النظر في كل صك على حدة. توضح الصور الجوية موقع الأرض ومحيطها.',
+        'تُعرض بسعر أقل من السوق بقيمة 198,000,000 ريال سعودي، أي 16,500 ريال للمتر المربع. يمكن شراء الصكوك الأربعة معاً أو النظر في كل صك على حدة. توضح الخرائط موقع الأرض ومحيطها.',
       ],
     },
     highlights: {
@@ -1291,11 +1291,11 @@ export const LISTINGS = [
     description: {
       en: [
         'A plot of 24,219 square metres in Al Shati 2, bounded by three 32-metre streets to the east, north and south. The scale and the three open frontages suit a single large scheme.',
-        'The asking price is SAR 145,314,000, calculated at SAR 6,000 per square metre. The satellite frames show the plot and the surrounding district.',
+        'The asking price is SAR 145,314,000, calculated at SAR 6,000 per square metre. The maps show the plot\'s position in the surrounding district.',
       ],
       ar: [
         'قطعة أرض بمساحة 24,219 متراً مربعاً في حي الشاطئ 2، تحدّها ثلاثة شوارع بعرض 32 متراً من الجهات الشرقية والشمالية والجنوبية. تناسب مساحتها وواجهاتها الثلاث المفتوحة مشروعاً واحداً كبيراً.',
-        'السعر المطلوب 145,314,000 ريال سعودي، محسوباً على أساس 6,000 ريال للمتر المربع. توضح الصور الجوية القطعة والحي المحيط بها.',
+        'السعر المطلوب 145,314,000 ريال سعودي، محسوباً على أساس 6,000 ريال للمتر المربع. توضح الخرائط موقع القطعة في الحي المحيط بها.',
       ],
     },
     highlights: {
@@ -1315,11 +1315,11 @@ export const LISTINGS = [
     description: {
       en: [
         'A block of 11,875.69 square metres on Prince Abdullah Al-Faisal Street in North Abhur, just north of Jeddah Tower. The land is open on four sides: a 15-metre street to the north, the 52-metre Prince Mishal Street to the south, a 32-metre street to the east and the 52-metre Prince Abdullah Al-Faisal Street to the west.',
-        'The asking price is SAR 100,937,500, at SAR 8,500 per square metre. The satellite frames show the block and its position on the two principal streets.',
+        'The asking price is SAR 100,937,500, at SAR 8,500 per square metre. The maps show the block\'s position on the two principal streets.',
       ],
       ar: [
         'قطعة بمساحة 11,875.69 متراً مربعاً على شارع الأمير عبدالله الفيصل في أبحر الشمالية، شمال برج جدة مباشرة. الأرض مفتوحة من جهاتها الأربع: شارع بعرض 15 متراً شمالاً، وشارع الأمير مشعل بعرض 52 متراً جنوباً، وشارع بعرض 32 متراً شرقاً، وشارع الأمير عبدالله الفيصل بعرض 52 متراً غرباً.',
-        'السعر المطلوب 100,937,500 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة وموقعها على الشارعين الرئيسيين.',
+        'السعر المطلوب 100,937,500 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة على الشارعين الرئيسيين.',
       ],
     },
     highlights: {
@@ -1339,11 +1339,11 @@ export const LISTINGS = [
     description: {
       en: [
         'A site of 36,174 square metres with a long frontage on Corniche Road and direct exposure to the Jeddah waterfront. Zoned for commercial and residential use, it is one of the largest single holdings offered on the Corniche.',
-        'The asking price is SAR 578,784,000, calculated at SAR 16,000 per square metre. The satellite frames show the site between the road and the shore.',
+        'The asking price is SAR 578,784,000, calculated at SAR 16,000 per square metre. The maps show the site between the road and the shore.',
       ],
       ar: [
         'موقع بمساحة 36,174 متراً مربعاً بواجهة طويلة على طريق الكورنيش وإطلالة مباشرة على الواجهة البحرية لجدة. مخصص للاستخدام التجاري والسكني، وهو من أكبر المواقع المفردة المعروضة على الكورنيش.',
-        'السعر المطلوب 578,784,000 ريال سعودي، محسوباً على أساس 16,000 ريال للمتر المربع. توضح الصور الجوية الموقع بين الطريق والشاطئ.',
+        'السعر المطلوب 578,784,000 ريال سعودي، محسوباً على أساس 16,000 ريال للمتر المربع. توضح الخرائط الموقع بين الطريق والشاطئ.',
       ],
     },
     highlights: {
@@ -1363,11 +1363,11 @@ export const LISTINGS = [
     description: {
       en: [
         'A Corniche-side plot of 9,899 square metres, open on four streets and directly exposed to the Jeddah waterfront. It is zoned for commercial and residential use.',
-        'The asking price is SAR 123,737,500, calculated at SAR 12,500 per square metre. The satellite frames show the plot and its four street boundaries.',
+        'The asking price is SAR 123,737,500, calculated at SAR 12,500 per square metre. The maps show the plot\'s position and its four streets.',
       ],
       ar: [
         'قطعة أرض بجانب الكورنيش بمساحة 9,899 متراً مربعاً، مفتوحة على أربعة شوارع وبإطلالة مباشرة على الواجهة البحرية لجدة. مخصصة للاستخدام التجاري والسكني.',
-        'السعر المطلوب 123,737,500 ريال سعودي، محسوباً على أساس 12,500 ريال للمتر المربع. توضح الصور الجوية القطعة وحدودها على الشوارع الأربعة.',
+        'السعر المطلوب 123,737,500 ريال سعودي، محسوباً على أساس 12,500 ريال للمتر المربع. توضح الخرائط موقع القطعة وشوارعها الأربعة.',
       ],
     },
     highlights: {
@@ -1387,11 +1387,11 @@ export const LISTINGS = [
     description: {
       en: [
         'A plot of 8,800 square metres directly on Abdullah Al Faisal Road in North Abhur, permitted for commercial use and residential villas. It has four frontages: 60 metres on a 52-metre road, 148 metres on a 36-metre road, 148 metres on a 20-metre road and 60 metres on a 15-metre road.',
-        'The net asking price is SAR 50,000,000, about SAR 5,680 per square metre. The satellite frames show the plot and its position on the road.',
+        'The net asking price is SAR 50,000,000, about SAR 5,680 per square metre. The maps show the plot\'s position on the road.',
       ],
       ar: [
         'قطعة أرض بمساحة 8,800 متر مربع على طريق عبدالله الفيصل مباشرة في أبحر الشمالية، مسموح فيها بالاستخدام التجاري والفلل السكنية. لها أربع واجهات: 60 متراً على طريق بعرض 52 متراً، و148 متراً على طريق بعرض 36 متراً، و148 متراً على طريق بعرض 20 متراً، و60 متراً على طريق بعرض 15 متراً.',
-        'السعر المطلوب صافياً 50,000,000 ريال سعودي، أي نحو 5,680 ريالاً للمتر المربع. توضح الصور الجوية القطعة وموقعها على الطريق.',
+        'السعر المطلوب صافياً 50,000,000 ريال سعودي، أي نحو 5,680 ريالاً للمتر المربع. توضح الخرائط موقع القطعة على الطريق.',
       ],
     },
     highlights: {
@@ -1411,11 +1411,11 @@ export const LISTINGS = [
     description: {
       en: [
         'A city-centre block of 9,950.39 square metres in Al Hamra, open on four sides: the 30-metre Al Hamra Street to the north, the 20-metre Hail Street to the west, and 10-metre streets to the south and east. A surveying decision has already been issued for the licensing process.',
-        'The asking price is SAR 50,000,000, about SAR 5,025 per square metre. The satellite frames show the block within the district.',
+        'The asking price is SAR 50,000,000, about SAR 5,025 per square metre. The maps show the block\'s position within the district.',
       ],
       ar: [
         'قطعة في قلب المدينة بمساحة 9,950.39 متراً مربعاً في حي الحمراء، مفتوحة من جهاتها الأربع: شارع الحمراء بعرض 30 متراً شمالاً، وشارع حائل بعرض 20 متراً غرباً، وشارعان بعرض 10 أمتار جنوباً وشرقاً. صدر قرار مساحي بالفعل لإجراءات الترخيص.',
-        'السعر المطلوب 50,000,000 ريال سعودي، أي نحو 5,025 ريالاً للمتر المربع. توضح الصور الجوية القطعة داخل الحي.',
+        'السعر المطلوب 50,000,000 ريال سعودي، أي نحو 5,025 ريالاً للمتر المربع. توضح الخرائط موقع القطعة داخل الحي.',
       ],
     },
     highlights: {
@@ -1431,15 +1431,15 @@ export const LISTINGS = [
     price: { amount: 10200000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 1200, yearBuilt: null, floors: null },
     map: { lat: 21.562684543496626, lng: 39.11201582272763 },
-    images: [{ local: '/land/LND-015.jpg', room: 'satellite' }, { local: '/land/LND-015-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-015.jpg', room: 'plot_map' }, { local: '/land/map/LND-015-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'A residential plot of 1,200 square metres in Al Shati, in the row behind the Corniche. The rear of the plot faces toward the Corniche, and access is from a 20-metre street. There is an old building on the plot that has to be demolished.',
-        'The asking price is SAR 10,200,000, at SAR 8,500 per square metre. The satellite frames show the plot and its distance from the shore.',
+        'The asking price is SAR 10,200,000, at SAR 8,500 per square metre. The maps show the plot\'s position and its distance from the shore.',
       ],
       ar: [
         'قطعة أرض سكنية بمساحة 1,200 متر مربع في حي الشاطئ، في الصف الواقع خلف الكورنيش. تتجه الجهة الخلفية للقطعة نحو الكورنيش، والوصول إليها من شارع بعرض 20 متراً. يوجد على القطعة مبنى قديم يلزم هدمه.',
-        'السعر المطلوب 10,200,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة ومسافتها من الشاطئ.',
+        'السعر المطلوب 10,200,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة ومسافتها من الشاطئ.',
       ],
     },
     highlights: {
@@ -1455,15 +1455,15 @@ export const LISTINGS = [
     price: { amount: 8330000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 980, yearBuilt: null, floors: null },
     map: { lat: 21.63689519443776, lng: 39.12082236721488 },
-    images: [{ local: '/land/LND-017.jpg', room: 'satellite' }, { local: '/land/LND-017-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-017.jpg', room: 'plot_map' }, { local: '/land/map/LND-017-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'A residential plot of 980 square metres in Durrat Al Basateen, north Jeddah, on a 16-metre south-facing street. The district is a low-rise villa neighbourhood close to the coast.',
-        'The asking price is SAR 8,330,000, at SAR 8,500 per square metre. The satellite frames show the plot and the surrounding blocks.',
+        'The asking price is SAR 8,330,000, at SAR 8,500 per square metre. The maps show the plot\'s position and the surrounding streets.',
       ],
       ar: [
         'قطعة أرض سكنية بمساحة 980 متراً مربعاً في درة البساتين شمال جدة، على شارع بعرض 16 متراً بواجهة جنوبية. الحي منطقة فلل منخفضة الارتفاع قريبة من الساحل.',
-        'السعر المطلوب 8,330,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.',
+        'السعر المطلوب 8,330,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة والشوارع المحيطة بها.',
       ],
     },
     highlights: {
@@ -1479,15 +1479,15 @@ export const LISTINGS = [
     price: { amount: 3825000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 450, yearBuilt: null, floors: null },
     map: { lat: 21.563638942028028, lng: 39.11882520750281 },
-    images: [{ local: '/land/LND-020.jpg', room: 'satellite' }, { local: '/land/LND-020-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-020.jpg', room: 'plot_map' }, { local: '/land/map/LND-020-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'A residential plot of 450 square metres in Al Shati 1, on a 32-metre street, a short walk from the sea and the amenities of the district.',
-        'The asking price is SAR 3,825,000, at SAR 8,500 per square metre. The satellite frames show the plot and its street.',
+        'The asking price is SAR 3,825,000, at SAR 8,500 per square metre. The maps show the plot\'s position on its street.',
       ],
       ar: [
         'قطعة أرض سكنية بمساحة 450 متراً مربعاً في حي الشاطئ 1، على شارع بعرض 32 متراً، على مسافة قصيرة سيراً من البحر ومرافق الحي.',
-        'السعر المطلوب 3,825,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة وشارعها.',
+        'السعر المطلوب 3,825,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة على شارعها.',
       ],
     },
     highlights: {
@@ -1503,15 +1503,15 @@ export const LISTINGS = [
     price: { amount: 4256800, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 500.8, yearBuilt: null, floors: null },
     map: { lat: 21.637311611993507, lng: 39.12081632967131 },
-    images: [{ local: '/land/LND-022.jpg', room: 'satellite' }, { local: '/land/LND-022-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-022.jpg', room: 'plot_map' }, { local: '/land/map/LND-022-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'A residential plot of 500.8 square metres in Durrat Al Basateen, north Jeddah, with a north-facing frontage on a 30-metre street. The district is a villa neighbourhood close to the coast.',
-        'The asking price is SAR 4,256,800, at SAR 8,500 per square metre. The satellite frames show the plot and the surrounding blocks.',
+        'The asking price is SAR 4,256,800, at SAR 8,500 per square metre. The maps show the plot\'s position and the surrounding streets.',
       ],
       ar: [
         'قطعة أرض سكنية بمساحة 500.8 متر مربع في درة البساتين شمال جدة، بواجهة شمالية على شارع بعرض 30 متراً. الحي منطقة فلل قريبة من الساحل.',
-        'السعر المطلوب 4,256,800 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.',
+        'السعر المطلوب 4,256,800 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة والشوارع المحيطة بها.',
       ],
     },
     highlights: {
@@ -1527,15 +1527,15 @@ export const LISTINGS = [
     price: { amount: 3937500, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 625, yearBuilt: null, floors: null },
     map: { lat: 21.560239915427147, lng: 39.136093577749236 },
-    images: [{ local: '/land/LND-023.jpg', room: 'satellite' }, { local: '/land/LND-023-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-023.jpg', room: 'plot_map' }, { local: '/land/map/LND-023-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'A corner plot of 625 square metres in Al Khalidiyah, on two streets, measuring 25 metres on the south side and 25 metres on the west. The district is an established central neighbourhood with schools, shops and quick access to the main roads.',
-        'The total price is SAR 3,937,500, at SAR 6,300 per square metre. The satellite frames show the corner and its two streets.',
+        'The total price is SAR 3,937,500, at SAR 6,300 per square metre. The maps show the plot\'s position and the streets around it.',
       ],
       ar: [
         'أرض زاوية بمساحة 625 متراً مربعاً في حي الخالدية، على شارعين، بطول 25 متراً من الجهة الجنوبية و25 متراً من الجهة الغربية. الحي منطقة مركزية راسخة تضم مدارس ومتاجر مع وصول سريع إلى الطرق الرئيسية.',
-        'السعر الإجمالي 3,937,500 ريال سعودي، بواقع 6,300 ريال للمتر المربع. توضح الصور الجوية الزاوية وشارعيها.',
+        'السعر الإجمالي 3,937,500 ريال سعودي، بواقع 6,300 ريال للمتر المربع. توضح الخرائط موقع القطعة والشوارع المحيطة بها.',
       ],
     },
     highlights: {
@@ -1551,15 +1551,15 @@ export const LISTINGS = [
     price: { amount: 2150000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 300, yearBuilt: null, floors: null },
     map: { lat: 21.560999987056363, lng: 39.1362687553322 },
-    images: [{ local: '/land/LND-024.jpg', room: 'satellite' }, { local: '/land/LND-024-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-024.jpg', room: 'plot_map' }, { local: '/land/map/LND-024-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'A subdivision of twelve residential plots of 300 square metres each in Al Khalidiyah. Two plots have already sold and ten remain available, individually or in groups.',
-        'The price is SAR 2,150,000 per plot, about SAR 7,167 per square metre. The satellite frames show the subdivision and its surroundings.',
+        'The price is SAR 2,150,000 per plot, about SAR 7,167 per square metre. The maps show the position of the subdivision and its surroundings.',
       ],
       ar: [
         'مخطط من اثنتي عشرة قطعة سكنية بمساحة 300 متر مربع لكل منها في حي الخالدية. بيعت قطعتان بالفعل وتبقّت عشر قطع متاحة، منفردة أو مجتمعة.',
-        'السعر 2,150,000 ريال سعودي للقطعة، أي نحو 7,167 ريالاً للمتر المربع. توضح الصور الجوية المخطط ومحيطه.',
+        'السعر 2,150,000 ريال سعودي للقطعة، أي نحو 7,167 ريالاً للمتر المربع. توضح الخرائط موقع المخطط ومحيطه.',
       ],
     },
     highlights: {
@@ -1575,15 +1575,15 @@ export const LISTINGS = [
     price: { amount: 3552000, currency: 'SAR', from: false, period: null, onRequest: false },
     specs: { beds: null, baths: null, areaSqm: null, plotSqm: 444, yearBuilt: null, floors: null },
     map: { lat: 21.6345135, lng: 39.1227325 },
-    images: [{ local: '/land/LND-025.jpg', room: 'satellite' }, { local: '/land/LND-025-z15.jpg', room: 'satellite_wide' }],
+    images: [{ local: '/land/map/LND-025.jpg', room: 'plot_map' }, { local: '/land/map/LND-025-z15.jpg', room: 'plot_map_wide' }],
     description: {
       en: [
         'A residential plot of 444 square metres in Durrat Al Basateen, north Jeddah, with a 12-metre frontage on a 16-metre south-facing street and a depth of 37 metres. The district is a villa neighbourhood close to the coast.',
-        'The asking price is SAR 3,552,000, at SAR 8,000 per square metre. The satellite frames show the plot and the surrounding blocks.',
+        'The asking price is SAR 3,552,000, at SAR 8,000 per square metre. The maps show the plot\'s position and the surrounding streets.',
       ],
       ar: [
         'قطعة أرض سكنية بمساحة 444 متراً مربعاً في درة البساتين شمال جدة، بواجهة 12 متراً على شارع جنوبي بعرض 16 متراً وعمق 37 متراً. الحي منطقة فلل قريبة من الساحل.',
-        'السعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.',
+        'السعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الخرائط موقع القطعة والشوارع المحيطة بها.',
       ],
     },
     highlights: {

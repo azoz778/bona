@@ -126,6 +126,9 @@ html[dir="rtl"] .label, html[dir="rtl"] .link-label, html[dir="rtl"] .field-labe
   .img-zoom img { transition: transform 1.1s var(--ease-luxe); }
   .group:hover .img-zoom img, .img-zoom:hover img { transform: scale(1.03); }
   .on-dark .img-zoom { background: var(--color-ink-2); }
+  /* The ground of a map drawing is the colour of the page: a thin line shows where the picture ends. */
+  .img-zoom:has(img[src*="/land/map/"]) { position: relative; }
+  .img-zoom:has(img[src*="/land/map/"])::after { content: ""; position: absolute; inset: 0; border: 1px solid color-mix(in oklab, var(--color-ink) 14%, transparent); pointer-events: none; }
 
   /* Form fields */
   .field { display: block; width: 100%; background: transparent; border: 0; border-bottom: 1px solid color-mix(in oklab, var(--color-ink) 28%, transparent); padding: .8rem 0; font-size: 15px; line-height: 1.5; border-radius: 0; transition: border-color .3s var(--ease-luxe); -webkit-appearance: none; appearance: none; }

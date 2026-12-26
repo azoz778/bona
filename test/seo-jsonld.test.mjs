@@ -354,7 +354,7 @@ test('the land index names Jeddah in the title, H1 and description', () => {
   assert.equal(en.title, 'Land & Plots for Sale in Jeddah — Bona');
   assert.equal(en.h1, 'Land & Plots for Sale in Jeddah');
   assert.match(en.description, /in Jeddah/);
-  assert.match(en.description, /aerial views and location maps/);
+  assert.match(en.description, /maps of its location/);
   assert.equal(ar.title, 'أراضٍ وقطع للبيع في جدة — بونا');
   assert.equal(ar.h1, 'أراضٍ وقطع للبيع في جدة');
   assert.match(ar.description, /في جدة/);

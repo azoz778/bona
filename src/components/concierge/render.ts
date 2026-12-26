@@ -97,6 +97,9 @@ export function listingCard(card: Card, cfg: ConciergeConfig): HTMLElement {
   const photoNote = card.slug && cfg.photoNotes && Object.prototype.hasOwnProperty.call(cfg.photoNotes, card.slug) ? cfg.photoNotes[card.slug] : null;
   if (typeof photoNote === 'string' && photoNote) body.append(el('span', 'cg-card-note', photoNote));
 
+  // The picture of a plot is a map drawing (scripts/media/land-map.mjs); in a chat card its own credit is too small to read.
+  if (thumb && new URL(thumb, window.location.origin).pathname.startsWith('/land/map/')) body.append(el('span', 'cg-card-note', '© OpenStreetMap contributors'));
+
   const district = card.district?.[loc] || card.district?.en || '';
   if (district) body.append(el('span', 'cg-card-meta', district));
 

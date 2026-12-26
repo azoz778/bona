@@ -303,7 +303,7 @@ function noFitListing() {
 function projUnitListing() {
   const l = projectListing();
   l.unit = { floor: 3, block: 'G', unitRef: null };
-  const rooms = [['Exterior', 'الواجهة الخارجية'], ['Garden', 'الحديقة'], ['Satellite view of the surrounding area', 'صورة جوية للمنطقة المحيطة'],
+  const rooms = [['Exterior', 'الواجهة الخارجية'], ['Garden', 'الحديقة'], ['Map drawing of the surrounding area', 'خريطة مرسومة للمنطقة المحيطة'],
     ['Gym', 'النادي الرياضي']];
   l.images = l.images.map((im, i) => ({
     ...im,
@@ -673,9 +673,9 @@ describe('brochure_pdf.py — the TK-system Bona brochure', { skip: !UV && 'uv n
 
     it('a caption never wraps: a long room label on a half plate stays on one line', () => {
       const lines = pagesOfKind('projunit', 'photos').flatMap((p) => p.text.split('\n'));
-      const sat = lines.filter((l) => flat(l).includes('satellite'));
-      assert.equal(sat.length, 1, sat.join(' | '));
-      assert.ok(flat(sat[0]).includes('illustrative'), `wrapped: ${sat[0]}`);
+      const map = lines.filter((l) => flat(l).startsWith('map…')); // shortened to one line
+      assert.equal(map.length, 1, map.join(' | '));
+      assert.ok(flat(map[0]).includes('illustrative'), `wrapped: ${map[0]}`);
     });
 
     it('an off-plan listing without a project labels its photos illustrative too', () => {

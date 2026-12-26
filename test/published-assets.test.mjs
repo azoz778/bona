@@ -3,10 +3,10 @@
  *
  *   npm run build && node --test test/published-assets.test.mjs      (or: npm run test:dist)
  *
- * public/land/ keeps a still pair for every curated plot, published or not, and public/ is copied into dist/ whole, so
- * until PR #108 GitHub Pages served the pin-centred stills of 7 plots the site does not list (4 of them over the land
- * cap) to anyone with the URL (Codex review of PR #108). The deploy's TK sync can take a plot off at build time as
- * well. The astro:build:done hook in astro.config.mjs removes those files (scripts/curate/published-assets.mjs); this
+ * public/land/map/ keeps the drawings of every curated plot, published or not, and public/ is copied into dist/ whole,
+ * so until PR #108 GitHub Pages served the pictures of 7 plots the site does not list to anyone with the URL (Codex
+ * review of PR #108). The deploy's TK sync can take a plot off at build time as well. The astro:build:done hook in
+ * astro.config.mjs removes those files (scripts/curate/published-assets.mjs); this
  * runs before the deploy uploads the artifact, against the same listings.json the build read (the synced one there).
  */
 import { existsSync, readFileSync, readdirSync } from 'node:fs';
@@ -24,8 +24,9 @@ const landRefs = [...new Set(JSON.stringify(listings).match(/\/land\/[^"\\]+/g) 
 
 test('dist/ holds no still or social card of a listing the site does not publish', () => {
   assert.deepEqual(unpublishedAssets(dist, listings), []);
-  const stills = existsSync(path.join(dist, 'land')) ? readdirSync(path.join(dist, 'land')) : [];
-  assert.deepEqual(stills.filter((f) => !landRefs.includes(`/land/${f}`)), [], 'every still in dist/land/ is named by a listing');
+  const under = (rel) => (existsSync(path.join(dist, rel)) ? readdirSync(path.join(dist, rel), { withFileTypes: true }) : [])
+    .flatMap((e) => (e.isDirectory() ? under(`${rel}/${e.name}`) : [`/${rel}/${e.name}`]));
+  assert.deepEqual(under('land').filter((f) => !landRefs.includes(f)), [], 'every file under dist/land/ is named by a listing');
   const cards = existsSync(path.join(dist, 'social', 'property')) ? readdirSync(path.join(dist, 'social', 'property')) : [];
   const ids = new Set(listings.map((l) => l.id));
   assert.deepEqual(cards.filter((id) => !ids.has(id)), [], 'every dist/social/property/<id>/ is a listing on the site');

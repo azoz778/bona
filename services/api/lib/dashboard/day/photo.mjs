@@ -4,7 +4,7 @@
  * address is the listing's own in the inventory, and lib/thumb-proxy.mjs boxes the fetch in (fixed hosts, https, size, time, type by
  * the first bytes). It is a photo of a home on the public site, so the browser may keep it for a day; never a photo of a person.
  *
- * Sizes are files the public site already has (src/lib/pictures.mjs): the small copy of its lists (a satellite picture of land has
+ * Sizes are files the public site already has (src/lib/pictures.mjs): the small copy of its lists (a map drawing of land has
  * none, so the 800 px one, half the weight), and for `large` the 1200 px one. The original stands behind both, for a photo that is
  * smaller than that size.
  */

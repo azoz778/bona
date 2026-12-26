@@ -86,8 +86,8 @@
       "ar": "أراضٍ وقطع للبيع في جدة"
     },
     "description": {
-      "en": "Residential plots and land represented by Bona in Jeddah, with plot size, zoning notes and satellite view. Asking prices only. Enquire with the reference.",
-      "ar": "أراضٍ وقطع سكنية تمثّلها بونا في جدة، مع المساحة وملاحظات الاستخدام وصورة الأقمار الصناعية. أسعار الطلب فقط، بلا تقديرات. استفسر عبر واتساب برقم المرجع."
+      "en": "Residential plots and land represented by Bona in Jeddah, with plot size, zoning notes and location maps. Asking prices only. Enquire with the reference.",
+      "ar": "أراضٍ وقطع سكنية تمثّلها بونا في جدة، مع المساحة وملاحظات الاستخدام وخرائط الموقع. أسعار الطلب فقط، بلا تقديرات. استفسر عبر واتساب برقم المرجع."
     }
   },
   "/properties/[slug]/": {

@@ -72,6 +72,11 @@ export interface UnitModel {
 
 export const listings: Listing[] = raw as Listing[];
 
+/** The map data credit that goes with every map drawing (Open Database License); also in render.ts for the chat card. */
+export const MAP_CREDIT = '© OpenStreetMap contributors';
+/** A picture of a land plot is a map drawing (scripts/media/land-map.mjs), not a photograph: it needs the credit beside it. */
+export const isDrawnMap = (img?: { src: string } | null): boolean => Boolean(img?.src.startsWith('/land/map/'));
+
 /** Inline style that keeps a cropped photo on its subject (`object-position` from `focus`); undefined = centred, as before. */
 export function focusStyle(img?: { focus?: { x: number; y: number } | null } | null): string | undefined {
   const f = img?.focus;
@@ -79,7 +84,7 @@ export function focusStyle(img?: { focus?: { x: number; y: number } | null } | n
   const pct = (v: number) => `${Math.round(Math.min(1, Math.max(0, v)) * 100)}%`;
   return `object-position: ${pct(f.x)} ${pct(f.y)}`;
 }
-export const featured = (): Listing[] => listings.filter(l => l.featured && l.status !== 'sold').slice(0, 9);
+export const featured = (list: Listing[] = listings): Listing[] => list.filter(l => l.featured && l.status !== 'sold').slice(0, 9);
 export const byCategory = (c: Listing['category']): Listing[] => listings.filter(l => l.category === c);
 export const bySlug = (slug: string): Listing | undefined => listings.find(l => l.slug === slug);
 export const categories: Listing['category'][] = ['buy', 'rent', 'off-plan', 'international'];
@@ -149,12 +154,12 @@ export function similar(l: Listing, n = 3): Listing[] {
 /** The hero image of the home page = first featured listing's first image. */
 export function heroListing(): Listing | undefined { return featured()[0] ?? listings[0]; }
 
-/** Listings whose photographs may illustrate the brand pages (home, /about/, /sell/): newest first, with photos, and never
-    one whose photos show another project (`photoNote`). The /about/ and /sell/ photo is that page's og:image and JSON-LD image,
+/** Listings whose photographs may illustrate the brand pages (home, /about/, /sell/): newest first, with photos, never
+    a land plot (its pictures are map drawings) and never one whose photos show another project (`photoNote`). The /about/ and /sell/ photo is that page's og:image and JSON-LD image,
     so a noted listing would present another project's photos as Bona's (BONA-W019 on /about/, 2026-11-10; W019's note was
     dropped on 2026-12-22, PR 204, when its photos turned out to be renders of W019's own villa). */
 export function editorialPool(list: Listing[] = listings): Listing[] {
-  return ordered(list).filter(l => l.images?.length && !l.photoNote);
+  return ordered(list).filter(l => l.images?.length && !l.photoNote && !l.images.some(isDrawnMap));
 }
 /** The listing behind editorial slot `index` (wraps round the pool). Pages label the photo with it: imageAlt(editorialImage(n), editorialListing(n)). */
 export function editorialListing(index = 0, list: Listing[] = listings): Listing | undefined {
@@ -226,11 +231,11 @@ export function tourEmbedUrl(id: string): string {
 export const withTours = (): Listing[] => ordered(listings).filter(l => hasTour(l) && l.status !== 'sold');
 
 /** Top featured listings with a hero image, for the home slideshow. */
-export function heroListings(n = 3): Listing[] {
-  // Photographs only: renders/screenshots (PNG) are never hero material.
-  const photo = (l: Listing) => l.images?.length && !/\.png(\?|$)|screenshot/i.test(l.images[0].src);
-  const pool = featured().filter(photo);
-  return (pool.length ? pool : listings.filter(l => l.images?.length)).slice(0, n);
+export function heroListings(n = 3, list: Listing[] = listings): Listing[] {
+  // Photographs only: renders/screenshots (PNG) and map drawings are never hero material.
+  const shown = (l: Listing) => l.images?.length && !isDrawnMap(l.images[0]);
+  const pool = featured(list).filter(l => shown(l) && !/\.png(\?|$)|screenshot/i.test(l.images[0].src));
+  return (pool.length ? pool : list.filter(shown)).slice(0, n);
 }
 
 /** Alt text for an image in a locale, falling back to the listing title. */

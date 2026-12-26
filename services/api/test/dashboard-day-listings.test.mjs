@@ -53,7 +53,7 @@ test('two photos of one home asked for at the same moment are two photos, and th
   assert.equal(plain, first);
 }, { photo: (url) => new Response(photoOf(url), { status: 200 }) }));
 
-test('a photo without a small copy (a satellite picture of land) takes the small one the site builds, never the full one first', () => withDay(async (h) => {
+test('a photo without a small copy (a map drawing of land) takes the small one the site builds, never the full one first', () => withDay(async (h) => {
   const owner = await h.login(OWNER);
   const land = h.inventory.all().find((l) => l.images[0]?.src.startsWith('/') && !l.images[0].thumb);
   assert.ok(land, 'the portfolio has one');

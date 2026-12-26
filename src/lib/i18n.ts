@@ -339,9 +339,10 @@ export const ui = {
   apartmentsPageHeading: s('Apartments', 'الشقق'),
   apartmentsPageIntro: s('Apartments, penthouses and units in branded developments, in Jeddah, Riyadh and abroad.', 'شقق وبنتهاوس ووحدات في مشاريع بعلامات عالمية، في جدة والرياض وخارج المملكة.'),
   apartmentsPageMetaDesc: s('Apartments, penthouses and units in branded developments in Jeddah, Riyadh and abroad, represented by Bona. Browse the homes and enquire on WhatsApp.', 'شقق وبنتهاوس ووحدات في مشاريع بعلامات عالمية في جدة والرياض وخارج المملكة، تمثّلها بونا. تصفّح المعروض واستفسر عبر واتساب.'),
+  mapDrawings: s('Map drawings:', 'خرائط مرسومة:'),
   landPageTitle: s('Land & Plots for Sale in Jeddah', 'أراضٍ وقطع للبيع في جدة'),
-  landPageIntro: s('Plots for private houses and development projects in Jeddah, with aerial views and location maps.', 'قطع أراضٍ للمنازل الخاصة ومشاريع التطوير في جدة، مع صور جوية وخرائط للموقع.'),
-  landPageMetaDesc: s('Residential plots and development land for sale in Jeddah, represented by Bona, with aerial views and location maps. Ask us on WhatsApp for plot details.', 'قطع أراضٍ سكنية وأراضٍ للتطوير في جدة تمثّلها بونا، مع صور جوية وخرائط للموقع. اطلب تفاصيل أي قطعة مباشرة عبر واتساب.'),
+  landPageIntro: s('Plots for private houses and development projects in Jeddah, each with maps of its location.', 'قطع أراضٍ للمنازل الخاصة ومشاريع التطوير في جدة، مع خرائط لموقع كل قطعة.'),
+  landPageMetaDesc: s('Residential plots and development land for sale in Jeddah, represented by Bona, each with maps of its location. Ask us on WhatsApp for plot details.', 'قطع أراضٍ سكنية وأراضٍ للتطوير في جدة تمثّلها بونا، مع خرائط لموقع كل قطعة. اطلب تفاصيل أي قطعة مباشرة عبر واتساب.'),
   landOffMarketTitle: s('Beyond what is listed', 'أراضٍ خارج السوق'),
   landOffMarketText: s(
     'Bona also holds a further selection of larger land, kept off-market out of respect for its owners. Write to us and a principal will share what is available, in confidence.',
@@ -508,6 +509,7 @@ const countForms: Record<string, { en: [string, string]; ar: { zero: string; one
   bed: { en: ['bd', 'bd'], ar: { zero: 'بلا غرف', one: 'غرفة واحدة', two: 'غرفتان', few: '{n} غرف', many: '{n} غرفة', other: '{n} غرفة' } },
   bath: { en: ['ba', 'ba'], ar: { zero: 'بلا حمّامات', one: 'حمّام واحد', two: 'حمّامان', few: '{n} حمّامات', many: '{n} حمّاماً', other: '{n} حمّام' } },
   photo: { en: ['photo', 'photos'], ar: { zero: 'لا توجد صور', one: 'صورة واحدة', two: 'صورتان', few: '{n} صور', many: '{n} صورة', other: '{n} صورة' } },
+  map: { en: ['map', 'maps'], ar: { zero: 'لا توجد خرائط', one: 'خريطة واحدة', two: 'خريطتان', few: '{n} خرائط', many: '{n} خريطة', other: '{n} خريطة' } },
   // Unit models (UnitModels.astro). Zero bedrooms reads as ui.studio there, so the zero forms are not shown.
   bedroom: { en: ['bedroom', 'bedrooms'], ar: { zero: 'استوديو', one: 'غرفة نوم واحدة', two: 'غرفتا نوم', few: '{n} غرف نوم', many: '{n} غرفة نوم', other: '{n} غرفة نوم' } },
   bathroom: { en: ['bathroom', 'bathrooms'], ar: { zero: 'بلا دورات مياه', one: 'دورة مياه واحدة', two: 'دورتا مياه', few: '{n} دورات مياه', many: '{n} دورة مياه', other: '{n} دورة مياه' } },

@@ -93,16 +93,17 @@ describe('REGA licence rules', () => {
 
 describe('site-local image paths', () => {
   it('accepts exactly the two shapes the site serves', () => {
-    assert.ok(LOCAL_LAND_STILL.test('/land/PLOT-12.jpg'));
+    assert.ok(LOCAL_LAND_STILL.test('/land/map/PLOT-12.jpg'));
     assert.ok(LOCAL_LISTING_SRC.test('/listings/five-bedroom-villa/01.jpg'));
     assert.ok(LOCAL_LISTING_THUMB.test('/listings/five-bedroom-villa/01-thumb.webp'));
-    assert.ok(isLocalSrc('/land/PLOT-12.jpg') && isLocalSrc('/listings/villa/10.jpg'));
+    assert.ok(isLocalSrc('/land/map/PLOT-12.jpg') && isLocalSrc('/listings/villa/10.jpg'));
   });
 
   it('rejects the shapes the old loose regex let through', () => {
     const bad = [
-      '/land/sub/dir.jpg',                     // land stills are flat
-      '/land/plot.webp',                       // and always .jpg
+      '/land/PLOT-12.jpg',                     // land pictures are in land/map/
+      '/land/map/sub/dir.jpg',                 // flat there
+      '/land/map/plot.webp',                   // and always .jpg
       '/listings/villa/01.png',                // only jpg/webp
       '/listings/villa/cover.jpg',             // numbered files only
       '/listings/Villa/01.jpg',                // slugs are lowercase

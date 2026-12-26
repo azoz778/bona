@@ -70,7 +70,7 @@ const corePages = [
   ['/properties/', 'Properties', 'The full curated portfolio, filterable by category, type, district and budget.'],
   ['/properties/houses/', 'Houses', 'Every villa, mansion and duplex Bona represents, for sale and rent.'],
   ['/properties/apartments/', 'Apartments', 'Apartments, penthouses and branded residences, ready and off-plan.'],
-  ...(kindsPresent.has('land') ? [['/properties/land/', 'Land', 'Residential plots and land in Jeddah, with plot size and satellite view.']] : []),
+  ...(kindsPresent.has('land') ? [['/properties/land/', 'Land', 'Residential plots and land in Jeddah, with plot size and location maps.']] : []),
   ...(kindsPresent.has('building') ? [['/properties/buildings/', 'Buildings', 'Whole buildings and income property.']] : []),
   ['/properties/for-sale/', 'For sale', 'Villas, penthouses and apartments for sale in Jeddah.'],
   ['/properties/for-rent/', 'For rent', 'Long-term luxury rentals in Jeddah.'],

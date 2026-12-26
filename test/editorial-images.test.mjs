@@ -2,8 +2,9 @@
  * Editorial photographs on the brand pages (the home page's about block, /about/ and /sell/) come from
  * editorialPool() / editorialListing() / editorialImage() in src/lib/listings.ts. The /about/ and /sell/ photo is
  * also the page's og:image and its JSON-LD primaryImageOfPage, so a listing whose photos show another project
- * (`photoNote`) must never supply one, wherever intake happens to put it in the newest-first order. Each page labels
- * the photo (alt text) with the listing the photo came from; the page-source test checks that pairing.
+ * (`photoNote`) must never supply one, nor a land plot (its pictures are map drawings), wherever intake happens to put
+ * it in the newest-first order. Each page labels the photo (alt text) with the listing the photo came from; the
+ * page-source test checks that pairing.
  *
  * BONA-W021 pushed BONA-W019 (photoNote at the time; dropped 2026-12-22, PR 204) into slot 2, and /about/ published
  * W019's photo as its link preview and page image. These checks run every slot rather than the slots the pages use
@@ -25,18 +26,20 @@ registerHooks({
     return r.url.endsWith('.json') && !context.importAttributes?.type ? { ...r, importAttributes: { ...context.importAttributes, type: 'json' } } : r;
   },
 });
-const { listings, ordered, imageAlt, editorialPool, editorialListing, editorialImage } = await import('../src/lib/listings.ts');
+const { listings, ordered, imageAlt, editorialPool, editorialListing, editorialImage, heroListings, isDrawnMap } = await import('../src/lib/listings.ts');
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
 const NOTE = { en: 'Photos show the developer\'s completed sister project.', ar: 'الصور لمشروع سابق للمطوّر نفسه.' };
+/** The two pictures of a land plot are map drawings (scripts/media/land-map.mjs), not photographs. */
+const drawn = (l) => l.images.some((im) => im.src.startsWith('/land/map/'));
 const photoUrls = (l) => l.images.flatMap((im) => [im.src, im.thumb]).filter(Boolean);
 
 /** Every slot a page could ask for (the index wraps round the pool, so twice round), with every image pick. */
 function assertEditorialSlots(list, label) {
   const pool = editorialPool(list);
-  // Only listings without photos or with a photo note drop out; the rest keep the newest-first order.
-  assert.deepEqual(pool.map((l) => l.id), ordered(list).filter((l) => l.images?.length && !l.photoNote).map((l) => l.id), `${label}: pool`);
+  // Only listings without photos, with a photo note or with map drawings drop out; the rest keep the newest-first order.
+  assert.deepEqual(pool.map((l) => l.id), ordered(list).filter((l) => l.images?.length && !l.photoNote && !drawn(l)).map((l) => l.id), `${label}: pool`);
   assert.ok(pool.length > 0, `${label}: the pool is empty`);
   // Units of one project share its photos; a shared photo still belongs to the listings without a note.
   const unnoted = new Set(list.filter((l) => !l.photoNote).flatMap(photoUrls));
@@ -68,6 +71,20 @@ test('wherever a photo-note listing sits in the newest-first order, no editorial
   const fresh = { ...withPhotos[0], id: 'BONA-W999', slug: 'noted-newest', listedAt: '2999-01-01', photoNote: NOTE,
     images: [1, 2, 3, 4].map((n) => ({ src: `/listings/noted-newest/0${n}.jpg` })) };
   assertEditorialSlots([fresh, ...listings], 'newest noted');
+});
+
+test('a map drawing of a land plot is never an editorial photo, however new the plot is, nor a photo of the home hero', () => {
+  assert.equal(isDrawnMap({ src: '/land/map/LND-004.jpg' }), true);
+  assert.equal(isDrawnMap({ src: '/listings/villa/01.jpg' }), false);
+  assert.equal(isDrawnMap(undefined), false);
+  // A plot of our own making: the TK sync may take the last real one off, and the site must still deploy.
+  const newest = { ...listings[0], id: 'BONA-998', slug: 'newest-plot', kind: 'land', type: 'land', status: 'available', photoNote: undefined, listedAt: '2999-01-01', featured: true,
+    images: ['/land/map/LND-998.jpg', '/land/map/LND-998-z15.jpg'].map((src) => ({ ...listings[0].images[0], src, thumb: null })) };
+  assertEditorialSlots([newest, ...listings], 'newest plot');
+  for (let i = 0; i < 12; i++) for (let pick = 0; pick <= 4; pick++) assert.ok(!isDrawnMap(editorialImage(i, pick)), `slot ${i} pick ${pick}`);
+  assert.ok(heroListings(3, [newest, ...listings]).every((l) => !drawn(l)), 'a featured plot is not in the hero');
+  assert.deepEqual(heroListings(3, [newest]), [], 'and no plot fills an empty hero');
+  assert.deepEqual(heroListings(3).map((l) => l.id), heroListings(3, listings).map((l) => l.id));
 });
 
 test('with every listing noted there is no editorial photo at all, and no label', () => {

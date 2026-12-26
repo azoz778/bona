@@ -10,7 +10,7 @@ import { ownFiles, candidates, pictureAttrs, phoneCut, posterFor, PLACES } from 
 const own = { src: '/listings/villa-a/01.jpg', thumb: '/listings/villa-a/01-thumb.webp' };
 const stored = { src: 'https://tk-storage.azoz.uk/tk-estate-media/media/x/pool%20side-1a2b.jpg', thumb: 'https://tk-storage.azoz.uk/tk-estate-media/website-thumbs/pool%20side-1a2b.webp' };
 const sizes = {
-  own: { '/listings/villa-a/01.jpg': { w: 1920, h: 1080 }, '/listings/villa-a/02.jpg': { w: 1332, h: 999 }, '/land/LND-015.jpg': { w: 1024, h: 768 } },
+  own: { '/listings/villa-a/01.jpg': { w: 1920, h: 1080 }, '/listings/villa-a/02.jpg': { w: 1332, h: 999 }, '/land/map/LND-015.jpg': { w: 1024, h: 768 } },
   stored: { 'pool side-1a2b': { original: { w: 2560, h: 1920 }, variants: { 800: 800, 1200: 1200, 1600: 1600, 2560: 2560 } }, small: { original: { w: 700, h: 500 }, variants: { 800: 700, 1200: 700, 1600: 700, 2560: 700 } } },
 };
 
@@ -18,7 +18,7 @@ test('own photo: 800, 1200, 1440, 1600 and the full width, in the folder that on
   assert.deepEqual(ownFiles('/listings/villa-a/01.jpg', 1920), [
     ['/pictures/listings/villa-a/01-800.webp', 800], ['/pictures/listings/villa-a/01-1200.webp', 1200], ['/pictures/listings/villa-a/01-1440.webp', 1440],
     ['/pictures/listings/villa-a/01-1600.webp', 1600], ['/pictures/listings/villa-a/01-1920.webp', 1920]]);
-  assert.deepEqual(ownFiles('/land/LND-015.jpg', 1024).map(([, w]) => w), [800, 1024], 'never wider than the photo');
+  assert.deepEqual(ownFiles('/land/map/LND-015.jpg', 1024).map(([, w]) => w), [800, 1024], 'never wider than the photo');
   assert.deepEqual(ownFiles('/listings/a/01.jpg', 1210).map(([, w]) => w), [800, 1210], 'two files of nearly the same width are one');
   assert.deepEqual(ownFiles('/listings/a/01.jpg', 4000).map(([, w]) => w), [800, 1200, 1440, 1600, 2560], 'nothing above 2560');
 });
@@ -29,7 +29,7 @@ test('candidates: ascending real widths, no JPEG and no thumbnail among them (a 
     ['pool%20side-1a2b-800.webp', 800], ['pool%20side-1a2b-1200.webp', 1200], ['pool%20side-1a2b-1600.webp', 1600], ['pool%20side-1a2b-2560.webp', 2560]]);
   const small = { src: 'https://tk-storage.azoz.uk/tk-estate-media/media/x/small.jpg', thumb: 'https://tk-storage.azoz.uk/tk-estate-media/website-thumbs/small.webp' };
   assert.deepEqual(candidates(small, sizes).map(([, w]) => w), [700], 'files of the same width are offered once');
-  assert.deepEqual(candidates({ src: '/land/LND-015.jpg', thumb: null }, sizes).map(([, w]) => w), [800, 1024], 'a satellite still has no thumbnail');
+  assert.deepEqual(candidates({ src: '/land/map/LND-015.jpg', thumb: null }, sizes).map(([, w]) => w), [800, 1024], 'a map drawing has no thumbnail');
 });
 
 test('a photo whose size is not known keeps the old pair, so a new listing never breaks', () => {

@@ -92,8 +92,8 @@ the roof (roof, rooftop, سطح, روف).
 - **Apartments and penthouses.** No private pool or plot to sell, so the ranking is:
   view from inside → building façade (twilight best) → rooftop pool / amenity terrace →
   main living space. A tower shot is a hero only if the tower is the brand (Trump, Da Vinci).
-- **Land.** Untouched: `images[0]` is the z=17 satellite still with the plot ring,
-  `images[1]` the z=15 context frame. Never crop, reorder or add a render.
+- **Land.** Untouched: `images[0]` is the close map drawing with the pin of the plot (z=17),
+  `images[1]` the wide one (z=15), both by `scripts/media/land-maps.mjs`. Never crop, reorder or add a render.
 - **Night shots.** A blue-hour façade or lit pool is a superb *second* frame and a legitimate
   hero when the day equivalents are weak. True night (black sky, hard lamp glare) is not.
 - **Drone / aerial.** Hero only when it reads as one property — a plot on a shoreline, a villa

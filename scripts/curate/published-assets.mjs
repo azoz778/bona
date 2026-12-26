@@ -2,13 +2,12 @@
 //
 // public/ is copied into dist/ whole, and two of its folders hold files keyed to one listing that stay there when the
 // listing is not on the site:
-//   - public/land/<PLOT>.jpg and <PLOT>-z15.jpg: a pin-centred satellite still pair for every curated plot under the
-//     land cap, published or not (d39dc1a, 5 Sep 2026: land plots curated but not published, by owner decision; the
-//     stills of the plots over the cap left the repo in #110). GitHub Pages served them to anyone with the URL (Codex
-//     review of PR #108);
+//   - public/land/map/<PLOT>.jpg and <PLOT>-z15.jpg: the two map drawings of a plot, centred on its pin
+//     (scripts/media/land-maps.mjs). A plot can come off the site while its drawings are still in public/, and GitHub
+//     Pages serves every file to anyone with the URL (Codex review of PR #108);
 //   - public/social/property/<BONA-ID>/: the cards the social publishers post, for a listing the deploy's TK sync can
 //     take off at build time (the land cap; a plot without a published price).
-// The astro:build:done hook in astro.config.mjs removes from dist/ every still that no listing in the listings.json
+// The astro:build:done hook in astro.config.mjs removes from dist/ every file under land/ that no listing in the listings.json
 // the build read names, and every social/property/<id>/ folder of an id that is not in it. The files stay in public/,
 // so a plot that is published later needs nothing re-rendered. test/published-assets.test.mjs checks the built site.
 import fs from 'node:fs';
@@ -20,9 +19,12 @@ function landRefs(listings) {
 }
 
 const entries = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir, { withFileTypes: true }) : []);
+/** Every file under dist/<rel>, however deep, as dist/-relative posix paths. */
+const filesUnder = (dist, rel) => entries(path.join(dist, ...rel.split('/')))
+  .flatMap((e) => (e.isDirectory() ? filesUnder(dist, `${rel}/${e.name}`) : [`${rel}/${e.name}`]));
 
 /**
- * The dist/-relative paths (posix, sorted) of the stills and social-card folders of listings the build does not publish.
+ * The dist/-relative paths (posix, sorted) of the land pictures and social-card folders of listings the build does not publish.
  * @param {string} dist  the built site
  * @param {object[]} listings  the listings.json the build read
  */
@@ -31,11 +33,8 @@ export function unpublishedAssets(dist, listings) {
   const refs = landRefs(listings);
   const ids = new Set(listings.map((l) => l?.id).filter((id) => typeof id === 'string'));
   const out = [];
-  for (const e of entries(path.join(dist, 'land'))) {
-    const ref = `/land/${e.name}`;
-    const named = e.isDirectory() ? [...refs].some((r) => r.startsWith(`${ref}/`)) : refs.has(ref);
-    if (!named) out.push(`land/${e.name}`);
-  }
+  // File by file, never a folder as one: land/map/ holds the drawings of all plots, so one plot on the site would keep the rest.
+  for (const rel of filesUnder(dist, 'land')) if (!refs.has(`/${rel}`)) out.push(rel);
   for (const e of entries(path.join(dist, 'social', 'property'))) {
     if (!ids.has(e.name)) out.push(`social/property/${e.name}`);
   }

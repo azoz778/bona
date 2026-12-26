@@ -350,7 +350,7 @@ figures and CTA link, and add its verified REGA advertising licence details (see
 ---
 
 ### Post 10 — Land and plots · Week 10
-**CTA:** Learn more → `https://bona-real-estate.com/properties/land/` · **Photo:** aerial/satellite still of an Al Shati plot
+**CTA:** Learn more → `https://bona-real-estate.com/properties/land/` · **Photo:** map drawing of an Al Shati plot, from its page
 
 **EN**
 > We currently represent eight residential plots in Jeddah — in Al Shati, Al Khalidiyah and Durrat Al

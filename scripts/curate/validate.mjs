@@ -137,8 +137,8 @@ for (const l of data) {
   for (const [i, im] of (l.images ?? []).entries()) {
     const src = im.src ?? '';
     if (isLocalSrc(src)) {
-      if (LOCAL_LAND_STILL.test(src) && !isLand) err(id, `images[${i}].src uses a /land/ still on a non-land listing`);
-    } else if (!MEDIA.test(src)) err(id, `images[${i}].src is not a tk-storage media URL, /land/<name>.jpg or /listings/<slug>/<nn>.jpg`);
+      if (LOCAL_LAND_STILL.test(src) && !isLand) err(id, `images[${i}].src uses a /land/map/ drawing on a non-land listing`);
+    } else if (!MEDIA.test(src)) err(id, `images[${i}].src is not a tk-storage media URL, /land/map/<name>.jpg or /listings/<slug>/<nn>.jpg`);
     if (!(im.thumb === null || THUMB.test(im.thumb) || LOCAL_LISTING_THUMB.test(im.thumb))) err(id, `images[${i}].thumb must be null, a website-thumbs webp URL, or /listings/<slug>/<nn>-thumb.webp`);
     if (!isLoc(im.alt)) err(id, `images[${i}].alt.en/ar required`);
     for (const m of imageFocusProblems(im.focus, i)) err(id, m);

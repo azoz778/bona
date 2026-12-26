@@ -156,8 +156,8 @@ ROOM_LABELS = {en: (en, ar) for en, ar in [
     ("Sky car lift", "مصعد السيارات"), ("Café terrace", "تراس المقهى"), ("Event hall", "قاعة المناسبات"),
     ("Study", "المكتب"), ("Gallery", "الرواق"), ("Winter garden", "الحديقة الشتوية"),
     ("Great hall", "القاعة الكبرى"), ("The tower", "البرج"), ("Artist's impression", "تصور معماري"),
-    ("Covered parking", "المواقف المغطاة"), ("Satellite view of the plot", "صورة جوية للقطعة"),
-    ("Satellite view of the surrounding area", "صورة جوية للمنطقة المحيطة"),
+    ("Covered parking", "المواقف المغطاة"), ("Map drawing of the plot's location", "خريطة مرسومة لموقع القطعة"),
+    ("Map drawing of the surrounding area", "خريطة مرسومة للمنطقة المحيطة"),
 ]}
 
 

@@ -72,6 +72,17 @@ test('the deploy sync took a plot off: its stills and its social cards go, the o
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
+test('the map drawings in land/map/ go file by file: a plot that came off does not stay because another plot is drawn there', () => {
+  const dir = distTree(['land/map/LND-024.jpg', 'land/map/LND-024-z15.jpg', 'land/map/LND-025.jpg', 'land/map/LND-025-z15.jpg']);
+  try {
+    const listings = [{ id: 'BONA-060', kind: 'land', images: [{ src: '/land/map/LND-024.jpg' }, { src: '/land/map/LND-024-z15.jpg' }] }];
+    assert.deepEqual(unpublishedAssets(dir, listings), ['land/map/LND-025-z15.jpg', 'land/map/LND-025.jpg']);
+    pruneUnpublishedAssets(dir, listings);
+    assert.deepEqual(list(dir), ['land/map/LND-024-z15.jpg', 'land/map/LND-024.jpg']);
+    assert.deepEqual(unpublishedAssets(dir, []), ['land/map/LND-024-z15.jpg', 'land/map/LND-024.jpg'], 'no plot on the site: no drawing on the site');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 test('a dist/ without land/ or social/property/ is fine; listings that are not an array are refused', () => {
   const dir = distTree(['index.html']);
   try {

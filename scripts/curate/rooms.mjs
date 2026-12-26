@@ -46,8 +46,8 @@ export const ROOMS = {
   tower: { en: 'The tower', ar: 'البرج' },
   render: { en: "Artist's impression", ar: 'تصور معماري' },
   parking: { en: 'Covered parking', ar: 'المواقف المغطاة' },
-  satellite: { en: 'Satellite view of the plot', ar: 'صورة جوية للقطعة' },
-  satellite_wide: { en: 'Satellite view of the surrounding area', ar: 'صورة جوية للمنطقة المحيطة' },
+  plot_map: { en: "Map drawing of the plot's location", ar: 'خريطة مرسومة لموقع القطعة' },
+  plot_map_wide: { en: 'Map drawing of the surrounding area', ar: 'خريطة مرسومة للمنطقة المحيطة' },
 };
 
 // `roof_terrace` is for a terrace the source itself puts on the roof; any other terrace is `terrace`. Until

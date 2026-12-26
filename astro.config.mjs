@@ -37,7 +37,7 @@ const sitemapAlias = {
 };
 
 /**
- * public/ is copied into dist/ whole, so the satellite stills of every curated plot (public/land/), published or not,
+ * public/ is copied into dist/ whole, so the map drawings of every curated plot (public/land/map/), published or not,
  * and the social cards of a listing the deploy's TK sync took off (public/social/property/<id>/) went out to GitHub
  * Pages, where anyone with the URL could fetch them (Codex review of PR #108). This removes from dist/ every such file of
  * a listing that is not in the listings.json the build read (scripts/curate/published-assets.mjs); they stay in public/.

@@ -120,11 +120,11 @@ export const INTAKE_ID_RE = /^BONA-W\d{3,5}$/;
 
 // ---- site-local image paths ------------------------------------------------------------
 // Exactly two shapes are served straight out of public/, and nothing else:
-//   /land/<PLOT>.jpg                     land satellite stills (scripts/land-stills.mjs)
+//   /land/map/<PLOT>.jpg                 map drawings of land (scripts/media/land-maps.mjs)
 //   /listings/<slug>/<nn>.jpg            WhatsApp-intake photos (services/intake)
 //   /listings/<slug>/<nn>-thumb.webp     …and their thumbnails
 // Consumers must not prefix these with a CDN host.
-export const LOCAL_LAND_STILL = /^\/land\/[A-Za-z0-9-]+\.jpg$/;
+export const LOCAL_LAND_STILL = /^\/land\/map\/[A-Za-z0-9-]+\.jpg$/;
 export const LOCAL_LISTING_SRC = /^\/listings\/[a-z0-9]+(?:-[a-z0-9]+)*\/\d{2,3}\.jpg$/;
 export const LOCAL_LISTING_THUMB = /^\/listings\/[a-z0-9]+(?:-[a-z0-9]+)*\/\d{2,3}-thumb\.webp$/;
 // /listings/<slug>/v-<nn>.mp4          walkthrough videos added post-publish (services/intake,
@@ -648,22 +648,29 @@ export function isLandPublic(l) {
   return sar !== null && sar < LAND_PRICE_CAP;
 }
 
+/** Every file under public/land/, however deep, as posix paths relative to it: "map/LND-004.jpg". */
+export function landFilesIn(dir) {
+  if (!fs.existsSync(dir)) return [];
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) => (e.isDirectory()
+    ? landFilesIn(path.join(dir, e.name)).map((f) => `${e.name}/${f}`) : [e.name])).sort();
+}
+
 /**
  * Owner decision 2026-12-06 ("Remove going forward"): a plot the land cap keeps off the site keeps its
- * exact pin and its pin-centred satellite stills out of this PUBLIC repo as well. Leaving them out of
+ * exact pin and the pictures centred on it out of this PUBLIC repo as well. Leaving them out of
  * listings.json was not enough: anyone could read the pin in scripts/curate/listings.source.mjs, and
- * Pages served every file in public/land/ at /land/<name>.jpg whether a page linked it or not. Their
+ * Pages serves every file under public/land/ whether a page links it or not. Their
  * exact locations stay in the owner's private data (src/data/LISTING-SCHEMA.md, "Land over the cap").
  *
  * Returns one line per problem (empty = nothing leaks):
  *   - a land listing failing isLandPublic() that carries a `map`, or names a /land/ still;
- *   - a file in public/land/ that no land listing UNDER the cap names (an orphan is served all the same).
+ *   - a file under public/land/ that no land listing UNDER the cap names (an orphan is served all the same).
  *
  * @param {object}   input
  * @param {object[]} input.listings  every committed listing that could be land, in any shape: curated
  *   LISTINGS entries (stills as `{ local }`), scripts/curate/inbox/*.json — hidden and withdrawn ones
  *   too, they are committed all the same — (images as `{ src }`) and built listings (`kind: 'land'`).
- * @param {string[]} input.landFiles the names of the files in public/land/.
+ * @param {string[]} input.landFiles the files under public/land/ (landFilesIn).
  * @returns {string[]}
  */
 export function overCapLandLeaks({ listings = [], landFiles = [] } = {}) {
@@ -684,11 +691,11 @@ export function overCapLandLeaks({ listings = [], landFiles = [] } = {}) {
       problems.push(`${who}: over the land cap, so its exact pin may not be committed — set \`map: null\` (the pin stays in the owner's private data)`);
     }
     for (const s of stillsOf(l)) {
-      problems.push(`${who}: over the land cap, so its satellite still ${s} may not be committed — drop it from \`images\` and delete public${s}`);
+      problems.push(`${who}: over the land cap, so its picture ${s} may not be committed — drop it from \`images\` and delete public${s}`);
     }
   }
   for (const f of landFiles) {
-    if (!named.has(f)) problems.push(`public/land/${f}: no land listing under the cap names this still, and Pages serves it to anyone — delete it (an over-cap plot's stills stay in the owner's private data)`);
+    if (!named.has(f)) problems.push(`public/land/${f}: no land listing under the cap names this picture, and Pages serves it to anyone — delete it (an over-cap plot's place stays in the owner's private data)`);
   }
   return problems;
 }
