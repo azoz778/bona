@@ -141,6 +141,9 @@ export const unsupportedDocument = (fileName, mimetype = null) => {
  */
 export const failed = () => '⚠️ Something went wrong — nothing was published and the repo was left clean. The details are in the journal (`journalctl --user -u bona-intake -e`).';
 
+/** A command that a restart cut in its push: the change may be on the site, or not. */
+export const cutInPush = (text) => `⚠️ I restarted while I was publishing \`${text}\`, so it may already be done. Please check the listing in a few minutes, and send the command again only if nothing changed.`;
+
 /**
  * A command that a restart cut cannot be checked yet (git or WhatsApp is away), or the chat cannot be read for a `remove`
  * that comes late. Sent once: in silence the owner sends it again. Also the answer to the same `hero` sent again meanwhile.

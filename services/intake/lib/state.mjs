@@ -17,6 +17,7 @@ const EMPTY = () => ({
   announcedGroups: [],
   bySha256: {}, // sha256 -> { slug, id, url, at }
   jobs: {},     // messageId -> { id, jid, key, caption, fileName, pdfPath, sha, status, attempts, at, ts }
+                //   runStartedAt: set while a run of it is in flight (index.mjs drain); still there at a start = killed in it
                 //   video jobs add: kind:'video', fileLength, videoPath, waitingFor, waitSince, waitNotified, wakeSeen[],
                 //   contentTried (the lib/video-match.mjs pass has been paid for once — a parked clip
                 //   is re-queued on every new brochure and must not buy a model call each time) and
@@ -250,21 +251,23 @@ export function createState(file) {
      * `quota`: the provider answered 429, whatever the wording. (Not claude.mjs's `err.fatal`: that also looks for
      * the words anywhere in the text, so in a model answer that a failed call printed.)
      * `final`: no second try, whatever the error (an owner command, index.mjs drain()).
+     * `stopped`: the bot was being stopped, and systemd's SIGTERM ends the helpers too: no try, the next start runs it.
      */
-    failJob(id, message, { now = Date.now(), quota = false, final = false } = {}) {
+    failJob(id, message, { now = Date.now(), quota = false, final = false, stopped = false } = {}) {
       const job = data.jobs[id];
       if (!job) return null;
       if (job.status !== 'pending') return job;
       if (!final && (quota || QUOTA_ERROR_RE.test(String(message || '')))) {
-        data.jobs[id] = { ...job, lastError: String(message).slice(0, 300), retryAt: new Date(now + QUOTA_RETRY_MS).toISOString() };
+        data.jobs[id] = { ...job, runStartedAt: null, lastError: String(message).slice(0, 300), retryAt: new Date(now + QUOTA_RETRY_MS).toISOString() };
         save();
         return data.jobs[id];
       }
-      const attempts = (job.attempts ?? 0) + 1;
+      const attempts = (job.attempts ?? 0) + (stopped ? 0 : 1);
       data.jobs[id] = {
         ...job,
         attempts,
         retryAt: null,
+        runStartedAt: null, // counted here: not once more when the bot is killed before the group is told
         lastError: message ? String(message).slice(0, 300) : null,
         status: final || attempts >= MAX_JOB_ATTEMPTS ? 'failed' : 'pending',
       };

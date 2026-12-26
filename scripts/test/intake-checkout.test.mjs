@@ -135,6 +135,11 @@ test('the intake unit: sync, guard, deps in that order; the daemon keeps its cod
   assert.doesNotMatch(unit, /^ReadWritePaths=.*(%h\/bona-intake|%h\/bona\/\.git)/m);
 });
 
+test('the intake unit: a helper killed for memory is a failed run, not a stop of the bot; the ceiling and the restart stay', () => {
+  const service = fs.readFileSync(path.join(ops, 'bona-intake.service'), 'utf8').split('[Service]')[1].split('\n[Install]')[0];
+  for (const line of ['OOMPolicy=continue', 'MemoryHigh=1536M', 'MemoryMax=2G', 'Restart=always']) assert.ok(service.split('\n').includes(line), line);
+});
+
 test('the sync job: retries a failed run, then stays failed; writes only ~/bona/.git; timer at 04:30 and 05:30', () => {
   const svc = fs.readFileSync(path.join(ops, 'bona-intake-sync.service'), 'utf8');
   assert.match(svc, /^ExecStart=.*sync-intake-tree\.sh %h\/bona-intake$/m);

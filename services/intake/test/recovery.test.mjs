@@ -223,6 +223,7 @@ async function world(run) {
       reads: [],              // the pages of the chat that were read
       betweenPages: async () => {},
       rebuild: async () => {},
+      leftover: async () => {}, // runs before a commit that a killed push left behind goes out
       away: false,  // WhatsApp does not take a message
       drop: 0,      // ... or not the next n
       unreadable: false, // WhatsApp does not give the chat
@@ -258,6 +259,7 @@ async function world(run) {
         gitPull: async () => {},
         pushLeftover: async () => {
           if (w.gitAway) throw new Error('git push failed');
+          await w.leftover();
           const n = remote === head ? 0 : 1;
           if (w.foreign) return { pushed: 0, held: n + 1 }; // a commit that is not the intake's lies in the clone
           w.land();
@@ -438,6 +440,83 @@ describe('index.mjs on fakes — an owner command survives a restart, and is nev
       assert.match(w.sent[0].text, /it may already be done/);
       assert.equal(w.job('CMD1').status, 'done');
       assert.equal(w.pushes.length, 1);
+    });
+  });
+
+  // drain() counts a run that the process did not survive at the next start (killed-in-run.test.mjs has the brochure).
+  const killedAtEveryStart = async (w, text, dies) => {
+    w.type(text);
+    let kills = 0;
+    Object.assign(w, dies(async () => { kills += 1; await forever(); }));
+    for (let i = 0; i < 5; i += 1) {
+      const before = kills;
+      const d = await w.boot();
+      d.replayPendingJobs();
+      await d.tick(GROUP);
+      await waitFor(() => kills > before || !d.busy());
+      if (d.busy()) deadLock(w);
+    }
+    return kills;
+  };
+
+  it('a command that is killed at every start is run three times, then closed with a word, and the clone is clean', async () => {
+    await world(async (w) => {
+      assert.equal(await killedAtEveryStart(w, `remove ${ID}`, (dies) => ({ rebuild: dies })), 3);
+      assert.equal(w.job('CMD1').status, 'failed');
+      assert.deepEqual(told(w), [msg.failed()]);
+      assert.equal(w.listing().id, ID, 'its half-done edit is out of the clone: `price` finds the listing');
+    });
+  });
+
+  it('...one that was cut in its push is not told "nothing was published": it may be done', async () => {
+    await world(async (w) => {
+      assert.equal(await killedAtEveryStart(w, `hero ${ID} 3`, (dies) => ({ push: dies, leftover: async () => { if (w.pushes.length) await dies(); } })), 3, 'the push, then two looks at it');
+      assert.equal(w.pushes.length, 1);
+      assert.equal(w.job('CMD1').status, 'failed');
+      assert.deepEqual(told(w), [msg.cutInPush(`hero ${ID} 3`)]);
+    });
+  });
+
+  it('...and its push has three tries of its own: killed twice before it and once in it, a `remove` is still finished and told', async () => {
+    await world(async (w) => {
+      createState(w.cfg.statePath).recordPublished('sha-of-its-brochure', { id: ID, slug: SLUG, url: 'https://bona.invalid/' });
+      let rebuilds = 0;
+      assert.equal(await killedAtEveryStart(w, `remove ${ID}`, (dies) => ({ rebuild: async () => { rebuilds += 1; if (rebuilds < 3) await dies(); }, push: dies })), 3);
+      assert.equal(w.pushes.length, 1);
+      assert.equal(w.site(), null, 'the commit that the kill left in the clone went out');
+      assert.equal(w.sent.length, 1);
+      assert.match(told(w)[0], /I restarted while I was removing BONA-W990: it is removed/);
+      assert.equal(w.job('CMD1').status, 'done');
+      assert.equal(createState(w.cfg.statePath).publishedFor('sha-of-its-brochure'), null, 'its brochure can be sent again');
+    });
+  });
+
+  it('...three in all, not three each time: a `remove` that is killed before its commit at every start ends too', async () => {
+    await world(async (w) => {
+      assert.equal(await killedAtEveryStart(w, `remove ${ID}`, (dies) => ({ commit: dies })), 3);
+      assert.equal(w.job('CMD1').status, 'failed');
+      assert.deepEqual(told(w), [msg.cutInPush(`remove ${ID}`)]);
+      assert.equal(w.site().id, ID, 'still on the site, as the group is asked to check');
+    });
+  });
+
+  it('...and a run that came back is none, however often the bot is killed after it: a warning that waits is not given up', async () => {
+    await world(async (w) => {
+      w.type(`hero ${ID} 3`);
+      w.push = forever;
+      const first = await w.boot();
+      await first.tick(GROUP);
+      await waitFor(() => w.pushes.length);
+      deadLock(w);
+      w.gitAway = true;
+      for (let i = 0; i < 5; i += 1) {
+        const d = await w.boot();
+        d.state.updateJob('CMD1', { retryAt: null });
+        d.replayPendingJobs();
+        await d.idle();
+      }
+      assert.equal(w.job('CMD1').status, 'pending');
+      assert.deepEqual(told(w), [msg.commandWaits(`hero ${ID} 3`)]);
     });
   });
 

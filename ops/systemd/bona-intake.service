@@ -80,6 +80,10 @@ ReadWritePaths=-%h/.claude -%h/.claude.json -%h/.cache -%h/.local/share -%h/.loc
 ; removing them.
 MemoryHigh=1536M
 MemoryMax=2G
+; A helper (extract_pdf.py, claude) that the kernel kills at that ceiling is a failed run of one brochure. systemd's
+; default (stop) ends the whole bot for it, in the middle of the run, and starts it 75 s later. When the kernel takes
+; the daemon itself, the unit ends as before and Restart=always starts it; index.mjs drain() counts that run as a try.
+OOMPolicy=continue
 
 StandardOutput=journal
 StandardError=journal

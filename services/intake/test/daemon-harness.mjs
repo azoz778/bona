@@ -18,7 +18,7 @@ const IMPORT_LINE = /^import\s+(.+?)\s+from\s+'([^']+)';[ \t]*$/gm;
 const MAIN_LINE = /^main\(\)\.catch\(.*\);[ \t]*$/m;
 
 /** What the harness hands back from inside index.mjs. A name that is gone there fails the load. */
-const EXPOSED = ['pollGroup', 'requeueWaitingVideos', 'replayPendingJobs', 'enqueue', 'drain', 'handleCommand', 'publishEdit', 'queue', 'state', 'cfg', 'busy'];
+const EXPOSED = ['pollGroup', 'requeueWaitingVideos', 'replayPendingJobs', 'enqueue', 'drain', 'handleCommand', 'publishEdit', 'shutdown', 'queue', 'state', 'cfg', 'busy'];
 
 const notFaked = (name) => () => { throw new Error(`daemon-harness: ${name} is not faked in this test`); };
 

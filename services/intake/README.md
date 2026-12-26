@@ -419,6 +419,13 @@ id is marked seen, so a crash between the two replays the job instead of losing 
 (`TimeoutStopSec=45`) — it never `process.exit()`s in the middle of a git push or a sharp
 encode.
 
+A run that ends the whole bot is a try too, so it is not repeated without end. A run is written down before it begins (`runStartedAt` on the job) and crossed out
+when it comes back. A start that still finds the mark knows that the bot was killed in the middle of that run (for
+memory, a power cut) and counts it as a try (`job.cut_in_run` in the journal); after the third the job is `failed`, the
+group is told and the queue goes on. A stop by hand or by the 04:30 sync costs no try, however often it comes. systemd
+sends the same `SIGTERM` when a helper was killed for memory and the unit does not say `OOMPolicy=continue`; the
+kernel's own count (`memory.events` of the service) tells the two apart, and that stop is a try.
+
 A command is a job too, and the next start runs what is left. One whose push had started is not pushed again: the group
 is asked to look at the listing. A `remove` whose commit was never made does run again, but only when no newer command
 (or clip) for that listing was sent since, also while the daemon was down; else the listing stays and the group is asked
@@ -478,7 +485,8 @@ systemctl --user status bona-intake
 journalctl --user -u bona-intake -f -o cat | jq .
 ```
 
-**After a merge that changes the intake.** Nothing to do by hand. `bona-intake-sync.timer` runs
+**After a merge that changes the intake.** Nothing to do by hand, unless the unit file itself changed (below).
+`bona-intake-sync.timer` runs
 `ops/systemd/sync-intake-tree.sh` daily at 04:30 Riyadh (retry 05:30): it fetches and, **only if origin/main has
 a commit `~/bona-intake` does not run yet**, restarts a running intake (`systemctl --user --no-block try-restart
 bona-intake`; a stopped or failed unit stays as it is, and a unit still starting is left alone). The job never moves the tree itself: the unit's start-up does that while the daemon is stopped. If the
@@ -492,6 +500,20 @@ restart for any reason picks up the latest main; to deploy at once instead of at
 `systemctl --user start bona-intake-sync.service`. Check a start: `journalctl --user -u bona-intake -n 30 -o cat`
 (a `start` line, no `fatal` or `config.*` error). `build.mjs` and `validate.mjs` run from `~/bona-bot` after its
 rebase, so the site-side gates apply from the merge on.
+
+**After a merge that changes `ops/systemd/bona-intake.service`.** The file in `~/.config/systemd/user` is a copy, and
+nothing updates it: the sync only moves the tree. Copy it by hand once, before the next 04:30. No restart by hand:
+`daemon-reload` does not touch the running bot, and the 04:30 restart starts it with the new unit.
+
+```bash
+new=$(mktemp) && git -C ~/bona fetch -q origin main && git -C ~/bona show origin/main:ops/systemd/bona-intake.service > "$new"
+diff ~/.config/systemd/user/bona-intake.service "$new"      # only the lines of the merge; all of them = the fetch failed, stop here
+cp ~/.config/systemd/user/bona-intake.service ~/bona-data/intake/legacy-unit-backups/$(date -u +%Y%m%dT%H%M%S)-bona-intake.service
+grep -q '^ExecStart=' "$new" && install -m 644 "$new" ~/.config/systemd/user/bona-intake.service && systemctl --user daemon-reload   # never an empty file: systemd would not start the bot
+systemctl --user show bona-intake -p OOMPolicy -p MainPID -p NRestarts   # the new value; the same process as before
+```
+
+Back: copy the saved file over it and `daemon-reload`.
 
 Roll back to the old setup: `systemctl --user disable --now bona-intake-sync.timer`, `systemctl --user stop
 bona-intake-sync.service` (waits for a run in progress), remove `~/.config/systemd/user/bona-intake-sync.service`
@@ -649,7 +671,7 @@ which `validate.mjs --head` stat-checks too).
 | `✋ … the gallery photos could not be checked for contact or brand details (…) — try again later` | the photo check's call failed or the AI quota ran out; nothing was published | send `retry` (or the PDF again) later |
 | `✋ … not enough usable photos — 2 of 4 (even after cutting 3 photo region(s) out of its own pages)` | the pages were composites, the crops were made, and the ranking step still would not publish enough of them | look in the work dir: `regions/regions.json` is where the model said the photographs were, `images/cNNN.jpg` is what came out |
 | `⚠️ … You've hit your session limit` | Claude Code quota | the saved job retries hourly; the PDF stays in `$BONA_DATA`, send `retry` |
-| `⚠️ Something went wrong …` | any failure: git, build, model, or the PDF helper died (`pdf.helper_failed`: killed for memory, `uv` without a network) | the reason is in the journal — the reply deliberately quotes none of it. The repo is rolled back. A PDF is tried again at the next starts, three times in all; `retry` does it now. |
+| `⚠️ Something went wrong …` | any failure: git, build, model, or the PDF helper died (`pdf.helper_failed`: killed for memory, `uv` without a network) | the reason is in the journal — the reply deliberately quotes none of it. The repo is rolled back. A PDF is tried again at the next starts, three times in all; `retry` does it now. A helper that is killed for memory does not stop the bot (`OOMPolicy=continue`), so there is no new start by itself: send `retry`. |
 | `⚠️ The page is still not answering …` | GitHub Pages did not deploy: a new brochure's page is not up after `BONA_LIVE_CHECK_MS`, or an edit (`remove`, `hide`/`show`, a status, `price`) is not on the live `/social-catalogue.json` after `BONA_EDIT_LIVE_CHECK_MS` | the listing or the edit IS committed; check the Actions run |
 | `the publishing clone has N uncommitted path(s)` | something other than the intake wrote to `~/bona-bot` | look at `git status` there yourself; the intake refuses to throw away work that is not its own |
 | `another intake job holds intake.lock` | a `run-once.mjs` is still running | wait, or remove the file if its pid is gone |

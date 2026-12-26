@@ -27,7 +27,7 @@ import * as msg from './lib/messages.mjs';
 import { processPdf, RejectError, sha256File } from './lib/pipeline.mjs';
 import { withdrawnAdvertising, withdrawnNotice } from '../../scripts/curate/rules.mjs';
 import { assertCleanTree, catalogueShows, deletedSince, gitCommitPush, gitPull, pushLeftover, rebuild, resetTree, waitForCatalogue, waitForLive } from './lib/publish.mjs';
-import { STOP_GRACE_MS, waitForIdle } from './lib/shutdown.mjs';
+import { memoryKills, STOP_GRACE_MS, waitForIdle } from './lib/shutdown.mjs';
 import { createState } from './lib/state.mjs';
 import { seedGroups, pollableGroups, scanDue, waitingConfigured, NO_GROUP_RESCAN_MS } from './lib/groups.mjs';
 import { createPauseGate, fetchSince, fetchUnseen, hasActionable, intakeSwitchOn } from './lib/pause.mjs';
@@ -345,6 +345,35 @@ function enqueue(job) {
 /** The job drain() is handling right now — so requeueWaitingVideos() never double-queues it. */
 let currentJobId = null;
 
+/** memoryKills() when the run in flight began. */
+let killsBefore = 0;
+/** Somebody stops the bot (by hand, the 04:30 sync), and not a helper that was killed for memory in this run. */
+const stoppedFromOutside = () => stopping && memoryKills() === killsBefore;
+
+/** The run came back, or a stop from outside cuts it: it is not counted at the next start. */
+function endRun(id) {
+  if (state.getJob(id)?.runStartedAt) state.updateJob(id, { runStartedAt: null });
+}
+
+/**
+ * The bot ended in the middle of this job's last run (its `runStartedAt` is still there): killed for memory, a power cut.
+ * drain() could not count that try, so it is counted here, before the next one. Without this such a job runs again at
+ * every start, without end, and everything behind it in the queue waits. True = that was the last try, and the group is told.
+ */
+async function givenUp(job) {
+  const id = job.record?.key?.id;
+  const cut = state.getJob(id);
+  if (!cut?.runStartedAt) return false;
+  const { attempts, status } = state.failJob(id, 'the bot was killed in the middle of this run');
+  log.warn('job.cut_in_run', { kind: job.kind, id, startedAt: cut.runStartedAt, attempts, status });
+  if (status !== 'failed') return false;
+  // What the killed run wrote is still in the clone.
+  await withLock(cfg.lockPath, () => resetTree(cfg.repo), { timeoutMs: cfg.lockWaitMs, label: `given up ${id}` })
+    .catch((err) => log.warn('git.reset_failed', { error: err.message }));
+  await reply(job.group.id, cut.pushStartedAt ? msg.cutInPush(cut.text) : msg.failed());
+  return true;
+}
+
 async function drain() {
   if (working || stopping) return;
   working = true;
@@ -355,6 +384,9 @@ async function drain() {
       const jobId = job.record?.key?.id;
       currentJobId = jobId;
       try {
+        if (await givenUp(job)) continue;
+        killsBefore = memoryKills();
+        state.updateJob(jobId, { runStartedAt: new Date().toISOString() });
         if (job.kind === 'pdf') await handlePdf(job);
         else if (job.kind === 'video') await handleVideo(job);
         else if (job.kind === 'unsupported') await handleUnsupported(job);
@@ -370,7 +402,7 @@ async function drain() {
         state.setError(err.message);
         // A command that threw is closed at once (`final`): the group is told now, and a replay at some later
         // start could undo a newer command (an older `price` over a newer one).
-        if ((job.kind === 'command' || job.kind === 'pdf' || job.kind === 'video' || job.kind === 'unsupported') && jobId) state.failJob(jobId, err.message, { quota: err.apiErrorStatus === 429, final: job.kind === 'command' });
+        if ((job.kind === 'command' || job.kind === 'pdf' || job.kind === 'video' || job.kind === 'unsupported') && jobId) state.failJob(jobId, err.message, { quota: err.apiErrorStatus === 429, final: job.kind === 'command', stopped: stoppedFromOutside() });
         const failed = state.getJob(jobId);
         if (failed?.retryAt) {
           log.info('job.quota_deferred', { id: jobId, retryAt: failed.retryAt });
@@ -379,6 +411,8 @@ async function drain() {
             state.updateJob(jobId, { quotaNotified: true });
           }
         } else await reply(job.group.id, msg.failed());
+      } finally {
+        endRun(jobId);
       }
     }
   } finally {
@@ -851,7 +885,8 @@ async function publishEdit(jid, id, apply, commitMessage, replyText, { onPushed 
       await rebuild(cfg.repo);
       // From here the change can reach the remote: a command whose job says so is not run again (handleCommand).
       const command = runningCommand();
-      if (command) state.updateJob(command.id, { pushStartedAt: new Date().toISOString() });
+      // The next run of such a job finishes the push and says what became of it: that has its own three tries (givenUp).
+      if (command) state.updateJob(command.id, { pushStartedAt: new Date().toISOString(), ...(command.pushStartedAt ? {} : { attempts: 0 }) });
       await gitCommitPush(cfg.repo, commitMessage(res), {
         remote: cfg.gitRemote, branch: cfg.gitBranch, paths: stagePaths(res.listing.slug),
       });
@@ -962,7 +997,7 @@ async function handleCommand({ group, record, command, replay = false }) {
           tell = `🗑️ I restarted while I was removing ${command.id}: it is removed. It comes off the site with the next deploy.`;
         } else if (command.cmd !== 'remove' || putBack || await commandedSince(job, command.id)) {
           if (command.cmd === 'remove') log.warn('command.remove_overtaken', { id: messageId, listing: command.id, putBack, late });
-          tell = late ? msg.lateRemove(job.text) : `⚠️ I restarted while I was publishing \`${job.text}\`, so it may already be done. Please check the listing in a few minutes, and send the command again only if nothing changed.`;
+          tell = late ? msg.lateRemove(job.text) : msg.cutInPush(job.text);
         }
         if (tell) state.updateJob(messageId, { tell });
       }
@@ -1127,6 +1162,7 @@ async function shutdown(signal) {
   if (stopping) return;
   stopping = true;
   log.info('stopping', { signal, queued: queue.length, working });
+  try { if (stoppedFromOutside()) endRun(currentJobId); } catch (err) { log.warn('state.save_failed', { error: err.message }); } // a full disk: the wait below comes first
   // NEVER process.exit() in the middle of a git push or a sharp encode. The unit gives us
   // TimeoutStopSec=45; wait 40 s for the in-flight job, then go.
   const idle = await waitForIdle(() => working, { timeoutMs: STOP_GRACE_MS });
