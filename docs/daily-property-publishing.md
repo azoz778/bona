@@ -37,20 +37,25 @@ run it; there is no other timer. The timers still fire every day and the policy 
 - **Renders:** `renders: "off-plan-only"`. Developer renders may illustrate off-plan projects
   only, and the caption then says so in both languages. Ready stock needs real photographs.
 - **Plot cards:** `cards: "land-only"` (owner, 2026-10-21). A land listing has only two 1024x768
-  satellite stills, too small to post as photographs, so it may post a branded card set instead:
-  (a) the plot still fitted whole (scaled down, never up) and labelled «صورة جوية، الموقع تقريبي» /
-  "Satellite view, approximate" with the imagery source (Esri World Imagery), the title and place;
+  pictures, too small to post as photographs, so it may post a branded card set instead:
+  (a) the plot picture fitted whole (scaled down, never up), labelled as what it is, with its source,
+  the title and place. Our own map drawing (`/land/map/`): «خريطة مرسومة، الموقع تقريبي» / "Map drawing,
+  approximate location" and the credit "© OpenStreetMap contributors". A satellite still: «صورة جوية،
+  الموقع تقريبي» / "Satellite view, approximate" with the imagery source;
   (b) a facts card: the plot area, the asking price when the caption shows one, then the listing's
   highlights in both languages (frontage, street widths, orientation, a price per square metre
   only when a highlight states it; nothing computed, missing fields simply absent); (c) the area
-  still with the district, city and country. Every word comes from the listing's public facts,
+  picture with the district, city and country. Every word comes from the listing's public facts,
   which `factsSha256` binds, so a changed fact invalidates the cards with the review. A card is a
-  frame of kind `card` (`card`: `satellite` | `facts` | `location`; a still-based card names its
-  `source` still and hash) hosted like a padded frame; any other listing type with a card is
-  refused (`card_not_allowed`). The caption then closes with «الصور الجوية تقريبية، والبطاقات معدّة
-  من بيانات الإعلان.» / "Satellite views are approximate; the cards are made from the listing
-  details." and never calls them photographs. TikTok's reel shows each card whole on 9:16 with no
-  motion and no hook or lower third (`make-reel.mjs --fit pad --plain`); LinkedIn re-encodes them.
+  frame of kind `card` (`card`: `map` | `satellite` | `facts` | `location`; a card with a picture names
+  its `source` picture and hash) hosted like a padded frame; any other listing type with a card is
+  refused (`card_not_allowed`). A set shows two drawings or two stills, never one of each. The caption
+  closes with «الخرائط مرسومة والموقع عليها تقريبي. البطاقات معدّة من بيانات الإعلان.» / "The maps are
+  drawings and the location on them is approximate. The cards are made from the listing details."
+  (satellite stills: «الصور الجوية تقريبية، والبطاقات معدّة من بيانات الإعلان.» / "Satellite views are
+  approximate; the cards are made from the listing details.") and never calls them photographs.
+  TikTok's reel shows each card whole on 9:16 with no motion and no hook or lower third
+  (`make-reel.mjs --fit pad --plain`); LinkedIn re-encodes them.
   The facts card is refused when any Arabic and English pair (title, district, city, every
   highlight) carries different numbers (Arabic-Indic digits and ٬/٫ are normalised before any
   parsing), when an Arabic highlight states different typed facts from its English (a rate per m²
@@ -61,13 +66,16 @@ run it; there is no other timer. The timers still fire every day and the policy 
   listing's own qualification: «ابتداءً من» / "From", a rental period (year or month; any other
   period is refused), "per plot" when a highlight prices the plot; none when the price is on request.
   A set is all cards or none (`mixed_cards_and_photos`).
-  **`satellite`** (default `true`; the repository has `false` since 2026-12-25: no new post shows
-  satellite imagery, and the plot sets of BONA-046, 047 and 055 to 060 wait for cards made from our own
-  drawn maps): `false` drops the satellite imagery. Every card set with a still
-  is then refused (`satellite_imagery_off`) until re-approved with `--cards BONA-ID` (no stills),
-  which makes a two-card set: the facts card and a text-only location card, captioned «البطاقات
-  معدّة من بيانات الإعلان.» / "The cards are made from the listing details." Two cards are allowed
-  for that set only.
+  **`maps`** (default `false`): `true` lets the sets made from our own map drawings out; without it
+  they are refused (`map_cards_off`), by the approve script too. It is `false` until the owner has
+  approved the new cards of BONA-046, 047 and 055 to 060. The change that carries the approved cards
+  turns it on. Until then no plot is posted: the approvals of October cover the earlier pictures only.
+  **`satellite`** (default `true`; `false` in the repository since 2026-12-25: no new post shows
+  satellite imagery): `false` refuses every set with a satellite still (`satellite_imagery_off`). A
+  drawing is not satellite imagery, so this switch neither allows nor stops the map cards.
+  While it is `false`, `--cards BONA-ID` (no pictures) makes a two-card set: the facts card and a
+  text-only location card, captioned «البطاقات معدّة من بيانات الإعلان.» / "The cards are made from the
+  listing details." Two cards are allowed for that set only.
 - **Spacing:** listings whose reviews share an image (BONA-W003/W004/W005's Malfa renders) are one
   family, and all plot-card listings are one family. A candidate whose family was published on that
   channel the previous Riyadh day is passed over when another candidate is eligible.
@@ -123,9 +131,11 @@ run it; there is no other timer. The timers still fire every day and the policy 
    ratio because Instagram crops a carousel to its first frame. The script re-reads the live
    catalogue, refuses anything changed since drafting or not eligible, and leaves an identical,
    still-valid review untouched; an expired one is renewed.
-   **Plot cards:** `--cards BONA-046:1,2` (the plot still, then the area still, by website index;
-   the draft lists a land listing's stills under `stills` and on its contact sheet) renders the
-   set with `lib/property-cards.mjs` and approves it without any `--select`. It is refused when
+   **Plot cards:** `--cards BONA-046:1,2` (the plot picture, then the area picture, by website index;
+   the draft lists a land listing's pictures under `stills` and on its contact sheet) renders the
+   set with `lib/property-cards.mjs` and approves it without any `--select`. Map drawings need
+   `maps: true` in the policy, satellite stills `satellite: true`; `--cards BONA-046` alone makes the set
+   without pictures while `satellite` is `false`. It is refused when
    the plot area is missing, the highlights do not pair up in the two languages, a stated area or
    price per square metre contradicts the listing (more than 1% from the asking price), or any
    card text fails the caption refusal. Look at the three cards before committing them.

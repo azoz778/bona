@@ -1,7 +1,8 @@
 // Land plot cards for the daily property register (owner, 2026-10-21): land listings have only two
-// 1024x768 satellite stills, so a plot is shown as a branded card set instead of photographs:
-// (a) the plot still, (b) the facts, (c) the area still with the district and city. Rendered at
-// approval and hosted like the padded frames (lib/property-media.mjs writeMedia()).
+// 1024x768 pictures, our own map drawings (/land/map/) or satellite stills, so a plot is shown as a
+// branded card set instead of photographs: (a) the plot picture, (b) the facts, (c) the area picture
+// with the district and city. Rendered at approval and hosted like the padded frames
+// (lib/property-media.mjs writeMedia()).
 //
 // Every string on a card comes from the listing's public facts (publicListing(): title, location,
 // price, specs, highlights), which the review's factsSha256 binds: a changed fact invalidates the
@@ -10,7 +11,7 @@
 // through brand.mjs text() (Pango) only, never ffmpeg drawtext.
 import './fonts.mjs';
 import { C, centred, fitText, iso, rule, sharp, text, wordmark } from './brand.mjs';
-import { MEDIA_SIZE, showsPrice } from './property-daily.mjs';
+import { MEDIA_SIZE, isMapDrawing, showsPrice } from './property-daily.mjs';
 import { jpeg } from './property-media.mjs';
 
 const { width: W, height: H } = MEDIA_SIZE;
@@ -163,22 +164,39 @@ async function footer(p, color) {
   return text({ text: `${p.id}  ·  bona-real-estate.com`, face: 'en-body', size: 22, color, align: 'centre', width: BOX, dir: 'ltr', letterSpacing: 2 });
 }
 
+/** The credit on every card that shows one of our map drawings, beside the one inside the drawing itself. */
+export const MAP_CREDIT = '© OpenStreetMap contributors';
+/** What a picture card says about its picture: the label per variant and the source line. */
+const PICTURE = Object.freeze({
+  satellite: {
+    plot: { ar: 'صورة جوية، الموقع تقريبي', en: 'Satellite view, approximate' },
+    area: { ar: 'صورة جوية للمنطقة، الموقع تقريبي', en: 'Satellite view of the area, approximate' },
+    source: { text: 'Imagery: Esri World Imagery', size: 16, color: C.stone },
+  },
+  map: {
+    plot: { ar: 'خريطة مرسومة، الموقع تقريبي', en: 'Map drawing, approximate location' },
+    area: { ar: 'خريطة مرسومة للمنطقة، الموقع تقريبي', en: 'Map drawing of the area, approximate location' },
+    source: { text: MAP_CREDIT, size: 24, color: C.sand },
+  },
+});
+/** A satellite still as card (a) or (c). */
+export const satelliteCard = (still, p, { variant = 'plot' } = {}) => pictureCard(still, p, { variant, kind: 'satellite' });
+/** One of our map drawings as card (a) or (c). */
+export const mapCard = (drawing, p, { variant = 'plot' } = {}) => pictureCard(drawing, p, { variant, kind: 'map' });
 /**
- * Card (a) or (c): a listing satellite still, fitted whole into a 960 px wide window (the
- * 1024x768 stills are scaled down, never up), labelled as an approximate satellite view with the
- * imagery source, then the title and place (a) or the district and city large (c).
+ * Card (a) or (c): a listing picture, fitted whole into a 960 px wide window (the 1024x768
+ * pictures are scaled down, never up), labelled as what it is (PICTURE) with its source, then the
+ * title and place (a) or the district and city large (c).
  */
-export async function satelliteCard(still, p, { variant = 'plot' } = {}) {
+async function pictureCard(still, p, { variant, kind }) {
   const imgW = 960, imgH = 720;
   const photo = await sharp(still).rotate().resize({ width: imgW, height: imgH, fit: 'inside', withoutEnlargement: true }).toBuffer({ resolveWithObject: true });
   const { width: pw, height: ph } = photo.info;
   const mark = await wordmark({ size: 34, color: C.ivory, arabic: false });
-  const label = variant === 'plot'
-    ? { ar: 'صورة جوية، الموقع تقريبي', en: 'Satellite view, approximate' }
-    : { ar: 'صورة جوية للمنطقة، الموقع تقريبي', en: 'Satellite view of the area, approximate' };
+  const { [variant]: label, source } = PICTURE[kind];
   const la = await text({ text: label.ar, face: 'ar-body', size: 30, color: C.champagne2, align: 'centre', width: BOX });
   const le = await text({ text: label.en, face: 'en-body', size: 22, color: C.sand, align: 'centre', width: BOX, dir: 'ltr', letterSpacing: 1.5 });
-  const src = await text({ text: 'Imagery: Esri World Imagery', face: 'en-body', size: 16, color: C.stone, align: 'centre', width: BOX, dir: 'ltr', letterSpacing: 1 });
+  const src = await text({ ...source, face: 'en-body', align: 'centre', width: BOX, dir: 'ltr', letterSpacing: 1 });
   let heading;
   if (variant === 'plot') {
     heading = [
@@ -202,7 +220,7 @@ export async function satelliteCard(still, p, { variant = 'plot' } = {}) {
   const top = 150;
   const caption = stack([{ ...la, gapBefore: 0 }, { ...le, gapBefore: 6 }, { ...src, gapBefore: 8 }, ...heading], top + ph + 26);
   const foot = await footer(p, C.stone);
-  if (caption.bottom > H - 110) throw new Error(`${p.id}: satellite card text does not fit`);
+  if (caption.bottom > H - 110) throw new Error(`${p.id}: ${kind} card text does not fit`);
   const border = { input: Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="${pw + 4}" height="${ph + 4}"><rect x="1" y="1" width="${pw + 2}" height="${ph + 2}" fill="none" stroke="${C.champagne}" stroke-opacity="0.7" stroke-width="2"/></svg>`), top: top - 2, left: Math.round((W - pw) / 2) - 2 };
   return jpeg(sharp({ create: { width: W, height: H, channels: 3, background: C.ink } }).composite([
     frameLine(C.champagne, 0.38), centred(mark, W, 72),
@@ -286,10 +304,11 @@ export function cardStrings(p) {
     ...f.rows.flatMap(r => [r.ar, r.en]), p.id].filter(x => x != null).map(String);
 }
 /**
- * The plot card set, in carousel order: (a) the plot still, (b) the facts, (c) the area still;
- * with `satellite: false`, only (b) and a text-only (c).
- * `plot` and `area` are the listing stills' bytes ({bytes, url, sha256, width, height}); each card
- * names the still it was made from. Throws when the facts cannot carry a correct set.
+ * The plot card set, in carousel order: (a) the plot picture, (b) the facts, (c) the area picture;
+ * with `satellite: false` and no pictures, only (b) and a text-only (c).
+ * `plot` and `area` are the listing pictures' bytes ({bytes, url, sha256, width, height}), both map
+ * drawings or both satellite stills (told by the address, isMapDrawing()); each card names the
+ * picture it was made from. Throws when the facts cannot carry a correct set.
  */
 export async function cardSet(p, { plot, area, satellite = true } = {}) {
   const problems = landFactsProblems(p);
@@ -300,15 +319,17 @@ export async function cardSet(p, { plot, area, satellite = true } = {}) {
     { card: 'facts', bytes: await factsCard(p), source: null, alt: { ar: `تفاصيل الأرض — ${t0.ar}`, en: `Plot facts — ${t0.en}` } },
     { card: 'location', bytes: await locationCard(p), source: null, alt: { ar: `الموقع — ${t0.ar}`, en: `Location — ${t0.en}` } },
   ];
-  if (!plot?.bytes || !area?.bytes) throw new Error(`${p.id}: a card set needs the plot still and the area still`);
+  if (!plot?.bytes || !area?.bytes) throw new Error(`${p.id}: a card set needs the plot picture and the area picture`);
+  const kind = isMapDrawing(plot.url) ? 'map' : 'satellite';
+  if (isMapDrawing(plot.url) !== isMapDrawing(area.url)) throw new Error(`${p.id}: the two pictures of a card set are both our map drawings or both satellite stills`);
   const src = s => ({ url: s.url, sha256: s.sha256, width: s.width, height: s.height });
-  const t = p.title;
+  const t = p.title, words = PICTURE[kind];
+  const picture = async (card, variant, s) => ({ card, bytes: await pictureCard(s.bytes, p, { variant, kind }), source: src(s),
+    alt: { ar: `${words[variant].ar} — ${t.ar}`, en: `${words[variant].en} — ${t.en}` } });
   return [
-    { card: 'satellite', bytes: await satelliteCard(plot.bytes, p, { variant: 'plot' }), source: src(plot),
-      alt: { ar: `صورة جوية، الموقع تقريبي — ${t.ar}`, en: `Satellite view, approximate — ${t.en}` } },
+    await picture(kind, 'plot', plot),
     { card: 'facts', bytes: await factsCard(p), source: null,
       alt: { ar: `تفاصيل الأرض — ${t.ar}`, en: `Plot facts — ${t.en}` } },
-    { card: 'location', bytes: await satelliteCard(area.bytes, p, { variant: 'area' }), source: src(area),
-      alt: { ar: `صورة جوية للمنطقة، الموقع تقريبي — ${t.ar}`, en: `Satellite view of the area, approximate — ${t.en}` } },
+    await picture('location', 'area', area),
   ];
 }

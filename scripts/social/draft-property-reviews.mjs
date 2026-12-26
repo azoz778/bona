@@ -6,6 +6,7 @@
 // --local-public DIR reads the site's own images (bona-real-estate.com/…) from DIR (the repository's
 // public/) instead of the live site: for reviewing re-cropped images before they are deployed. The
 // publisher still checks the live bytes, so such a review is eligible only once they are live.
+import './lib/fonts.mjs'; // first: the contact sheet draws text, and a card made later in this process needs the brand faces
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -63,7 +64,7 @@ export async function main(argv = process.argv.slice(2), { fetchImpl = fetch, no
         frames.push({ index, url, sha256: sha256(buffer), width: meta.width, height: meta.height, alt: im.alt, file, buffer, ...(padOnly ? { padOnly: true } : {}) });
       } catch (e) { rejected.push({ index, why: `fetch_failed: ${String(e.message).slice(0, 60)}` }); }
     }
-    // Land: the listing stills (1024x768 satellite views) are too small to post as photographs, but a plot card
+    // Land: the listing pictures (1024x768 map drawings or satellite views) are too small to post as photographs, but a plot card
     // set is made from them (approve --cards). Kept here with their hashes; the contact sheet shows them.
     const stills = [];
     if (p.type === 'land') for (const [i, im] of (p.images ?? []).slice(0, 10).entries()) {

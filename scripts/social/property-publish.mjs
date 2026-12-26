@@ -91,8 +91,8 @@ export async function catalogue(fetchImpl=fetch,now=new Date()) {
 /**
  * Downloads each reviewed frame and checks its SHA-256 against the review. A padded frame
  * (fit 'pad-4x5') is checked as its source photo AND as its hosted padded variant, and the padded
- * bytes are what is written and posted; a plot card is checked as the card and, for a satellite or
- * location card, as the listing still it was made from. Returns the local files to post, or with
+ * bytes are what is written and posted; a plot card is checked as the card and, when it
+ * shows a listing picture, as the picture it was made from. Returns the local files to post, or with
  * `{sources: true}` one {media, source, fit, kind} per frame (source: the photo a padded frame was
  * made from, for the TikTok reel's own 9:16 padding).
  */

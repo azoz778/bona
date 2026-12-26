@@ -1,7 +1,7 @@
 import crypto from 'node:crypto';
 import { ksaNow } from './daily-pack.mjs';
 import { CAPTION_MAX_CHARS, CAPTION_MAX_HASHTAGS, countHashtags } from './graph.mjs';
-import { registerWithdrawals, withdrawnAdvertising } from '../../curate/rules.mjs';
+import { LOCAL_LAND_STILL, registerWithdrawals, withdrawnAdvertising } from '../../curate/rules.mjs';
 
 export const SITE = 'https://bona-real-estate.com';
 export const ACCOUNT = Object.freeze({ instagram: '17841427688957180', facebook: '1245646955305748' });
@@ -32,14 +32,18 @@ export function realDate(s) {
  * variant (`media`): the source photo centred, whole, on a 1080x1350 brand canvas, rendered at
  * approval by lib/property-media.mjs and hosted with the site under /social/property/<id>/. A
  * frame of kind `card` (land only, policy `cards: "land-only"`) is a branded plot card hosted the
- * same way; a satellite card names the listing still it was made from (`source`). The source's
+ * same way; a satellite or map card names the listing picture it was made from (`source`). The source's
  * and the media's SHA-256 are both checked before anything is sent.
  */
 export const PAD_FIT = 'pad-4x5';
 export const MEDIA_SIZE = Object.freeze({ width: 1080, height: 1350 });
 /** A padded frame's source aspect bounds: nothing is cropped, so portrait sources below 0.8 are fine; past 9:16 or 1.91 the photo is too small on the canvas. */
 export const PAD_ASPECT = Object.freeze({ min: 0.56, max: 1.91 });
-export const CARD_KINDS = Object.freeze(['satellite', 'facts', 'location']);
+export const CARD_KINDS = Object.freeze(['satellite', 'map', 'facts', 'location']);
+/** True for one of our own map drawings of a plot (/land/map/ on this site): a map, never satellite imagery. */
+export function isMapDrawing(url) {
+  try { const u = new URL(url, SITE); return Boolean(url) && u.origin === SITE && LOCAL_LAND_STILL.test(u.pathname); } catch { return false; }
+}
 /** Where a listing's derived media is served (public/social/property/<id>/ in the repository). */
 export const mediaBase = id => `${SITE}/social/property/${encodeURIComponent(id)}/`;
 /** The size a frame is shown at: the padded variant's for a padded frame, else its own. */
@@ -54,8 +58,12 @@ export function derivedMediaOk(m, id) {
 }
 /** True when a review carries plot cards. */
 export const hasCards = review => (review?.photos ?? []).some(x => x?.kind === 'card');
-/** 'satellite' when a review's cards show satellite imagery, 'text' when they are text-only, null without cards. */
-export const cardsKind = review => (!hasCards(review) ? null : review.photos.some(x => x?.kind === 'card' && x.source != null) ? 'satellite' : 'text');
+/** 'satellite' when a review's cards show satellite imagery, 'map' when they show our map drawings, 'text' when they are text-only, null without cards. */
+export function cardsKind(review) {
+  if (!hasCards(review)) return null;
+  const sources = review.photos.filter(x => x?.kind === 'card' && x.source != null).map(x => x.source.url);
+  return !sources.length ? 'text' : sources.every(isMapDrawing) ? 'map' : 'satellite';
+}
 /** Instagram crops every carousel frame to the first frame's aspect ratio; keep that crop small. Padded frames count at 4:5. */
 export function aspectConsistent(photos, tolerance = 0.15) {
   if (!photos.length) return false;
@@ -81,7 +89,7 @@ const CATEGORIES = ['buy', 'rent', 'off-plan'];
 /** The policy's weekday keys, in Date#getUTCDay() order: index 0 is Sunday. */
 export const WEEKDAYS = Object.freeze(['sun', 'mon', 'tue', 'wed', 'thu', 'fri', 'sat']);
 /** What a policy without the 2026-10-05 fields means: licensed Saudi sale/rent stock, real photographs, 30-day reviews, 30-day repeats, every day. */
-export const STRICT_RULES = Object.freeze({ licenceRequired: true, countries: Object.freeze(['SA']), categories: Object.freeze(['buy', 'rent']), renders: 'none', cards: 'none', satellite: true, reviewValidDays: 30, repeatDays: 30, days: Object.freeze([0, 1, 2, 3, 4, 5, 6]) });
+export const STRICT_RULES = Object.freeze({ licenceRequired: true, countries: Object.freeze(['SA']), categories: Object.freeze(['buy', 'rent']), renders: 'none', cards: 'none', satellite: true, maps: false, reviewValidDays: 30, repeatDays: 30, days: Object.freeze([0, 1, 2, 3, 4, 5, 6]) });
 /**
  * Bounds of the policy's repeatDays, the one repeat interval every daily channel reads (Instagram,
  * Facebook, TikTok, LinkedIn). What makes a repeat safe is its changed frame order (pickFrames()):
@@ -107,6 +115,9 @@ export function policyRules(policy = {}, now = new Date()) {
   // satellite: false (owner may drop the Esri imagery) refuses every card showing a satellite still.
   const satellite = policy.satellite ?? STRICT_RULES.satellite;
   if (typeof satellite !== 'boolean') throw new Error('Invalid satellite rule in the property policy');
+  // maps: true lets card sets made from our own map drawings out. A rule of its own: `satellite` neither allows nor stops them.
+  const maps = policy.maps ?? STRICT_RULES.maps;
+  if (typeof maps !== 'boolean') throw new Error('Invalid maps rule in the property policy');
   const reviewValidDays = policy.reviewValidDays ?? STRICT_RULES.reviewValidDays;
   if (!Number.isInteger(reviewValidDays) || reviewValidDays < 1 || reviewValidDays > 180) throw new Error('Invalid reviewValidDays in the property policy');
   const repeatDays = policy.repeatDays ?? STRICT_RULES.repeatDays;
@@ -115,7 +126,7 @@ export function policyRules(policy = {}, now = new Date()) {
   // ABSENT key means every day; an explicit null (or any other non-list) is refused, never read as "every day".
   const days = Object.hasOwn(policy, 'days') ? policy.days : WEEKDAYS;
   if (!Array.isArray(days) || !days.length || new Set(days).size !== days.length || days.some(d => !WEEKDAYS.includes(d))) throw new Error('Invalid days in the property policy');
-  return Object.freeze({ licenceRequired: licence.requirement === 'required', countries: Object.freeze([...countries]), categories: Object.freeze([...categories]), renders, cards, satellite, reviewValidDays, repeatDays,
+  return Object.freeze({ licenceRequired: licence.requirement === 'required', countries: Object.freeze([...countries]), categories: Object.freeze([...categories]), renders, cards, satellite, maps, reviewValidDays, repeatDays,
     days: Object.freeze(days.map(d => WEEKDAYS.indexOf(d)).sort((a, b) => a - b)) });
 }
 /** The Riyadh weekday of an instant (0 = Sunday): the weekday of its Riyadh calendar date, taken at 12:00Z, as browser-daily inWindow() does. */
@@ -170,15 +181,20 @@ export function eligibility(p, review, advertiser, now = new Date(), rules = STR
   const rendersAllowed = rules.renders === 'off-plan-only' && p?.category === 'off-plan';
   const cardsAllowed = rules.cards === 'land-only' && p?.type === 'land';
   const sourceOk = s => { try { return allowed.has(imageUrl(s?.url)) && /^[a-f0-9]{64}$/.test(s.sha256 ?? '') && positive(s.width) && positive(s.height); } catch { return false; } };
+  // One set shows map drawings or satellite stills, never both: the caption says which.
+  const drawn = photos.filter(x => x?.kind === 'card' && x.source != null).map(x => isMapDrawing(x.source.url));
+  if (new Set(drawn).size > 1) reasons.push('card_media_unverified');
   for (const photo of photos) {
     if (photo?.kind === 'card') {
-      // A plot card: land only, a hosted 1080x1350 card of this listing; a satellite or location card names its listing still.
+      // A plot card: land only, a hosted 1080x1350 card of this listing; a satellite, map or location card names its listing picture.
       if (!cardsAllowed) reasons.push('card_not_allowed');
-      if (photo.source != null && !rules.satellite) reasons.push('satellite_imagery_off');
-      // The satellite card always shows its still; the location card may be text-only; the facts card never shows one.
+      const map = photo.source != null && isMapDrawing(photo.source.url);
+      if (map && !rules.maps) reasons.push('map_cards_off');
+      if (photo.source != null && !map && !rules.satellite) reasons.push('satellite_imagery_off');
+      // The satellite card always shows a still and the map card a drawing; the location card may be text-only; the facts card never shows one.
       if (!CARD_KINDS.includes(photo.card) || !derivedMediaOk(photo, p?.id) || photo.visuallyApproved !== true || photo.fit != null ||
           !photo.alt?.ar || !photo.alt?.en || (photo.source != null && !sourceOk(photo.source)) ||
-          (photo.card === 'satellite' && photo.source == null) || (photo.card === 'facts' && photo.source != null)) reasons.push('card_media_unverified');
+          (photo.card === 'satellite' && (photo.source == null || map)) || (photo.card === 'map' && !map) || (photo.card === 'facts' && photo.source != null)) reasons.push('card_media_unverified');
       continue;
     }
     let url; try { url = imageUrl(photo.url); } catch { reasons.push('unapproved_photo_source'); continue; }
@@ -215,6 +231,11 @@ export function renderShare(review) {
 export const CARD_NOTE = Object.freeze({
   ar: 'الصور الجوية تقريبية، والبطاقات معدّة من بيانات الإعلان.',
   en: 'Satellite views are approximate; the cards are made from the listing details.',
+});
+/** The same, for cards made from our own map drawings (policy maps: true). */
+export const CARD_NOTE_MAP = Object.freeze({
+  ar: 'الخرائط مرسومة والموقع عليها تقريبي. البطاقات معدّة من بيانات الإعلان.',
+  en: 'The maps are drawings and the location on them is approximate. The cards are made from the listing details.',
 });
 /** The same, for text-only cards (policy satellite: false). */
 export const CARD_NOTE_TEXT = Object.freeze({
@@ -260,7 +281,7 @@ export function propertyCaption(p, advertiser, disclosures = {}, { renders = 'no
   const place = l => [p.location?.district?.[l], p.location?.city?.[l]].filter(Boolean).join(l === 'ar' ? '، ' : ', ');
   const lines = (...xs) => xs.filter(Boolean).join('\n');
   const blocks = (...xs) => xs.filter(Boolean).join('\n\n');
-  const note = cards === 'text' ? CARD_NOTE_TEXT : cards ? CARD_NOTE : RENDER_NOTE[renders] ?? {};
+  const note = cards === 'text' ? CARD_NOTE_TEXT : cards === 'map' ? CARD_NOTE_MAP : cards ? CARD_NOTE : RENDER_NOTE[renders] ?? {};
   // Photos of another project say so on the caption's first line, the only one a feed preview reliably shows.
   const photos = photoNoteText(p);
   const licence = showsLicence(p.licence)

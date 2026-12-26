@@ -13,7 +13,8 @@
   "renders": "off-plan-only",
   "cards": "land-only",
   "satellite": false,
-  "cardsNote": "Owner 2026-10-21: land listings (two 1024x768 satellite stills each) may post a branded plot card set made from the listing data and stills: plot still, facts, area still. Cards are for land only. satellite: false drops the Esri satellite imagery: plot sets with a still then stop being eligible until re-approved as a facts + text-only location pair (approve --cards BONA-ID). false since 2026-12-25: no new post shows satellite imagery; the plot sets of BONA-046, 047 and 055 to 060 wait for cards made from our own drawn maps.",
+  "maps": false,
+  "cardsNote": "Owner 2026-10-21: land listings (two 1024x768 pictures each) may post a branded plot card set made from the listing data and pictures: plot picture, facts, area picture. Cards are for land only. satellite: false (since 2026-12-25): no new post shows satellite imagery, and a set with a satellite still is not eligible. maps: the rule for sets made from our own map drawings (/land/map/). It stays false until the owner has approved the new cards of BONA-046, 047 and 055 to 060; the change that carries the approved cards turns it on.",
   "reviewValidDays": 90,
   "adLicence": {
     "requirement": "waived",

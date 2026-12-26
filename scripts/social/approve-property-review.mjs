@@ -10,14 +10,16 @@
 //   which the site serves; commit them with the register. Mixed aspects are then fine, and a frame
 //   narrower than 0.8 (down to 9:16) can be approved; the size floor still applies to the source.
 // --cards BONA-ID:P,A: a land listing (policy `cards: "land-only"`) is published as a plot card set made
-//   from its satellite stills P (the plot) and A (the area) (lib/property-cards.mjs): (a) the plot still,
-//   (b) the facts, (c) the area still with district and city. Written under public/social/property/<id>/
+//   from its two pictures P (the plot) and A (the area) (lib/property-cards.mjs): (a) the plot picture,
+//   (b) the facts, (c) the area picture with district and city. Our own map drawings need policy
+//   `maps: true`, satellite stills `satellite: true`. Written under public/social/property/<id>/
 //   like the padded frames; refused when the listing's facts are missing or contradict each other.
+// --cards BONA-ID (policy `satellite: false`): the facts card and a text-only location card, no picture.
 // --local-public DIR: the site's own images are read from DIR instead of the live site (see draft-property-reviews.mjs).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { fingerprint, advertiserFingerprint, imageUrl, sha256, policyRules, eligibility, withdrawalOf, PAD_FIT } from './lib/property-daily.mjs';
+import { fingerprint, advertiserFingerprint, imageUrl, isMapDrawing, sha256, policyRules, eligibility, withdrawalOf, PAD_FIT } from './lib/property-daily.mjs';
 import { buildReview, buildCardReview, liveCatalogue, localFetch, parseSelection, sameReview } from './lib/property-review.mjs';
 import { refuseText } from './lib/facebook.mjs';
 
@@ -112,17 +114,20 @@ export async function main(argv = process.argv.slice(2), { fetchImpl = fetch, no
   }
   for (const raw of args.cards) {
     const m = /^([A-Z]+-[A-Z]?\d+)(?::(\d+),(\d+))?$/.exec(String(raw));
-    if (!m) { refused.push(`Bad --cards "${raw}" — use BONA-ID:P,A (plot still, area still), or BONA-ID under policy satellite: false`); continue; }
+    if (!m) { refused.push(`Bad --cards "${raw}" — use BONA-ID:P,A (plot picture, area picture), or BONA-ID under policy satellite: false`); continue; }
     const withdrawn = withdrawnRefusal(m[1]);
     if (withdrawn) { refused.push(withdrawn); continue; }
-    if (rules.satellite !== (m[2] != null)) { refused.push(`${m[1]}: ${rules.satellite ? 'name the plot and area stills (BONA-ID:P,A)' : 'policy satellite is false: no stills (--cards BONA-ID)'}`); continue; }
+    if (rules.satellite && m[2] == null) { refused.push(`${m[1]}: name the plot and area pictures (BONA-ID:P,A)`); continue; }
     const id = m[1], p = live.listings.find(x => x.id === id), d = drafts.listings?.[id];
     if (advertiserChanged) { refused.push(`${id}: advertiser changed since drafting — draft again`); continue; }
     if (!p || !d) { refused.push(`${id}: not in the live catalogue or the drafts`); continue; }
     if (d.factsSha256 !== fingerprint(p)) { refused.push(`${id}: listing changed since drafting — draft it again`); continue; }
     if (args.select.some(x => String(x).startsWith(`${id}:`))) { refused.push(`${id}: --cards and --select for one listing: a set is all cards or all photographs`); continue; }
     const stills = m[2] == null ? [] : [m[2], m[3]].map(n => (d.stills ?? []).find(s => s.index === Number(n)));
-    if (stills.some(s => !s)) { refused.push(`${id}: still ${m[2]} or ${m[3]} is not a drafted listing still`); continue; }
+    if (stills.some(s => !s)) { refused.push(`${id}: picture ${m[2]} or ${m[3]} is not a drafted listing picture`); continue; }
+    // Each kind of picture has its own rule; a set that mixes them is refused by cardSet().
+    if (!rules.maps && stills.some(s => isMapDrawing(s.url))) { refused.push(`${id}: policy maps is false: no cards from the map drawings`); continue; }
+    if (!rules.satellite && stills.some(s => !isMapDrawing(s.url))) { refused.push(`${id}: policy satellite is false: no satellite stills (--cards BONA-ID for a set without pictures)`); continue; }
     const fetched = await photoBytes(stills, fetchImpl);
     if (fetched.problem) { refused.push(`${id}: ${fetched.problem}`); continue; }
     const bad = (await import('./lib/property-cards.mjs')).cardStrings(p).map(refuseText).find(Boolean);
@@ -131,7 +136,7 @@ export async function main(argv = process.argv.slice(2), { fetchImpl = fetch, no
     try {
       const { cardSet } = await import('./lib/property-cards.mjs');
       const still = s => ({ bytes: fetched.bytes.get(s.index), url: s.url, sha256: s.sha256, width: s.width, height: s.height });
-      set = rules.satellite ? await cardSet(p, { plot: still(stills[0]), area: still(stills[1]) }) : await cardSet(p, { satellite: false });
+      set = stills.length ? await cardSet(p, { plot: still(stills[0]), area: still(stills[1]) }) : await cardSet(p, { satellite: false });
     } catch (e) { refused.push(e.message); continue; }
     const { mediaTarget } = await import('./lib/property-media.mjs');
     const cards = set.map(c => { const t = mediaTarget(root, id, `card-${c.card}`, c.bytes); return { ...c, url: t.url, file: t.file, sha256: sha256(c.bytes), width: 1080, height: 1350 }; });

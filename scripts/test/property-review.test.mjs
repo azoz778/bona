@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
-import { policyRules, eligibility, sha256, reviewedCopy, propertyHashtags, propertyCaption, aspectConsistent as dailyAspectConsistent } from '../social/lib/property-daily.mjs';
+import { policyRules, eligibility, sha256, reviewedCopy, propertyHashtags, propertyCaption, aspectConsistent as dailyAspectConsistent, CARD_KINDS } from '../social/lib/property-daily.mjs';
 import { frameProblem, aspectConsistent, parseSelection, disclosuresFor, defaultKind, buildReview, sameReview, liveCatalogue } from '../social/lib/property-review.mjs';
 import { main as draft } from '../social/draft-property-reviews.mjs';
 import { main as approve } from '../social/approve-property-review.mjs';
@@ -267,7 +267,7 @@ test('every entry in the repository review register is well-formed, withdrawn to
       assert.ok(['photograph', 'render', 'card'].includes(p.kind) && p.visuallyApproved === true && /^[a-f0-9]{64}$/.test(p.sha256), id);
       // Derived media (owner 2026-10-21): plot cards and padded frames are this listing's files under /social/property/<id>/, 1080x1350.
       const own = m => m.url.startsWith(`https://bona-real-estate.com/social/property/${id}/`) && m.width === 1080 && m.height === 1350;
-      if (p.kind === 'card') assert.ok(own(p) && ['satellite', 'facts', 'location'].includes(p.card), id);
+      if (p.kind === 'card') assert.ok(own(p) && CARD_KINDS.includes(p.card), id);
       if (p.fit != null) assert.ok(p.fit === 'pad-4x5' && own(p.media) && /^[a-f0-9]{64}$/.test(p.media.sha256), id);
       for (const m of [p.kind === 'card' ? p : null, p.media].filter(Boolean)) {
         const file = new URL(`../../public${new URL(m.url).pathname}`, import.meta.url);

@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import sharp from 'sharp';
 import { policyRules, eligibility, sha256, fingerprint, advertiserFingerprint, reviewedCopy, captionFor, mediaBase, chooseProperty, familyOf,
-  CARD_NOTE, CARD_NOTE_TEXT, PAD_FIT, MEDIA_SIZE } from '../social/lib/property-daily.mjs';
+  CARD_NOTE, CARD_NOTE_TEXT, PAD_FIT, MEDIA_SIZE, isMapDrawing } from '../social/lib/property-daily.mjs';
 import { buildCardReview } from '../social/lib/property-review.mjs';
 import { numbersIn, landFacts, landFactsProblems, cardSet } from '../social/lib/property-cards.mjs';
 import { segmentFilter } from '../social/lib/reel-motion.mjs';
@@ -229,7 +229,7 @@ test('fix 8: policy satellite (default true); with false, satellite cards are re
   assert.equal(committed.satellite, false, 'no post with satellite imagery');
   const read = f => JSON.parse(fs.readFileSync(new URL(`../../${f}`, import.meta.url), 'utf8'));
   const listings = read('src/data/listings.json'), register = read('marketing/daily/property-reviews.json');
-  const usesStill = r => (r.photos ?? []).some(x => x.kind === 'card' && x.source != null);
+  const usesStill = r => (r.photos ?? []).some(x => x.kind === 'card' && x.source != null && !isMapDrawing(x.source.url));
   for (const [id, r] of Object.entries(register)) {
     const listing = listings.find(l => l.id === id);
     if (listing && r.status === 'approved') assert.equal(eligibility(listing, r, advertiser, now, committed).includes('satellite_imagery_off'), usesStill(r), id);
@@ -265,7 +265,7 @@ test('fix 8: approve --cards under satellite: false renders the pair without sti
       await draft(['--out', out], { fetchImpl, now, root, log: quiet });
       return approve(['--drafts', path.join(out, 'drafts.json'), '--reviewer', 'x', '--cards', cards], { fetchImpl, now, root, log: quiet });
     };
-    assert.match((await run(POLICY, 'BONA-L1')).refused[0], /name the plot and area stills/);
+    assert.match((await run(POLICY, 'BONA-L1')).refused[0], /name the plot and area pictures/);
     assert.match((await run({ ...POLICY, satellite: false }, 'BONA-L1:1,2')).refused[0], /policy satellite is false/);
     const ok = await run({ ...POLICY, satellite: false }, 'BONA-L1');
     assert.deepEqual([ok.written, ok.refused, ok.files.length], [1, [], 2]);
