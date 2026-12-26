@@ -47,3 +47,9 @@ test('country code plus trunk zero (+966 05..., +9660 5..., 009660 5...) lands o
   }
   assert.equal(normalisePhone('+971 0501234567'), '9710501234567', 'a non-Saudi number stays as typed');
 });
+
+test('one 0 before the country code (0966 5..., 0966 05...) lands on the same 12 digits', () => {
+  for (const raw of ['0966 59 329 6933', '0966593296933', '0966 059 329 6933', '٠٩٦٦ ٥٩ ٣٢٩ ٦٩٣٣']) assert.equal(normalisePhone(raw), '966593296933', raw);
+  assert.equal(normalisePhone('0110000001'), '0110000001', 'a landline stays as typed');
+  assert.equal(normalisePhone('0966000001'), '0966000001', 'ten digits are no mobile with a country code');
+});

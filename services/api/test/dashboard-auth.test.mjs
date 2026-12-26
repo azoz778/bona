@@ -306,7 +306,7 @@ test('member-only work starts after the answer: nothing audited or sent when req
 });
 
 test('one canonical phone key: non-canonical spellings are refused or share a bucket', async () => {
-  for (const input of ['966593296933', '+966 59 329 6933', '0593296933', '593296933', '00966593296933', '٠٥٩٣٢٩٦٩٣٣', '441234567890']) {
+  for (const input of ['966593296933', '+966 59 329 6933', '0593296933', '593296933', '00966593296933', '0966593296933', '٠٥٩٣٢٩٦٩٣٣', '441234567890']) {
     const canon = canonicalPhone(input);
     assert.ok(canon, input);
     assert.equal(normalisePhone(canon), canon, `${input}: canonical form is a fixed point`);

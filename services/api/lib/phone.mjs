@@ -31,7 +31,8 @@ export function normalisePhone(raw) {
   if (!digits) return null;
   if (digits.startsWith('00')) digits = digits.slice(2);
   // '+966 05...' / '009660 5...': country code AND trunk zero typed together -> drop the zero (new input only).
-  let m = /^9660(5\d{8})$/.exec(digits) || /^0(5\d{8})$/.exec(digits);
+  // '0966 5...' / '0966 05...': one 0 before the country code -> drop it too (no country code starts with 0).
+  let m = /^(?:9660|09660?)(5\d{8})$/.exec(digits) || /^0(5\d{8})$/.exec(digits);
   if (m) digits = `966${m[1]}`;
   else if (/^5\d{8}$/.test(digits)) digits = `966${digits}`;
   if (digits.length < 8 || digits.length > 15) return null;

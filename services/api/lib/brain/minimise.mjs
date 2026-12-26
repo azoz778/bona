@@ -28,6 +28,9 @@
  *      bank account, an IBAN without its `SA` or a card number: `[account-number]`. The one shape
  *      left alone is a budget range: two amounts of 4-9 digits on one dash or slash, each written
  *      whole or in thousands ("2950000-3100000", "2.950.000 - 3.100.000", "2950000 / 3100000").
+ *   6. A Saudi mobile typed with its country code AND the 0 of 05 ("966 055 000 0000"), or with one 0 before 966, has
+ *      13 or 14 digits, so step 5 took it for an account. The masks stay where they are; its label becomes `[phone]`
+ *      and phonesIn gives the number (trunkZeroMobiles, bona.u06.ar.1).
  *   Anything else is left exactly as written, so "3.5 مليون", "12,500 m²", "BONA-W012" and "2026"
  *   are untouched.
  */
@@ -58,6 +61,13 @@ const WA_VALUE_RE = /(?<=wa\.me\/|[?&]phone=)(?=(?:[^\s&#?]*?\d){9})[^\s&#?]*\d/
 const CLEAR_PHONE_RE = /^(?:0[1-9]\d{8}|00[1-9]\d{8,12}|966\d{8,9})$/;
 /** A phone that is already whole: a Saudi number (0 + 9, 966 + 9, 00966 + 9) or a 00 international one (Claude r15). */
 const COMPLETE_PHONE_RE = /^(?:0[1-9]\d{8}|(?:00)?966\d{9}|00(?!966)[1-9]\d{8,12})$/;
+/** A Saudi mobile with country code AND trunk 0, or with one 0 before the country code, without "+" or "00" ("966 055 000 0000", "0966 55 000 0000"). */
+const TRUNK_ZERO_RE = /^(?:0?96605|09665)\d{8}$/;
+const TRUNK_ZERO_DIGITS = 14;
+/** A whole Saudi mobile whose first digits say so, digits only: 05, 9665, 96605, 09665 or 096605. */
+const CLEAR_MOBILE_RE = /^(?:05|0?9660?5)\d{8}$/;
+/** A whole Saudi mobile in any spelling, digits only (after "00" and the bare 5 too). */
+const SAUDI_MOBILE_RE = /^(?:(?:00|0)?966)?0?5\d{8}$/;
 /** Between two of a client's messages (minimiseParts): a paragraph separator, so a message boundary is told from a line break inside one. */
 const PART_SEP = '\u2029';
 /** A date (2026-11-29, 29-11-2026, 29.11.2026, 29/11/2026, 2026/11/29): its groups are never part of a phone or an ID. */
@@ -269,8 +279,11 @@ function splitsIntoAmounts(run, gaps) {
   return most[0] >= 2;
 }
 
-/** Where the phone, ID and account numbers of `s` (a probe text) are: [{ start, end, mask }], in order. */
-function numberCuts(s) {
+/**
+ * Where the phone, ID and account numbers of `s` (a probe text) are: [{ start, end, mask, phones? }], in order. `nth`: `s` is
+ * what follows the numbers already read out of one cut, and this is the nth of them (trunkZeroMobiles).
+ */
+function numberCuts(s, nth = 1) {
   const dates = [...s.matchAll(DATE_RE)].map((m) => [m.index, m.index + m[0].length]);
   // The dates and the groups are both in text order and the dates never overlap: one sweep, not a scan of every date per group.
   let di = 0;
@@ -414,7 +427,7 @@ function numberCuts(s) {
     cuts.push({ start, end, mask: best.mask });
     i = best.j + 1;
   }
-  return residual(s, groups, cuts);
+  return trunkZeroMobiles(s, groups, residual(s, groups, cuts), nth);
 }
 
 /**
@@ -479,6 +492,91 @@ function residual(s, groups, cuts) {
   return out.sort((x, y) => x.start - y.start);
 }
 
+/** The last group of the number of shape `re` (at most TRUNK_ZERO_DIGITS digits) that starts at groups[k], its groups joined as one number's are (GAP_RE), else -1. */
+function numberEnd(s, groups, k, re) {
+  let d = '';
+  for (let m = k; m < groups.length; m += 1) {
+    if (groups[m].date || (m > k && !GAP_RE.test(s.slice(groups[m - 1].end, groups[m].start)))) return -1;
+    d += groups[m].digits;
+    if (re.test(d)) return m;
+    if (d.length >= TRUNK_ZERO_DIGITS) return -1;
+  }
+  return -1;
+}
+
+/**
+ * Whether the TRUNK_ZERO_RE mobile in groups k..last stands: -1, else the group to read on from.
+ *   - It never takes fewer than 4 digits from the next line or message: "966 055 000 000", then the answer "3", is a number
+ *     one digit short and a 3.
+ *   - Another mobile that starts inside it and ends past it: "966 055 100 00 / 05 5000 0001" is never 966 055 100 0005. This
+ *     one stands where the wider gap is the one after it ("966 055 000 0512 / 345678": a number, then a price); with equal
+ *     gaps neither does.
+ */
+function readOnFrom(s, groups, k, last) {
+  const gap = (m) => (m < groups.length ? s.slice(groups[m - 1].end, groups[m].start) : null);
+  const after = gap(last + 1)?.length ?? Infinity;
+  for (let g = k + 1; g <= last; g += 1) {
+    if (/[\r\n\u2028\u2029]/.test(gap(g)) && groups.slice(g, last + 1).reduce((n, x) => n + x.digits.length, 0) < 4) return g;
+    if (numberEnd(s, groups, g, CLEAR_MOBILE_RE) > last && gap(g).length >= after) return gap(g).length > after ? g : last + 1;
+  }
+  return -1;
+}
+
+/**
+ * The whole phone in the text of a [phone] cut that stands after another number of the same line, [] when it is none: a
+ * piece of one is never kept in place of the number before it. A bare 5... counts only as it is typed, "55 000 0001" or in
+ * one piece: "550000 / 150" is a price and an area.
+ */
+function wholePhone(text) {
+  const d = text.replace(/\D/g, '');
+  if (d.startsWith('5')) return /^\D*5\d\D?\d{3}\D?\d{4}\D*$/.test(text) ? [d] : [];
+  return SAUDI_MOBILE_RE.test(d) || COMPLETE_PHONE_RE.test(d) ? [d] : [];
+}
+/** At most this many numbers are read out of one cut (each one reads the rest of it again). */
+const NUMBERS_PER_CUT = 4;
+
+/**
+ * The last step (bona.u06.ar.1): a Saudi mobile typed as "966 05x xxx xxxx" stood under an [account-number] mask, so the
+ * website chat saved the enquiry without a phone. The cuts are final here and none gets smaller: a cut such a number
+ * lies in keeps its span, becomes a [phone], and carries its number(s) in `phones` for phonesIn: "966 055 000 0000 3" is
+ * one cut, and the 3 is not part of the number. The rest of the cut is read by the same rules as any text, and its whole
+ * phones follow ("966 055 000 0000 / 055 000 0001": the last one is what the chat keeps). A cut that ended inside the
+ * number, or a number no cut took, is covered to the number's end. Where a [phone] cut already reads a whole Saudi
+ * mobile, nothing changes.
+ */
+function trunkZeroMobiles(s, groups, cuts, nth) {
+  const out = [];
+  let ci = 0;
+  for (let k = 0; k < groups.length; k += 1) {
+    // The tail of a price ("5,966") starts no number.
+    if (groups[k].digits.length === 3 && s[groups[k].start - 1] === ',' && /\d/.test(s[groups[k].start - 2] ?? '')) continue;
+    const last = numberEnd(s, groups, k, TRUNK_ZERO_RE);
+    if (last < 0) continue;
+    const next = readOnFrom(s, groups, k, last);
+    if (next >= 0) { k = next - 1; continue; }
+    const from = groups[k].start;
+    const to = groups[last].end;
+    for (; ci < cuts.length && cuts[ci].end <= from; ci += 1) out.push(cuts[ci]);
+    let cj = ci;
+    while (cj < cuts.length && cuts[cj].start < to) cj += 1;
+    const over = cuts.slice(ci, cj);
+    if (over.some((c) => c.mask === '[phone]' && SAUDI_MOBILE_RE.test(s.slice(c.start, c.end).replace(/\D/g, '')))) continue;
+    ci = cj;
+    const cut = { start: Math.min(from, over[0]?.start ?? from), end: Math.max(to, over.at(-1)?.end ?? to), mask: '[phone]' };
+    cut.phones = [groups.slice(k, last + 1).map((g) => g.digits).join('')];
+    if (cut.end > to && nth < NUMBERS_PER_CUT) {
+      const rest = s.slice(to, cut.end);
+      for (const c of numberCuts(rest, nth + 1)) {
+        if (c.mask === '[phone]') cut.phones.push(...(c.phones ?? wholePhone(rest.slice(c.start, c.end))));
+      }
+    }
+    out.push(cut);
+    k = last;
+    while (k + 1 < groups.length && groups[k + 1].start < cut.end) k += 1; // the rest of the cut is read
+  }
+  return out.concat(cuts.slice(ci));
+}
+
 /** Every match of `re` in the probe: its span, then the span blanked so no later mask reads it again. */
 function takeMatches(p, re, mask) {
   const found = [...p.text.matchAll(re)].map((m) => ({ start: m.index, end: m.index + m[0].length, mask }));
@@ -501,12 +599,13 @@ function maskSpans(parts, sep) {
   const cuts = [...takeMatches(p, WA_VALUE_RE, '[phone]'), ...takeMatches(p, EMAIL_RE, '[email]'), ...takeMatches(p, IBAN_RE, '[iban]'), ...numberCuts(p.text)].sort((x, y) => x.start - y.start);
   // Each cut covers the original characters of its probe span (a mark inside it goes with it); a cut across a
   // boundary masks its piece in each part.
-  const spans = cuts.map((c) => ({ start: p.from[c.start], end: p.to[c.end - 1], mask: c.mask }));
+  const spans = cuts.map((c) => ({ start: p.from[c.start], end: p.to[c.end - 1], mask: c.mask, phones: c.phones }));
   return { list, s, spans };
 }
 
 /**
- * The phone numbers a visitor typed (T28, the website chat): the digits of every span minimise() masks as [phone],
+ * The phone numbers a visitor typed (T28, the website chat): the digits of every span minimise() masks as [phone] (of one
+ * with a "966 05x" mobile in it: its whole phones, without what stands beside them, see trunkZeroMobiles),
  * in order, taken from the same masking pass (never a second rule set), so every number the model only ever sees as
  * [phone] is one the code can keep. A WhatsApp link's value is read URL-decoded ("%2B1%20(202)%20555-0123" →
  * "12025550123"). An IBAN, an ID, an account number or an email is never one. Several parts (a visitor's messages,
@@ -520,6 +619,7 @@ export function phonesIn(textOrParts, sep = PART_SEP) {
   const out = [];
   for (const c of spans) {
     if (c.mask !== '[phone]') continue;
+    if (c.phones) { out.push(...c.phones); continue; } // the number(s) in it, without what stood beside them (trunkZeroMobiles)
     let raw = s.slice(c.start, c.end);
     try { raw = decodeURIComponent(raw); } catch { /* not URL-encoded: read as written */ }
     const digits = asciiDigits(raw).replace(/[^0-9]/g, '');

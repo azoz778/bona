@@ -312,8 +312,24 @@ test('real brain: create_lead saves the number the visitor typed, no OpenAI requ
   });
 });
 
+test('real brain: a mobile typed as 966 05x (no +, with the 0) is saved on the enquiry, and no OpenAI request carries its digits (bona.u06.ar.1)', async () => {
+  for (const typed of ['966 055 000 0011', '٩٦٦٠٥٥٠٠٠٠٠١١', '0966 55 000 0011', '966 055 000 0022 / 055 000 0011']) {
+    const openai = [aiTools(['create_lead', { name: 'Sara', interest: 'a villa' }]), aiText('Thank you, a principal will be in touch.')];
+    await withWeb({ realBrain: true, openai }, async ({ app, open, say, ai }) => {
+      const { sessionId } = await open({ locale: 'en' });
+      const r = await say(sessionId, `I am Sara, my number is ${typed}. I want a villa`);
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      const lead = app.db.db.prepare("SELECT phone_e164 FROM leads WHERE channel = 'concierge_chat'").get();
+      assert.equal(lead?.phone_e164, '966550000011', typed);
+      assert.ok(ai.calls[0].raw.includes('my number is [phone]. I want a villa'), 'the model sees [phone] instead');
+      for (const c of ai.calls) assert.equal(/550000011|0{3}[\s-]?0011|٠٠١١/.test(c.raw), false, 'no OpenAI body carries the digits');
+      assert.ok(ai.calls[1].raw.includes('\\"phone_on_file\\":true'), 'the model is told that the phone is on file');
+    });
+  }
+});
+
 test('T28 r1 (Claude B2): Bona\'s own number, however the visitor writes it, is never kept as the visitor\'s phone', async () => {
-  for (const bona of ['+966 57 626 7694', '0576267694', '00966576267694', '٠٥٧٦٢٦٧٦٩٤', 'wa.me/966576267694']) {
+  for (const bona of ['+966 57 626 7694', '0576267694', '00966576267694', '٠٥٧٦٢٦٧٦٩٤', 'wa.me/966576267694', '966 057 626 7694', '0966576267694']) {
     const openai = [aiText('Thanks, Sara.'), aiTools(['create_lead', { name: 'Sara', interest: 'a villa' }]), aiText('Saved; a principal will be in touch.')];
     await withWeb({ realBrain: true, openai }, async ({ app, open, say }) => {
       const { sessionId } = await open({ locale: 'en' });

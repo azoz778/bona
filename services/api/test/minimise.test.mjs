@@ -7,6 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { minimise, minimiseParts, readable, phonesIn, clipWhole, CLIP_SLACK } from '../lib/brain/minimise.mjs';
+import { normalisePhone } from '../lib/phone.mjs';
+import { validateEnquiry } from '../lib/enquiry.mjs';
 import { cpuMs, assertLinear } from './helpers/time.mjs';
 
 test('phone shapes are masked after Arabic-Indic digits and the separators inside digit groups are normalised', () => {
@@ -595,6 +597,157 @@ test('T28 phonesIn property: a synthetic phone in any separator style is capture
     assert.equal(got.length, phoneCount(text), text);
     assert.deepEqual(got, [local], text);
   }
+});
+
+/* ---------------- 26 Dec 2026 (bona.u06.ar.1): "966 05x ..." was read as an account number, and the enquiry had no phone ---------------- */
+
+/** Every way a visitor types the mobile 966550000000. */
+const SAUDI_MOBILE_FORMS = [
+  // 05..., 5...
+  '0550000000', '055 000 0000', '055-000-0000', '(055) 000 0000', '055.000.0000', '550000000', '55 000 0000',
+  // 9665..., +9665..., 009665...
+  '966550000000', '966 55 000 0000', '+966550000000', '+966 55 000 0000', '00966550000000', '00966 55 000 0000', '00 966 55 000 0000',
+  // the country code AND the 0 of 05, with + or 00
+  '+9660550000000', '+966 055 000 0000', '+966 (0)55 000 0000', '+966 (0) 55 000 0000', '009660550000000', '00966 055 000 0000', '00966 (0)55 000 0000',
+  // the country code AND the 0 of 05, with nothing in front: the fault
+  '9660550000000', '966 055 000 0000', '966 0550000000', '9660 550000000', '9660 55 000 0000', '966 0 55 000 0000', '966055 000 0000',
+  '966-055-000-0000', '966 - 055 - 000 - 0000', '966.055.000.0000', '966/055/000/0000', '966 (055) 000 0000', '(966) 055 000 0000', '966 (0)55 000 0000',
+  '(966)(055)(000)(0000)', '966 05 50 00 00 00', '96605 50 00 00 00', '96605 5000 0000', '966055 0000000', '966055-0000000', '966  055  000  0000',
+  '966\u2011055\u2011000\u20110000', '\u200E966 055 000 0000\u200E',
+  // a single 0 before the country code
+  '0966550000000', '0966 55 000 0000', '0966 055 000 0000', '09660550000000',
+  // Arabic-Indic and Persian digits
+  '٠٥٥٠٠٠٠٠٠٠', '٥٥٠٠٠٠٠٠٠', '+٩٦٦ ٥٥ ٠٠٠ ٠٠٠٠', '٩٦٦٠٥٥٠٠٠٠٠٠٠', '٩٦٦ ٠٥٥ ٠٠٠ ٠٠٠٠', '٩٦٦-٠٥٥-٠٠٠-٠٠٠٠', '٠٠٩٦٦ ٠٥٥ ٠٠٠ ٠٠٠٠', '٠٩٦٦ ٥٥ ٠٠٠ ٠٠٠٠', '۹۶۶ ۰۵۵ ۰۰۰ ۰۰۰۰',
+];
+
+test('966 05x: every way to type a Saudi mobile in the website chat gives the one right number, and the model reads [phone] in its place', () => {
+  for (const typed of SAUDI_MOBILE_FORMS) {
+    for (const [before, after] of [['', ''], ['my number is ', ', call me'], ['رقمي ', ' اتصل علي'], ['رقمي: ', '.']]) {
+      const text = `${before}${typed}${after}`;
+      assert.deepEqual(phonesIn(text).map(normalisePhone), ['966550000000'], text);
+      const masked = minimise(text);
+      assert.ok(masked.includes('[phone]'), `${text} -> ${masked}`);
+      assert.equal(/\d/.test(masked), false, `${text} -> ${masked}: no digit of it is left`);
+    }
+  }
+});
+
+test('966 05x: the website form gives the same right number for every one of these forms its own check takes', () => {
+  for (const phone of SAUDI_MOBILE_FORMS.filter((t) => !/[/\u2011]/.test(t))) {
+    const r = validateEnquiry({ name: 'Sara', phone });
+    assert.equal(r.ok && r.enquiry.phone, '966550000000', phone);
+  }
+  // The rest is refused with a message on the screen, never saved without a number.
+  assert.equal(validateEnquiry({ name: 'Sara', phone: '966/055/000/0000' }).ok, false);
+});
+
+test('966 05x: a number of another country stays its own number', () => {
+  for (const [typed, want] of [
+    ['00971 50 000 0000', '971500000000'], ['00971500000000', '971500000000'], ['+971 50 000 0000', '971500000000'],
+    ['0020 100 000 0000', '201000000000'], ['+20 100 000 0000', '201000000000'],
+    ['+44 7700 900123', '447700900123'], ['0044 7700 900123', '447700900123'],
+    ['٠٠٩٧١ ٥٠ ٠٠٠ ٠٠٠٠', '971500000000'],
+  ]) assert.deepEqual(phonesIn(`رقمي ${typed}`).map(normalisePhone), [want], typed);
+});
+
+test('966 05x: one number split across two messages or two lines is one phone', () => {
+  for (const parts of [
+    ['my number is 966 055', '000 0000'], ['966 055 000', '0000'], ['966', '055 000 0000'], ['رقمي ٩٦٦٠', '٥٥٠٠٠٠٠٠٠'],
+    ['966 055 000\n0000'],
+  ]) assert.deepEqual(phonesIn(parts).map(normalisePhone), ['966550000000'], JSON.stringify(parts));
+});
+
+test('966 05x: a number one or two digits short never takes them from the next message (the answer to "how many bedrooms?")', () => {
+  for (const [parts, kept, masked] of [
+    [['966 055 000 000', '3'], '966055000000', ['[phone]', '3']],
+    [['966 055 000 00', '10 pm works'], '96605500000', ['[phone]', '10 pm works']],
+    [['966 055 000 000\n3 bedrooms'], '966055000000', ['[phone]\n3 bedrooms']],
+    [['0966 55 000 000', '3'], null, ['[account-number]', '[account-number]']], // as on main
+    [['966 055 000 0', '500 sqm'], null, ['[account-number]', '[account-number] sqm']],
+  ]) {
+    assert.deepEqual(phonesIn(parts), kept ? [kept] : [], `${JSON.stringify(parts)}: kept as typed, for staff to see`);
+    assert.deepEqual(minimiseParts(parts), masked, JSON.stringify(parts));
+  }
+});
+
+test('966 05x: what stands beside the number is never read into it', () => {
+  for (const [text, want] of [
+    ['966 055 000 0000 3 bedrooms', ['966550000000']],
+    ['966 055 000 0000\n3 bedrooms', ['966550000000']],
+    ['+966 055 000 0000 3 bedrooms', ['966550000000']], // was 96605500000003, nobody's number
+    ['3 966 055 000 0000', ['966550000000']],
+    ['1500000 9660550000000', ['966550000000']],
+    ['966 055 000 0000 - 500.000', ['966550000000']],
+    ['966 055 000 0000 / 966 055 000 0001', ['966550000000', '966550000001']],
+    ['055 000 0001 / 966 055 000 0000', ['966550000001', '966550000000']],
+    // The old number, then the new one: the last is the one the chat keeps (Codex C1).
+    ['966 055 000 0000 / 055 000 0001', ['966550000000', '966550000001']],
+    ['966 055 000 0000 - 966 55 000 0001', ['966550000000', '966550000001']],
+    ['966 055 000 0000 / 3 / 0550000001', ['966550000000', '966550000001']],
+    ['966 055 000 0000 / 00966 55 000 0001', ['966550000000', '966550000001']],
+    ['966 055 000 0000 / 55 000 0001', ['966550000000', '966550000001']],
+    ['966 055 000 0000 / 00971 50 046 0502', ['966550000000', '971500460502']],
+    ['966 055 000 0000 / 966 055 000 0001 / 055 000 0002', ['966550000000', '966550000001', '966550000002']],
+    ['966 055 000 0000 / 500.000 150', ['966550000000']], // a price and an area, not 500000150
+    ['966 055 000 0000 / 055 000 00', ['966550000000']], // the second one is no whole number: the first one stays the last
+    ['966 055 000 0000 / 0380 0000 0055 1234 5678 90', ['966550000000']], // an IBAN without its SA
+    // The budget after the second number is not its end, in the same line or in the next message (Codex r2 C2).
+    ['966 055 000 0000 / 055 000 0512\n500000 SAR', ['966550000000', '966550000512']],
+    // Equal gaps on both sides: nothing is guessed, and nothing is read from the middle of it either.
+    ['966 055 000 0966 550000 150', []],
+    // Too short, then the right one: read on from the right one.
+    ['966 055 100 / 0966 055 000 0001', ['966550000001']],
+    // A whole number with a group that starts like a mobile, then a price: the price is not its end (Codex C2, Claude C3).
+    ['966 055 000 0966 / 550000 / 150', ['966550000966']],
+    ['966 055 050 0000 - 500.000', ['966550500000']],
+    ['966 055 000 0512 / 345678', ['966550000512']],
+    ['Sara,28,9660550000000', ['966550000000']], // a list, not a price (Claude C2)
+    ['9660550000000 +44 7700 900123', ['966550000000', '447700900123']],
+    ['966055-1234567', ['966551234567']], // was read as a price range: no number at all
+    // Two digits short, then the right number: its "05" is never taken for the missing end of the first one (966551000005 is nobody's).
+    ['966 055 100 00, 05 5000 0001', ['96605510000', '966550000001']],
+    ['966 055 100 00 / 05 5000 0001', [null]],
+    // The last number is the one the chat keeps (index.mjs contactPhone).
+    ['055 000 000 0 966 055 000 0001', ['966550000001']],
+  ]) assert.deepEqual(phonesIn(text).map(normalisePhone), want, text);
+});
+
+test('966 05x: an account, a card, an IBAN, an ID, an amount or a date with these digits in it is still no phone', () => {
+  for (const text of [
+    '1234 9660 5123 4567', 'card 4000 0966 0512 3456', // cards, in fours
+    '96605123456789012', '9660512345678901', '19660550000000', '0009660512345678901', // one long run that only starts or ends like it
+    'SA96 6055 0000 0000 0000 0000 00', '1096605500', // an IBAN; an ID
+    '5,966 05', '966,055,000', '9,660 - 550,000', '96605', '966 05', '2026-12-26 09:30',
+  ]) assert.deepEqual(phonesIn(text), [], text);
+});
+
+test('966 05x privacy: what the masks hid before the repair they hide after it, character for character; only the label is another one', () => {
+  // The masks of main db82986e, recorded before the repair, with the label the number now has.
+  for (const [text, want] of [
+    ['9660550000000', '[phone]'],
+    ['call 966 055 000 0000 now', 'call [phone] now'],
+    ['966 055 000 0000 3 bedrooms', '[phone] bedrooms'],
+    ['966 055 000 0000\n3 bedrooms', '[phone] bedrooms'],
+    ['966 055 000 0000 - 500.000 SAR', '[phone] SAR'],
+    ['966 055 000 0000 / 966 055 000 0001', '[phone]'],
+    ['+966 055 000 0000 3 bedrooms', '[phone] bedrooms'],
+    ['3 966 055 000 0000', '[phone]'],
+    ['96605 1234 5678 9012', '[phone]'], // 17 digits: no tail of it comes into the clear
+    ['1500000 9660550000000', '[phone]'],
+    ['966  -  055 000 0000', '966  -  [phone]'], // read right before the repair: nothing changes
+    ['055 000 0001 / 966 055 000 0000', '[phone] / [phone]'],
+    ['1234 9660 5123 4567', '[account-number]'],
+    ['account 1234567890123', 'account [account-number]'],
+    ['budget 2950000-3100000', 'budget 2950000-3100000'],
+    ['966 - 0550000000', '[phone]'],
+  ]) assert.equal(minimise(text), want, text);
+  // The only text that is hidden more: digits of the number itself that stood in the clear ("[phone] 00", and all of "966055-1234567", read as a price range).
+  assert.equal(minimise('96605 50 00 00 00'), '[phone]');
+  assert.equal(minimise('call 966055-1234567 now'), 'call [phone] now');
+});
+
+test('966 05x: the search for it reads a very long run of short groups in linear time', () => {
+  for (const unit of ['966 05 ', '9 6 6 0 5 ', '9660550000000 ', '96605 50 00 00 00, ']) assertLinear(unit, (n) => phonesIn(unit.repeat(n)), 8_192, 2000);
 });
 
 /* ---------------- T28 fix round 4 (Codex 5): the website's cut never splits what the masks hide ---------------- */
