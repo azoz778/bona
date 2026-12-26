@@ -17,8 +17,10 @@ Environment=BONA_CDP_URL=http://localhost:9230
 Environment=BONA_CHROME_ENSURE=%h/bona-publish/ops/systemd/bona-chrome.sh
 ExecStartPre=-/usr/bin/timeout 60 /usr/bin/env bash %h/bona-publish/ops/systemd/sync-publish-tree.sh %h/bona-publish
 ExecStartPre=/usr/bin/env bash %h/bona-publish/ops/systemd/guard-main.sh %h/bona-publish
-# sharp (rendering) is the one dependency; reinstalled only when package-lock.json changes.
-ExecStartPre=/usr/bin/timeout 600 /usr/bin/env bash %h/bona-publish/ops/systemd/ensure-deps.sh %h/bona-publish
+# sharp (rendering) is the one dependency; reinstalled when package-lock.json changes or sharp does not load.
+# "-": a failed repair does not end the run here, where nobody would hear of it before the monitor's 26 h / 76 h.
+# The publisher goes on with the modules that are there; when they do not load it posts nothing and reports it.
+ExecStartPre=-/usr/bin/timeout 600 /usr/bin/env bash %h/bona-publish/ops/systemd/ensure-deps.sh %h/bona-publish
 # Kernel lock for the whole run: fd 9 holds flock(LOCK_EX|LOCK_NB) on the channel lock and is
 # inherited by node (BONA_LOCK_FD=9), which verifies it; the kernel frees it when the run ends or
 # is killed. Exit 75 = another run (live or dry) holds it.

@@ -235,6 +235,8 @@ explicit owner decision that the developer's permission is renewed.
   22:30 and 22:45 runs push `down` with the reason when the day still has no post, which reaches
   the owner's Telegram through the existing Kuma notification. The monitors also go down after
   26 hours without a push. A missing URL file or a failed push is logged and never fails a run.
+- This job loads no npm package, so it posts also when `~/bona-publish/node_modules` is empty, and its unit needs no
+  `ensure-deps.sh`. `scripts/test/publish-modules.test.mjs` goes red when a package enters its path.
 - The Codex app automations `bona-daily-publishing-checks` (20:45, 21:45, 22:45) and
   `bona-weekly-social-replenishment` (Thursdays 10:00) also inspect this pipeline and report into
   their Codex chat. They are not part of this repository. Since 2026-12-08 the daily check must

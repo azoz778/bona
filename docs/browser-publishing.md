@@ -63,7 +63,10 @@ Push monitors "Bona daily post — tiktok" and "Bona daily post — linkedin" (n
   `skipped-no-approved-video`): a run that ENDED at or after the last timer time
   (`CHANNELS.<channel>.lastRun`: TikTok 22:45, LinkedIn 10:30 — the timers' last `OnCalendar`, a test
   keeps them equal). A run still going at that time absorbs the timer's start, so it is the last
-  one; a missed earlier run caught up late (`Persistent=true`) that ends before it is not;
+  one; a missed earlier run caught up late (`Persistent=true`) that ends before it is not. The same rule covers
+  missing modules: when `ensure-deps.sh` could not repair `node_modules` and sharp does not load, a run with a post due
+  posts nothing, records nothing in the ledger, and the last one reports "its modules do not load and the self-repair
+  (ensure-deps.sh) did not help" (a paused, rest or already-posted day stays up);
 - nothing for dry runs, or for any other outcome of a run started outside the channel's window or days.
 
 The monitors are created paused. Start them once the channel is posting:
@@ -442,7 +445,8 @@ Units: `ops/systemd/bona-browser@.service` (+ `bona-browser@.service.d/ipv4first
 exactly like `bona-daily@` (sync to `origin/main`, `guard-main.sh`), plus `ensure-deps.sh`, which
 installs `npm ci --omit=dev` when `package-lock.json` changes (sharp is needed to render) — in
 `~/bona-data/.deps-build`, swapped into the tree only after it succeeded and sharp loads, with
-`npm_config_cache=~/bona-data/.npm` (home is read-only in the unit). Photo downloads retry twice on
+`npm_config_cache=~/bona-data/.npm` (home is read-only in the unit). A failed install does not stop the run
+(`ExecStartPre=-`): it goes on with the modules that are there, and reports it when they do not load ("Monitoring"). Photo downloads retry twice on
 a network error (the media host resets connections from this box); a hash mismatch never retries. `MemoryMax=3G` for the reel's cross-fades; `/mnt/c/…/bona-social-upload` is the one
 writable path outside home.
 

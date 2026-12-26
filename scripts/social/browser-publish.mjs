@@ -64,6 +64,11 @@ export async function defaultDeps() {
   const { FAL } = await import('./lib/listing.mjs');
   return { cdp, sites, media, fal: FAL, catalogue, downloadReviewedPhotos };
 }
+/** defaultDeps() with a clear reason: without node_modules (sharp) the import fails, and that text goes to the owner's phone (browserBeat). */
+async function loadDeps() {
+  try { return await defaultDeps(); }
+  catch (e) { throw new Error(`its modules do not load and the self-repair (ensure-deps.sh) did not help; nothing was posted: ${e?.message ?? e}`, { cause: e }); }
+}
 
 /** A live run's work directory for one candidate: <dataDir>/<channel>/assets/<date>/<item id>/. */
 export const candidateWorkRoot = (data, channel, date, itemId) => path.join(data, channel, 'assets', date, String(itemId).replace(/[^A-Za-z0-9_-]/g, '_'));
@@ -165,7 +170,6 @@ export async function run(channel, opts = {}, deps = null) {
   const { dry = false, anyTime = false, kind = null, shots: shotsOpt = null, renderOnly = false,
     env = process.env, now = new Date(), clock = () => new Date(), root = ROOT, log = console.log } = opts;
   if (!CHANNELS[channel]) throw new Error('Choose tiktok or linkedin');
-  deps ??= await defaultDeps();
   const data = dataDir(env), ledger = ledgerPath(data, channel);
   const { date } = ksaNow(now);
   const shots = shotsOpt ?? path.join(data, channel, 'shots');
@@ -244,6 +248,8 @@ export async function run(channel, opts = {}, deps = null) {
     const state = channelState(events, channel, date);
     if (state === 'published') { log(`${channel}: already published today (${date})`); return { status: 'already-published' }; }
     if (state === 'uncertain') throw uncertainPost();
+    // Only now, when a post is due: missing modules must not turn a paused, rest or already-posted day red, or hide an open incident.
+    deps ??= await loadDeps();
 
     let choice, itemId, caption, evidence, files, workRoot;
     // A video day: the oldest approved video not yet published on this channel that passes checkVideo() (approval,
