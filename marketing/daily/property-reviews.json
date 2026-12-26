@@ -463,9 +463,9 @@
   },
   "BONA-026": {
     "status": "approved",
-    "reviewedAt": "2026-10-19T03:03:44.488Z",
-    "reviewer": "Owner 2026-10-19 in chat: the photographs are Dari II itself (lobby carries its 'Dari Ⅱ' sign); photoNote removed in #50. Frames 1 (aerial), 4 (lobby), 5 (lounge), 6 (living), 8 (event hall), 9 (gym) are real photographs, same frames as the 2026-10-06 visual review; selected explicitly as photographs.",
-    "factsSha256": "872dabd9406802cd03f38fb2a912a41dbfb224b5a36597d4548ffec86778f7d5",
+    "reviewedAt": "2026-12-25T11:34:55.848Z",
+    "reviewer": "Claude looked at the six photos and read the caption in both languages, 25 Dec 2026. Same photos in the same order as the approval of 19 Oct 2026, when the owner confirmed that they are photographs of Dari II itself. Only one highlight changed: north Jeddah, before central Jeddah.",
+    "factsSha256": "d8641ec75840ab17a900d163db3ea941138df3c66ea1cb484749d555a7fc86e5",
     "advertiserSha256": "71e69cc4a08cddcf97b23033fe2411d3f0545265ba5939fabc05b1236190be8b",
     "captionSha256": "a2740486b2de0ee57d5871ac686ee43648bbbb4be654b52593733106b2ed23c2",
     "licenceEvidence": null,

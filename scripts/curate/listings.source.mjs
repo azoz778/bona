@@ -667,17 +667,17 @@ export const LISTINGS = [
     // Owner, 2026-10-19: the photographs are Dari II itself (the lobby carries its "Dari Ⅱ" sign), so no photoNote.
     description: {
       en: [
-        'Dari II is a residential community in Al Salamah, central Jeddah, designed around minimalist architecture and warm natural finishes. Three- and four-bedroom apartments and a penthouse range from 164 to 383 square metres across five floors.',
+        'Dari II is a residential community in Al Salamah, north Jeddah, designed around minimalist architecture and warm natural finishes. Three- and four-bedroom apartments and a penthouse range from 164 to 383 square metres across five floors.',
         'Residents share a reception and welcome lounge, a gym, a swimming pool, an event hall and a children\'s play area, with schools, hospitals and cafés close at hand. Prices start from SAR 1,600,000.',
       ],
       ar: [
-        'داري 2 مجتمع سكني في حي السلامة وسط جدة، صُمم حول عمارة بسيطة وتشطيبات طبيعية دافئة. تتراوح مساحات الشقق من ثلاث وأربع غرف نوم والبنتهاوس بين 164 و383 متراً مربعاً على خمسة طوابق.',
+        'داري 2 مجتمع سكني في حي السلامة شمال جدة، صُمم حول عمارة بسيطة وتشطيبات طبيعية دافئة. تتراوح مساحات الشقق من ثلاث وأربع غرف نوم والبنتهاوس بين 164 و383 متراً مربعاً على خمسة طوابق.',
         'يتشارك السكان منطقة استقبال وصالة ترحيب ونادياً رياضياً ومسبحاً وقاعة مناسبات ومنطقة ألعاب للأطفال، مع قرب المدارس والمستشفيات والمقاهي. تبدأ الأسعار من 1,600,000 ريال سعودي.',
       ],
     },
     highlights: {
-      en: ['3–4 bedroom apartments and a penthouse', '164–383 sqm', 'Pool, gym and event hall', 'Central Jeddah location', 'Minimalist design, natural finishes', 'From SAR 1,600,000'],
-      ar: ['شقق من ثلاث وأربع غرف وبنتهاوس', '164–383 متراً مربعاً', 'مسبح ونادٍ رياضي وقاعة مناسبات', 'موقع وسط جدة', 'تصميم بسيط وتشطيبات طبيعية', 'ابتداءً من 1,600,000 ريال سعودي'],
+      en: ['3–4 bedroom apartments and a penthouse', '164–383 sqm', 'Pool, gym and event hall', 'North Jeddah location', 'Minimalist design, natural finishes', 'From SAR 1,600,000'],
+      ar: ['شقق من ثلاث وأربع غرف وبنتهاوس', '164–383 متراً مربعاً', 'مسبح ونادٍ رياضي وقاعة مناسبات', 'موقع في شمال جدة', 'تصميم بسيط وتشطيبات طبيعية', 'ابتداءً من 1,600,000 ريال سعودي'],
     },
     listedAt: '2026-04-14',
   },
