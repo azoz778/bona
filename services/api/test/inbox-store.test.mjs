@@ -1014,6 +1014,20 @@ test('leaveInbox moves a chat out, purges it, and clears its handler and needs-h
   s.close();
 });
 
+test('leaveInbox keeps the stop: a client who asked the assistant to stop is not answered by it when the chat comes back', () => {
+  const { s, inbox } = purgeScene();
+  s.updateLead('L-1', { dana_off: 1, dana_test: 1 });
+  inbox.leaveInbox('L-1');
+  assert.deepEqual([s.getLead('L-1').dana_off, s.getLead('L-1').dana_test], [1, 0], 'the stop stays; the test switch goes');
+  // The owner moves it back in (nothing else brings an `out` chat back): still stopped, until a person lets it answer.
+  inbox.setInboxState('L-1', 'in');
+  assert.equal(s.getLead('L-1').dana_off, 1);
+  // A chat nobody stopped leaves as before.
+  inbox.leaveInbox('L-2');
+  assert.equal(s.getLead('L-2').dana_off, 0);
+  s.close();
+});
+
 test('leaveInbox is all or nothing: a failure half-way leaves the chat in, with its transcript', () => {
   const { s, inbox } = purgeScene();
   s.db.exec('DROP TABLE inbox_reads');
@@ -1361,7 +1375,7 @@ test('unansweredClientMessages: the client messages after the newest outbound, o
   assert.deepEqual(inbox.unansweredClientMessages('LEAD-none'), []);
 });
 
-test('a purge forgets the Retell chat and the introduction; leaving the inbox also clears both per-chat switches', () => {
+test('a purge forgets the Retell chat and the introduction; leaving the inbox also clears the test switch and keeps the stop', () => {
   const { s, inbox } = harness();
   s.insertLead({ lead_id: 'LEAD-A', created: 1, updated: 1, phone_e164: '966500000031', wa_jid: '966500000031@s.whatsapp.net', channel: 'whatsapp', stage: 'new', inbox_state: 'in',
     dana_off: 1, dana_test: 1, dana_chat_id: 'chat_1', dana_chat_ts: 5, dana_introduced: 1 });
@@ -1371,7 +1385,7 @@ test('a purge forgets the Retell chat and the introduction; leaving the inbox al
   s.updateLead('LEAD-A', { dana_chat_id: 'chat_2', dana_chat_ts: 6, dana_introduced: 1 });
   inbox.leaveInbox('LEAD-A');
   l = s.getLead('LEAD-A');
-  assert.deepEqual([l.inbox_state, l.dana_chat_id, l.dana_chat_ts, l.dana_introduced, l.dana_off, l.dana_test], ['out', null, null, 0, 0, 0]);
+  assert.deepEqual([l.inbox_state, l.dana_chat_id, l.dana_chat_ts, l.dana_introduced, l.dana_off, l.dana_test], ['out', null, null, 0, 1, 0]);
 });
 
 /** Task 3 review: covers_ts, the guards, the owner_number correction. */

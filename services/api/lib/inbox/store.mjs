@@ -846,13 +846,15 @@ export function createInboxStore(store, { now = () => Date.now(), onPurge = () =
 
   /**
    * *Not a client*: out of the inbox, transcript gone, nobody handling it, nothing
-   * pending, both of Dana's per-chat switches back to 0 (P4-4) — all or nothing, so a failure half-way never leaves a purged chat `in`.
+   * pending, the chat's test switch back to 0 (P4-4) — all or nothing, so a failure half-way never leaves a purged chat `in`.
+   * The stop (`dana_off`) stays: it is the client's own word since PR-B3, and a chat that comes back must not be
+   * answered by the assistant again until a person lets it (audit bona.u09.msg.1).
    */
   function leaveInbox(leadId) {
     return transaction(() => {
       setInboxState(leadId, 'out');
       const counts = purgeLead(leadId);
-      prep('UPDATE leads SET handler_user_id = NULL, needs_human = 0, dana_off = 0, dana_test = 0 WHERE lead_id = ?').run(String(leadId ?? ''));
+      prep('UPDATE leads SET handler_user_id = NULL, needs_human = 0, dana_test = 0 WHERE lead_id = ?').run(String(leadId ?? ''));
       return counts;
     });
   }

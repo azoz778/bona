@@ -1360,7 +1360,8 @@ with a `wa_jid` or a `wa_lid`. Whether it belongs is **stored** in `leads.inbox_
   after the add; a message from before the add that the poller reads late (behind after an
   outage) does not put it in the waiting queue. *Not a client* puts it `out`: its transcript is purged there and then, it is
   out of the waiting queue and its count (and `ai_leads.waiting`; schema v17) until he moves it back in, and it never comes
-  back on its own.
+  back on its own. A stop on the chat (the client's own, or the team's switch) stays: moved back in, the assistant is silent
+  there until a person lets it answer.
 - *Real-estate chats to check* (D17): a chat with no lead behind it where a message sent or
   received uses one of these property words (`PROPERTY_WORD_FORMS`, `propertyWordsIn`:
   villa, apartment, rent / rental / for rent, for sale, real estate, property, duplex,
