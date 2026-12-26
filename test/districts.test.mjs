@@ -8,8 +8,8 @@ import path from 'node:path';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { fileURLToPath } from 'node:url';
-import { districtCover, districtListings, districtTitle } from '../src/lib/districts.ts';
-import { formatPrice } from '../src/lib/i18n.ts';
+import { districtCover, districtListings, districtTitle, districtsMeta, districtsOf } from '../src/lib/districts.ts';
+import { formatPrice, ui } from '../src/lib/i18n.ts';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist');
@@ -36,6 +36,11 @@ for (const [locale, prefix] of both) {
       const h1 = [...html.matchAll(/<h1[^>]*>([\s\S]*?)<\/h1>/g)].map((m) => text(m[1]));
       assert.deepEqual(h1, [districtTitle(d, items, locale)]);
       assert.ok(decode(html.match(/<title>([^<]*)/)[1]).startsWith(districtTitle(d, items, locale)));
+    });
+
+    test(`${route}: open to Google only while something is for sale there`, () => {
+      const robots = page(route).match(/<meta name="robots" content="([^"]+)"/)[1];
+      assert.match(robots, items.length ? /^index, follow/ : /^noindex/);
     });
 
     test(`${route}: exactly the ready listings of the district, each with its price from the listing`, () => {
@@ -116,14 +121,39 @@ for (const [locale, prefix] of both) {
   });
 }
 
-test('the sitemap has every district page in both languages, without a date we cannot prove', () => {
+test('the search description of /districts/ names the districts with something for sale, and no empty one', () => {
+  for (const [locale, prefix] of both) {
+    const meta = decode(page(`${prefix}/districts/`).match(/<meta name="description" content="([^"]*)"/)[1]);
+    assert.equal(meta, districtsMeta(districtsOf(districts, listings).map((x) => x.district), locale));
+  }
+});
+
+test('the sitemap has every district page with something for sale and no empty one, without a date we cannot prove', () => {
   const xml = readFileSync(path.join(dist, 'sitemap-0.xml'), 'utf8');
-  for (const [, prefix] of both) for (const slug of ['', ...districts.map((d) => `${d.slug}/`)]) {
-    const loc = `https://bona-real-estate.com${prefix}/districts/${slug}`;
+  for (const [, prefix] of both) for (const d of [null, ...districts]) {
+    const loc = `https://bona-real-estate.com${prefix}/districts/${d ? `${d.slug}/` : ''}`;
     const entry = xml.match(new RegExp(`<url><loc>${loc}</loc>[\\s\\S]*?</url>`))?.[0];
+    if (d && !districtListings(d, listings).length) { assert.ok(!xml.includes(loc), `${loc} is empty and in the sitemap`); continue; }
     assert.ok(entry, `${loc} is not in the sitemap`);
     assert.doesNotMatch(entry, /<lastmod>/);
   }
+});
+
+test('the rentals page: open to Google only while there is a rental; without one it says so and offers WhatsApp', () => {
+  const rentals = listings.filter((l) => l.category === 'rent');
+  const xml = readFileSync(path.join(dist, 'sitemap-0.xml'), 'utf8');
+  const llms = readFileSync(path.join(dist, 'llms.txt'), 'utf8');
+  for (const [locale, prefix] of both) {
+    const route = `${prefix}/properties/for-rent/`;
+    const html = page(route);
+    assert.match(html.match(/<meta name="robots" content="([^"]+)"/)[1], rentals.length ? /^index, follow/ : /^noindex/, route);
+    assert.equal(xml.includes(`<loc>https://bona-real-estate.com${route}</loc>`), rentals.length > 0, `${route}: sitemap`);
+    assert.equal(html.includes('data-properties'), rentals.length > 0, `${route}: filters and the count stand only over homes`);
+    if (rentals.length) continue;
+    assert.ok(decode(main(html)).includes(ui.forRentEmpty[locale]), `${route}: says that there is no home for rent now`);
+    assert.match(main(html), /<a href="https:\/\/wa\.me\/[^"]+"[^>]*data-cta="rent_whatsapp"/, `${route}: offers the contact`);
+  }
+  assert.equal(llms.includes('(https://bona-real-estate.com/properties/for-rent/)'), rentals.length > 0, 'llms.txt');
 });
 
 test('llms.txt names every district page with something for sale, and no empty one', () => {

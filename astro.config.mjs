@@ -7,6 +7,7 @@ import sitemap from '@astrojs/sitemap';
 import tailwindcss from '@tailwindcss/vite';
 import { pruneUnpublishedAssets } from './scripts/curate/published-assets.mjs';
 import { listingPictures } from './scripts/media/pictures-integration.mjs';
+import { emptyPagePaths } from './src/lib/districts.ts';
 import { movedRedirects } from './src/lib/moved-listings.mjs';
 import { sitemapLastmod, withLastmod } from './src/lib/sitemap-lastmod.mjs';
 
@@ -77,6 +78,9 @@ function lastmodByPath() {
 /** A data file of the site, next to this config. */
 const data = (/** @type {string} */ f) => JSON.parse(readFileSync(new URL(`./src/data/${f}`, import.meta.url), 'utf8'));
 
+/** A district without a home and the rentals page without a rental: noindex, so not in the sitemap either. */
+const emptyPages = new Set(emptyPagePaths(data('districts.json'), data('listings.json')));
+
 export default defineConfig({
   site: 'https://bona-real-estate.com',
   output: 'static',
@@ -97,7 +101,7 @@ export default defineConfig({
       // noindex URL in the sitemap is a contradictory signal — it asks Google to crawl a
       // page that then tells it not to index — and risks /ig/ being surfaced in place of
       // the homepage.
-      filter: (page) => !page.includes('/dashboard/') && !page.includes('/ig/'),
+      filter: (page) => !page.includes('/dashboard/') && !page.includes('/ig/') && !emptyPages.has(new URL(page).pathname),
       i18n: { defaultLocale: 'en', locales: { en: 'en', ar: 'ar' } },
       // <lastmod> only where the data has a date (listing pages, the privacy notice): src/lib/sitemap-lastmod.mjs.
       // Read at build:done from the files the pages were built from (the deploy's TK sync rewrites listings.json first).

@@ -73,7 +73,7 @@ const corePages = [
   ...(kindsPresent.has('land') ? [['/properties/land/', 'Land', 'Residential plots and land in Jeddah, with plot size and location maps.']] : []),
   ...(kindsPresent.has('building') ? [['/properties/buildings/', 'Buildings', 'Whole buildings and income property.']] : []),
   ['/properties/for-sale/', 'For sale', 'Villas, penthouses and apartments for sale in Jeddah.'],
-  ['/properties/for-rent/', 'For rent', 'Long-term luxury rentals in Jeddah.'],
+  ...(listings.some((l) => l.category === 'rent') ? [['/properties/for-rent/', 'For rent', 'Long-term luxury rentals in Jeddah.']] : []),
   // Same title the page itself carries (ui.offPlanTitle.en in src/lib/i18n.ts); test/seo-jsonld.test.mjs
   // checks the built page and dist/llms.txt agree.
   ['/properties/off-plan/', 'Off-plan and branded residences', 'Developer allocations in selected Jeddah and Riyadh projects.'],

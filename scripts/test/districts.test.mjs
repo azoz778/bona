@@ -5,7 +5,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import {
-  districtCover, districtKey, districtListings, districtMeta, districtTitle, districtsMeta, districtsOf, noteFor, perSqm, priceLines, provenBy, sharedFact,
+  districtCover, districtKey, districtListings, districtMeta, districtTitle, districtsMeta, districtsOf, emptyPagePaths, noteFor, perSqm, priceLines, provenBy, sharedFact,
 } from '../../src/lib/districts.ts';
 import { forbiddenHits, HYPE } from '../curate/rules.mjs';
 
@@ -167,6 +167,24 @@ test('districtsOf: the districts with something on their page, for the links on 
   assert.deepEqual(districtsOf([shati, rawdah], [listing()]).map((x) => [x.district.slug, x.items.length]), [['al-shati', 1]]);
 });
 
+test('a page with nothing on it is off the sitemap in both languages, and back as soon as a home arrives', () => {
+  const rawdah = { ...shati, slug: 'al-rawdah', match: ['الروضة'] };
+  const inRawdah = { ...listing().location, district: { en: 'Al Rawdah', ar: 'الروضة' } };
+  const rental = listing({ category: 'rent' });
+  const emptyRawdah = ['/districts/al-rawdah/', '/ar/districts/al-rawdah/'];
+  const emptyRent = ['/properties/for-rent/', '/ar/properties/for-rent/'];
+  assert.deepEqual(emptyPagePaths([shati, rawdah], [listing(), rental]), emptyRawdah);
+  assert.deepEqual(emptyPagePaths([shati, rawdah], [listing(), rental, listing({ location: inRawdah, category: 'off-plan' }), listing({ location: inRawdah, status: 'sold' })]), emptyRawdah, 'off-plan and sold do not count');
+  assert.deepEqual(emptyPagePaths([shati, rawdah], [listing(), rental, listing({ location: inRawdah })]), []);
+  assert.deepEqual(emptyPagePaths([shati], [listing()]), emptyRent, 'no rental on the site');
+});
+
+test('the search description of /districts/ reads well with one district, and with none', () => {
+  assert.equal(districtsMeta([shati], 'en'), 'Homes and land for sale in Jeddah by district: Al Shati. Compare sizes and asking prices, then ask Bona on WhatsApp.');
+  assert.equal(districtsMeta([shati], 'ar'), 'عقارات للبيع في جدة حسب الحي: الشاطئ. قارن المساحات والأسعار المطلوبة لكل عقار، واسأل بونا عبر واتساب.');
+  for (const locale of ['en', 'ar']) assert.doesNotMatch(districtsMeta([], locale), /undefined|: ?\./);
+});
+
 // ---- the real data ------------------------------------------------------------------------------
 
 test('districts.json: whole records, unique addresses, both languages, no price and no contact detail in our words', () => {
@@ -199,10 +217,13 @@ test('titles and search descriptions fit, whatever is for sale that day', () => 
   }
 });
 
-test('the search description of the list of districts names them all and fits', () => {
-  for (const locale of ['en', 'ar']) {
-    const meta = districtsMeta(DISTRICTS, locale);
-    for (const d of DISTRICTS) assert.ok(meta.includes(d.name[locale]), d.slug);
+// Every stock: the page names only the districts with something for sale, test:dist wants 100 to 155 characters on the built
+// page, and a home that sells must never stop the deploy.
+test('the search description of the list of districts names them all and fits, whichever districts have something for sale', () => {
+  for (let mask = 0; mask < 1 << DISTRICTS.length; mask++) for (const locale of ['en', 'ar']) {
+    const some = DISTRICTS.filter((_, i) => (mask >> i) & 1);
+    const meta = districtsMeta(some, locale);
+    for (const d of some) assert.ok(meta.includes(d.name[locale]), d.slug);
     assert.ok(meta.length >= 100 && meta.length <= 155, `${meta.length}: ${meta}`);
   }
 });

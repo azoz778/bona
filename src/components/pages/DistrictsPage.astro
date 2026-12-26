@@ -7,14 +7,14 @@ import site from '../../data/site.json';
 import districts from '../../data/districts.json';
 import { localePath, t, ui, type Locale } from '../../lib/i18n';
 import { listings } from '../../lib/listings';
-import { asDistricts, districtListings, districtTitle, districtsMeta, priceLines } from '../../lib/districts';
+import { asDistricts, districtListings, districtTitle, districtsMeta, districtsOf, priceLines } from '../../lib/districts';
 import { breadcrumbJsonLd, webPageJsonLd } from '../../lib/seo';
 interface Props { locale: Locale }
 const { locale } = Astro.props;
 const all = asDistricts(districts);
 const path = localePath(locale, '/districts/');
 const title = t(ui.districtsTitle, locale);
-const description = districtsMeta(all, locale);
+const description = districtsMeta(districtsOf(all, listings).map((x) => x.district), locale);
 const crumbs = [{ name: t(ui.home, locale), path: localePath(locale, '/') }, { name: t(ui.navDistricts, locale), path }];
 const list = all.map((d) => { const items = districtListings(d, listings); return { d, items, lines: priceLines(items, locale) }; });
 ---

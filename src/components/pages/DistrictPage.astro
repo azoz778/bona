@@ -46,7 +46,7 @@ const perText = (n: number) => formatPrice({ amount: n, currency: 'SAR' }, local
 const answers = ['non-saudi-ownership', 'costs'].flatMap((id) => faq.items.filter((i) => i.id === id));
 const wa = waLink(site.whatsapp.wa, fill(t(ui.districtWaMessage, locale), { place, url: new URL(path, site.url).href }));
 ---
-<Base title={title} description={description} locale={locale} path={path} image={cover}
+<Base title={title} description={description} locale={locale} path={path} image={cover} noindex={items.length === 0}
       jsonLd={[breadcrumbJsonLd(crumbs), collectionPageJsonLd({ locale, path, title, description, listings: items, image: cover ?? defaultOgImage, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
   <section class="section-tight pt-8 lg:pt-10">
     <div class="wrap">

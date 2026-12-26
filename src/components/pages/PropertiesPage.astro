@@ -43,9 +43,20 @@ const chipCls = 'chip';
 const inDistricts = all || kind || category === 'buy'
   ? districtsOf(asDistricts(districts), listings).filter((x) => !kind || x.items.some((l) => l.kind === kind)).map((x) => x.district)
   : [];
+// No rental on the site: no filters and no "0 residences", but one sentence and WhatsApp; noindex, like the empty district
+// pages (emptyPagePaths in src/lib/districts.ts keeps both out of the sitemap).
+const noRentals = category === 'rent' && items.length === 0;
 const landOffMarketWa = kind === 'land' ? waLink(site.whatsapp.wa, t(ui.landOffMarketMessage, locale)) : null;
 ---
-<Base title={`${seoTitle} — ${locale === 'ar' ? site.nameAr : site.name}`} description={metaDesc} locale={locale} path={path} image={items.find((x) => !x.photoNote)?.images?.[0]?.src} jsonLd={[breadcrumbJsonLd(crumbs), collectionPageJsonLd({ locale, path, title, description: intro, listings: items, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
+<Base title={`${seoTitle} — ${locale === 'ar' ? site.nameAr : site.name}`} description={metaDesc} locale={locale} path={path} image={items.find((x) => !x.photoNote)?.images?.[0]?.src} noindex={noRentals} jsonLd={[breadcrumbJsonLd(crumbs), collectionPageJsonLd({ locale, path, title, description: intro, listings: items, breadcrumbId: `${new URL(path, site.url).href}#breadcrumb` })]}>
+  {noRentals ? (
+  <section class="section-tight pt-12 lg:pt-16">
+    <div class="wrap">
+      <SectionHead as="h1" title={title} intro={t(ui.forRentEmpty, locale)} />
+      <a href={waLink(site.whatsapp.wa, t(ui.forRentWaMessage, locale))} target="_blank" rel="noopener" class="btn btn-ink mt-10" data-cta="rent_whatsapp"><Icon name="whatsapp" size={16} />{t(ui.chatOnWhatsApp, locale)}</a>
+    </div>
+  </section>
+  ) : (
   <section class="section-tight pt-12 lg:pt-16" data-properties data-mode={kind ? 'kind' : all ? 'all' : 'category'} data-category={category ?? ''} data-count-many={t(ui.residencesCount, locale)} data-count-one={t(ui.residenceCountOne, locale)} data-count-ar={locale === 'ar' ? arForms : undefined}>
     <div class="wrap">
       <SectionHead as="h1" title={title} intro={intro} />
@@ -104,6 +115,7 @@ const landOffMarketWa = kind === 'land' ? waLink(site.whatsapp.wa, t(ui.landOffM
       )}
     </div>
   </section>
+  )}
 
   {kind === 'land' && (
     <section class="on-dark bg-ink text-ivory">

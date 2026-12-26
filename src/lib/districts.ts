@@ -58,6 +58,15 @@ export function districtsOf(districts: District[], listings: Listing[]): { distr
   return districts.map((district) => ({ district, items: districtListings(district, listings) })).filter((x) => x.items.length > 0);
 }
 
+/** The pages with nothing on them today, in both languages: a district without a home or plot for sale, and the rentals
+    page without a rental. Such a page is noindex (DistrictPage, PropertiesPage) and out of the sitemap (astro.config.mjs)
+    until the next build after a home arrives. */
+export function emptyPagePaths(districts: District[], listings: Listing[]): string[] {
+  const empty = districts.filter((d) => !districtListings(d, listings).length).map((d) => `/districts/${d.slug}/`);
+  if (!listings.some((l) => l.category === 'rent')) empty.push('/properties/for-rent/');
+  return empty.flatMap((path) => [path, `/ar${path}`]);
+}
+
 type Words = { one: Localised; many: Localised };
 const WORDS: Record<Kind | 'villa', Words> = {
   villa: { one: { en: 'villa', ar: 'الفيلا' }, many: { en: 'villas', ar: 'فلل' } },
@@ -75,11 +84,14 @@ const THE_MANY: Record<Kind | 'villa', Localised> = {
 const wordKey = (kind: Kind, items: Listing[]): Kind | 'villa' => (kind === 'house' && items.every((l) => l.type === 'villa') ? 'villa' : kind);
 const groups = (items: Listing[]) => KIND_ORDER.map((kind) => ({ kind, items: items.filter((l) => l.kind === kind) })).filter((g) => g.items.length > 0);
 
+/** "a", "a and b", "a, b and c". */
+const englishList = (words: string[]) => (words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0] ?? '');
+
 /** "Villas and land" / "فلل وأراضٍ"; "Property" / "عقارات" on an empty page. */
 export function kindsText(items: Listing[], locale: Locale): string {
   const words = groups(items).map((g) => WORDS[wordKey(g.kind, g.items)].many[locale]);
   if (locale === 'ar') return words.join(' و') || 'عقارات';
-  const text = words.length > 1 ? `${words.slice(0, -1).join(', ')} and ${words.at(-1)}` : words[0] ?? 'property';
+  const text = englishList(words) || 'property';
   return text.charAt(0).toUpperCase() + text.slice(1);
 }
 
@@ -103,12 +115,19 @@ export function districtMeta(d: District, items: Listing[], locale: Locale): str
     : `${title}. Compare sizes and asking prices side by side, then ask Bona on WhatsApp.`;
 }
 
-/** Search description of /districts/, naming every district. */
+/** Search description of /districts/, naming the districts it gets (the page gives those with something for sale): 100 to
+    155 characters for every stock, or test:dist stops the deploy of the day a home sells. */
 export function districtsMeta(districts: District[], locale: Locale): string {
   const names = districts.map((d) => d.name[locale]);
-  return locale === 'ar'
-    ? `عقارات للبيع في جدة حسب الحي: ${names.join(' و')}. قارن المساحات والأسعار المطلوبة لكل عقار، واسأل بونا عبر واتساب.`
-    : `Homes and land for sale in Jeddah by district: ${names.slice(0, -1).join(', ')} and ${names.at(-1)}. Compare sizes and asking prices.`;
+  if (!names.length) {
+    return locale === 'ar'
+      ? 'عقارات للبيع في جدة حسب الحي. لا يوجد لدى بونا منزل أو أرض للبيع في هذه الأحياء حالياً: اكتب لنا عبر واتساب المساحة والميزانية اللتين تريدهما.'
+      : 'Homes and land for sale in Jeddah by district. Bona has none for sale in these districts today: tell us on WhatsApp the size and budget you have in mind.';
+  }
+  if (locale === 'ar') return `عقارات للبيع في جدة حسب الحي: ${names.join(' و')}. قارن المساحات والأسعار المطلوبة لكل عقار، واسأل بونا عبر واتساب.`;
+  const text = `Homes and land for sale in Jeddah by district: ${englishList(names)}. Compare sizes and asking prices`;
+  const ask = `${text}, then ask Bona on WhatsApp.`;
+  return ask.length <= 155 ? ask : `${text}.`;
 }
 
 const sizeOf = (l: Listing): number | null => (l.kind === 'land' ? l.specs?.plotSqm : l.specs?.areaSqm) ?? null;

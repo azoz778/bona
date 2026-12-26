@@ -168,6 +168,9 @@ export const ui = {
   forRentHeading: s('Homes for rent', 'عقارات للإيجار'),
   forRentIntro: s('Furnished and unfurnished residences to rent, chosen with the same care as the homes we sell.', 'مساكن للإيجار، مفروشة وغير مفروشة، اخترناها بالعناية نفسها التي نختار بها ما نبيعه.'),
   forRentMetaDesc: s('Looking to rent a home in Jeddah? Tell Bona on WhatsApp what you need, the districts you prefer and when you plan to move in.', 'تبحث عن منزل للإيجار في جدة؟ أخبر بونا عبر واتساب بما تحتاجه والأحياء التي تفضّلها وموعد انتقالك المتوقع.'),
+  // The rentals page while there is no rental: this sentence and the WhatsApp button in place of the filters and the count.
+  forRentEmpty: s('There is no home for rent at the moment. Tell us on WhatsApp what you need, in which district and when you want to move in.', 'لا يوجد لدينا عقار للإيجار حالياً. اكتب لنا عبر واتساب ما تبحث عنه والحي الذي تفضّله وموعد انتقالك.'),
+  forRentWaMessage: s('Hello Bona, I am looking for a home to rent in Jeddah.', 'السلام عليكم، أبحث عن منزل للإيجار في جدة.'),
   // EN names what the page's own intro is about — branded residences — which is also the query it
   // ranks ~22 for (Search Console, 2026-09-24). The Arabic title is untouched: its queries are project names.
   offPlanTitle: s('Off-plan and branded residences', 'مشاريع على الخارطة'),
