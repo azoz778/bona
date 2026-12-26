@@ -80,7 +80,7 @@ More: https://bona-real-estate.com/about/ · Arabic: https://bona-real-estate.co
 - [Luxury Villas & Apartments for Sale in Jeddah](https://bona-real-estate.com/properties/): Browse Bona's portfolio: luxury villas, penthouses and apartments for sale and rent in Al Khalidiyah, North Obhur, Al Shati and Al Rawdah. Asking prices, no estimates.
 - [Luxury Houses & Villas in Jeddah](https://bona-real-estate.com/properties/houses/): Villas, mansions and duplexes represented by Bona in Al Shati, Al Khalidiyah and North Obhur, for sale and rent. Viewings by appointment.
 - [Luxury Apartments & Penthouses in Jeddah](https://bona-real-estate.com/properties/apartments/): Apartments, penthouses and branded residences in Al Rawdah, Al Zahra, Al Salamah and on the Corniche, ready and off-plan. Floor plans and terms on request.
-- [Land & Plots for Sale in Jeddah](https://bona-real-estate.com/properties/land/): Residential plots and land represented by Bona in Jeddah, with plot size, zoning notes and satellite view. Asking prices only. Enquire with the reference.
+- [Land & Plots for Sale in Jeddah](https://bona-real-estate.com/properties/land/): Residential plots and land represented by Bona in Jeddah, with plot size, zoning notes and location maps. Asking prices only. Enquire with the reference.
 - [Villas & Homes for Sale in Jeddah](https://bona-real-estate.com/properties/for-sale/): Villas, apartments and land for sale in Jeddah, represented by Bona through its REGA-licensed broker. Private viewings by appointment.
 - [Luxury Villas & Apartments for Rent in Jeddah](https://bona-real-estate.com/properties/for-rent/): Long-term luxury rentals in Jeddah — villas in North Obhur and Al Shati, apartments in Al Salamah and Al Nahdah. Ejar-registered contracts, viewings by appointment.
 - [Off-plan and branded residences](https://bona-real-estate.com/properties/off-plan/): Selected off-plan villas and branded residences in Jeddah and Riyadh, including Wadi Safar. Developer allocations, Wafi-licensed projects, payment plans on request.
@@ -1422,15 +1422,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 636 sqm; North-facing, 21.25 m frontage; 16-metre street; SAR 6,000 per sqm net; Direct from the owner
 - المميزات: 636 متراً مربعاً؛ واجهة شمالية بطول 21.25 متراً؛ شارع بعرض 16 متراً؛ 6,000 ريال للمتر صافياً؛ من المالك مباشرة
 - Listed: 2026-04-10
-- Images: /land/LND-006.jpg , /land/LND-006-z15.jpg
+- Images: /land/map/LND-006.jpg , /land/map/LND-006-z15.jpg
 
 Plot 285 in Al Shati, moments from King Road and a few minutes from the Corniche. The plot measures 636 square metres with a north-facing frontage of 21.25 metres on a 16-metre street.
 
-Offered directly by the owner at SAR 6,000 per square metre net, a total of SAR 3,816,000. The satellite frames show the plot's position and its surroundings.
+Offered directly by the owner at SAR 6,000 per square metre net, a total of SAR 3,816,000. The maps show the plot's position and its surroundings.
 
 القطعة رقم 285 في حي الشاطئ، على مقربة من طريق الملك ودقائق من الكورنيش. تبلغ مساحتها 636 متراً مربعاً بواجهة شمالية بطول 21.25 متراً على شارع بعرض 16 متراً.
 
-تُعرض من المالك مباشرة بسعر 6,000 ريال للمتر المربع صافياً، بإجمالي 3,816,000 ريال سعودي. توضح الصور الجوية موقع القطعة ومحيطها.
+تُعرض من المالك مباشرة بسعر 6,000 ريال للمتر المربع صافياً، بإجمالي 3,816,000 ريال سعودي. توضح الخرائط موقع القطعة ومحيطها.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Residential%20Plot%20285%2C%20Al%20Shati%20(BONA-046).
 
@@ -1445,15 +1445,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 625 sqm corner plot; Two 12-metre streets, north and east; 24 m by 26 m; Second block from King Road; Near the Jeddah waterfront; SAR 4,200,000
 - المميزات: أرض زاوية بمساحة 625 متراً مربعاً؛ شارعان بعرض 12 متراً شمالاً وشرقاً؛ 24 في 26 متراً؛ المربع الثاني من طريق الملك؛ قرب الواجهة البحرية لجدة؛ 4,200,000 ريال سعودي
 - Listed: 2026-04-09
-- Images: /land/LND-004.jpg , /land/LND-004-z15.jpg
+- Images: /land/map/LND-004.jpg , /land/map/LND-004-z15.jpg
 
 A corner plot of 625 square metres in Al Shati, on two 12-metre streets to the north and east, measuring 24 metres wide by 26 metres deep. It sits on the second block from King Road, north of Heraa Street, close to the district's commercial centres and the Jeddah waterfront.
 
-Asking price SAR 4,200,000, about SAR 6,720 per square metre. The satellite frames show the plot's position and its surroundings.
+Asking price SAR 4,200,000, about SAR 6,720 per square metre. The maps show the plot's position and its surroundings.
 
 أرض زاوية بمساحة 625 متراً مربعاً في حي الشاطئ، على شارعين بعرض 12 متراً من الجهتين الشمالية والشرقية، بأبعاد 24 متراً عرضاً و26 متراً عمقاً. تقع في المربع الثاني من طريق الملك شمال شارع حراء، على مقربة من المراكز التجارية والواجهة البحرية لجدة.
 
-السعر المطلوب 4,200,000 ريال سعودي، أي نحو 6,720 ريالاً للمتر المربع. توضح الصور الجوية موقع القطعة ومحيطها.
+السعر المطلوب 4,200,000 ريال سعودي، أي نحو 6,720 ريالاً للمتر المربع. توضح الخرائط موقع القطعة ومحيطها.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Corner%20Plot%2C%20Al%20Shati%20(BONA-047).
 
@@ -1468,15 +1468,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 1,200 sqm; Rear faces toward the Corniche; Access from a 20 m street; SAR 8,500 per sqm; Al Shati
 - المميزات: 1,200 متر مربع؛ الجهة الخلفية نحو الكورنيش؛ الوصول من شارع بعرض 20 متراً؛ 8,500 ريال للمتر المربع؛ حي الشاطئ
 - Listed: 2026-08-26
-- Images: /land/LND-015.jpg , /land/LND-015-z15.jpg
+- Images: /land/map/LND-015.jpg , /land/map/LND-015-z15.jpg
 
 A residential plot of 1,200 square metres in Al Shati, in the row behind the Corniche. The rear of the plot faces toward the Corniche, and access is from a 20-metre street. There is an old building on the plot that has to be demolished.
 
-The asking price is SAR 10,200,000, at SAR 8,500 per square metre. The satellite frames show the plot and its distance from the shore.
+The asking price is SAR 10,200,000, at SAR 8,500 per square metre. The maps show the plot's position and its distance from the shore.
 
 قطعة أرض سكنية بمساحة 1,200 متر مربع في حي الشاطئ، في الصف الواقع خلف الكورنيش. تتجه الجهة الخلفية للقطعة نحو الكورنيش، والوصول إليها من شارع بعرض 20 متراً. يوجد على القطعة مبنى قديم يلزم هدمه.
 
-السعر المطلوب 10,200,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة ومسافتها من الشاطئ.
+السعر المطلوب 10,200,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة ومسافتها من الشاطئ.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Plot%20of%201%2C200%20sqm%20behind%20the%20Corniche%2C%20Al%20Shati%20(BONA-055).
 
@@ -1491,15 +1491,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 980 sqm; South-facing on a 16 m street; Villa district near the coast; SAR 8,500 per sqm
 - المميزات: 980 متراً مربعاً؛ واجهة جنوبية على شارع بعرض 16 متراً؛ حي فلل قريب من الساحل؛ 8,500 ريال للمتر المربع
 - Listed: 2026-08-26
-- Images: /land/LND-017.jpg , /land/LND-017-z15.jpg
+- Images: /land/map/LND-017.jpg , /land/map/LND-017-z15.jpg
 
 A residential plot of 980 square metres in Durrat Al Basateen, north Jeddah, on a 16-metre south-facing street. The district is a low-rise villa neighbourhood close to the coast.
 
-The asking price is SAR 8,330,000, at SAR 8,500 per square metre. The satellite frames show the plot and the surrounding blocks.
+The asking price is SAR 8,330,000, at SAR 8,500 per square metre. The maps show the plot's position and the surrounding streets.
 
 قطعة أرض سكنية بمساحة 980 متراً مربعاً في درة البساتين شمال جدة، على شارع بعرض 16 متراً بواجهة جنوبية. الحي منطقة فلل منخفضة الارتفاع قريبة من الساحل.
 
-السعر المطلوب 8,330,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.
+السعر المطلوب 8,330,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة والشوارع المحيطة بها.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Plot%20of%20980%20sqm%2C%20Durrat%20Al%20Basateen%20(BONA-056).
 
@@ -1514,15 +1514,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 450 sqm; On a 32 m street; Close to the sea; SAR 8,500 per sqm
 - المميزات: 450 متراً مربعاً؛ على شارع بعرض 32 متراً؛ قريبة من البحر؛ 8,500 ريال للمتر المربع
 - Listed: 2026-08-26
-- Images: /land/LND-020.jpg , /land/LND-020-z15.jpg
+- Images: /land/map/LND-020.jpg , /land/map/LND-020-z15.jpg
 
 A residential plot of 450 square metres in Al Shati 1, on a 32-metre street, a short walk from the sea and the amenities of the district.
 
-The asking price is SAR 3,825,000, at SAR 8,500 per square metre. The satellite frames show the plot and its street.
+The asking price is SAR 3,825,000, at SAR 8,500 per square metre. The maps show the plot's position on its street.
 
 قطعة أرض سكنية بمساحة 450 متراً مربعاً في حي الشاطئ 1، على شارع بعرض 32 متراً، على مسافة قصيرة سيراً من البحر ومرافق الحي.
 
-السعر المطلوب 3,825,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة وشارعها.
+السعر المطلوب 3,825,000 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة على شارعها.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Plot%20of%20450%20sqm%2C%20Al%20Shati%201%20(BONA-057).
 
@@ -1537,15 +1537,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 500.8 sqm; North-facing on a 30 m street; Villa district near the coast; SAR 8,500 per sqm
 - المميزات: 500.8 متر مربع؛ واجهة شمالية على شارع بعرض 30 متراً؛ حي فلل قريب من الساحل؛ 8,500 ريال للمتر المربع
 - Listed: 2026-08-26
-- Images: /land/LND-022.jpg , /land/LND-022-z15.jpg
+- Images: /land/map/LND-022.jpg , /land/map/LND-022-z15.jpg
 
 A residential plot of 500.8 square metres in Durrat Al Basateen, north Jeddah, with a north-facing frontage on a 30-metre street. The district is a villa neighbourhood close to the coast.
 
-The asking price is SAR 4,256,800, at SAR 8,500 per square metre. The satellite frames show the plot and the surrounding blocks.
+The asking price is SAR 4,256,800, at SAR 8,500 per square metre. The maps show the plot's position and the surrounding streets.
 
 قطعة أرض سكنية بمساحة 500.8 متر مربع في درة البساتين شمال جدة، بواجهة شمالية على شارع بعرض 30 متراً. الحي منطقة فلل قريبة من الساحل.
 
-السعر المطلوب 4,256,800 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.
+السعر المطلوب 4,256,800 ريال سعودي، بواقع 8,500 ريال للمتر المربع. توضح الخرائط موقع القطعة والشوارع المحيطة بها.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20North-Facing%20Plot%20of%20500.8%20sqm%2C%20Durrat%20Al%20Basateen%20(BONA-058).
 
@@ -1560,15 +1560,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 625 sqm corner plot; Two streets, south and west; 25 m by 25 m; SAR 6,300 per sqm; Al Khalidiyah
 - المميزات: أرض زاوية بمساحة 625 متراً مربعاً؛ شارعان جنوباً وغرباً؛ 25 في 25 متراً؛ 6,300 ريال للمتر المربع؛ حي الخالدية
 - Listed: 2026-08-26
-- Images: /land/LND-023.jpg , /land/LND-023-z15.jpg
+- Images: /land/map/LND-023.jpg , /land/map/LND-023-z15.jpg
 
 A corner plot of 625 square metres in Al Khalidiyah, on two streets, measuring 25 metres on the south side and 25 metres on the west. The district is an established central neighbourhood with schools, shops and quick access to the main roads.
 
-The total price is SAR 3,937,500, at SAR 6,300 per square metre. The satellite frames show the corner and its two streets.
+The total price is SAR 3,937,500, at SAR 6,300 per square metre. The maps show the plot's position and the streets around it.
 
 أرض زاوية بمساحة 625 متراً مربعاً في حي الخالدية، على شارعين، بطول 25 متراً من الجهة الجنوبية و25 متراً من الجهة الغربية. الحي منطقة مركزية راسخة تضم مدارس ومتاجر مع وصول سريع إلى الطرق الرئيسية.
 
-السعر الإجمالي 3,937,500 ريال سعودي، بواقع 6,300 ريال للمتر المربع. توضح الصور الجوية الزاوية وشارعيها.
+السعر الإجمالي 3,937,500 ريال سعودي، بواقع 6,300 ريال للمتر المربع. توضح الخرائط موقع القطعة والشوارع المحيطة بها.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Corner%20Plot%2C%20Al%20Khalidiyah%20(BONA-059).
 
@@ -1583,15 +1583,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 300 sqm per plot; Twelve plots, ten remaining; SAR 2,150,000 per plot; About SAR 7,167 per sqm; Al Khalidiyah
 - المميزات: 300 متر مربع للقطعة؛ اثنتا عشرة قطعة، تبقّت عشر؛ 2,150,000 ريال سعودي للقطعة؛ نحو 7,167 ريالاً للمتر المربع؛ حي الخالدية
 - Listed: 2026-08-26
-- Images: /land/LND-024.jpg , /land/LND-024-z15.jpg
+- Images: /land/map/LND-024.jpg , /land/map/LND-024-z15.jpg
 
 A subdivision of twelve residential plots of 300 square metres each in Al Khalidiyah. Two plots have already sold and ten remain available, individually or in groups.
 
-The price is SAR 2,150,000 per plot, about SAR 7,167 per square metre. The satellite frames show the subdivision and its surroundings.
+The price is SAR 2,150,000 per plot, about SAR 7,167 per square metre. The maps show the position of the subdivision and its surroundings.
 
 مخطط من اثنتي عشرة قطعة سكنية بمساحة 300 متر مربع لكل منها في حي الخالدية. بيعت قطعتان بالفعل وتبقّت عشر قطع متاحة، منفردة أو مجتمعة.
 
-السعر 2,150,000 ريال سعودي للقطعة، أي نحو 7,167 ريالاً للمتر المربع. توضح الصور الجوية المخطط ومحيطه.
+السعر 2,150,000 ريال سعودي للقطعة، أي نحو 7,167 ريالاً للمتر المربع. توضح الخرائط موقع المخطط ومحيطه.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20Plots%20of%20300%20sqm%2C%20Al%20Khalidiyah%20(BONA-060).
 
@@ -1606,15 +1606,15 @@ Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20int
 - Highlights: 444 sqm; 12 m frontage on a 16 m south-facing street; 37 m depth; SAR 8,000 per sqm
 - المميزات: 444 متراً مربعاً؛ واجهة 12 متراً على شارع جنوبي بعرض 16 متراً؛ عمق 37 متراً؛ 8,000 ريال للمتر المربع
 - Listed: 2026-12-05
-- Images: /land/LND-025.jpg , /land/LND-025-z15.jpg
+- Images: /land/map/LND-025.jpg , /land/map/LND-025-z15.jpg
 
 A residential plot of 444 square metres in Durrat Al Basateen, north Jeddah, with a 12-metre frontage on a 16-metre south-facing street and a depth of 37 metres. The district is a villa neighbourhood close to the coast.
 
-The asking price is SAR 3,552,000, at SAR 8,000 per square metre. The satellite frames show the plot and the surrounding blocks.
+The asking price is SAR 3,552,000, at SAR 8,000 per square metre. The maps show the plot's position and the surrounding streets.
 
 قطعة أرض سكنية بمساحة 444 متراً مربعاً في درة البساتين شمال جدة، بواجهة 12 متراً على شارع جنوبي بعرض 16 متراً وعمق 37 متراً. الحي منطقة فلل قريبة من الساحل.
 
-السعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الصور الجوية القطعة والمربعات المحيطة بها.
+السعر المطلوب 3,552,000 ريال سعودي، بواقع 8,000 ريال للمتر المربع. توضح الخرائط موقع القطعة والشوارع المحيطة بها.
 
 Enquire on WhatsApp: https://wa.me/966576267694?text=Hello%20Bona%2C%20I'm%20interested%20in%20South-Facing%20Plot%20of%20444%20sqm%2C%20Durrat%20Al%20Basateen%20(BONA-061).
 
